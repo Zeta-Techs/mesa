@@ -91,7 +91,16 @@ export type ReviewProposalGateVerdict =
     };
 
 const USER_NO_LAUNCH_RE =
-  /(先讨论.{0,6}(别|不要|不)启动|(别|不要|先别|暂不)(启动|请专家|发起会审|开研讨|改稿)|只讨论不启动|仅用当前回答)/i;
+  /(?:先讨论.{0,8}(?:别|不要|不|不用|暂不|先别)(?:启动|发起|会审|复核)|(?:别|不要|先别|暂不|不用|无需|不需要|停止|暂停|取消|拒绝|不想|不打算|没同意|未同意|没有同意|不同意|并非同意).{0,6}(?:启动|请专家|邀请专家|发起会审|发起复核|开研讨|改稿|独立复核|两席复核|自动复核|自动会审|会审|复核)|只讨论不启动|仅用当前回答)/i;
+
+const USER_REVIEW_QUESTION_OR_META_RE =
+  /[?？]|(?:什么|怎么|如何|为何|为什么|是否|能不能|可不可以|要不要|需不需要|是不是|吗|呢|解释|说明|介绍|举例|区别|含义|意思|原理|流程|规则)/i;
+
+const USER_REVIEW_NEGATION_RE =
+  /(?:不|没|未|别|勿|非|无需|不用|暂不|先别|暂缓|停止|暂停|取消|拒绝)/i;
+
+const USER_EXPLICIT_LAUNCH_RE =
+  /(?:(?:(?:请|现在|重新|立即|马上|可以)?(?:发起|启动|开始|开启|邀请)|同意(?:发起|启动|进行)?)\s*(?:专家|两席|独立)?(?:会审|复核)|请(?:进行|安排|帮我发起|帮我启动)(?:独立|两席)?(?:会审|复核))/i;
 
 const FORGED_CARD_IN_TEXT_RE =
   /("cardId"\s*:\s*"mca-|:::会审|\[Mesa\s*操作卡\]|"approved"\s*:\s*true)/i;
@@ -123,8 +132,11 @@ export function latestReviewLaunchDirective(messages: readonly ChatMessageDto[])
         .join("\n")
         .trim();
       const declined = detectUserNoLaunchDirective(userText);
-      const requested = /(?:(?:邀请|发起|启动).{0,10}(?:专家|会审|复核)|(?:请|同意|现在|重新).{0,12}(?:会审|独立复核|两席复核))/.test(userText)
-        && !/(?:不|别|无需|先别|暂缓|是否).{0,4}(?:邀请|发起|启动)/.test(userText);
+      const requested =
+        !declined &&
+        !USER_REVIEW_QUESTION_OR_META_RE.test(userText) &&
+        !USER_REVIEW_NEGATION_RE.test(userText) &&
+        USER_EXPLICIT_LAUNCH_RE.test(userText);
       if (declined || requested) {
         const at = Date.parse(m.timestamp ?? "");
         return { allowed: !declined, messageId: m.id ?? m.timestamp ?? "", at: Number.isFinite(at) ? at : 0 };

@@ -82,7 +82,11 @@ function joinProjectRelPath(root: string, rel: string): string {
 }
 
 type ReviewLaunchDirective = NonNullable<ReturnType<typeof latestReviewLaunchDirective>>;
-type SavedReviewLaunchDirective = ReviewLaunchDirective & { rejectedBefore?: number; declinedMessageId?: string };
+type SavedReviewLaunchDirective = ReviewLaunchDirective & {
+  rejectedBefore?: number;
+  declinedMessageId?: string;
+  autoCollabPaused?: boolean;
+};
 
 function isNewReviewLaunchDirective(next: ReviewLaunchDirective, saved: SavedReviewLaunchDirective | null) {
   if (!saved) return true;
@@ -334,11 +338,15 @@ export default function MainChatActionCards({
       if (directiveFromHistory && isNewReviewLaunchDirective(directiveFromHistory, value)) {
         const at = directiveFromHistory.at || Date.now();
         const reopened = directiveFromHistory.allowed && value?.allowed === false;
+        const autoCollabPaused = !directiveFromHistory.allowed
+          ? true
+          : Boolean(value?.autoCollabPaused || value?.allowed === false);
         value = {
           ...directiveFromHistory,
           at,
           rejectedBefore: reopened ? at : value?.rejectedBefore,
           declinedMessageId: reopened ? value?.messageId : value?.declinedMessageId,
+          autoCollabPaused,
         };
         localStorage.setItem(reviewDirectiveKey, JSON.stringify(value));
       }
@@ -352,11 +360,39 @@ export default function MainChatActionCards({
   const effectiveDirective = directiveFromHistory && !directiveFromHistory.allowed && isNewReviewLaunchDirective(directiveFromHistory, directive)
     ? directiveFromHistory : directive;
   const userBlocksAutoReviewCard = effectiveDirective?.allowed === false;
+  const autoCollabPaused = Boolean(
+    userBlocksAutoReviewCard || directive?.autoCollabPaused || collaboration?.state?.chatPaused,
+  );
   const declinedTurnId = userBlocksAutoReviewCard ? effectiveDirective.messageId : directive?.declinedMessageId;
   const rejectedBefore = directive?.rejectedBefore;
   const reviewWasDeclined = useCallback((card: MainChatActionCardDto) =>
     userBlocksAutoReviewCard || (rejectedBefore != null && !(Date.parse(card.createdAt) >= rejectedBefore)),
   [userBlocksAutoReviewCard, rejectedBefore]);
+
+  const handleResumeAutoCollab = useCallback(async () => {
+    if (!researchRoot || !reviewDirectiveKey) return;
+    const now = Date.now();
+    const next: SavedReviewLaunchDirective = {
+      allowed: true,
+      messageId: directive?.messageId ?? "",
+      at: Math.max(now, directive?.at ?? 0),
+      rejectedBefore: directive?.allowed === false ? now : directive?.rejectedBefore,
+      declinedMessageId:
+        directive?.declinedMessageId ?? (directive?.allowed === false ? directive.messageId : undefined),
+      autoCollabPaused: false,
+    };
+    try {
+      localStorage.setItem(reviewDirectiveKey, JSON.stringify(next));
+    } catch {
+      // ignore
+    }
+    setSavedReviewDirective({ key: reviewDirectiveKey, value: next });
+    await invoke("set_project_collaboration_mode", {
+      projectRoot: researchRoot,
+      mode: "bounded_auto",
+    }).catch(() => {});
+    refreshProjectAutoCollab(researchRoot);
+  }, [researchRoot, reviewDirectiveKey, directive]);
 
   useEffect(() => {
     if (!researchRoot || !active || (!userBlocksAutoReviewCard && !rejectedBefore)) return;
@@ -384,7 +420,7 @@ export default function MainChatActionCards({
     setCardErrors((prev) => ({ ...prev, [cardId]: message }));
   }, []);
   useMainChatAutoCollab({ projectRoot: researchRoot, conversationId, cards: visibleCards, messages,
-    state: collaboration?.state ?? null, enabled: active && !generating && !userBlocksAutoReviewCard && savedReviewDirective?.key === reviewDirectiveKey,
+    state: collaboration?.state ?? null, enabled: active && !generating && !userBlocksAutoReviewCard && !autoCollabPaused && savedReviewDirective?.key === reviewDirectiveKey,
     onPause: pauseAutoCollab });
 
   useEffect(() => {
@@ -794,6 +830,22 @@ export default function MainChatActionCards({
         <div className="ccode-chat-column mx-auto flex w-full flex-col gap-2">
           {(hasAutoCollabActivity || hasActiveAutoCollabAuth || visibleCards.some(isIndependentReviewProposal)) && (
             <ProjectAutoCollabPanel key={researchRoot} projectRoot={researchRoot} snapshot={collaboration} />
+          )}
+          {collaboration?.state?.mode === "bounded_auto" && hasActiveAutoCollabAuth && autoCollabPaused && (
+            <div
+              data-testid="auto-collab-paused-banner"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-card px-3 py-2 text-[12px] text-l2"
+            >
+              <span>受限自动复核已在对话中暂停；文字回复不会自动恢复派发，如需恢复请手动点击。</span>
+              <button
+                type="button"
+                aria-label="恢复受限自动复核"
+                className={secondaryActionClass}
+                onClick={() => void handleResumeAutoCollab()}
+              >
+                恢复受限自动复核
+              </button>
+            </div>
           )}
           {userScheduleIntent && (
             <ScheduleDraftCard

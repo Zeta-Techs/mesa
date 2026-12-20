@@ -434,7 +434,7 @@ fn preview_tool_impact_at(
 
         let proj_schedules: Vec<String> = all_schedules
             .iter()
-            .filter(|sch| crate::paths::same_path(&sch.project_root, &proj.path))
+            .filter(|sch| crate::paths::same_path_canonical(&sch.project_root, &proj.path))
             .filter(|sch| {
                 (tool_kind == "skill" && sch.skill == tool_name)
                     || sch
@@ -461,7 +461,7 @@ fn preview_tool_impact_at(
                 r.closed_at.is_none()
                     && r.project_root
                         .as_deref()
-                        .is_some_and(|rp| crate::paths::same_path(rp, &proj.path))
+                        .is_some_and(|rp| crate::paths::same_path_canonical(rp, &proj.path))
             })
             .filter(|_| in_pool || !affected_steps.is_empty() || pinned_digest.is_some())
             .map(|r| {
@@ -637,7 +637,7 @@ fn apply_selective_tool_action_at(
         input
             .selected_project_paths
             .iter()
-            .any(|sel| crate::paths::same_path(sel, proj_path))
+            .any(|sel| crate::paths::same_path_canonical(sel, proj_path))
     };
 
     if input.mode == "upgrade" {
@@ -673,7 +673,7 @@ fn apply_selective_tool_action_at(
             let p_root = PathBuf::from(&expanded);
             let proj_name = projects
                 .iter()
-                .find(|p| crate::paths::same_path(&p.path, &expanded))
+                .find(|p| crate::paths::same_path_canonical(&p.path, &expanded))
                 .map(|p| p.name.clone())
                 .unwrap_or_else(|| sel_path.clone());
             if !p_root.is_dir() {
@@ -825,7 +825,7 @@ fn apply_selective_tool_action_at(
         let p_root = PathBuf::from(&expanded);
         let proj_name = projects
             .iter()
-            .find(|p| crate::paths::same_path(&p.path, &expanded))
+            .find(|p| crate::paths::same_path_canonical(&p.path, &expanded))
             .map(|p| p.name.clone())
             .unwrap_or_else(|| sel_path.clone());
         if !p_root.is_dir() || !p_root.join(".ccode/project.toml").is_file() {
@@ -934,7 +934,7 @@ fn apply_selective_tool_action_at(
                 let belongs = r
                     .project_root
                     .as_deref()
-                    .is_some_and(|rp| crate::paths::same_path(rp, &expanded));
+                    .is_some_and(|rp| crate::paths::same_path_canonical(rp, &expanded));
                 if !belongs {
                     continue;
                 }

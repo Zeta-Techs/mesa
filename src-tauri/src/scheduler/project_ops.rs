@@ -15,7 +15,7 @@ pub(crate) fn list_project_schedule_states_at(
     let mut enabled = Vec::new();
     let mut paused = Vec::new();
     for t in list {
-        if crate::paths::same_path(&t.project_root, root.as_ref()) {
+        if crate::paths::same_path_canonical(&t.project_root, root.as_ref()) {
             if t.enabled {
                 enabled.push(t.name);
             } else {
@@ -46,7 +46,7 @@ pub(crate) fn pause_schedules_for_project_at(
     let root = project_root.to_string_lossy();
     let mut paused_names = Vec::new();
     for t in &mut list {
-        if crate::paths::same_path(&t.project_root, root.as_ref()) && t.enabled {
+        if crate::paths::same_path_canonical(&t.project_root, root.as_ref()) && t.enabled {
             t.enabled = false;
             t.paused_reason = Some(reason.to_string());
             paused_names.push(t.name.clone());
@@ -78,7 +78,7 @@ pub(crate) fn relocate_schedules_for_project_at(
     let new_s = new_root.to_string_lossy().into_owned();
     let mut count = 0usize;
     for t in &mut list {
-        if crate::paths::same_path(&t.project_root, old_s.as_ref()) {
+        if crate::paths::same_path_canonical(&t.project_root, old_s.as_ref()) {
             t.project_root = new_s.clone();
             count += 1;
         }
@@ -108,7 +108,7 @@ pub(crate) fn export_paused_schedules_for_project_at(
     };
     let root = project_root.to_string_lossy();
     list.into_iter()
-        .filter(|t| crate::paths::same_path(&t.project_root, root.as_ref()))
+        .filter(|t| crate::paths::same_path_canonical(&t.project_root, root.as_ref()))
         .map(|mut t| {
             t.enabled = false;
             t.project_root.clear();

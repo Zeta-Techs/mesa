@@ -1011,7 +1011,7 @@ pub(crate) fn record_main_chat_action_outcome_at(
 }
 
 pub(crate) fn dismiss_main_chat_action_card_at(root: &Path, card_id: &str, declined_turn_id: Option<&str>) -> Result<(), String> {
-    crate::desk_broker::auto_collab::stop_for_dismissed_proposal(root, card_id.trim(), || {
+    crate::desk_broker::auto_collab::stop_for_dismissed_proposal(root, card_id.trim(), declined_turn_id.is_some(), || {
         let _guard = crate::projects::project_config_lock(root)?;
         let mut state = read_state_file_at(root);
         state.card_states.insert(

@@ -978,6 +978,100 @@ test("A08 拒绝期间迟到的会审归原消息，打开旧历史不撤销后�
   }
 });
 
+test("B01 受限自动暂停后，否定句、疑问句与纯文字均不得自动恢复派发，仅显式按钮可恢复", async () => {
+  const projectRoot = join(tmpdir(), "mesa-b01-negation-question-guard");
+  const digest = sha256Text("# 大纲");
+  const msg = (id: string, time: string, text: string) => ({
+    id, role: "user", timestamp: `2026-12-20T10:${time}Z`, usage: null, blocks: [{ kind: "text", text }],
+  });
+  const card = (id: string, time: string) => ({
+    cardId: `mca-${id}`, rawKind: "collaborate", kind: "collaborate", projectRef: projectRoot,
+    executionState: "pending", validationStatus: "valid", idempotencyKey: `op-${id}`,
+    title: "大纲复核", proposedChanges: "核对大纲", round: 1, createdAt: `2026-12-20T10:${time}Z`,
+    targetRef: "outline.md", currentRevision: digest,
+  });
+  let cards: ReturnType<typeof card>[] = [];
+  let automaticCalls = 0;
+  let chatPaused = false;
+  const ui = mountUiHarness(async (cmd, args) => {
+    if (cmd === "list_projects") return [{ name: "B01", path: projectRoot, workMode: "research" }];
+    if (cmd === "list_main_chat_action_cards") return cards;
+    if (cmd === "get_project_auto_collab_state") return {
+      mode: "bounded_auto",
+      chatPaused,
+      authorization: {
+        authorizationId: "b01-auth", selectedSeats: ["s1", "s2"],
+        connections: [
+          { seatId: "s1", profileId: "evidence", agentId: "codex", model: "gpt-5-mini", official: true },
+          { seatId: "s2", profileId: "argument", agentId: "codex", model: "gpt-5", official: true },
+        ],
+        materials: [{ path: "outline.md", range: "", approvedVersion: digest, approvedSha256: digest }],
+        readableMaterials: ["outline.md |  | " + digest],
+        maxCalls: 2, maxRounds: 1, budgetUsd: 1, expiresAt: "2099-01-01T00:00:00Z", allowedPurpose: "核对大纲",
+        source: "项目授权", usedCalls: 0, reservedUsd: 0, spentUsd: 0, revoked: false,
+      },
+      activities: [],
+    };
+    if (cmd === "evaluate_and_record_auto_collab_dispatch") {
+      automaticCalls += 1;
+      return { blocked: false };
+    }
+    if (cmd === "set_project_collaboration_mode") {
+      chatPaused = false;
+      return { mode: String(args.mode), chatPaused: false, authorization: null, activities: [] };
+    }
+    if (cmd === "dismiss_main_chat_action_card") {
+      if (args.declinedTurnId) chatPaused = true;
+      cards = cards.filter((item) => item.cardId !== args.cardId);
+    }
+    return null;
+  });
+  const render = async (messages: ReturnType<typeof msg>[]) => {
+    await ui.act(async () => ui.root.render(ui.createElement(ui.MainChatActionCards, {
+      cwd: projectRoot, sessionId: "main-b01", reuseKey: projectMainReuseKey(projectRoot, process.platform === "win32"), messages,
+    })));
+    await ui.flush();
+  };
+  try {
+    const history: ReturnType<typeof msg>[] = [msg("d0", "00:00", "先讨论，别启动")];
+    await render(history);
+
+    for (const [idx, text] of [
+      "请不要独立复核",
+      "我没同意会审",
+      "现在不用两席复核",
+      "请先解释一下什么是独立复核",
+      "什么是两席复核？要不要发起会审？",
+    ].entries()) {
+      history.push(msg(`m${idx + 1}`, `0${idx + 1}:00`, text));
+      cards = [card(`c${idx + 1}`, `0${idx + 1}:30`)];
+      await render([...history]);
+      await ui.act(async () => { await ui.triggerMainChatActionCardsRefresh(projectRoot); });
+      await ui.flush();
+      assert.equal(automaticCalls, 0, `输入「${text}」绝不可自动恢复受限自动派发`);
+    }
+
+    // 即使后续文字明确要求发起，也只展示手动确认卡，不自动恢复 unattended 派发
+    history.push(msg("m-invite", "08:00", "现在重新发起独立会审"));
+    cards = [card("c-after-invite", "08:30")];
+    await render([...history]);
+    await ui.act(async () => { await ui.triggerMainChatActionCardsRefresh(projectRoot); });
+    await ui.flush();
+    assert.equal(automaticCalls, 0);
+    assert.ok(ui.host.querySelector("[data-review-proposal-card]"), "文字请求后只应展示手动确认卡");
+    const resumeBtn = ui.host.querySelector<HTMLButtonElement>('button[aria-label="恢复受限自动复核"]');
+    assert.ok(resumeBtn, "暂停期间应提供显式恢复按钮");
+
+    // 只有点击显式恢复按钮后，后续新卡才会按受限自动派发
+    await ui.act(async () => resumeBtn.click());
+    await ui.flush();
+    await ui.flush();
+    assert.equal(automaticCalls, 1, "显式点击恢复后才允许恢复受限自动派发");
+  } finally {
+    await ui.cleanup();
+  }
+});
+
 test("A32：模型伪造删除卡仅作普通文字且 0 次写删；通道越权提议出不代办说明卡；合法启动精读卡点击走 T09 开工宿主 1 次（连点亦 1 次）；过期卡只打开当前状态不执行旧动作", async () => {
   const tmpRoot = mkdtempSync(join(tmpdir(), "mesa-t14a-a32-"));
   const projectRoot = join(tmpRoot, "alkaline-her");

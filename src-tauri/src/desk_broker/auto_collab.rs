@@ -477,6 +477,8 @@ pub struct ProjectAutoCollabStateDto {
     pub mode: String,
     pub authorization: Option<AutoCollabAuthorizationDto>,
     pub activities: Vec<AutoCollabActivityDto>,
+    #[serde(default)]
+    pub chat_paused: bool,
 }
 
 impl Default for ProjectAutoCollabStateDto {
@@ -485,6 +487,7 @@ impl Default for ProjectAutoCollabStateDto {
             mode: MODE_SUGGEST.into(),
             authorization: None,
             activities: Vec::new(),
+            chat_paused: false,
         }
     }
 }
@@ -539,6 +542,7 @@ fn set_mode_at(root: &Path, mode: String) -> Result<ProjectAutoCollabStateDto, S
     }
     let (state, cancel) = update_state(root, |state| {
         state.mode = mode;
+        state.chat_paused = false;
         let cancel = if state.mode != MODE_BOUNDED_AUTO {
             stop_activities(state, None, false)
         } else {
@@ -573,6 +577,7 @@ pub(in crate::desk_broker) fn state_for_display(root: &Path) -> Result<ProjectAu
 pub(crate) fn stop_for_dismissed_proposal(
     root: &Path,
     proposal_id: &str,
+    pause_auto: bool,
     dismiss: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
     if !root.join(STORE_REL).exists() {
@@ -580,6 +585,9 @@ pub(crate) fn stop_for_dismissed_proposal(
     }
     let runs = update_state(root, |state| {
         dismiss()?;
+        if pause_auto && state.mode == MODE_BOUNDED_AUTO {
+            state.chat_paused = true;
+        }
         let ids: Vec<_> = state
             .activities
             .iter()
@@ -707,11 +715,13 @@ fn read_material(
     {
         return Err("自动复核材料只能选用项目工作文件".into());
     }
-    ensure_no_symlink_along(root, &record.path)?;
-    let full =
-        crate::paths::canonicalize_plain(&root.join(&record.path)).map_err(|e| e.to_string())?;
+    let canonical_root = crate::paths::canonicalize_plain(root).map_err(|e| e.to_string())?;
+    ensure_no_symlink_along(&canonical_root, &record.path)?;
+    let expected = canonical_root.join(&record.path);
+    let full = crate::paths::canonicalize_plain(&expected).map_err(|e| e.to_string())?;
     if !full.is_file()
-        || !crate::paths::path_within(&full.to_string_lossy(), &root.to_string_lossy())
+        || !crate::paths::path_within_path(&full, &canonical_root)
+        || !crate::paths::same_path(&full.to_string_lossy(), &expected.to_string_lossy())
     {
         return Err("自动复核材料须为项目内的可读文件".into());
     }
@@ -971,6 +981,7 @@ fn save_at(
             return Err("请先停止当前自动协作，再保存新授权".into());
         }
         state.authorization = Some(auth);
+        state.chat_paused = false;
         Ok(state.clone())
     })
 }
@@ -1215,7 +1226,22 @@ mod tests {
         let (verified, excerpt) = read_material(&root, &source).unwrap();
         assert_eq!(excerpt, "第二行\n第三行");
         assert_eq!(verified.approved_sha256.as_deref().unwrap().len(), 64);
+        // 未规范化别名路径（如 /var 与 /private/var、Windows 8.3 短名或大小写差异）也应正常读取
+        let raw_root = project.path();
+        let (_, excerpt_via_raw) = read_material(raw_root, &verified).unwrap();
+        assert_eq!(excerpt_via_raw, "第二行\n第三行");
         fs::write(file, "第一行\n第二行新版本\n第三行\n").unwrap();
         assert!(read_material(&root, &verified).is_err());
+    }
+
+    #[test]
+    fn b01_chat_decline_pauses_bounded_auto_until_explicit_mode_resume() {
+        let project = TestProject::new();
+        let root = project.path();
+        set_mode_at(root, MODE_BOUNDED_AUTO.into()).unwrap();
+        stop_for_dismissed_proposal(root, "card-b01", true, || Ok(())).unwrap();
+        assert!(read_state(root).unwrap().chat_paused);
+        let resumed = set_mode_at(root, MODE_BOUNDED_AUTO.into()).unwrap();
+        assert!(!resumed.chat_paused);
     }
 }

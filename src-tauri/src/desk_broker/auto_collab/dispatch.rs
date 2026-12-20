@@ -353,6 +353,13 @@ pub(super) fn start(
                 Vec::new(),
             ));
         }
+        if state.chat_paused {
+            return Ok(blocked_outcome(
+                "chat_paused",
+                "受限自动复核已在对话中暂停，请在界面明确点击恢复后再自动派发",
+                Vec::new(),
+            ));
+        }
         let Some(auth) = state
             .authorization
             .as_ref()

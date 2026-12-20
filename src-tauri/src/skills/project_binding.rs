@@ -161,16 +161,17 @@ pub(super) fn pinned_skill_dir(project_root: &Path, skill_name: &str) -> Result<
 }
 
 fn validate_skill_snapshot_location(root: &Path, dir: &Path) -> Result<(), String> {
-    let existing = dir
-        .ancestors()
-        .find(|path| fs::symlink_metadata(path).is_ok())
-        .ok_or("找不到技能快照上级目录")?;
-    let canonical =
-        crate::paths::canonicalize_plain(existing).map_err(|e| format!("读取技能快照失败：{e}"))?;
-    let root = crate::paths::canonicalize_plain(root).map_err(|e| e.to_string())?;
-    if !crate::paths::path_within_path(&canonical, &root)
-        || !crate::paths::same_path(&canonical.to_string_lossy(), &existing.to_string_lossy())
-    {
+    let existing = dir.ancestors().find(|p| fs::symlink_metadata(p).is_ok()).ok_or("找不到技能快照上级目录")?;
+    let canonical = crate::paths::canonicalize_plain(existing).map_err(|e| format!("读取技能快照失败：{e}"))?;
+    let canon_root = crate::paths::canonicalize_plain(root).map_err(|e| e.to_string())?;
+    let safe_rel = existing.strip_prefix(&canon_root).or_else(|_| existing.strip_prefix(root)).is_ok_and(|r| {
+        let mut cur = canon_root.clone();
+        !r.components().any(|c| {
+            cur.push(c);
+            matches!(c, std::path::Component::ParentDir) || fs::symlink_metadata(&cur).map_or(true, |m| m.file_type().is_symlink())
+        }) && crate::paths::same_path(&canonical.to_string_lossy(), &cur.to_string_lossy())
+    });
+    if !crate::paths::path_within_path(&canonical, &canon_root) || !safe_rel {
         return Err("技能快照路径越出项目或经由链接，无法核对".into());
     }
     Ok(())
@@ -1368,6 +1369,23 @@ mod tests {
         assert!(!pinned_md.parent().unwrap().exists());
         assert!(!prev_dir.exists(), "解绑技能应同步清理上一版快照备份目录");
 
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn b11_validate_skill_snapshot_accepts_non_canonical_project_root_and_rejects_escape() {
+        let base = std::env::temp_dir().join(format!("mesa-b11-skill-{}", uuid::Uuid::new_v4()));
+        let proj = base.join("proj");
+        let pin = proj.join(PINNED_SKILLS_REL_DIR).join("audit-skill");
+        fs::create_dir_all(&pin).unwrap();
+        fs::write(pin.join("SKILL.md"), "---\nname: audit-skill\n---\nbody").unwrap();
+        // 使用未规范化的 std::env::temp_dir 根（macOS /var、Windows CI RUNNER~1）核对快照
+        assert!(validate_skill_snapshot_location(&proj, &pin).is_ok());
+        assert!(skill_snapshot_sha256(&proj, &pin).is_ok());
+        // 越出项目根必须被拒绝
+        let outside = base.join("outside");
+        fs::create_dir_all(&outside).unwrap();
+        assert!(validate_skill_snapshot_location(&proj, &outside).is_err());
         let _ = fs::remove_dir_all(&base);
     }
 }

@@ -87,6 +87,7 @@ export interface ProjectAutoCollabState {
     reviewId: string;
     message: string | null;
   })[];
+  chatPaused?: boolean;
 }
 
 export function autoCollabMaterialKey(material: ReviewMaterialVersionDto): string {

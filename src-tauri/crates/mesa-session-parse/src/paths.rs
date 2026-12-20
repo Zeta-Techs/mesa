@@ -91,13 +91,33 @@ pub fn canonicalize_plain(path: &std::path::Path) -> std::io::Result<std::path::
     Ok(strip_verbatim(std::fs::canonicalize(path)?))
 }
 
-/// 先尝试 `fs::canonicalize` 解开符号链接（如 macOS `/var` → `/private/var`），再转 [`path_key`]
-/// 统一 Windows `\\?\` verbatim 前缀、分隔符与大小写；目录已删时优雅回落纯字符串 [`path_key`]。
+/// 先尝试 `fs::canonicalize` 解开符号链接（如 macOS `/var` → `/private/var`、Windows 8.3 短路径），
+/// 再转 [`path_key`] 统一 Windows `\\?\` verbatim 前缀、分隔符与大小写；目标路径刚被搬走或尚不存在时，
+/// 向上寻找最近的已存在祖先目录 canonicalize 并拼回尾部纯目录名，避免搬迁后别名失配。
 pub fn canonical_path_key(path: &str) -> String {
-    match std::fs::canonicalize(path) {
-        Ok(canon) => path_key(&canon.to_string_lossy()),
-        Err(_) => path_key(path),
+    let raw = std::path::Path::new(path);
+    if let Ok(canon) = std::fs::canonicalize(raw) {
+        return path_key(&canon.to_string_lossy());
     }
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    let mut cursor = raw;
+    while let Some(name) = cursor.file_name() {
+        tail.push(name);
+        let Some(parent) = cursor.parent() else {
+            break;
+        };
+        if parent.as_os_str().is_empty() {
+            break;
+        }
+        if let Ok(mut canon) = std::fs::canonicalize(parent) {
+            for part in tail.into_iter().rev() {
+                canon.push(part);
+            }
+            return path_key(&canon.to_string_lossy());
+        }
+        cursor = parent;
+    }
+    path_key(path)
 }
 
 /// 兼顾符号链接展开（如 `/var` ↔ `/private/var`）与跨平台路径方言（Windows `\\?\` / 大小写）的同路径判定。
@@ -258,6 +278,13 @@ mod tests {
         assert!(
             same_path_canonical(&p.to_string_lossy(), &plain.to_string_lossy()),
             "same_path_canonical 应同时覆盖符号链接（/var ↔ /private/var）与 verbatim 前缀"
+        );
+        // 目标子目录尚未创建或刚被搬走时，仍应通过最近已存在祖先展开路径别名
+        let missing_a = p.join("mesa-nonexistent-alias-probe-a");
+        let missing_b = plain.join("mesa-nonexistent-alias-probe-a");
+        assert!(
+            same_path_canonical(&missing_a.to_string_lossy(), &missing_b.to_string_lossy()),
+            "目标已搬走/不存在时也应匹配祖先别名"
         );
     }
 
