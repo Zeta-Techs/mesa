@@ -1332,6 +1332,7 @@ pub fn run() {
             skills::distribution::distribute_or_repair_skill_targets,
             skills::project_binding::inspect_project_tool_bindings,
             skills::project_binding::mutate_project_tool_bindings,
+            skills::project_binding::project_pinned_skills_context,
             skills::upgrade_impact::preview_tool_upgrade_or_delete_impact,
             skills::upgrade_impact::apply_selective_tool_upgrade_or_unbind,
             session_builtin_tools::inspect_session_builtin_tools,

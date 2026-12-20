@@ -2035,9 +2035,17 @@ fn adopt_watch_run_sync(app: tauri::AppHandle, run_id: String) -> Result<Vec<Str
     if already_adopted {
         return Err("这次运行已经采纳过；定时任务历史里点「查看」可回看当时的命中与决定".into());
     }
-    let patterns = watch_adopt_patterns_for(&schedule.skill);
     let project = run.project_root.as_deref().ok_or("Run 没有所属项目")?;
     let project = gated_project_root(project)?;
+    let mut patterns = watch_adopt_patterns_for(&schedule.skill);
+    if schedule.skill != "lit-watch" {
+        for out in crate::skills::project_binding::pinned_skill_declared_outputs(&project, &schedule.skill) {
+            let rel = out.trim().replace('\\', "/");
+            if watch_rel_ok(&rel) && !watch_path_denied(&rel) && !patterns.contains(&rel) {
+                patterns.push(rel);
+            }
+        }
+    }
     let _apply_lock = crate::review_contract::apply_lock(&project)?;
     let isolation = PathBuf::from(crate::sessions::expand_tilde(&run.isolation_path));
     if !isolation.is_dir() {
@@ -2515,15 +2523,30 @@ fn execute_one(id: &str, mut ctx: RunContext) -> RunDonePayload {
                 }
             })?;
         }
+        // 若项目固定了该技能版本，核验 SHA-256 并物化到运行工作区，按固定版 outputs 建契约；快照损坏直接阻断
+        let pinned_skill = crate::skills::project_binding::freeze_schedule_pinned_skill(
+            Path::new(&task.project_root),
+            root,
+            &task.skill,
+        )?;
         // 可采纳契约 = 四类文献台账 + 该技能声明的产出（§4.9 后半）
-        let patterns = watch_adopt_patterns_for(&task.skill);
+        let mut patterns = watch_adopt_patterns_for(&task.skill);
+        if let Some((_, pinned_outputs)) = &pinned_skill {
+            patterns = WATCH_ADOPT_FILES.iter().map(|s| s.to_string()).collect();
+            for out in pinned_outputs {
+                let rel = out.trim().replace('\\', "/");
+                if watch_rel_ok(&rel) && !watch_path_denied(&rel) && !patterns.contains(&rel) {
+                    patterns.push(rel);
+                }
+            }
+        }
         let evidence = match &task.continuation {
             Some(previous) => { let mut evidence = previous.evidence.clone(); evidence.run_id = run.id.clone(); evidence },
             None => crate::watch_review::prepare(&run.id, Path::new(&task.project_root), root, &patterns)?,
         };
-        // 自定义巡检靠技能目录里的 SKILL.md；未分发则无头跑找不到规范。
+        // 自定义巡检靠技能目录里的 SKILL.md；未分发且无项目固定快照则无头跑找不到规范。
         // lit-watch 的 prompt 自带完整口径，不拦存量任务。
-        if task.skill != "lit-watch" {
+        if task.skill != "lit-watch" && pinned_skill.is_none() {
             crate::skills::require_skill_distributed(&task.skill, &profile.agent)?;
         }
         // 模型解析（B3）：任务钉住的模型在名单内直接用；不在名单回落名单第一并记
@@ -2574,6 +2597,9 @@ fn execute_one(id: &str, mut ctx: RunContext) -> RunDonePayload {
             Some(previous) => format!("接着原任务的剩余工作，不重做已经完成的业务：{}", previous.about),
             None => build_task_prompt(&task.skill),
         };
+        if let Some((pinned_prompt, _)) = &pinned_skill {
+            task_prompt.push_str(pinned_prompt);
+        }
         let (answers_prompt, carried_answers) = continuation_answers(&task);
         task_prompt.push_str(&answers_prompt);
         if let Some(policy) = &task.followup { task_prompt.push_str(&crate::followup::prompt_note(policy)); }

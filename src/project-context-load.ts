@@ -302,6 +302,29 @@ export async function loadProjectContextPackDetailed(
       ? renderSessionInjection(injectionTemplate, packInput)
       : renderProjectContextPack(packInput);
 
+  let pinnedSkillsBlock = "";
+  let pinnedWarning = lockedRulesWarning;
+  try {
+    const pinned = await invoke<string | null>("project_pinned_skills_context", {
+      projectRoot: input.path,
+      workDir: input.path,
+    });
+    pinnedSkillsBlock = typeof pinned === "string" ? pinned.trim() : "";
+  } catch (error) {
+    const msg = String(error);
+    if (!msg.includes("桩未覆盖的命令") && !msg.includes("unexpected command")) {
+      if (isGoal) throw error;
+      const warn = `项目固定技能快照校验失败，禁止回退同名全局技能，请到技能页重新核对版本：${msg}`;
+      pinnedWarning = pinnedWarning ? `${pinnedWarning}；${warn}` : warn;
+      pinnedSkillsBlock = `## 项目固定技能校验受阻\n\n${warn}`;
+    }
+  }
+  const packWithPinned = !pinnedSkillsBlock
+    ? basePack
+    : basePack
+      ? `${basePack}\n\n${pinnedSkillsBlock}`
+      : pinnedSkillsBlock;
+
   const isResearchMainChat =
     !isGoal &&
     (packInput.workMode ?? "research") === "research" &&
@@ -312,11 +335,11 @@ export async function loadProjectContextPackDetailed(
     );
   if (!isResearchMainChat) {
     return {
-      text: basePack,
+      text: packWithPinned,
       injectionMode,
       configLoadError,
       memoryLoadError,
-      lockedRulesWarning,
+      lockedRulesWarning: pinnedWarning,
       crossProjectBlocked: false,
       crossProjectBlockReason: null,
       staleMemoryCount,
@@ -331,16 +354,16 @@ export async function loadProjectContextPackDetailed(
   }).catch(() => null);
   const trimmedProgress = typeof mainProgress === "string" ? mainProgress.trim() : "";
   const text = !trimmedProgress
-    ? basePack
-    : basePack
-      ? `${basePack}\n\n${trimmedProgress}`
+    ? packWithPinned
+    : packWithPinned
+      ? `${packWithPinned}\n\n${trimmedProgress}`
       : trimmedProgress;
   return {
     text,
     injectionMode,
     configLoadError,
     memoryLoadError,
-    lockedRulesWarning,
+    lockedRulesWarning: pinnedWarning,
     crossProjectBlocked: false,
     crossProjectBlockReason: null,
     staleMemoryCount,

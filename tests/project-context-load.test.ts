@@ -22,6 +22,8 @@ interface HostState {
   failConfig: boolean;
   failMemory: boolean;
   profile: string;
+  pinnedSkillsText: string;
+  pinnedSkillsError: string | null;
   staleCount: number;
   calls: { cmd: string; args: Record<string, unknown> }[];
 }
@@ -31,6 +33,8 @@ const state: HostState = {
   failConfig: false,
   failMemory: false,
   profile: "",
+  pinnedSkillsText: "",
+  pinnedSkillsError: null,
   staleCount: 0,
   calls: [],
 };
@@ -128,6 +132,9 @@ const host = {
         return { text: "记忆内容", included: 1, stale: state.staleCount, omitted: 0 };
       case "research_profile_context":
         return state.profile;
+      case "project_pinned_skills_context":
+        if (state.pinnedSkillsError) throw new Error(state.pinnedSkillsError);
+        return state.pinnedSkillsText;
       case "read_project_status":
         return { accepted: [] };
       case "task_list":
@@ -663,5 +670,36 @@ test("R47 UI (V47A / V47B)：发送前预览展示真实指令落点、内置工
     g.IS_REACT_ACT_ENVIRONMENT = saved.IS_REACT_ACT_ENVIRONMENT;
     (globalThis as Record<string, unknown>).__r47PreviewHost = prevHost;
     dom.window.close();
+  }
+});
+
+test("A15 普通项目会话与目标包接入已核验的项目固定技能，快照损坏时阻断目标并告警禁止回退全局技能", async () => {
+  const { loadProjectContextPackDetailed } = await bundleLoader();
+  state.failConfig = false;
+  state.failMemory = false;
+  state.config = baseConfig({ sessionInjectionMode: "auto" });
+  state.pinnedSkillsError = null;
+  state.pinnedSkillsText =
+    "## 本次执行的项目固定技能\n\n- 技能 `weekly-audit`，版本 `abc123`，路径 \".ccode/local/pinned-skills/weekly-audit/SKILL.md\"";
+  try {
+    const ok = await loadProjectContextPackDetailed({ ...LOAD_INPUT, kind: "session" });
+    assert.match(ok.text, /本次执行的项目固定技能/);
+    assert.match(ok.text, /\.ccode\/local\/pinned-skills\/weekly-audit\/SKILL\.md/);
+    assert.equal(ok.lockedRulesWarning, null);
+
+    // 快照损坏：目标包直接抛错阻断；普通会话显式告警且明确禁止回退同名全局技能
+    state.pinnedSkillsText = "";
+    state.pinnedSkillsError = "固定技能「weekly-audit」：项目锁定的技能快照已变化，请到技能页重新核对版本";
+    await assert.rejects(
+      () => loadProjectContextPackDetailed({ ...LOAD_INPUT, kind: "goal", goal: "巡检" }),
+      /项目锁定的技能快照已变化/,
+    );
+    const blocked = await loadProjectContextPackDetailed({ ...LOAD_INPUT, kind: "session" });
+    assert.match(blocked.text, /项目固定技能校验受阻/);
+    assert.match(blocked.text, /禁止回退同名全局技能/);
+    assert.match(blocked.lockedRulesWarning ?? "", /项目锁定的技能快照已变化/);
+  } finally {
+    state.pinnedSkillsText = "";
+    state.pinnedSkillsError = null;
   }
 });

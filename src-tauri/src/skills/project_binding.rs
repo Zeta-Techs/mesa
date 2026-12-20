@@ -279,58 +279,134 @@ pub(crate) fn inspect_step_skill_pins(
         .collect())
 }
 
+fn freeze_pinned_skills_locked(
+    project_root: &Path,
+    target_dir: &Path,
+    filter_names: Option<&[String]>,
+) -> Result<String, String> {
+    let (bindings, _) = read_binding_file_at(project_root)?;
+    let same_dir = crate::paths::same_path_canonical(
+        &project_root.to_string_lossy(),
+        &target_dir.to_string_lossy(),
+    );
+    let mut lines = Vec::new();
+    for pin in bindings.skill_pins.iter().filter(|pin| {
+        filter_names.is_none_or(|names| names.iter().any(|name| name == &pin.name))
+    }) {
+        let (source, sha256) = verified_skill_pin(project_root, pin)
+            .map_err(|e| format!("固定技能「{}」：{e}", pin.name))?;
+        let relative = if same_dir {
+            format!("{PINNED_SKILLS_REL_DIR}/{}", pin.name)
+        } else {
+            let rel = format!(".ccode/local/step-skill-snapshots/{sha256}/{}", pin.name);
+            let destination = target_dir.join(&rel);
+            validate_skill_snapshot_location(target_dir, &destination)?;
+            if !destination.exists() {
+                let parent = destination.parent().ok_or("找不到工作区技能上级目录")?;
+                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+                let staging = parent.join(format!(".staging-{}", uuid::Uuid::new_v4()));
+                fs::create_dir(&staging).map_err(|e| e.to_string())?;
+                let result = (|| {
+                    copy_dir_recursive(&source, &staging)?;
+                    if skill_snapshot_sha256(target_dir, &staging)? != sha256 {
+                        return Err("复制期间固定技能内容发生变化".into());
+                    }
+                    fs::rename(&staging, &destination).map_err(|e| e.to_string())
+                })();
+                if result.is_err() {
+                    let _ = fs::remove_dir_all(&staging);
+                }
+                result?;
+            }
+            if skill_snapshot_sha256(target_dir, &destination)? != sha256 {
+                return Err(format!(
+                    "工作区的固定技能「{}」快照已变化，请重新核对",
+                    pin.name
+                ));
+            }
+            rel
+        };
+        let path =
+            serde_json::to_string(&format!("{relative}/SKILL.md")).map_err(|e| e.to_string())?;
+        lines.push(format!("- 技能 `{}`，版本 `{}`，路径 {path}", pin.name, pin.selected_digest));
+    }
+    if lines.is_empty() {
+        return Ok(String::new());
+    }
+    Ok(format!(
+        "\n\n## 本次执行的项目固定技能\n\n先读取以下路径中的 SKILL.md。这些技能一律使用所列快照。同名全局技能不适用于本次执行。技能随附的文件和脚本以同一快照目录为基准。\n\n{}\n",
+        lines.join("\n")
+    ))
+}
+
 // 调用方持项目配置锁，连同任务书一起发布本次开工的版本引用。
 pub(super) fn freeze_step_skill_snapshots(
     project_root: &Path,
     worktree: &Path,
     step_skills: &[String],
 ) -> Result<String, String> {
-    let (bindings, _) = read_binding_file_at(project_root)?;
-    let mut lines = Vec::new();
-    for pin in bindings
-        .skill_pins
-        .iter()
-        .filter(|pin| step_skills.contains(&pin.name))
-    {
-        let (source, sha256) = verified_skill_pin(project_root, pin)
-            .map_err(|e| format!("固定技能「{}」：{e}", pin.name))?;
-        let relative = format!(".ccode/local/step-skill-snapshots/{sha256}/{}", pin.name);
-        let destination = worktree.join(&relative);
-        validate_skill_snapshot_location(worktree, &destination)?;
-        if !destination.exists() {
-            let parent = destination.parent().ok_or("找不到工作区技能上级目录")?;
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            let staging = parent.join(format!(".staging-{}", uuid::Uuid::new_v4()));
-            fs::create_dir(&staging).map_err(|e| e.to_string())?;
-            let result = (|| {
-                copy_dir_recursive(&source, &staging)?;
-                if skill_snapshot_sha256(worktree, &staging)? != sha256 {
-                    return Err("复制期间固定技能内容发生变化".into());
-                }
-                fs::rename(&staging, &destination).map_err(|e| e.to_string())
-            })();
-            if result.is_err() {
-                let _ = fs::remove_dir_all(&staging);
-            }
-            result?;
-        }
-        if skill_snapshot_sha256(worktree, &destination)? != sha256 {
-            return Err(format!(
-                "工作区的固定技能「{}」快照已变化，请重新核对",
-                pin.name
-            ));
-        }
-        let path =
-            serde_json::to_string(&format!("{relative}/SKILL.md")).map_err(|e| e.to_string())?;
-        lines.push(format!("- 版本 `{}`，路径 {path}", pin.selected_digest));
-    }
-    if lines.is_empty() {
+    freeze_pinned_skills_locked(project_root, worktree, Some(step_skills))
+}
+
+/// 定时任务读取项目固定技能快照：未固定返回 Ok(None)；已固定则核验 SHA-256、
+/// 物化到运行目录并返回提示词片段与该固定版 `SKILL.md` 声明的 outputs 契约；快照损坏时阻断运行。
+pub(crate) fn freeze_schedule_pinned_skill(
+    project_root: &Path,
+    work_dir: &Path,
+    skill_name: &str,
+) -> Result<Option<(String, Vec<String>)>, String> {
+    let Ok(project) = crate::paths::canonicalize_plain(project_root) else {
+        return Ok(None);
+    };
+    let _guard = crate::projects::project_config_lock(&project)?;
+    let (bindings, _) = read_binding_file_at(&project)?;
+    let Some(pin) = bindings.skill_pins.iter().find(|p| p.name == skill_name) else {
+        return Ok(None);
+    };
+    let (pinned_dir, _) = verified_skill_pin(&project, pin)
+        .map_err(|e| format!("固定技能「{}」：{e}", pin.name))?;
+    let target = crate::paths::canonicalize_plain(work_dir).unwrap_or_else(|_| work_dir.to_path_buf());
+    let prompt = freeze_pinned_skills_locked(&project, &target, Some(&[skill_name.to_string()]))?;
+    let outputs = parse_skill_md(&pinned_dir.join("SKILL.md")).outputs;
+    Ok(Some((prompt, outputs)))
+}
+
+/// 采纳定时任务产物时读取项目固定技能声明的 outputs（无固定版或目录无效时返回空）。
+pub(crate) fn pinned_skill_declared_outputs(project_root: &Path, skill_name: &str) -> Vec<String> {
+    let Ok(project) = crate::paths::canonicalize_plain(project_root) else {
+        return Vec::new();
+    };
+    let Ok((bindings, _)) = read_binding_file_at(&project) else {
+        return Vec::new();
+    };
+    let Some(pin) = bindings.skill_pins.iter().find(|p| p.name == skill_name) else {
+        return Vec::new();
+    };
+    let Ok((pinned_dir, _)) = verified_skill_pin(&project, pin) else {
+        return Vec::new();
+    };
+    parse_skill_md(&pinned_dir.join("SKILL.md")).outputs
+}
+
+/// 普通项目会话（主对话、子会话、工作树分支会话）加载已核验的项目固定技能指令。
+pub(crate) fn project_pinned_skills_context_at(
+    project_root: &Path,
+    work_dir: Option<&Path>,
+) -> Result<String, String> {
+    if !project_root.is_dir() {
         return Ok(String::new());
     }
-    Ok(format!(
-        "\n\n## 本次执行的项目固定技能\n\n先读取以下路径中的 SKILL.md。这些技能一律使用所列工作区快照。同名全局技能不适用于本次执行。技能随附的文件和脚本以同一快照目录为基准。\n\n{}\n",
-        lines.join("\n")
-    ))
+    let owner = crate::project_memory::lifecycle::resolve_memory_project_root(project_root)
+        .or_else(|_| crate::paths::canonicalize_plain(project_root).map_err(|e| e.to_string()))?;
+    if !bindings_file_path(&owner).exists() {
+        return Ok(String::new());
+    }
+    let _guard = crate::projects::project_config_lock(&owner)?;
+    let target = work_dir
+        .filter(|d| d.is_dir())
+        .and_then(|d| crate::paths::canonicalize_plain(d).ok())
+        .unwrap_or_else(|| owner.clone());
+    freeze_pinned_skills_locked(&owner, &target, None)
 }
 
 pub(crate) fn write_step_task_md(
@@ -851,7 +927,7 @@ pub(super) fn mutate_project_tool_bindings_at(
     let mut cfg_dirty = false;
     let mut bind_dirty = false;
     let mut pending_skill_pins = std::collections::BTreeMap::new();
-    let mut unbound_skills = Vec::new();
+    let mut unbound_skills: Vec<(&str, Option<uuid::Uuid>)> = Vec::new();
     let now = now_iso();
 
     for op in &input.ops {
@@ -1008,13 +1084,18 @@ pub(super) fn mutate_project_tool_bindings_at(
                             cfg_dirty = true;
                         }
                     }
+                    let prev_backup = bind_file
+                        .skill_pins
+                        .iter()
+                        .find(|p| p.name == target)
+                        .and_then(|p| p.previous_version.as_ref().map(|v| v.snapshot_id));
                     let prev_pins = bind_file.skill_pins.len();
                     bind_file.skill_pins.retain(|p| p.name != target);
                     if bind_file.skill_pins.len() != prev_pins {
                         bind_dirty = true;
                     }
                     pending_skill_pins.remove(target);
-                    unbound_skills.push(target);
+                    unbound_skills.push((target, prev_backup));
                 }
             }
             other => return Err(format!("不支持的项目绑定操作类型: {other}")),
@@ -1044,10 +1125,13 @@ pub(super) fn mutate_project_tool_bindings_at(
             })
         },
     )?;
-    for name in unbound_skills {
+    for (name, prev_backup) in unbound_skills {
         if !bind_file.skill_pins.iter().any(|pin| pin.name == name) {
             if let Ok(path) = pinned_skill_dir(project_root, name) {
-                let _ = fs::remove_dir_all(path);
+                let _ = fs::remove_dir_all(&path);
+                if let (Some(parent), Some(snapshot_id)) = (path.parent(), prev_backup) {
+                    let _ = fs::remove_dir_all(previous_skill_dir(parent, snapshot_id));
+                }
             }
         }
     }
@@ -1075,4 +1159,199 @@ pub async fn mutate_project_tool_bindings(
     })
     .await
     .map_err(|e| format!("提交项目工具绑定失败: {e}"))?
+}
+
+#[tauri::command]
+pub async fn project_pinned_skills_context(
+    project_root: String,
+    work_dir: Option<String>,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = PathBuf::from(crate::sessions::expand_tilde(project_root.trim()));
+        let work = work_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| PathBuf::from(crate::sessions::expand_tilde(s)));
+        project_pinned_skills_context_at(&root, work.as_deref())
+    })
+    .await
+    .map_err(|e| format!("核对项目固定技能失败: {e}"))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup_pinned_project(skill_name: &str, v1_md: &str, v2_md: Option<&str>) -> (PathBuf, PathBuf, SkillStore, String, Option<String>) {
+        let base = std::env::temp_dir().join(format!("mesa-pin-runtime-{}", uuid::Uuid::new_v4()));
+        let proj = base.join("study");
+        let store_root = base.join("skills-store");
+        fs::create_dir_all(proj.join(".ccode")).unwrap();
+        fs::write(proj.join(".ccode/project.toml"), "id = \"proj-pin-1\"\nwork_mode = \"research\"\n").unwrap();
+        let store = SkillStore {
+            lib: store_root.clone(),
+            json_path: base.join("skills.json"),
+        };
+        let skill_dir = store.skill_dir(skill_name);
+        fs::create_dir_all(skill_dir.join("scripts")).unwrap();
+        fs::write(skill_dir.join("SKILL.md"), v1_md).unwrap();
+        fs::write(skill_dir.join("scripts/helper.txt"), "v1-helper").unwrap();
+        let d1 = dir_manifest_hash_at(&skill_dir, false).0.unwrap();
+        let pin_res = mutate_project_tool_bindings_at(
+            &proj,
+            Some(&store),
+            &MutateProjectBindingsInputDto {
+                project_root: proj.to_string_lossy().into_owned(),
+                base_project_version: None,
+                base_binding_version: None,
+                ops: vec![ProjectBindingDeltaOpDto {
+                    kind: "set_pool_skill".into(),
+                    step_name: None,
+                    tool_kind: Some("skill".into()),
+                    target_name: skill_name.into(),
+                    role_name: None,
+                    enabled: Some(true),
+                    version_digest: Some(d1.clone()),
+                    expected_prior_present: None,
+                    expected_prior_digest: None,
+                    declared_steps: None,
+                }],
+            },
+        )
+        .unwrap();
+        assert_eq!(pin_res.status, "applied");
+
+        let d2 = v2_md.map(|md| {
+            fs::write(skill_dir.join("SKILL.md"), md).unwrap();
+            fs::write(skill_dir.join("scripts/helper.txt"), "v2-helper").unwrap();
+            let digest = dir_manifest_hash_at(&skill_dir, false).0.unwrap();
+            let up = mutate_project_tool_bindings_at(
+                &proj,
+                Some(&store),
+                &MutateProjectBindingsInputDto {
+                    project_root: proj.to_string_lossy().into_owned(),
+                    base_project_version: None,
+                    base_binding_version: None,
+                    ops: vec![ProjectBindingDeltaOpDto {
+                        kind: "pin_tool_version".into(),
+                        step_name: None,
+                        tool_kind: Some("skill".into()),
+                        target_name: skill_name.into(),
+                        role_name: None,
+                        enabled: None,
+                        version_digest: Some(digest.clone()),
+                        expected_prior_present: None,
+                        expected_prior_digest: None,
+                        declared_steps: None,
+                    }],
+                },
+            )
+            .unwrap();
+            assert_eq!(up.status, "applied");
+            digest
+        });
+        (base, proj, store, d1, d2)
+    }
+
+    #[test]
+    fn regular_session_and_schedule_consume_verified_pinned_skill_and_block_tampering() {
+        let v1 = "---\nname: weekly-audit\noutputs:\n  - reports/v1.md\n---\n# V1 规则\n";
+        let v2 = "---\nname: weekly-audit\noutputs:\n  - reports/v2.md\n---\n# V2 规则\n";
+        let (base, proj, store, d1, d2) = setup_pinned_project("weekly-audit", v1, Some(v2));
+        let d2 = d2.unwrap();
+        let wt = base.join("sched-worktree");
+        fs::create_dir_all(&wt).unwrap();
+
+        // 1. 普通会话在项目根直接指向已核验的 .ccode/local/pinned-skills/weekly-audit/SKILL.md
+        let root_ctx = project_pinned_skills_context_at(&proj, None).unwrap();
+        assert!(root_ctx.contains("weekly-audit") && root_ctx.contains(&d2));
+        assert!(root_ctx.contains(".ccode/local/pinned-skills/weekly-audit/SKILL.md"));
+
+        // 2. 定时任务在隔离工作树物化 V2 副本并带出 V2 声明的 outputs 契约
+        let (sched_prompt, sched_outputs) =
+            freeze_schedule_pinned_skill(&proj, &wt, "weekly-audit").unwrap().unwrap();
+        assert!(sched_prompt.contains(&d2));
+        assert_eq!(sched_outputs, vec!["reports/v2.md".to_string()]);
+        let (_, path_json) = sched_prompt.lines().find_map(|l| l.split_once("，路径 ")).unwrap();
+        let rel: String = serde_json::from_str(path_json).unwrap();
+        assert!(fs::read_to_string(wt.join(&rel)).unwrap().contains("# V2 规则"));
+        assert_eq!(
+            fs::read_to_string(wt.join(&rel).with_file_name("scripts").join("helper.txt")).unwrap(),
+            "v2-helper"
+        );
+        // 未固定的其他技能返回 None（不拦截存量任务）
+        assert!(freeze_schedule_pinned_skill(&proj, &wt, "unpinned-skill").unwrap().is_none());
+
+        // 3. 回退到 V1 后，普通会话与定时任务立即切回 V1 字节与 V1 outputs
+        let (_, bind_ver) = read_binding_file_at(&proj).unwrap();
+        let rb = mutate_project_tool_bindings_at(
+            &proj,
+            Some(&store),
+            &MutateProjectBindingsInputDto {
+                project_root: proj.to_string_lossy().into_owned(),
+                base_project_version: None,
+                base_binding_version: Some(bind_ver),
+                ops: vec![ProjectBindingDeltaOpDto {
+                    kind: "restore_previous_skill".into(),
+                    step_name: None,
+                    tool_kind: Some("skill".into()),
+                    target_name: "weekly-audit".into(),
+                    role_name: None,
+                    enabled: None,
+                    version_digest: Some(d1.clone()),
+                    expected_prior_present: None,
+                    expected_prior_digest: Some(d2.clone()),
+                    declared_steps: None,
+                }],
+            },
+        )
+        .unwrap();
+        assert_eq!(rb.status, "applied");
+        let (rb_prompt, rb_outputs) =
+            freeze_schedule_pinned_skill(&proj, &wt, "weekly-audit").unwrap().unwrap();
+        assert!(rb_prompt.contains(&d1));
+        assert_eq!(rb_outputs, vec!["reports/v1.md".to_string()]);
+
+        // 4. 篡改固定快照后，普通会话与定时任务一律拦截，绝不静默回退全局技能
+        let pinned_md = pinned_skill_dir(&proj, "weekly-audit").unwrap().join("SKILL.md");
+        fs::write(&pinned_md, "tampered").unwrap();
+        assert!(project_pinned_skills_context_at(&proj, None).is_err());
+        assert!(freeze_schedule_pinned_skill(&proj, &wt, "weekly-audit").is_err());
+
+        // 5. 解绑技能时连同 .mesa-skill-previous-* 备份目录一并清理
+        let prev_id = read_binding_file_at(&proj).unwrap().0.skill_pins[0]
+            .previous_version
+            .as_ref()
+            .unwrap()
+            .snapshot_id;
+        let prev_dir = previous_skill_dir(pinned_md.parent().unwrap().parent().unwrap(), prev_id);
+        assert!(prev_dir.is_dir());
+        mutate_project_tool_bindings_at(
+            &proj,
+            Some(&store),
+            &MutateProjectBindingsInputDto {
+                project_root: proj.to_string_lossy().into_owned(),
+                base_project_version: None,
+                base_binding_version: None,
+                ops: vec![ProjectBindingDeltaOpDto {
+                    kind: "unbind_tool".into(),
+                    step_name: None,
+                    tool_kind: Some("skill".into()),
+                    target_name: "weekly-audit".into(),
+                    role_name: None,
+                    enabled: None,
+                    version_digest: None,
+                    expected_prior_present: None,
+                    expected_prior_digest: None,
+                    declared_steps: None,
+                }],
+            },
+        )
+        .unwrap();
+        assert!(!pinned_md.parent().unwrap().exists());
+        assert!(!prev_dir.exists(), "解绑技能应同步清理上一版快照备份目录");
+
+        let _ = fs::remove_dir_all(&base);
+    }
 }
