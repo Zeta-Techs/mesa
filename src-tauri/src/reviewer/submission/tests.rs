@@ -531,3 +531,172 @@ fn k12_checks_permission_rows_instead_of_example_text() {
         false
     ));
 }
+
+#[test]
+fn r46_multiline_rewrite_accept_without_note_and_vanished_line_recovery() {
+    let (_temp, scope) = TempScope::new();
+    let write = |text: &str| {
+        fs::write(scope.source.join(FINAL), text).unwrap();
+        scope.snapshot().unwrap()
+    };
+    let add_reports = |snapshot: &SubmissionSnapshot, loc_line: usize, action: Option<SubmissionAction>, note: &str| {
+        scope
+            .update_round(snapshot, |round| {
+                for (seat, model) in [(SubmissionSeat::Argument, "a"), (SubmissionSeat::Evidence, "b")] {
+                    let mut report = completed(seat, model, &snapshot.revision);
+                    report.findings[0].location = Some(format!("{FINAL}:{loc_line}"));
+                    if seat == SubmissionSeat::Evidence {
+                        if let Some(action) = action {
+                            let id = report.findings[0].finding_id.clone();
+                            round.decisions.insert(
+                                id.clone(),
+                                SubmissionDecision {
+                                    finding_id: id,
+                                    action,
+                                    note: note.into(),
+                                    at: now_iso(),
+                                },
+                            );
+                        }
+                    }
+                    round.reports.insert(seat, report);
+                }
+                Ok(())
+            })
+            .unwrap();
+    };
+
+    // 1. 拆写成多行且原句已改写：允许空说明 Accept 清除阻塞（R46）
+    let orig = write("# 综述\n前文锚点\n只在室温下测量。\n后文锚点\n");
+    add_reports(&orig, 3, Some(SubmissionAction::Modify), "拆句补充条件");
+
+    let split_unchanged = write("# 综述\n前文锚点\n只在室温下测量。\n顺带补充一句。\n后文锚点\n");
+    add_reports(&split_unchanged, 3, Some(SubmissionAction::Accept), "");
+    assert!(evaluate(&scope, split_unchanged)
+        .unwrap()
+        .blockers
+        .iter()
+        .any(|b| b.contains("历史阻塞意见")));
+
+    let split_rewritten = write("# 综述\n前文锚点\n样本在 20 摄氏度下测量。\n同时控制了照明条件。\n后文锚点\n");
+    add_reports(&split_rewritten, 3, Some(SubmissionAction::Accept), "");
+    assert!(!evaluate(&scope, split_rewritten)
+        .unwrap()
+        .blockers
+        .iter()
+        .any(|b| b.contains("历史阻塞意见")));
+
+    // 2. 整段重构（原句与邻行均消失）：未重审前仍阻塞，新版独立双席复核且全部 P0/P1 裁决后可解除（不永久死锁）
+    let v2 = write("# 新版\n甲行\n原句乙。\n丙行\n");
+    add_reports(&v2, 3, Some(SubmissionAction::Modify), "整段重写");
+    let refactored = write("# 重构后\n全新段落一。\n全新段落二。\n");
+    assert!(evaluate(&scope, scope.snapshot().unwrap())
+        .unwrap()
+        .blockers
+        .iter()
+        .any(|b| b.contains("历史阻塞意见")));
+    add_reports(&refactored, 2, Some(SubmissionAction::Accept), "");
+    assert!(!evaluate(&scope, refactored)
+        .unwrap()
+        .blockers
+        .iter()
+        .any(|b| b.contains("历史阻塞意见")));
+}
+
+#[test]
+fn r46_mark_pending_unreceived_swap_argument_seat_and_range_position() {
+    let (_temp, scope) = TempScope::new();
+    fs::write(scope.source.join(FINAL), "# 综述\n内容 [@source2026]。\n").unwrap();
+    let snap = scope.snapshot().unwrap();
+
+    // 1. pending_verify 显式标为未收到后保留既有 findings 且允许重试
+    scope
+        .update_round(&snap, |round| {
+            let mut ev = completed(SubmissionSeat::Evidence, "model-b", &snap.revision);
+            ev.state = "pending_verify".into();
+            round.reports.insert(SubmissionSeat::Evidence, ev);
+            Ok(())
+        })
+        .unwrap();
+    let after = dispatch::mark_pending_seat_unreceived_at(
+        &scope,
+        &snap.revision,
+        SubmissionSeat::Evidence,
+    )
+    .unwrap();
+    let ev = after
+        .reports
+        .iter()
+        .find(|r| r.seat == SubmissionSeat::Evidence)
+        .unwrap();
+    assert_eq!(ev.state, "failed");
+    assert_eq!(ev.findings.len(), 1);
+
+    // 2. 同模型自查允许替换 Argument 席（不仅限 Evidence 席）
+    let mut round = ReviewRound::default();
+    let arg = completed(SubmissionSeat::Argument, "model-a", "r1");
+    let ev_same = completed(SubmissionSeat::Evidence, "model-a", "r1");
+    let next_arg = completed(SubmissionSeat::Argument, "model-b", "r1");
+    round.reports.insert(SubmissionSeat::Argument, arg.clone());
+    round.reports.insert(SubmissionSeat::Evidence, ev_same);
+    assert!(!retry_keeps_findings(&round, &arg, &next_arg).unwrap());
+
+    // 3. 范围行号 :12-14（含 [] 与 () 两种包裹）应归约至起始行 :12
+    let mut report = completed(SubmissionSeat::Evidence, "model-b", "r1");
+    report.findings.clear();
+    let batch = vec![format!("{FINAL}:12"), format!("{FINAL}:18")];
+    collect_submission_findings(
+        &mut report,
+        &batch,
+        &format!("- [P1] [{FINAL}:12-14] 方括号范围行号核对\n- [P1] ({FINAL}:18-20) 圆括号范围行号核对"),
+    );
+    assert_eq!(report.findings.len(), 2);
+    assert_eq!(
+        report.findings[0].location.as_deref(),
+        Some("manuscript/review-final.md:12")
+    );
+    assert_eq!(
+        report.findings[1].location.as_deref(),
+        Some("manuscript/review-final.md:18")
+    );
+}
+
+#[test]
+fn r43_external_zotero_pdf_satisfies_submission_bibliography_sources() {
+    let (_temp, scope) = TempScope::new();
+    let ext_dir = scope.record_dir.join("zotero-storage");
+    fs::create_dir_all(&ext_dir).unwrap();
+    let ext_pdf = ext_dir.join("paper2026.pdf");
+    fs::write(&ext_pdf, b"%PDF-1.7\nZotero linked\n%%EOF\n").unwrap();
+    let ext_str = ext_pdf.to_string_lossy().to_string();
+    fs::write(
+        scope.project.join("papers/external-links.json"),
+        serde_json::json!([{ "path": ext_str }]).to_string(),
+    )
+    .unwrap();
+    fs::write(
+        scope.source.join(INCLUDED),
+        serde_json::json!([{
+            "id": "z1",
+            "bibKey": "zotero2026",
+            "decision": "included",
+            "pdf": ext_str,
+        }])
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(
+        scope.source.join(FINAL),
+        "# 结果\n支持结论 [@zotero2026]。\n",
+    )
+    .unwrap();
+    let state = evaluate(&scope, scope.snapshot().unwrap()).unwrap();
+    assert!(
+        !state
+            .blockers
+            .iter()
+            .any(|b| b.contains("zotero2026")),
+        "已登记的 Zotero 外链 PDF 不应被误报为缺少原文或来源：{:?}",
+        state.blockers
+    );
+}

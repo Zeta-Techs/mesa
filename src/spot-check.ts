@@ -35,6 +35,8 @@ export interface SpotCheckItemDto {
   abstractText: string | null;
   evidenceKind: string | null;
   sourceVersion: string | null;
+  indexedVersion?: string | null;
+  sourceVersionChanged?: boolean;
 }
 
 export interface SpotIssue {

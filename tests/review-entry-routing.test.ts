@@ -70,3 +70,26 @@ test("R41 同名任务和拒绝另开会话只允许顺序续接", () => {
   assert.equal(plan.stage, "screening");
   assert.equal(plan.independent, false);
 });
+
+test("R41 空 workspaceFiles 不抹除项目根材料且 temporary-review 可见非空工作副本材料", () => {
+  const emptyWs = { id: "draft", name: "起草", stage: "draft" as const, workspaceFiles: {} };
+  const plan = planReviewEntry({
+    intent: "write-review",
+    files: ["outline.md", "manuscript/draft.md", "references.bib"],
+    activeTasks: [emptyWs],
+  });
+  assert.deepEqual(plan.materialScope, ["manuscript/draft.md", "references.bib"]);
+
+  const nonEmptyWs = {
+    id: "final",
+    name: "终稿",
+    stage: "final" as const,
+    workspaceFiles: { "manuscript/review-final.md": "/wt/manuscript/review-final.md" },
+  };
+  const tempPlan = planReviewEntry({
+    intent: "temporary-review",
+    files: ["outline.md"],
+    activeTasks: [nonEmptyWs],
+  });
+  assert.deepEqual(tempPlan.materialScope, ["/wt/manuscript/review-final.md"]);
+});

@@ -31,6 +31,9 @@ pub enum OutlineDecisionAction {
 pub struct OutlineDecisionDto {
     pub action: OutlineDecisionAction,
     pub decided_at: String,
+    /// 确认论断时核验过的配对 PDF 磁盘摘要（读盘时复验，防止仅替换/删除 PDF 而沿用旧裁决）
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pdf_digests: BTreeMap<String, String>,
 }
 
 type OutlineDecisions = BTreeMap<String, OutlineDecisionDto>;
@@ -279,7 +282,7 @@ fn claim_citations<'a>(
             && if let Some((_, defined_statement)) = definition {
                 row_statement.is_empty() || row_statement == defined_statement
             } else {
-                !row_statement.is_empty() && statement_text(row_statement) == statement
+                row_statement.is_empty() || statement_text(row_statement) == statement
             };
         if matches {
             for key in citations_at(number, raw) {
@@ -364,7 +367,7 @@ fn verify_claim(
     fingerprint: &str,
     identity: &str,
     action: OutlineDecisionAction,
-) -> Result<(), String> {
+) -> Result<BTreeMap<String, String>, String> {
     let invalid = || "论断或证据绑定与当前大纲不符，请刷新后重新核对".to_string();
     if identity.len() > MAX_BYTES as usize
         || crate::util::sha256_hex(identity) != fingerprint.to_ascii_lowercase()
@@ -417,6 +420,7 @@ fn verify_claim(
             }
         }
     }
+    let mut approved_pdfs = BTreeMap::new();
     for (key, row) in claim_citations(text, line, &statement) {
         let key_lower = key.to_lowercase();
         let (root, note) = notes
@@ -564,6 +568,7 @@ fn verify_claim(
             .map_err(|_| no_source())?;
             if item.pdf_path.is_none()
                 || item.source_version.is_none()
+                || item.source_version_changed
                 || (is_digest(&version)
                     && !item
                         .source_version
@@ -572,21 +577,39 @@ fn verify_claim(
             {
                 return Err(no_source());
             }
+            if let (Some(pdf_path), Some(disk_sha)) = (item.pdf_path, item.source_version) {
+                approved_pdfs.insert(pdf_path, disk_sha);
+            }
         }
     }
     if !actual.is_empty() {
         return Err(invalid());
     }
-    Ok(())
+    Ok(approved_pdfs)
 }
 
 fn read_at(project: &Path) -> Result<OutlineDecisions, String> {
     ensure_no_symlink_along(project, LEDGER)?;
-    match fs::read(project.join(LEDGER)) {
-        Ok(data) => serde_json::from_slice(&data).map_err(|_| "大纲作者裁决记录格式损坏".into()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(e) => Err(format!("读取大纲作者裁决失败：{e}")),
-    }
+    let mut map: OutlineDecisions = match fs::read(project.join(LEDGER)) {
+        Ok(data) => serde_json::from_slice(&data)
+            .map_err(|_| "大纲作者裁决记录格式损坏".to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
+        Err(e) => return Err(format!("读取大纲作者裁决失败：{e}")),
+    };
+    // 读盘时对已保存的确认裁决复核配对 PDF 是否仍在且磁盘 SHA-256 未变，防止替换/删除 PDF 后继续沿用旧裁决（R44）
+    map.retain(|_, dto| {
+        if dto.action != OutlineDecisionAction::Approve || dto.pdf_digests.is_empty() {
+            return true;
+        }
+        dto.pdf_digests.iter().all(|(pdf_path, expected_sha)| {
+            let p = Path::new(pdf_path);
+            p.is_file()
+                && crate::project_memory::hash_file(p)
+                    .ok()
+                    .is_some_and(|actual_sha| actual_sha.eq_ignore_ascii_case(expected_sha))
+        })
+    });
+    Ok(map)
 }
 
 fn save_at(
@@ -602,7 +625,7 @@ fn save_at(
         return Err("大纲或论断版本签名无效".into());
     }
     let mut state = read_at(project)?;
-    verify_claim(
+    let pdf_digests = verify_claim(
         project,
         outline,
         &verify_outline(outline, revision)?,
@@ -616,6 +639,7 @@ fn save_at(
         OutlineDecisionDto {
             action,
             decided_at: sessions::now_iso(),
+            pdf_digests,
         },
     );
     verify_outline(outline, revision)?;
@@ -744,6 +768,10 @@ mod tests {
         )
         .unwrap();
         let persisted = fs::read(root.join(LEDGER)).unwrap();
+        assert_eq!(
+            read_at(root).unwrap()[&signature].action,
+            OutlineDecisionAction::Approve
+        );
         let unrelated = identity.replace("A2024", "B2025");
         assert!(save_at(
             root,
@@ -803,12 +831,18 @@ mod tests {
         )
         .is_err());
         assert_eq!(fs::read(root.join(LEDGER)).unwrap(), persisted);
+        // papers/a.pdf 已被替换为不同内容，读盘时不得再放行旧的 Approve 裁决（R44）
         let signatures = read_at(root).unwrap();
+        assert!(!signatures.contains_key(&signature));
+        assert!(!signatures.contains_key(&crate::util::sha256_hex("B 条件下的结果。[@B]@v2")));
+        // 恢复原版 PDF 后重新校验通过，删除 PDF 后再次失效
+        fs::write(root.join("papers/a.pdf"), pdf).unwrap();
         assert_eq!(
-            signatures[&signature].action,
+            read_at(root).unwrap()[&signature].action,
             OutlineDecisionAction::Approve
         );
-        assert!(!signatures.contains_key(&crate::util::sha256_hex("B 条件下的结果。[@B]@v2")));
+        fs::remove_file(root.join("papers/a.pdf")).unwrap();
+        assert!(!read_at(root).unwrap().contains_key(&signature));
     }
 
     #[test]

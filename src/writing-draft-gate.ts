@@ -100,7 +100,14 @@ async function readEvidence(scope: WritingGateScope, indexes: readonly SourceFil
       const relNote = researchRelativePath(relativeUnder(item.notePath, base, scope.isWindows));
       const relPdf = researchRelativePath(relativeUnder(item.pdfPath, scope.projectRoot, scope.isWindows));
       const worktreePdf = researchRelativePath(relativeUnder(item.pdfPath, scope.worktreeRoot, scope.isWindows));
-      if (!relNote?.startsWith("notes/") || (!relPdf?.startsWith("papers/") && !worktreePdf?.startsWith("papers/"))) return;
+      const pdfStamp: SourceStamp | null = relPdf?.startsWith("papers/")
+        ? { root: "project", path: relPdf, revision: item.sourceVersion }
+        : worktreePdf?.startsWith("papers/")
+          ? { root: "worktree", path: worktreePdf, revision: item.sourceVersion }
+          : /\.pdf$/i.test(item.pdfPath)
+            ? { root: "project", path: item.pdfPath, revision: item.sourceVersion }
+            : null;
+      if (!relNote?.startsWith("notes/") || !pdfStamp) return;
       const note = await read(scope, [match.index.root], relNote);
       if (!note) return;
       const fields = extractStructuredReadingFields(note.text, { candidateId: id, source: kind, sourceVersion: item.sourceVersion });
@@ -111,7 +118,7 @@ async function readEvidence(scope: WritingGateScope, indexes: readonly SourceFil
       output.set(key, {
         evidence: { evidenceId: id, sourceId: id, citationKey: key, sourceVersion: item.sourceVersion, conditions: { "方法与条件": condition ?? null }, location },
         background: kind === "review",
-        sources: [sourceStamp(note), { root: relPdf?.startsWith("papers/") ? "project" : "worktree", path: relPdf?.startsWith("papers/") ? relPdf : worktreePdf!, revision: item.sourceVersion }],
+        sources: [sourceStamp(note), pdfStamp],
         decision,
       });
     } catch {

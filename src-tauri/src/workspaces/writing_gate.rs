@@ -172,6 +172,16 @@ impl WritingRoots {
     fn source_path(&self, source: &WritingSourceStamp) -> Result<PathBuf, String> {
         let root = self.root(source.root);
         let relative = &source.path;
+        // 放行项目 project.toml 登记的 Zotero 等外链只读 PDF（与 reader::readable_project_pdf 同口径）
+        let raw_path = Path::new(relative);
+        if raw_path.is_absolute() && relative.len() <= 2048 {
+            if let Ok(canon) = crate::paths::canonicalize_plain(raw_path) {
+                if crate::reader::readable_project_pdf(&self.project, &canon) {
+                    return Ok(canon);
+                }
+            }
+            return Err("写作材料路径不在允许的范围内".into());
+        }
         let valid_path = relative.len() <= 1024
             && !relative.contains(['\\', ':'])
             && relative

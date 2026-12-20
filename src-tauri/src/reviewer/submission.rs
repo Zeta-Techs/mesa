@@ -541,11 +541,22 @@ fn bibliography_sources(included: &str, notes: &str, project: &Path) -> BTreeMap
         }
         let raw_pdf = read("pdf");
         let path = Path::new(raw_pdf);
+        let project_canon = canonicalize_plain(project).unwrap_or_else(|_| project.to_path_buf());
+        if path.is_absolute() && path.strip_prefix(project).is_err() && path.strip_prefix(&project_canon).is_err() {
+            if let Ok(ext_canon) = canonicalize_plain(path) {
+                if crate::reader::readable_project_pdf(&project_canon, &ext_canon) {
+                    if eligible.insert(key.to_owned(), ext_canon).is_some() {
+                        duplicates.insert(key.to_owned());
+                    }
+                }
+            }
+            continue;
+        }
         let relative = if path.is_absolute() {
-            let Ok(path) = path.strip_prefix(project) else {
+            let Ok(stripped) = path.strip_prefix(project).or_else(|_| path.strip_prefix(&project_canon)) else {
                 continue;
             };
-            path.to_string_lossy().replace('\\', "/")
+            stripped.to_string_lossy().replace('\\', "/")
         } else {
             raw_pdf.replace('\\', "/")
         };
@@ -558,7 +569,6 @@ fn bibliography_sources(included: &str, notes: &str, project: &Path) -> BTreeMap
         {
             continue;
         }
-        let project_canon = canonicalize_plain(project).unwrap_or_else(|_| project.to_path_buf());
         if let Ok(path) = canonicalize_plain(&project.join(&relative)) {
             if path.is_file() && path_within_path(&path, &project_canon) {
                 if eligible.insert(key.to_owned(), path).is_some() {
@@ -1042,10 +1052,9 @@ fn evaluate(
                                 .decisions
                                 .get(&finding.finding_id)
                                 .is_some_and(|decision| {
-                                    matches!(
-                                        decision.action,
-                                        SubmissionAction::Retain | SubmissionAction::Accept
-                                    ) && !decision.note.trim().is_empty()
+                                    matches!(decision.action, SubmissionAction::Accept)
+                                        || (matches!(decision.action, SubmissionAction::Retain)
+                                            && !decision.note.trim().is_empty())
                                 })
                     })
             })
@@ -1134,6 +1143,16 @@ pub async fn reviewer_submission_run(
 }
 
 #[tauri::command]
+pub async fn reviewer_submission_mark_unreceived(
+    input: SubmissionInput,
+    expected_revision: String,
+    seat: SubmissionSeat,
+) -> Result<SubmissionStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || dispatch::mark_pending_seat_unreceived(input, expected_revision, seat))
+        .await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
 pub async fn reviewer_submission_decide(
     input: SubmissionInput,
     expected_revision: String,
@@ -1144,44 +1163,23 @@ pub async fn reviewer_submission_decide(
     tauri::async_runtime::spawn_blocking(move || {
         let scope = SubmissionScope::resolve(input)?;
         let snapshot = scope.snapshot()?;
-        if snapshot.revision != expected_revision {
-            return Err("材料版本已变化，请刷新后重新裁决".into());
-        }
+        if snapshot.revision != expected_revision { return Err("材料版本已变化，请刷新后重新裁决".into()); }
         let note = note.trim();
-        if note.chars().count() > 5000
-            || (matches!(action, SubmissionAction::Modify | SubmissionAction::Retain)
-                && note.is_empty())
-        {
+        if note.chars().count() > 5000 || (matches!(action, SubmissionAction::Modify | SubmissionAction::Retain) && note.is_empty()) {
             return Err("改写或保留原文时请填写说明（最多 5000 字）".into());
         }
         scope.update_round(&snapshot, |round| {
-            if !round.reports.values().any(|report| {
-                report.readonly_verified
-                    && report
-                        .findings
-                        .iter()
-                        .any(|finding| finding.finding_id == finding_id)
-            }) {
+            if !round.reports.values().any(|r| r.readonly_verified && r.findings.iter().any(|f| f.finding_id == finding_id)) {
                 return Err("找不到可裁决的当前版意见".into());
             }
-            if scope.snapshot()?.revision != expected_revision {
-                return Err("材料版本已变化，请刷新后重新裁决".into());
-            }
-            round.decisions.insert(
-                finding_id.clone(),
-                SubmissionDecision {
-                    finding_id,
-                    action,
-                    note: redact_sensitive_text(note),
-                    at: now_iso(),
-                },
-            );
+            if scope.snapshot()?.revision != expected_revision { return Err("材料版本已变化，请刷新后重新裁决".into()); }
+            round.decisions.insert(finding_id.clone(), SubmissionDecision {
+                finding_id, action, note: redact_sensitive_text(note), at: now_iso(),
+            });
             Ok(())
         })?;
         evaluate(&scope, snapshot)
-    })
-    .await
-    .map_err(|error| error.to_string())?
+    }).await.map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]

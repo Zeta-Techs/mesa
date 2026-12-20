@@ -72,10 +72,13 @@ export async function readReviewEntryProject(
     .filter((ws) => ws.status !== "archived" && !ws.mergedAt && samePath(ws.repoPath, root, isWindows));
   const activeWorkspaceNames = new Set(activeWorkspaces.map((workspace) => workspace.name));
   const scopedWorkspaces = activeWorkspaces.filter((ws) => ws.worktreePath && STAGES_BY_WORKSPACE.has(ws.name));
-  const workspaceFilesByName = new Map(await Promise.all(scopedWorkspaces.map(async (ws) => {
-    const found = await invoke<{ path: string; abs: string }[]>("existing_files", { cwd: ws.worktreePath, paths: STAGE_ARTIFACTS });
-    return [ws.name, Object.fromEntries((found ?? []).map((file) => [file.path, file.abs]))] as const;
-  })));
+  const workspaceFilesByName = new Map(
+    (await Promise.all(scopedWorkspaces.map(async (ws) => {
+      const found = await invoke<{ path: string; abs: string }[]>("existing_files", { cwd: ws.worktreePath, paths: STAGE_ARTIFACTS });
+      if (!Array.isArray(found) || found.length === 0) return null;
+      return [ws.name, Object.fromEntries(found.map((file) => [file.path, file.abs]))] as const;
+    }))).filter((entry): entry is readonly [string, Record<string, string>] => entry !== null),
+  );
   const steps = config.steps ?? [];
   for (const task of projectTasks) {
     const step = task.kind === "pipeline_step"

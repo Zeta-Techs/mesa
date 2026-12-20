@@ -1206,6 +1206,7 @@ pub fn run() {
             reviewer::submission::reviewer_submission_read,
             reviewer::submission::reviewer_submission_run,
             reviewer::submission::reviewer_submission_decide,
+            reviewer::submission::reviewer_submission_mark_unreceived,
             experts::experts_builtin_catalog,
             experts::experts_list,
             experts::experts_save,

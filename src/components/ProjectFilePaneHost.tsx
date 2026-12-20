@@ -175,7 +175,7 @@ export default function ProjectFilePaneHost() {
     return () => ro.disconnect();
   }, [width]);
 
-  const onPage = page === "workspaces";
+  const onPage = page === "workspaces" || page === "terminal";
   const occupant = dockOccupant(front, assistantOpen, !!pane && onPage);
   const visible = !!pane && occupant === "file";
   const docked = !!pane && dockWidth !== null && !!dockEl;

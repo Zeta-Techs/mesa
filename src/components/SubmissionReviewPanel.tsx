@@ -129,7 +129,10 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
     return () => { current = false; };
   }, [open, scopeKey, refresh, projectRoot, worktreePath, workspaceId, stepName]);
 
-  async function apply(command: "reviewer_submission_run" | "reviewer_submission_decide", fields: Record<string, unknown>) {
+  async function apply(
+    command: "reviewer_submission_run" | "reviewer_submission_decide" | "reviewer_submission_mark_unreceived",
+    fields: Record<string, unknown>,
+  ) {
     if (!snapshot || busyRef.current || mountedScope.current !== scopeKey) return;
     busyRef.current = true;
     setBusy(true);
@@ -138,10 +141,17 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
       const result = await invoke<SubmissionStatus>(command, { input: { projectRoot, worktreePath, workspaceId, stepName }, expectedRevision: snapshot.revision, ...fields });
       if (mountedScope.current === scopeKey) setLoaded({ key: scopeKey, snapshot: result });
     } catch (reason) {
-      if (mountedScope.current === scopeKey) { setLoaded(null); setError(String(reason)); }
+      if (mountedScope.current === scopeKey) setError(String(reason));
     } finally {
       busyRef.current = false;
       setBusy(false);
+    }
+  }
+
+  async function markUnreceived(seat: Seat, label: string) {
+    if (!snapshot || busyRef.current || ownerRunning) return;
+    if (await confirmDialog(`确认未收到「${label}」滞留批次的回执，并允许仅补跑剩余批次？（已收到的前序批次意见将保留）`, { confirmText: "确认未收到", focusCancel: true })) {
+      await apply("reviewer_submission_mark_unreceived", { seat });
     }
   }
 
@@ -156,9 +166,11 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
   }
 
   function jump(location: string) {
-    const match = location.replace(/^\[|\]$/g, "").match(/^(manuscript\/[\w.-]+\.(?:md|qmd|tex)):(?:L)?([1-9]\d*)$/i);
+    const clean = location.replace(/^\[|\]$/g, "").replace(/\\/g, "/");
+    const match = clean.match(/^((?:(?:manuscript|notes|papers)\/[^:\r\n]+?\.(?:md|qmd|tex))|outline\.md):(?:L)?([1-9]\d*)(?:[-–—](?:L)?\d+)?$/i);
     if (!match) return;
     const [, rel, line] = match;
+    if (rel.includes("..") || rel.startsWith("/")) return;
     useAppStore.getState().openProjectFile({ projectRoot, root: worktreePath, path: joinRepoPath(worktreePath, rel), name: rel, rel, line: Number(line) });
   }
 
@@ -195,13 +207,15 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
         {!summaryOnly && SEATS.map(({ id, label, description }) => {
           const report = snapshot.reports.find((item) => item.seat === id);
           const retry = report?.state === "failed" || report?.state === "incomplete";
-          const replace = id === "evidence" && snapshot.status === "self_check";
+          const pendingVerify = report?.state === "pending_verify";
+          const replace = snapshot.status === "self_check" && report?.state === "completed";
           const launchLabel = replace ? "换不同模型复核" : retry ? "仅重试此席" : "启动" + label;
           return <details key={id} className="space-y-2 rounded border border-field bg-inset p-2">
             <summary aria-label={label} className="cursor-pointer font-medium text-l1">{label} · {report?.state === "completed" ? report.model : report?.state === "incomplete" ? "待补齐位置" : report?.state === "failed" ? "本席失败" : report ? "请求待核对" : "待启动"}</summary>
             <p className="text-l3">{description}</p>
             {report ? <>
               {report.summary && <p className="whitespace-pre-wrap break-words text-l2">{report.summary}</p>}
+              {pendingVerify && <button type="button" className={quietActionClass} aria-label={"标为未收到 " + label} disabled={busy || ownerRunning} onClick={() => void markUnreceived(id, label)}>标为未收到</button>}
               <ul className="space-y-2">{report.findings.map((finding) => {
                 const decision = snapshot.decisions.find((item) => item.findingId === finding.findingId);
                 return <FindingDecision key={finding.findingId} finding={finding} decision={decision} busy={busy} onJump={jump}

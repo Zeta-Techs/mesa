@@ -15,6 +15,7 @@ import {
   type TaskContextDto,
   type TaskOutputChangeDto,
   type TaskReviewDto,
+  type WorkspaceDto,
 } from "../types";
 import {
   Checkbox,
@@ -2177,6 +2178,22 @@ function ReviewOutputsModal({
   const [contextSnapshot, setContextSnapshot] = useState<TaskContextDto | null>(null);
   const [researchRunId, setResearchRunId] = useState<string | null>(null);
   const [showResearch, setShowResearch] = useState(false);
+  const [matchedWsState, setMatchedWsState] = useState<{ path: string; ws: WorkspaceDto | null } | null>(null);
+  const runIsolationPath = run?.isolationPath ?? null;
+  useEffect(() => {
+    if (!showResearch || !runIsolationPath) return;
+    let stale = false;
+    void invoke<WorkspaceDto[]>("list_workspaces")
+      .then((list) => {
+        if (stale) return;
+        const found = list.find((ws) => ws.worktreePath && samePath(ws.worktreePath, runIsolationPath, IS_WINDOWS)) ?? null;
+        setMatchedWsState({ path: runIsolationPath, ws: found });
+      })
+      .catch(() => {
+        if (!stale) setMatchedWsState({ path: runIsolationPath, ws: null });
+      });
+    return () => { stale = true; };
+  }, [showResearch, runIsolationPath]);
   const researchStep: ProjectStepDto = { name: task.name, workspaceName: task.id, brief: task.description, expectedArtifacts: changes.filter((c) => /\.(md|txt|py)$/i.test(c.path)).map((c) => c.path), skills: [], run: [] };
   useEffect(() => {
     if (!previewPath) return;
@@ -2466,8 +2483,19 @@ function ReviewOutputsModal({
         )}
         {workMode === "research" && run && task.projectRoot && <details className="rounded border border-field p-2" onToggle={(event) => setShowResearch(event.currentTarget.open)}>
           <summary className="cursor-pointer">科研复现与结论验收（不等于文件采纳）</summary>
-          {showResearch && <><ResearchReproductionPanel workspace={{ id: task.id, repoPath: task.projectRoot, worktreePath: run.isolationPath, status: "active" }} step={researchStep} sourceRunId={run.id} onLaunched={onClose} onRun={(r) => setResearchRunId(r.id)} />
-          <ResearchAcceptancePanel workspace={{ id: task.id, repoPath: task.projectRoot, worktreePath: run.isolationPath, status: "active" }} step={researchStep} sourceRunId={run.id} runId={researchRunId} /></>}
+          {showResearch && matchedWsState?.path === run.isolationPath && (() => {
+            const matchedWs = matchedWsState.ws;
+            const panelWs = {
+              id: matchedWs?.id ?? task.id,
+              repoPath: task.projectRoot!,
+              worktreePath: run.isolationPath,
+              status: matchedWs?.status ?? ("active" as const),
+            };
+            return <>
+              <ResearchReproductionPanel workspace={panelWs} step={researchStep} sourceRunId={run.id} onLaunched={onClose} onRun={(r) => setResearchRunId(r.id)} />
+              <ResearchAcceptancePanel workspace={panelWs} step={researchStep} sourceRunId={run.id} runId={researchRunId} />
+            </>;
+          })()}
         </details>}
         <label className="block text-xs text-l2">
           <span className="font-medium">意见</span>

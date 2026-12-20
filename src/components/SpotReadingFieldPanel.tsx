@@ -34,7 +34,13 @@ async function readBatch(session: SpotCheckSession, active: SpotCheckItemDto, ac
       const document = await readResearchFile(session.base, rel);
       if (document.truncated) throw new Error("笔记过长，未完整读取。");
       const source = readingEvidenceKind(entry.fulltext, !!item.pdfPath, item.evidenceKind);
-      const fields = extractStructuredReadingFields(document.text, { candidateId: entry.notePath, source, sourceVersion: item.sourceVersion });
+      const fields = extractStructuredReadingFields(document.text, {
+        candidateId: entry.notePath,
+        source,
+        sourceVersion: item.sourceVersion,
+        indexedVersion: item.indexedVersion,
+        sourceVersionChanged: item.sourceVersionChanged,
+      });
       return { path: entry.notePath, fields, error: null };
     } catch (error) {
       return { path: entry.notePath, fields: [] as ReadingField[], error: String(error) };
@@ -89,6 +95,7 @@ export function SpotReadingFieldPanel({ session, spot, item }: { session: SpotCh
     </summary>
     {expanded && !batch && <p className="px-2 pb-2 text-xs text-l3" role="status">正在读取本批抽查笔记…</p>}
     {expanded && batch && <div className="space-y-2 px-2 pb-2 text-xs">
+      {item.sourceVersionChanged && <InlineNotice tone="warn">当前配对 PDF 的磁盘内容已较精读索引版本发生变化，请核对原文后更新精读笔记。</InlineNotice>}
       {batch.filter((row) => row.error).map((row) => <InlineNotice key={row.path} tone="warn">{row.path} · {row.error}</InlineNotice>)}
       {batch[activeIndex].fields.length > 0 && <>
         <dl className="divide-y divide-hairline rounded-md border border-hairline bg-canvas">

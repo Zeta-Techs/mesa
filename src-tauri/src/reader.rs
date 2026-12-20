@@ -65,7 +65,7 @@ fn inside(child: &Path, root: &Path) -> bool {
     crate::paths::path_within_path(child, root)
 }
 
-fn readable_project_pdf(root: &Path, pdf: &Path) -> bool {
+pub(crate) fn readable_project_pdf(root: &Path, pdf: &Path) -> bool {
     if !pdf.is_file()
         || !pdf
             .extension()
@@ -81,7 +81,7 @@ fn readable_project_pdf(root: &Path, pdf: &Path) -> bool {
         .config
         .resources
         .iter()
-        .filter(|r| r.kind == "paper" && r.readonly)
+        .filter(|r| (r.kind == "paper" || r.kind == "pdf") && r.readonly)
         .filter_map(|r| crate::paths::canonicalize_plain(&root_c.join(&r.path)).ok())
         .any(|path| crate::paths::same_path(&path.to_string_lossy(), &pdf.to_string_lossy()))
 }
@@ -485,6 +485,11 @@ pub struct SpotCheckItemDto {
     pub abstract_text: Option<String>,
     pub evidence_kind: Option<String>,
     pub source_version: Option<String>,
+    /// 精读索引或题录中记录的旧版 PDF 摘要（若与当前磁盘 PDF SHA-256 不一致则提示待重核）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexed_version: Option<String>,
+    #[serde(default)]
+    pub source_version_changed: bool,
 }
 
 /// papers/included.json 里按 id 找一条（数组或 {records/items/papers/entries: []} 两种外形）
@@ -562,10 +567,42 @@ pub(crate) fn spot_check_item_at(
                 .map(|c| c.to_string_lossy().replace('\\', "/"));
         }
     }
-    let source_version = pdf
+    let indexed_version = record_text(record.as_ref(), "sourceVersion")
+        .or_else(|| record_text(record.as_ref(), "pdfSha256"))
+        .or_else(|| record_text(record.as_ref(), "sourceSha256"))
+        .or_else(|| {
+            let text = crate::lit_watch::read_text_inside(&base_c, "notes/index.json")
+                .ok()
+                .flatten()
+                .or_else(|| crate::lit_watch::read_text_inside(&root_c, "notes/index.json").ok().flatten())?;
+            let parsed: serde_json::Value = serde_json::from_str(&text).ok()?;
+            let rows = parsed.as_array().cloned().or_else(|| {
+                ["records", "items", "notes", "entries"]
+                    .iter()
+                    .find_map(|k| parsed.get(*k).and_then(|v| v.as_array()).cloned())
+            })?;
+            let note_rel = note_c.strip_prefix(&base_c).ok().map(|p| p.to_string_lossy().replace('\\', "/"));
+            let matched = rows.into_iter().find(|r| {
+                id.is_some_and(|want| r.get("id").and_then(|v| v.as_str()) == Some(want))
+                    || note_rel.as_deref().is_some_and(|rel| {
+                        r.get("notePath")
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|np| np.trim().replace('\\', "/").trim_start_matches("./") == rel)
+                    })
+            })?;
+            ["sourceVersion", "pdfSha256", "sourceSha256"]
+                .iter()
+                .find_map(|k| record_text(Some(&matched), k))
+        });
+    let disk_version = pdf
         .as_deref()
-        .and_then(|path| crate::project_memory::hash_file(Path::new(path)).ok())
-        .or_else(|| record_text(record.as_ref(), "sourceVersion"));
+        .and_then(|path| crate::project_memory::hash_file(Path::new(path)).ok());
+    let is_sha256 = |s: &str| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit());
+    let source_version_changed = match (disk_version.as_deref(), indexed_version.as_deref()) {
+        (Some(disk), Some(idx)) if is_sha256(idx) => !disk.eq_ignore_ascii_case(idx),
+        _ => false,
+    };
+    let source_version = disk_version.or_else(|| indexed_version.clone());
     Ok(SpotCheckItemDto {
         note_path: note_c.to_string_lossy().replace('\\', "/"),
         pdf_path: pdf,
@@ -591,6 +628,8 @@ pub(crate) fn spot_check_item_at(
             }
         }),
         source_version,
+        indexed_version,
+        source_version_changed,
     })
 }
 

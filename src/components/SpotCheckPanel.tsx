@@ -144,7 +144,12 @@ export function SpotAbstractPane({
   evidenceKind: string | null;
 }) {
   const source = readingEvidenceKind(fulltext, false, evidenceKind);
-  const sourceState = fulltext ? "缺原件" : READING_SOURCE_LABEL[source];
+  const sourceState =
+    source === "withdrawn" || source === "review"
+      ? READING_SOURCE_LABEL[source]
+      : fulltext
+        ? "缺原件"
+        : READING_SOURCE_LABEL[source];
   const fieldHint = readingFieldHint(
     [{ candidateId: "current", field: "source", value: abstractText, state: fulltext ? "missing-source" : "pending", source, verified: false }],
     "source",

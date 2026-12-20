@@ -418,12 +418,25 @@ fn strip_leading_index(s: &str) -> &str {
 }
 
 fn split_location_prefix(s: &str) -> (Option<String>, &str) {
-    // 识别形如 `[manuscript/draft.md:42] ...` 或 `manuscript/draft.md：...`
+    // 识别形如 `[manuscript/draft.md:42] ...`、`(manuscript/draft.md:12-14) ...` 或 `manuscript/draft.md：...`
     if let Some(rest) = s.strip_prefix('[') {
         if let Some((loc, tail)) = rest.split_once(']') {
             let loc = loc.trim();
             if !loc.is_empty() && loc.len() <= 120 {
                 return (Some(loc.to_string()), tail.trim_start_matches(['：', ':', ' ']));
+            }
+        }
+    }
+    for (open, close) in [('(', ')'), ('（', '）')] {
+        if let Some(rest) = s.strip_prefix(open) {
+            if let Some((loc, tail)) = rest.split_once(close) {
+                let loc = loc.trim();
+                if !loc.is_empty()
+                    && loc.len() <= 120
+                    && (loc.contains('/') || loc.contains(".md") || loc.contains(".qmd") || loc.contains("§"))
+                {
+                    return (Some(loc.to_string()), tail.trim_start_matches(['：', ':', ' ']));
+                }
             }
         }
     }

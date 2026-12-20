@@ -105,7 +105,8 @@ export function planReviewEntry(context: ReviewEntryContext): ReviewEntryPlan | 
 
   const selectedTask = context.selectedTask ?? (context.intent === "temporary-review" ? context.sameNameTask : null);
   const existingTask = selectedTask ?? context.activeTasks.find((task) => task.stage) ?? context.activeTasks[0] ?? null;
-  const workspaceFiles = context.intent === "write-review" ? existingTask?.workspaceFiles : undefined;
+  const rawWorkspaceFiles = existingTask?.workspaceFiles;
+  const workspaceFiles = rawWorkspaceFiles && Object.keys(rawWorkspaceFiles).length > 0 ? rawWorkspaceFiles : undefined;
   const availableFiles = workspaceFiles ? Object.keys(workspaceFiles) : files;
   const accepted = new Set(context.acceptedFiles?.map((path) => normSep(path).replace(/^\.\//, "").trim()));
   const confirmedStage = workspaceFiles ? "task" : inferStage(files.filter((file) => accepted.has(file)));

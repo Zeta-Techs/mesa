@@ -175,10 +175,23 @@ function readingValues(markdown: string) {
 
 export function extractStructuredReadingFields(
   markdown: string,
-  evidence: Pick<ReadingField, "candidateId" | "source" | "sourceVersion">,
+  evidence: Pick<ReadingField, "candidateId" | "source" | "sourceVersion"> & {
+    indexedVersion?: string | null;
+    sourceVersionChanged?: boolean;
+  },
 ): ReadingField[] {
   const values = readingValues(markdown);
   const declaredVersion = /^>?\s*(?:原文版本|来源版本)\s*[:：]\s*(.+)$/m.exec(markdown)?.[1].trim();
+  const isSha256 = (v?: string | null) => Boolean(v && /^[0-9a-f]{64}$/i.test(v.trim()));
+  const priorHash = isSha256(evidence.indexedVersion)
+    ? evidence.indexedVersion!.trim()
+    : isSha256(declaredVersion)
+      ? declaredVersion!.trim()
+      : null;
+  const drifted = Boolean(
+    evidence.sourceVersionChanged
+      || (priorHash && isSha256(evidence.sourceVersion) && priorHash.toLowerCase() !== evidence.sourceVersion!.trim().toLowerCase()),
+  );
   return READING_FIELDS.map((field) => {
     const raw = (values.get(field) ?? []).join("\n");
     const value = raw.replace(/^[-*]\s+/, "").replace(/^\*\*(.+)\*\*$/, "$1").trim();
@@ -188,13 +201,14 @@ export function extractStructuredReadingFields(
     const state = evidence.source === "missing-source" ? "missing-source" : explicitState(value);
     const canPreserveValue = state === "value" || (state === "missing-source" && Boolean(raw));
     return {
-      ...evidence,
+      candidateId: evidence.candidateId,
+      source: evidence.source,
       field,
       value: canPreserveValue ? (Number.isFinite(numericValue) ? numericValue : raw) : null,
       unit: measure?.[2]?.trim() ?? null,
       state: state === "value" && numericValue === 0 ? "zero" : state,
       location: locations.length ? locations.join(" · ") : null,
-      sourceVersion: evidence.sourceVersion ?? declaredVersion ?? null,
+      sourceVersion: drifted ? priorHash ?? declaredVersion ?? evidence.sourceVersion ?? null : evidence.sourceVersion ?? declaredVersion ?? null,
       verified: false,
     };
   });

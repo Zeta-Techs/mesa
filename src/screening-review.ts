@@ -749,7 +749,7 @@ export function parseIncludedRecords(text: string): IncludedRecord[] {
       ...(stringField(rec, ["pdf"]) ? { pdf: stringField(rec, ["pdf"]) } : {}),
       ...(stringField(rec, ["kind"]) ? { kind: stringField(rec, ["kind"]) } : {}),
       doi: doiToken(stringField(rec, ["doi", "DOI"]) || id, url),
-      manualDecision: rec.manualDecision === true || /^(?:纳入|排除)s*[:：]s*(?:人工|评审确认)/.test(reason),
+      manualDecision: rec.manualDecision === true || /^(?:纳入|排除)\s*[:：]\s*(?:人工|评审确认)/.test(reason),
       relevance: stringField(rec, ["relevance", "relevanceLevel"]),
       fullTextStatus: stringField(rec, ["fulltextStatus", "fullTextStatus", "accessStatus"]),
       screeningRule: stringField(rec, ["screeningRule", "rule", "criterion"]),

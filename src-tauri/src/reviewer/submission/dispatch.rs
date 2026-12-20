@@ -169,6 +169,43 @@ pub(super) fn run_at(
     evaluate(scope, scope.snapshot()?)
 }
 
+pub(super) fn mark_pending_seat_unreceived(
+    input: SubmissionInput,
+    expected_revision: String,
+    seat: SubmissionSeat,
+) -> Result<SubmissionStatus, String> {
+    let scope = SubmissionScope::resolve(input)?;
+    mark_pending_seat_unreceived_at(&scope, &expected_revision, seat)
+}
+
+pub(super) fn mark_pending_seat_unreceived_at(
+    scope: &SubmissionScope,
+    expected_revision: &str,
+    seat: SubmissionSeat,
+) -> Result<SubmissionStatus, String> {
+    let snapshot = scope.snapshot()?;
+    if snapshot.revision != expected_revision {
+        return Err("材料版本已变化，请刷新后再核对席位状态".into());
+    }
+    scope.update_round(&snapshot, |round| {
+        let report = round
+            .reports
+            .get_mut(&seat)
+            .ok_or_else(|| "该席暂无待核对的审阅记录".to_string())?;
+        if report.state != "pending_verify" {
+            return Err("仅滞留在「请求待核对」的席位可显式标为未收到".into());
+        }
+        report.state = "failed".into();
+        report.summary = if report.findings.is_empty() {
+            "作者已核实未收到回执，可重试本席。".into()
+        } else {
+            format!("作者已核实后续批次未收到回执（已保留前 {} 条意见），可继续仅补跑剩余批次。", report.findings.len())
+        };
+        Ok(())
+    })?;
+    evaluate(scope, snapshot)
+}
+
 pub(super) fn retry_keeps_findings(
     round: &ReviewRound,
     previous: &SubmissionReport,
@@ -180,16 +217,17 @@ pub(super) fn retry_keeps_findings(
         }
         return Ok(!previous.findings.is_empty());
     }
-    // 同模型自查只换证据席，保留原论证意见和自查回执。
-    if previous.seat == SubmissionSeat::Evidence
-        && previous.state == "completed"
-        && previous.readonly_verified
-    {
-        if let Some(argument) = round.reports.get(&SubmissionSeat::Argument).filter(|report|
-            report.state == "completed" && report.readonly_verified && same_model(previous, report))
-        {
-            return if same_model(argument, next) {
-                Err("请选择与论证席不同模型族的模型".into())
+    // 同模型自查允许替换任一席（证据席或论证席），保留另一席意见并要求与另一席不同模型族。
+    if previous.state == "completed" && previous.readonly_verified {
+        let other_seat = match previous.seat {
+            SubmissionSeat::Evidence => SubmissionSeat::Argument,
+            SubmissionSeat::Argument => SubmissionSeat::Evidence,
+        };
+        if let Some(other) = round.reports.get(&other_seat).filter(|report| {
+            report.state == "completed" && report.readonly_verified && same_model(previous, report)
+        }) {
+            return if same_model(other, next) {
+                Err("请选择与另一评审席不同模型族的模型".into())
             } else {
                 Ok(false)
             };
@@ -200,7 +238,8 @@ pub(super) fn retry_keeps_findings(
 
 fn normalize_submission_position(location: &str) -> Option<String> {
     let (path, line) = location.rsplit_once(':')?;
-    let number = line.trim().trim_start_matches(['L', 'l']).parse::<usize>().ok()?;
+    let start_part = line.trim().split(['-', '–', '—']).next()?.trim();
+    let number = start_part.trim_start_matches(['L', 'l']).parse::<usize>().ok()?;
     (number > 0).then(|| format!("{}:{number}", path.trim().replace('\\', "/")))
 }
 

@@ -154,7 +154,10 @@ export function extractQuestionMatrixFromOutline(
       const sourceId = field(note, "id") || key;
       const ref = refs.get(sourceId.toLowerCase()) ?? refs.get(key.toLowerCase());
       const decision = field(ref, "manualDecision", "decision").toLowerCase();
-      if (/exclud|排除/.test(decision) || /retract|withdraw|撤回|撤稿/i.test(field(ref, "publicationStatus", "status") + " " + field(note, "publicationStatus", "status")) || ref?.retracted === true || ref?.withdrawn === true) continue;
+      if (/exclud|排除/.test(decision)
+        || /retract|withdraw|撤回|撤稿/i.test(field(ref, "publicationStatus", "status") + " " + field(note, "publicationStatus", "status"))
+        || ref?.retracted === true || ref?.withdrawn === true || ref?.isRetracted === true
+        || note?.retracted === true || note?.withdrawn === true || note?.isRetracted === true) continue;
       const review = /review|综述|meta.analysis/i.test(field(note, "evidenceKind", "kind", "noteType", "articleType") + " " + field(ref, "kind", "publicationType")) || note?.isReview === true || ref?.isReview === true;
       const hasText = /^full-?text$/i.test(field(note, "fulltextStatus")) && /^(reviewed|done|read|complete[d]?|已读|已完成)$/i.test(field(note, "reviewStatus"));
       const strength = hasText ? "fulltext" : /abstract|摘要/i.test(field(note, "fulltextStatus")) ? "abstract" : "unverified";
@@ -177,6 +180,7 @@ export function extractQuestionMatrixFromOutline(
     if (claim.evidence.length) claims.set(id, claim);
   };
   let header: string[] = [];
+  section = "大纲";
   fence = false;
   for (const [index, line] of lines.entries()) {
     if (/^\s*(?:~{3,}|\x60{3,})/.test(line)) { fence = !fence; continue; }

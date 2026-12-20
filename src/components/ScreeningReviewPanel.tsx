@@ -17,18 +17,25 @@ import { ScreeningCalibrationSection } from "./ScreeningCalibrationSection";
 async function checkScreeningFullText(root: string, projectRoot: string, records: IncludedRecord[]) {
   const paths = [...new Set(records.flatMap((row) => row.pdf && /\.pdf$/i.test(row.pdf) ? [row.pdf] : []))];
   const batches = Array.from({ length: Math.ceil(paths.length / 200) }, (_, index) => paths.slice(index * 200, (index + 1) * 200));
-  const [matches, ...verifiedBatches] = await Promise.all([
+  const [matches, extLinks, ...verifiedBatches] = await Promise.all([
     invoke<(string | null)[]>("to_fetch_progress_readonly", {
       projectRoot,
       items: records.map((row) => ({ title: row.title, url: row.doi || row.url })),
     }).catch(() => null),
+    invoke<{ path: string; exists: boolean }[]>("inspect_external_links", { projectRoot }).catch(() => []),
     ...[...new Set([projectRoot, root])].flatMap((cwd) => batches.map((paths) =>
       invoke<{ path: string }[]>("existing_files", { cwd, paths }).catch(() => []),
     )),
   ]);
   const existing = new Set(verifiedBatches.flatMap((batch) => Array.isArray(batch) ? batch.map((file) => file.path) : []));
+  const existingExt = new Set(
+    (Array.isArray(extLinks) ? extLinks : [])
+      .filter((item) => item.exists && item.path)
+      .map((item) => item.path.replace(/\\/g, "/").toLowerCase()),
+  );
   return records.map((row, index) => {
-    if ((row.pdf && existing.has(row.pdf)) || matches?.[index]) return true;
+    const normPdf = row.pdf ? row.pdf.replace(/\\/g, "/").toLowerCase() : "";
+    if ((row.pdf && (existing.has(row.pdf) || existingExt.has(normPdf))) || matches?.[index]) return true;
     return Array.isArray(matches) && matches.length === records.length ? false : null;
   });
 }
