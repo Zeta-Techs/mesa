@@ -39,15 +39,13 @@ fn shape_proposal(card: &MainChatActionCardDto) -> Value {
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or("main")
-        .to_string();
+        .map(redact_sensitive_text);
     let origin_turn_id = payload
         .and_then(|p| p.get("originTurnId"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| format!("round-{}", card.round));
+        .map(redact_sensitive_text);
     let revision = payload
         .and_then(|p| p.get("revision"))
         .and_then(Value::as_u64)
@@ -181,8 +179,9 @@ fn shape_proposal(card: &MainChatActionCardDto) -> Value {
         "question": question,
         "reason": reason,
         "scopeSummary": redact_sensitive_text(&card.scope_summary),
-        "originConversationId": redact_sensitive_text(&origin_conversation_id),
-        "originTurnId": redact_sensitive_text(&origin_turn_id),
+        "originConversationId": origin_conversation_id,
+        "originTurnId": origin_turn_id,
+        "originVerified": origin_conversation_id.is_some(),
         "revision": revision,
         "materials": materials,
         "seats": seats,
@@ -204,7 +203,10 @@ fn normalize_launch_input(
     input.max_rounds = Some(1);
     input.max_calls = 2;
     if input.origin_conversation_id.trim().is_empty() {
-        input.origin_conversation_id = "main".into();
+        input.origin_conversation_id = "project-pending".into();
+    }
+    if input.origin_turn_id.as_deref().map(str::trim).is_some_and(str::is_empty) {
+        input.origin_turn_id = None;
     }
     for seat in &mut input.seats {
         seat.role = "reviewer".into();

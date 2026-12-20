@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 
 pub(super) const TRANSFER_MANIFEST_NAME: &str = "mesa-project-transfer.json";
@@ -129,6 +129,7 @@ pub struct TransferExternalRefCheckDto {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectTransferImportPreviewDto {
+    pub bundle_digest: String,
     pub source_project_name: String,
     pub work_mode: String,
     pub exported_at: String,
@@ -627,14 +628,32 @@ fn check_missing_host_credentials(
         .collect()
 }
 
-pub(crate) fn inspect_project_transfer_import_in(
-    zip_path: &Path,
+fn sha256_file_handle(file: &mut fs::File) -> Result<String, String> {
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("定位移交包文件失败：{e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("读取移交包文件失败：{e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("重置移交包读取位置失败：{e}"))?;
+    Ok(format!("{:x}", hasher.finalize()))
+}
+
+fn inspect_open_transfer_bundle(
+    file: &mut fs::File,
     available_agents_override: Option<&[String]>,
 ) -> Result<(ProjectTransferImportPreviewDto, ProjectTransferManifest), String> {
-    let file = fs::File::open(zip_path)
-        .map_err(|e| format!("无法打开项目移交包（{}）：{e}", zip_path.display()))?;
+    let bundle_digest = sha256_file_handle(file)?;
     let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("移交包格式损坏或不是有效 ZIP：{e}"))?;
+        zip::ZipArchive::new(&mut *file).map_err(|e| format!("移交包格式损坏或不是有效 ZIP：{e}"))?;
 
     let manifest: ProjectTransferManifest = {
         let mf = archive
@@ -743,6 +762,7 @@ pub(crate) fn inspect_project_transfer_import_in(
     let integrity_ok = checksum_mismatches.is_empty();
 
     let preview = ProjectTransferImportPreviewDto {
+        bundle_digest,
         source_project_name: manifest.source_project_name.clone(),
         work_mode: manifest.work_mode.clone(),
         exported_at: manifest.exported_at.clone(),
@@ -765,6 +785,15 @@ pub(crate) fn inspect_project_transfer_import_in(
     Ok((preview, manifest))
 }
 
+pub(crate) fn inspect_project_transfer_import_in(
+    zip_path: &Path,
+    available_agents_override: Option<&[String]>,
+) -> Result<(ProjectTransferImportPreviewDto, ProjectTransferManifest), String> {
+    let mut file = fs::File::open(zip_path)
+        .map_err(|e| format!("无法打开项目移交包（{}）：{e}", zip_path.display()))?;
+    inspect_open_transfer_bundle(&mut file, available_agents_override)
+}
+
 pub(crate) fn apply_project_transfer_import_in(
     conn: &Connection,
     sched_store: Option<&Path>,
@@ -772,10 +801,18 @@ pub(crate) fn apply_project_transfer_import_in(
     target_dir: &Path,
     new_name: Option<&str>,
     available_agents_override: Option<&[String]>,
+    expected_bundle_digest: &str,
     now: &str,
 ) -> Result<ProjectTransferImportReceiptDto, String> {
+    let mut zip_file = fs::File::open(zip_path)
+        .map_err(|e| format!("无法打开项目移交包（{}）：{e}", zip_path.display()))?;
     let (preview, manifest) =
-        inspect_project_transfer_import_in(zip_path, available_agents_override)?;
+        inspect_open_transfer_bundle(&mut zip_file, available_agents_override)?;
+    if expected_bundle_digest.trim().is_empty()
+        || !preview.bundle_digest.eq_ignore_ascii_case(expected_bundle_digest.trim())
+    {
+        return Err("移交包文件在试读预览后已变更或已被替换，已中止导入，请重新试读校验后再确认".into());
+    }
     if !preview.integrity_ok {
         return Err(format!(
             "移交包完整性校验未通过，已中止导入且未向目标目录写入任何文件：{}",
@@ -798,8 +835,10 @@ pub(crate) fn apply_project_transfer_import_in(
     fs::create_dir_all(&staging).map_err(|e| format!("创建导入临时校验目录失败：{e}"))?;
 
     let extract_res = (|| -> Result<usize, String> {
-        let file = fs::File::open(zip_path).map_err(|e| e.to_string())?;
-        let mut archive = zip::ZipArchive::new(file).map_err(|e| e.to_string())?;
+        zip_file
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| format!("重置移交包读取位置失败：{e}"))?;
+        let mut archive = zip::ZipArchive::new(&mut zip_file).map_err(|e| e.to_string())?;
         let mut count = 0usize;
         let mut total_written = 0u64;
         for item in &manifest.files {
@@ -1008,6 +1047,7 @@ pub async fn apply_project_transfer_import(
     zip_path: String,
     target_dir: String,
     new_name: Option<String>,
+    expected_bundle_digest: String,
 ) -> Result<ProjectTransferImportReceiptDto, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let zp = PathBuf::from(crate::sessions::expand_tilde(zip_path.trim()));
@@ -1020,6 +1060,7 @@ pub async fn apply_project_transfer_import(
             &td,
             new_name.as_deref(),
             None,
+            &expected_bundle_digest,
             &crate::sessions::now_iso(),
         )
     })

@@ -17,6 +17,7 @@ import { IS_WINDOWS } from "../hotkeys";
 import {
   buildReviewProposalFromActionCard,
   latestReviewLaunchDirective,
+  resolveReviewProposalOrigin,
   sharedMainChatReviewProposalGate,
   type EditableReviewProposalState,
 } from "../main-chat-review-proposal";
@@ -881,6 +882,7 @@ export default function MainChatActionCards({
             }
             if (isIndependentReviewProposal(card)) {
               const mode = collaboration?.state?.mode ?? "manual";
+              const origin = resolveReviewProposalOrigin(card, conversationId, messages);
               if (mode === "manual" && expandedManualCard !== card.cardId &&
                 buildReviewProposalFromActionCard(card, conversationId).provenance !== "user_explicit") {
                 return <button key={card.cardId} type="button" aria-label="需要时可发起独立复核"
@@ -890,12 +892,12 @@ export default function MainChatActionCards({
                 <MainChatReviewProposalCard
                   key={card.cardId}
                   card={card}
-                  conversationId={conversationId}
+                  conversationId={origin.originConversationId}
                   projectRoot={researchRoot}
                   collaborationMode={mode}
                   busy={busyCardIds.has(card.cardId)}
                   errorText={cardErrors[card.cardId]}
-                  noticeText={cardNotices[card.cardId]}
+                  noticeText={cardNotices[card.cardId] || origin.reason || undefined}
                   launchPreview={manualPreviews[card.cardId]}
                   onOnlyUseCurrentAnswer={() => void handleDismiss(card.cardId)}
                   onConfirm={(proposal: EditableReviewProposalState) => {
@@ -907,9 +909,9 @@ export default function MainChatActionCards({
                         projectRoot: researchRoot,
                         targetStep: card.targetStepName ?? null,
                       });
-                      const created = Date.parse(card.createdAt);
-                      input.originTurnId = messages?.filter((message) => message.role === "user" && message.id
-                        && Date.parse(message.timestamp ?? "") <= created).slice(-1)[0]?.id ?? null;
+                      const origin = resolveReviewProposalOrigin(card, conversationId, messages);
+                      input.originConversationId = origin.originConversationId;
+                      input.originTurnId = origin.originTurnId;
                       const preview = manualPreviews[card.cardId];
                       if (!preview || preview.revision !== proposal.revision) {
                         const value = await invoke<ManualReviewPreviewDto>("preview_manual_review_launch", { input });

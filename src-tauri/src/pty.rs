@@ -1309,7 +1309,8 @@ fn pty_spawn_sync(
     let claude_sys_append = if !reuse_key.as_deref().unwrap_or("").starts_with("login:") {
         crate::agent_instructions::resolve_claude_native_system_for_pty(&agent_id, &profile, native, resume_session_id.is_some() || fork_session_id.is_some(), &expand_tilde(&cwd))?
     } else { None };
-    let mut mcp_lease = crate::main_chat_actions::inject_for_pty_spawn(&agent_id, &cwd, reuse_key.as_deref(), acp_native, &mut command_args, &mut plan.env);
+    let origin_conv = resume_session_id.as_deref().or(session_hint.as_deref());
+    let mut mcp_lease = crate::main_chat_actions::inject_for_pty_spawn(&agent_id, &cwd, reuse_key.as_deref(), acp_native, origin_conv, &mut command_args, &mut plan.env);
     // MCP 密钥（mcp-keys.json）：清单只留 ${VAR}，启动时注入给各家 MCP 客户端展开
     let mcp_env = crate::mcp::spawn_env_secrets();
     let registered_claim = if session_hint.is_none() {

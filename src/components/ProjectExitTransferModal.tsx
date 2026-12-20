@@ -1,37 +1,18 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import {
-  AlertTriangle,
-  Archive,
-  ArchiveRestore,
-  CheckCircle2,
-  CopyPlus,
-  Download,
-  FolderInput,
-  PackageOpen,
-  ShieldAlert,
-  Trash2,
+  AlertTriangle, Archive, ArchiveRestore, CheckCircle2, CopyPlus, Download,
+  FolderInput, PackageOpen, ShieldAlert, Trash2,
 } from "lucide-react";
 import { Modal } from "./Modal";
 import {
-  canExecuteProjectMove,
-  canExecuteProjectTrash,
-  DEFAULT_PROJECT_COPY_EXCLUSIONS,
-  DEFAULT_TRANSFER_EXPORT_OPTIONS,
-  detectSyncFolderKind,
-  formatTransferBytes,
-  PROJECT_COPY_SCOPES,
-  type ProjectArchiveReceiptDto,
-  type ProjectCopyReceiptDto,
-  type ProjectCopyScope,
-  type ProjectExitInspectionDto,
-  type ProjectExitModalMode,
-  type ProjectMoveReceiptDto,
-  type ProjectTransferExportOptionsDto,
-  type ProjectTransferExportPreviewDto,
-  type ProjectTransferExportReceiptDto,
-  type ProjectTransferImportPreviewDto,
+  canExecuteProjectMove, canExecuteProjectTrash, DEFAULT_PROJECT_COPY_EXCLUSIONS,
+  DEFAULT_TRANSFER_EXPORT_OPTIONS, detectSyncFolderKind, formatTransferBytes, PROJECT_COPY_SCOPES,
+  type ProjectArchiveReceiptDto, type ProjectCopyReceiptDto, type ProjectCopyScope,
+  type ProjectExitInspectionDto, type ProjectExitModalMode, type ProjectMoveReceiptDto,
+  type ProjectTransferExportOptionsDto, type ProjectTransferExportPreviewDto,
+  type ProjectTransferExportReceiptDto, type ProjectTransferImportPreviewDto,
   type ProjectTransferImportReceiptDto,
 } from "../project-exit-transfer";
 import type { ProjectDto } from "../types";
@@ -104,8 +85,9 @@ export function ProjectExitTransferModal({
 
   // 跨机导入（先试读）选项
   const [importZipPath, setImportZipPath] = useState("");
-  const [importPreview, setImportPreview] =
-    useState<ProjectTransferImportPreviewDto | null>(null);
+  const [importPreviewState, setImportPreviewState] = useState<{ path: string; preview: ProjectTransferImportPreviewDto } | null>(null);
+  const importPreviewSeqRef = useRef(0);
+  const importPreview = importPreviewState && importPreviewState.path === importZipPath.trim() ? importPreviewState.preview : null;
   const [loadingImportPreview, setLoadingImportPreview] = useState(false);
   const [importTargetParent, setImportTargetParent] = useState("");
   const [importFolderName, setImportFolderName] = useState("");
@@ -129,7 +111,8 @@ export function ProjectExitTransferModal({
     setExportOpts(DEFAULT_TRANSFER_EXPORT_OPTIONS);
     setExportPreview(null);
     setImportZipPath("");
-    setImportPreview(null);
+    importPreviewSeqRef.current += 1;
+    setImportPreviewState(null);
     setImportTargetParent("");
     setImportFolderName("");
     setImportProjectName("");
@@ -192,27 +175,24 @@ export function ProjectExitTransferModal({
   }
 
   async function runImportDryRun(zipPath: string) {
-    setImportZipPath(zipPath);
-    setImportPreview(null);
+    const clean = zipPath.trim();
+    const seq = ++importPreviewSeqRef.current;
+    setImportZipPath(clean);
+    setImportPreviewState(null);
     setError(null);
+    if (!clean) return;
     setLoadingImportPreview(true);
     try {
-      const preview = await invoke<ProjectTransferImportPreviewDto>(
-        "inspect_project_transfer_import",
-        { zipPath },
-      );
-      setImportPreview(preview);
-      const baseSlug =
-        preview.sourceProjectName
-          .trim()
-          .replace(/[<>:"/\\|?*]+/g, "-")
-          .slice(0, 48) || "restored-project";
+      const preview = await invoke<ProjectTransferImportPreviewDto>("inspect_project_transfer_import", { zipPath: clean });
+      if (seq !== importPreviewSeqRef.current) return;
+      setImportPreviewState({ path: clean, preview });
+      const baseSlug = preview.sourceProjectName.trim().replace(/[<>:"/\\|?*]+/g, "-").slice(0, 48) || "restored-project";
       setImportFolderName(`${baseSlug}-restored`);
       setImportProjectName(preview.sourceProjectName);
     } catch (e) {
-      setError(String(e));
+      if (seq === importPreviewSeqRef.current) setError(String(e));
     } finally {
-      setLoadingImportPreview(false);
+      if (seq === importPreviewSeqRef.current) setLoadingImportPreview(false);
     }
   }
 
@@ -295,8 +275,12 @@ export function ProjectExitTransferModal({
           !readComposerDraft(oldTabKey) && !readComposerStash(oldTabKey)) {
         state.requestCloseTab(oldMain.tabId);
       }
-      onProjectMutated?.({ activeProject: receipt.project, notice });
-      onClose();
+      onProjectMutated?.({ activeProject: receipt.project, notice: receipt.scheduleMigrationError ?? notice });
+      if (receipt.scheduleMigrationError) {
+        setError(receipt.scheduleMigrationError);
+      } else {
+        onClose();
+      }
     } catch (e) {
       setError(String(e));
     } finally {
@@ -355,26 +339,23 @@ export function ProjectExitTransferModal({
   }
 
   async function handleApplyImport() {
-    if (!importPreview || !importPreview.canImport) return;
+    if (!importPreview || !importPreview.canImport || !importPreviewState) return;
     const parent = importTargetParent.trim().replace(/[\\/]+$/, "");
     const leaf = importFolderName.trim().replace(/^[\\/]+|[\\/]+$/g, "");
     if (!parent || !leaf) {
       setError("请选择恢复副本存放的上级目录并填写新文件夹名");
       return;
     }
-    const sep = parent.includes("\\") ? "\\" : "/";
-    const targetDir = `${parent}${sep}${leaf}`;
+    const targetDir = `${parent}${parent.includes("\\") ? "\\" : "/"}${leaf}`;
     setBusy(true);
     setError(null);
     try {
-      const receipt = await invoke<ProjectTransferImportReceiptDto>(
-        "apply_project_transfer_import",
-        {
-          zipPath: importZipPath.trim(),
-          targetDir,
-          newName: importProjectName.trim() || null,
-        },
-      );
+      const receipt = await invoke<ProjectTransferImportReceiptDto>("apply_project_transfer_import", {
+        zipPath: importPreviewState.path,
+        targetDir,
+        newName: importProjectName.trim() || null,
+        expectedBundleDigest: importPreview.bundleDigest ?? "",
+      });
       onProjectMutated?.({
         activeProject: receipt.project,
         notice: `已在新目录恢复项目「${receipt.project.name}」（${receipt.restoredFiles} 个文件，随包定时计划保持暂停）`,
@@ -382,6 +363,7 @@ export function ProjectExitTransferModal({
       onClose();
     } catch (e) {
       setError(String(e));
+      setImportPreviewState(null);
     } finally {
       setBusy(false);
     }
@@ -807,7 +789,14 @@ export function ProjectExitTransferModal({
                 <input
                   aria-label="移交包路径"
                   value={importZipPath}
-                  onChange={(e) => setImportZipPath(e.target.value)}
+                  onChange={(e) => {
+                    importPreviewSeqRef.current += 1;
+                    setImportZipPath(e.target.value);
+                    setImportPreviewState(null);
+                    setImportFolderName("");
+                    setImportProjectName("");
+                    setError(null);
+                  }}
                   placeholder="选择 .ccode-project.zip 文件"
                   className={INPUT_CLS}
                 />

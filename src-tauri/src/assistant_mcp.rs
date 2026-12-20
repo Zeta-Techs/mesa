@@ -268,6 +268,7 @@ pub(crate) struct McpSession {
     include_guide: bool,
     mode: McpMode,
     channel_token: Option<String>,
+    origin_conversation_id: Option<String>,
     sub_cost_usd: f64,
     permissions: crate::session_builtin_tools::SessionBuiltinPermissionsDto,
 }
@@ -334,9 +335,17 @@ impl McpSession {
             include_guide: permissions.include_guide,
             mode,
             channel_token,
+            origin_conversation_id: None,
             sub_cost_usd: 0.0,
             permissions,
         }
+    }
+
+    pub(crate) fn with_origin_conversation(mut self, origin_conversation_id: Option<String>) -> Self {
+        self.origin_conversation_id = origin_conversation_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        self
     }
 
     pub(crate) fn sub_cost_usd(&self) -> f64 {
@@ -583,11 +592,21 @@ impl McpSession {
 
     fn append_main_chat_raw_proposal(
         &self,
-        raw: crate::main_chat_actions::RawMainChatProposal,
+        mut raw: crate::main_chat_actions::RawMainChatProposal,
     ) -> Result<(), String> {
         let Some(ref path) = self.proposals_path else {
             return Ok(());
         };
+        if let Some(ref conv) = self.origin_conversation_id {
+            let mut obj = raw
+                .payload
+                .take()
+                .and_then(|v| v.as_object().cloned())
+                .unwrap_or_default();
+            obj.insert("originConversationId".into(), Value::String(conv.clone()));
+            obj.insert("originBoundByChannel".into(), Value::Bool(true));
+            raw.payload = Some(Value::Object(obj));
+        }
         crate::main_chat_actions::append_proposal_to_channel_file(
             path,
             self.channel_token.as_deref(),
@@ -2546,6 +2565,7 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
     let mut include_guide = true;
     let mut mode = McpMode::Assistant;
     let mut channel_token: Option<String> = None;
+    let mut origin_conversation_id: Option<String> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -2569,6 +2589,10 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
                 channel_token = args.get(i + 1).cloned();
                 i += 2;
             }
+            "--origin-conversation" => {
+                origin_conversation_id = args.get(i + 1).cloned();
+                i += 2;
+            }
             "--no-guide" => {
                 include_guide = false;
                 i += 1;
@@ -2581,7 +2605,8 @@ pub(crate) fn helper_mcp_cli(args: &[String]) -> i32 {
         return 2;
     };
     let mut session =
-        McpSession::new_with_mode(root, proposals_path, include_guide, mode, channel_token);
+        McpSession::new_with_mode(root, proposals_path, include_guide, mode, channel_token)
+            .with_origin_conversation(origin_conversation_id);
     let stdin = io::stdin();
     let mut stdout = io::stdout().lock();
     for line in stdin.lock().lines() {

@@ -1053,7 +1053,10 @@ test("B01 受限自动暂停后，否定句、疑问句与纯文字均不得自�
 
     // 即使后续文字明确要求发起，也只展示手动确认卡，不自动恢复 unattended 派发
     history.push(msg("m-invite", "08:00", "现在重新发起独立会审"));
-    cards = [card("c-after-invite", "08:30")];
+    cards = [{
+      ...card("c-after-invite", "08:30"),
+      payload: { originConversationId: "main-b01", originTurnId: "m-invite" },
+    }];
     await render([...history]);
     await ui.act(async () => { await ui.triggerMainChatActionCardsRefresh(projectRoot); });
     await ui.flush();
@@ -1067,6 +1070,79 @@ test("B01 受限自动暂停后，否定句、疑问句与纯文字均不得自�
     await ui.flush();
     await ui.flush();
     assert.equal(automaticCalls, 1, "显式点击恢复后才允许恢复受限自动派发");
+  } finally {
+    await ui.cleanup();
+  }
+});
+
+test("B02 迟到或跨会话的会审建议绝不错绑到最后一句消息或另一个会话", async () => {
+  const projectRoot = join(tmpdir(), "mesa-b02-origin-attribution");
+  const digest = sha256Text("# 大纲");
+  const msg = (id: string, time: string, text: string) => ({
+    id, role: "user", timestamp: `2026-12-20T11:${time}Z`, usage: null, blocks: [{ kind: "text", text }],
+  });
+  const baseCard = (id: string, payload?: Record<string, unknown>) => ({
+    cardId: `mca-${id}`, rawKind: "collaborate", kind: "collaborate", projectRef: projectRoot,
+    executionState: "pending", validationStatus: "valid", idempotencyKey: `op-${id}`,
+    title: "大纲复核", proposedChanges: "核对大纲", round: 1, createdAt: "2026-12-20T11:05:00Z",
+    targetRef: "outline.md", currentRevision: digest, payload,
+  });
+  let cards: ReturnType<typeof baseCard>[] = [];
+  const autoInputs: Array<{ originConversationId: string; originTurnId: string | null }> = [];
+  const ui = mountUiHarness(async (cmd, args) => {
+    if (cmd === "list_projects") return [{ name: "B02", path: projectRoot, workMode: "research" }];
+    if (cmd === "list_main_chat_action_cards") return cards;
+    if (cmd === "get_project_auto_collab_state") return {
+      mode: "bounded_auto",
+      authorization: {
+        authorizationId: "b02-auth", selectedSeats: ["s1", "s2"],
+        connections: [
+          { seatId: "s1", profileId: "evidence", agentId: "codex", model: "gpt-5-mini", official: true },
+          { seatId: "s2", profileId: "argument", agentId: "codex", model: "gpt-5", official: true },
+        ],
+        materials: [{ path: "outline.md", range: "", approvedVersion: digest, approvedSha256: digest }],
+        readableMaterials: ["outline.md |  | " + digest],
+        maxCalls: 2, maxRounds: 1, budgetUsd: 1, expiresAt: "2099-01-01T00:00:00Z", allowedPurpose: "核对大纲",
+        source: "项目授权", usedCalls: 0, reservedUsd: 0, spentUsd: 0, revoked: false,
+      },
+      activities: [],
+    };
+    if (cmd === "evaluate_and_record_auto_collab_dispatch") {
+      const inp = args.input as { originConversationId: string; originTurnId: string | null };
+      autoInputs.push({ originConversationId: inp.originConversationId, originTurnId: inp.originTurnId });
+      return { blocked: false };
+    }
+    return null;
+  });
+  try {
+    // 1. 同一会话连发 ask-1 与 unrelated-2，无归属标记的迟到卡不得猜绑 unrelated-2 也不得自动派发
+    cards = [baseCard("late-untagged")];
+    await ui.act(async () => ui.root.render(ui.createElement(ui.MainChatActionCards, {
+      cwd: projectRoot, sessionId: "main-1", reuseKey: projectMainReuseKey(projectRoot, process.platform === "win32"),
+      messages: [msg("ask-1", "00:00", "看下大纲"), msg("unrelated-2", "02:00", "改下格式")],
+    })));
+    await ui.flush();
+    assert.equal(autoInputs.length, 0, "缺原消息归属的迟到卡不得自动派发或错绑到 unrelated-2");
+    assert.match(ui.host.textContent ?? "", /项目待认领区/);
+
+    // 2. 切到 main-2 后，属于 main-1 的卡片不得自动派发也不得绑定到 main-2 / other-convo-3
+    cards = [baseCard("from-main-1", { originConversationId: "main-1", originTurnId: "ask-1" })];
+    await ui.act(async () => ui.root.render(ui.createElement(ui.MainChatActionCards, {
+      cwd: projectRoot, sessionId: "main-2", reuseKey: projectMainReuseKey(projectRoot, process.platform === "win32"),
+      messages: [msg("other-convo-3", "03:00", "另一个话题")],
+    })));
+    await ui.act(async () => { await ui.triggerMainChatActionCardsRefresh(projectRoot); });
+    await ui.flush();
+    assert.equal(autoInputs.length, 0, "跨会话卡片不得在 main-2 自动派发");
+    assert.match(ui.host.textContent ?? "", /来自其他会话/);
+
+    // 3. 回到原会话 main-1，带权威 originTurnId=ask-1 的卡片在已有 unrelated-2 时仍准确绑定到 ask-1
+    await ui.act(async () => ui.root.render(ui.createElement(ui.MainChatActionCards, {
+      cwd: projectRoot, sessionId: "main-1", reuseKey: projectMainReuseKey(projectRoot, process.platform === "win32"),
+      messages: [msg("ask-1", "00:00", "看下大纲"), msg("unrelated-2", "02:00", "改下格式")],
+    })));
+    await ui.flush();
+    assert.deepEqual(autoInputs, [{ originConversationId: "main-1", originTurnId: "ask-1" }]);
   } finally {
     await ui.cleanup();
   }

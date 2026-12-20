@@ -6,7 +6,10 @@ import {
   type ProjectAutoCollabState,
 } from "../bounded-auto-collab";
 import type { MainChatActionCardDto } from "../main-chat-actions";
-import { buildReviewProposalFromActionCard } from "../main-chat-review-proposal";
+import {
+  buildReviewProposalFromActionCard,
+  resolveReviewProposalOrigin,
+} from "../main-chat-review-proposal";
 import { buildReviewLaunchApprovalFromProposal, type ReviewLaunchOutcomeDto } from "../review-launch-guard";
 import { refreshProjectAutoCollab } from "./ProjectAutoCollabPanel";
 
@@ -32,31 +35,33 @@ export function useMainChatAutoCollab({ projectRoot, conversationId, cards, mess
     if (!enabled || !projectRoot || state?.mode !== "bounded_auto" || !authorization || authorization.revoked) return;
     const card = cards.find((candidate) => {
       if (!isIndependentReviewProposal(candidate) || state.activities.some((activity) => activity.proposalId === candidate.cardId)) return false;
-      return !attempted.current.has(`${projectRoot}::${candidate.cardId}::${authorization.authorizationId}`) &&
+      return !attempted.current.has(`${projectRoot}::${conversationId}::${candidate.cardId}::${authorization.authorizationId}`) &&
         (candidate.proposedChanges || candidate.title).trim() === authorization.allowedPurpose.trim();
     });
     if (!card) return;
     const proposal = buildReviewProposalFromActionCard(card, conversationId);
     if (proposal.provenance === "user_explicit") return;
+    const attemptKey = `${projectRoot}::${conversationId}::${card.cardId}::${authorization.authorizationId}`;
     if (proposal.accessScope !== "selected_excerpts" || proposal.crossRounds !== 0) {
-      attempted.current.add(`${projectRoot}::${card.cardId}::${authorization.authorizationId}`);
+      attempted.current.add(attemptKey);
       onPause(
         card.cardId,
         "受限自动复核仅支持「已选摘录」且单轮独立复核，当前建议超出范围，已暂停等待人工调整或确认。",
       );
       return;
     }
+    const origin = resolveReviewProposalOrigin(card, conversationId, messages);
+    if (!origin.allowAutoDispatch) {
+      attempted.current.add(attemptKey);
+      onPause(
+        card.cardId,
+        origin.reason ?? "该会审建议缺少原会话或原消息归属，已暂停自动复核，等待人工认领。",
+      );
+      return;
+    }
     const approval = buildReviewLaunchApprovalFromProposal(proposal, { projectRoot });
-    const created = Date.parse(card.createdAt);
-    const matchedTurnId = messages
-      ?.filter(
-        (m) =>
-          m.role === "user" &&
-          m.id &&
-          (!Number.isFinite(created) || !m.timestamp || Date.parse(m.timestamp) <= created),
-      )
-      .slice(-1)[0]?.id;
-    approval.originTurnId = matchedTurnId ?? null;
+    approval.originConversationId = origin.originConversationId;
+    approval.originTurnId = origin.originTurnId;
     if (!approval.inputVersions.length) {
       onPause(card.cardId, "建议未列出可核对的材料，已暂停自动复核。");
       return;
@@ -114,7 +119,7 @@ export function useMainChatAutoCollab({ projectRoot, conversationId, cards, mess
       return;
     }
     if (latest.current.projectRoot !== projectRoot || latest.current.conversationId !== conversationId || !latest.current.enabled) return;
-    attempted.current.add(`${projectRoot}::${card.cardId}::${authorization.authorizationId}`);
+    attempted.current.add(attemptKey);
     void invoke<ReviewLaunchOutcomeDto>("evaluate_and_record_auto_collab_dispatch", { input: approval, authorizationId: authorization.authorizationId })
       .then((result) => {
         if (result.blocked && latest.current.projectRoot === projectRoot) onPause(card.cardId, result.message);

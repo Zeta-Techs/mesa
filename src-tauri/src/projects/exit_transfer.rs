@@ -78,6 +78,7 @@ pub struct ProjectMoveReceiptDto {
     pub used_copy_verify: bool,
     pub relocated_schedules: usize,
     pub source_cleanup_warning: Option<String>,
+    pub schedule_migration_error: Option<String>,
 }
 
 pub(crate) fn detect_sync_folder_kind(path: &str) -> Option<String> {
@@ -790,6 +791,13 @@ where
         return Err("目标路径已存在，请选择一个尚未占用的新文件夹路径".into());
     }
 
+    let preflight_schedules = |root: &Path| match sched_store {
+        Some(st) => crate::scheduler::preflight_relocate_schedules_at(st, root),
+        None => crate::scheduler::preflight_relocate_schedules(root),
+    };
+    preflight_schedules(old_dir)
+        .map_err(|e| format!("定时计划存储不可写，已中止项目搬迁（原目录未受影响）：{e}"))?;
+
     let mut used_copy_verify = force_copy_verify;
     let mut verified_files = 0usize;
     let mut verified_bytes = 0u64;
@@ -845,6 +853,12 @@ where
                 staging.display()
             ));
         }
+        if let Err(e) = preflight_schedules(old_dir) {
+            return Err(format!(
+                "切换登记前检测到定时计划存储不可写（{e}），项目仍登记在原处。已校验的副本保留在 {}",
+                staging.display()
+            ));
+        }
         if let Err(e) = fs::rename(&staging, new_dir) {
             return Err(format!(
                 "临时校验目录切换为正式目录失败（{e}），项目仍登记在原处。已校验的副本保留在 {}",
@@ -869,13 +883,34 @@ where
         }
     };
 
-    let relocated_schedules = match sched_store {
+    let (relocated_schedules, schedule_migration_error) = match match sched_store {
         Some(st) => {
             crate::scheduler::relocate_schedules_for_project_at(st, Path::new(&old_key), new_dir)
-                .unwrap_or(0)
         }
-        None => crate::scheduler::relocate_schedules_for_project(Path::new(&old_key), new_dir)
-            .unwrap_or(0),
+        None => crate::scheduler::relocate_schedules_for_project(Path::new(&old_key), new_dir),
+    } {
+        Ok(n) => (n, None),
+        Err(err) => {
+            let pending = new_dir.join(".ccode/local/pending-schedule-relocation.json");
+            if let Some(parent) = pending.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let payload = serde_json::json!({
+                "oldRoot": old_key,
+                "newRoot": new_dir.to_string_lossy(),
+                "error": err,
+                "recordedAt": now,
+            });
+            if let Ok(bytes) = serde_json::to_vec_pretty(&payload) {
+                let _ = crate::storage::atomic_write(&pending, &bytes, true);
+            }
+            (
+                0,
+                Some(format!(
+                    "项目目录已迁移，但关联定时计划未能改绑到新目录（{err}）；原目录上的定时计划可能仍指向旧路径，请修复定时计划存储权限后核对并重新绑定"
+                )),
+            )
+        }
     };
 
     Ok(ProjectMoveReceiptDto {
@@ -887,6 +922,7 @@ where
         source_cleanup_warning: used_copy_verify.then(|| {
             format!("原目录 {} 已保留，请核对最新文件与批注后再手动清理", old_dir.display())
         }),
+        schedule_migration_error,
     })
 }
 
@@ -1332,6 +1368,7 @@ mod tests {
             &restored_dir,
             Some("HER 移交副本"),
             Some(&[]),
+            &dry_run.bundle_digest,
             "2026-12-16T13:00:00Z",
         )
         .unwrap();
@@ -1487,6 +1524,7 @@ mod tests {
             zw.finish().unwrap();
         }
         let import_target = sandbox.join("should-stay-empty");
+        let (tamper_preview, _) = inspect_project_transfer_import_in(&tampered_zip, Some(&[])).unwrap();
         let tamper_err = apply_project_transfer_import_in(
             &conn,
             None,
@@ -1494,6 +1532,7 @@ mod tests {
             &import_target,
             None,
             Some(&[]),
+            &tamper_preview.bundle_digest,
             "2026-12-16T11:30:00Z",
         )
         .unwrap_err();
@@ -1578,13 +1617,85 @@ mod tests {
         )
         .unwrap();
         let import_dst = sandbox.join("restored-proj");
+        let (imp_preview, _) = inspect_project_transfer_import_in(&zip_path, Some(&[])).unwrap();
         apply_project_transfer_import_in(
-            &conn, None, &zip_path, &import_dst, Some("恢复项目"), Some(&[]), "2026-12-20T00:03:00Z",
+            &conn, None, &zip_path, &import_dst, Some("恢复项目"), Some(&[]), &imp_preview.bundle_digest, "2026-12-20T00:03:00Z",
         )
         .unwrap();
         let restored_cfg = crate::projects::read_config_at(&import_dst).config;
         assert_eq!(restored_cfg.resources.len(), 1, "导入后应恢复外部引用资源记录");
         assert!(crate::paths::same_path(&restored_cfg.resources[0].path, &ext_pdf.to_string_lossy()));
+
+        // B03：预演移交包 A 后同路径替换为 B，后端因 expected_bundle_digest 不匹配必须拒收且零写盘
+        let zip_b = sandbox.join("bundle-b.ccode-project.zip");
+        fs::create_dir_all(src.join("manuscript")).unwrap();
+        fs::write(src.join("manuscript").join("outline.md"), "# 论文 B 内容\n").unwrap();
+        let preview_b = preview_project_transfer_export_in(&conn, None, &src, &opts, &[], "2026-12-20T00:04:00Z").unwrap();
+        export_project_transfer_bundle_in(
+            &conn, None, &src, &zip_b, &opts, &[], &preview_b.plan_digest, "2026-12-20T00:04:00Z",
+        ).unwrap();
+        fs::copy(&zip_b, &zip_path).unwrap();
+        let swapped_dst = sandbox.join("swapped-should-not-exist");
+        let swap_err = apply_project_transfer_import_in(
+            &conn, None, &zip_path, &swapped_dst, Some("论文 A"), Some(&[]), &imp_preview.bundle_digest, "2026-12-20T00:05:00Z",
+        ).unwrap_err();
+        assert!(swap_err.contains("已变更") || swap_err.contains("已替换"), "{swap_err}");
+        assert!(!swapped_dst.exists(), "移交包被替换时必须零写盘");
+
+        let _ = fs::remove_dir_all(&sandbox);
+    }
+
+    #[test]
+    fn b04_move_aborts_when_schedule_store_unwritable_instead_of_swallowing_zero() {
+        let sandbox = temp_dir("b04-move-sched");
+        let old_dir = sandbox.join("proj-old");
+        let new_dir = sandbox.join("proj-new");
+        fs::create_dir_all(old_dir.join(".ccode")).unwrap();
+        fs::write(old_dir.join(".ccode/project.toml"), "work_mode = \"research\"\n").unwrap();
+        fs::write(old_dir.join("note.md"), "hello").unwrap();
+
+        let conn = mem_db();
+        register_at(&conn, &old_dir, "B04 搬迁", "2026-12-20T01:00:00Z").unwrap();
+        let sched_file = sandbox.join("schedules.json");
+        seed_schedule_store(&sched_file, &old_dir, "每日巡检", true);
+
+        // 把定时计划文件设为只读，验证搬迁前预检直接阻断而不吞错返回 0 条
+        let mut perms = fs::metadata(&sched_file).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&sched_file, perms).unwrap();
+
+        let err = move_project_dir_in(
+            &conn,
+            Some(&sched_file),
+            &old_dir,
+            &new_dir,
+            "2026-12-20T01:05:00Z",
+            true,
+            Some(false),
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert!(err.contains("定时计划") && err.contains("不可写"), "{err}");
+        assert!(!new_dir.exists(), "预检阻断后目标目录不得生成");
+        assert!(old_dir.is_dir(), "原项目目录应保持完好");
+
+        // 恢复权限后可顺利搬迁并改绑 1 条计划
+        let mut perms = fs::metadata(&sched_file).unwrap().permissions();
+        perms.set_readonly(false);
+        fs::set_permissions(&sched_file, perms).unwrap();
+        let ok = move_project_dir_in(
+            &conn,
+            Some(&sched_file),
+            &old_dir,
+            &new_dir,
+            "2026-12-20T01:06:00Z",
+            true,
+            Some(false),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(ok.relocated_schedules, 1);
+        assert!(ok.schedule_migration_error.is_none());
 
         let _ = fs::remove_dir_all(&sandbox);
     }

@@ -54,6 +54,7 @@ export interface ProjectMoveReceiptDto {
   usedCopyVerify: boolean;
   relocatedSchedules: number;
   sourceCleanupWarning: string | null;
+  scheduleMigrationError?: string | null;
 }
 
 export interface ProjectTransferExportOptionsDto {
@@ -116,6 +117,7 @@ export interface TransferExternalRefCheckDto {
 }
 
 export interface ProjectTransferImportPreviewDto {
+  bundleDigest: string;
   sourceProjectName: string;
   workMode: string;
   exportedAt: string;

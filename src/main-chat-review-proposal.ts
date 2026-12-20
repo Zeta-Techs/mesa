@@ -245,8 +245,8 @@ export function buildEditableReviewProposal(input: {
     revision: Math.max(1, Math.floor(input.revision ?? 1)),
     provenance: input.provenance,
     provenanceLabel: provenanceBadgeText(input.provenance),
-    originConversationId: input.originConversationId.trim() || "main",
-    originTurnId: input.originTurnId.trim() || "turn-1",
+    originConversationId: input.originConversationId.trim() || "project-pending",
+    originTurnId: input.originTurnId.trim(),
     question: input.question.trim(),
     reason: (input.reason ?? "").trim(),
     seats,
@@ -338,11 +338,20 @@ export function buildReviewProposalFromActionCard(
           ]
         : [];
 
+  const cardOriginConv =
+    typeof payload.originConversationId === "string" && payload.originConversationId.trim()
+      ? payload.originConversationId.trim()
+      : "";
+  const cardOriginTurn =
+    typeof payload.originTurnId === "string" && payload.originTurnId.trim()
+      ? payload.originTurnId.trim()
+      : "";
+
   return buildEditableReviewProposal({
     proposalId: card.cardId,
     provenance,
-    originConversationId,
-    originTurnId: `round-${card.round}`,
+    originConversationId: cardOriginConv || originConversationId,
+    originTurnId: cardOriginTurn,
     question: card.proposedChanges || card.title,
     reason: typeof payload.reason === "string" ? payload.reason : "",
     seats,
@@ -353,6 +362,76 @@ export function buildReviewProposalFromActionCard(
         : "selected_excerpts",
     crossRounds: typeof payload.crossRounds === "number" ? payload.crossRounds : 0,
   });
+}
+
+/**
+ * 权威解析会审建议的消息/会话归属（B02）：
+ * - 绝不按时间戳猜当前会话的「最后一句用户消息」，避免连发消息或切换会话后错绑归属；
+ * - 若卡片记录了其他会话 ID，禁止自动派发并保留原会话归属；
+ * - 若当前会话已有用户消息但卡片缺少权威 `originTurnId`，落入项目待认领区（`originTurnId: null`）且暂停自动派发。
+ */
+export function resolveReviewProposalOrigin(
+  card: MainChatActionCardDto,
+  currentConversationId: string,
+  messages?: readonly { id?: string | null; role?: string; timestamp?: string | null }[] | null,
+): {
+  binding: "bound" | "other_conversation" | "unclaimed";
+  originConversationId: string;
+  originTurnId: string | null;
+  allowAutoDispatch: boolean;
+  reason: string | null;
+} {
+  const payload = (card.payload ?? {}) as Record<string, unknown>;
+  const cardOriginConv =
+    typeof payload.originConversationId === "string" && payload.originConversationId.trim()
+      ? payload.originConversationId.trim()
+      : null;
+  const cardOriginTurn =
+    typeof payload.originTurnId === "string" && payload.originTurnId.trim()
+      ? payload.originTurnId.trim()
+      : null;
+  const activeConv = currentConversationId.trim();
+
+  if (cardOriginConv && activeConv && cardOriginConv !== activeConv) {
+    return {
+      binding: "other_conversation",
+      originConversationId: cardOriginConv,
+      originTurnId: cardOriginTurn,
+      allowAutoDispatch: false,
+      reason: "该会审建议来自其他会话，已停留在项目待认领区，未绑定到当前会话。",
+    };
+  }
+
+  if (cardOriginTurn) {
+    return {
+      binding: "bound",
+      originConversationId: cardOriginConv ?? (activeConv || "project-pending"),
+      originTurnId: cardOriginTurn,
+      allowAutoDispatch: true,
+      reason: null,
+    };
+  }
+
+  const hasUserMessages = Boolean(
+    messages?.some((m) => m.role === "user" && typeof m.id === "string" && m.id.trim().length > 0),
+  );
+  if (hasUserMessages) {
+    return {
+      binding: "unclaimed",
+      originConversationId: cardOriginConv ?? "project-pending",
+      originTurnId: null,
+      allowAutoDispatch: false,
+      reason: "该会审建议缺少原消息归属，已移入项目待认领区，不会自动派发或绑定到最新消息。",
+    };
+  }
+
+  return {
+    binding: "bound",
+    originConversationId: cardOriginConv ?? (activeConv || "project-pending"),
+    originTurnId: null,
+    allowAutoDispatch: true,
+    reason: null,
+  };
 }
 
 /**

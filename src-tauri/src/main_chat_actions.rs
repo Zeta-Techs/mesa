@@ -147,14 +147,19 @@ fn is_research_main_chat_spawn(cwd: &str, reuse_key: Option<&str>) -> Option<Pat
     root.join(".ccode").is_dir().then_some(root)
 }
 
-fn build_helper_mcp_args(project_root: &Path, proposals_path: &Path, token: &str) -> Vec<String> {
+fn build_helper_mcp_args(project_root: &Path, proposals_path: &Path, token: &str, origin_conv: Option<&str>) -> Vec<String> {
     let clean = |p: &Path| crate::paths::strip_verbatim(p.to_path_buf()).to_string_lossy().into_owned();
-    vec![
+    let mut args = vec![
         "assistant-mcp".into(), "--mode".into(), "main-chat".into(),
         "--project".into(), clean(project_root),
         "--proposals".into(), clean(proposals_path),
         "--channel-token".into(), token.to_string(),
-    ]
+    ];
+    if let Some(conv) = origin_conv.map(str::trim).filter(|s| !s.is_empty()) {
+        args.push("--origin-conversation".into());
+        args.push(conv.to_string());
+    }
+    args
 }
 
 pub(crate) fn merge_opencode_inline_mcp(
@@ -186,12 +191,8 @@ pub(crate) fn merge_opencode_inline_mcp(
 }
 
 pub(crate) fn inject_for_pty_spawn(
-    agent_id: &str,
-    cwd: &str,
-    reuse_key: Option<&str>,
-    acp_native_active: bool,
-    command_args: &mut Vec<String>,
-    plan_env: &mut Vec<(String, String)>,
+    agent_id: &str, cwd: &str, reuse_key: Option<&str>, acp_native_active: bool,
+    origin_conv: Option<&str>, command_args: &mut Vec<String>, plan_env: &mut Vec<(String, String)>,
 ) -> MainChatMcpLease {
     let Some(project_root) = is_research_main_chat_spawn(cwd, reuse_key) else {
         return MainChatMcpLease::empty();
@@ -217,7 +218,7 @@ pub(crate) fn inject_for_pty_spawn(
     let Ok(reg) = ensure_project_channel(&project_root) else {
         return MainChatMcpLease::empty();
     };
-    let mcp_args = build_helper_mcp_args(&project_root, &reg.proposals_path, &reg.token);
+    let mcp_args = build_helper_mcp_args(&project_root, &reg.proposals_path, &reg.token, origin_conv);
     let clean_helper = crate::paths::strip_verbatim(helper.clone()).to_string_lossy().into_owned();
 
     match mode {

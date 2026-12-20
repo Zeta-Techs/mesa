@@ -330,6 +330,7 @@ test("R09 / V09A：移交包导入先试读单独标出不可续聊项与保持�
   const mounted = await mountExitModal((cmd) => {
     if (cmd === "inspect_project_transfer_import") {
       return {
+        bundleDigest: "sha256-her-bundle-a",
         sourceProjectName: "HER 综述",
         workMode: "research",
         exportedAt: "2026-12-16T12:00:00Z",
@@ -420,6 +421,79 @@ test("R09 / V09A：移交包导入先试读单独标出不可续聊项与保持�
 
     assert.ok(mutated?.activeProject);
     assert.equal(mutated.activeProject.id, "fresh-project-uuid");
+    assert.equal(
+      mounted.calls.find((c) => c.cmd === "apply_project_transfer_import")?.args.expectedBundleDigest,
+      "sha256-her-bundle-a",
+    );
+  } finally {
+    await mounted.cleanup();
+  }
+});
+
+test("B03/B04 预演移交包 A 后修改路径立刻清空旧预览并禁用确认；搬迁计划迁移失败不静默关窗", async () => {
+  let closedCount = 0;
+  const mounted = await mountExitModal((cmd, args) => {
+    if (cmd === "inspect_project_transfer_import") {
+      return {
+        bundleDigest: args.zipPath === "/downloads/a.zip" ? "digest-a" : "digest-b",
+        sourceProjectName: args.zipPath === "/downloads/a.zip" ? "Paper A" : "Paper B",
+        workMode: "research", exportedAt: "2026-12-20T00:00:00Z", appVersion: "0.2.3",
+        totalFiles: 2, totalBytes: 100, integrityOk: true, canImport: true,
+        checksumMismatches: [], externalReferences: [], missingExternalCount: 0,
+        excludedObjects: [], toolDependencies: [], nonResumableSessions: [],
+        pausedScheduleNames: [], missingCredentials: [], safetyNote: "ok",
+      };
+    }
+    if (cmd === "inspect_project_exit_status") {
+      return {
+        canonicalPath: "/src/proj", projectId: "p1", isArchived: false, archivedAt: null,
+        activeRuns: [], enabledSchedules: ["每日巡检"], pausedSchedules: [],
+        nestedProjects: [], syncFolderKind: null, externalLinks: [],
+        undeliveredWorkspaces: [], estimatedFileCount: 2, estimatedBytes: 100, toolDependencies: [],
+      };
+    }
+    if (cmd === "move_project_dir") {
+      return {
+        project: { id: "p1", path: "/dst/proj", name: "Proj" },
+        verifiedFiles: 2, verifiedBytes: 100, usedCopyVerify: true, relocatedSchedules: 0,
+        sourceCleanupWarning: "原目录已保留",
+        scheduleMigrationError: "项目目录已迁移，但关联定时计划未能改绑到新目录（只读）",
+      };
+    }
+    return null;
+  });
+  try {
+    // B03：预演 A 后改成 B，旧预览必须立即失效且确认按钮禁用
+    await mounted.act(async () =>
+      mounted.root.render(mounted.createElement(mounted.ProjectExitTransferModal, {
+        mode: "import", projectPath: "", projectName: "", onClose: () => { closedCount += 1; },
+      })),
+    );
+    const zipInput = mounted.document.querySelector<HTMLInputElement>('input[aria-label="移交包路径"]')!;
+    await mounted.act(async () => mounted.setValue(zipInput, "/downloads/a.zip"));
+    await mounted.act(async () => mounted.button("试读校验").click());
+    assert.match(mounted.body(), /来源项目：Paper A/);
+    const parentInput = mounted.document.querySelector<HTMLInputElement>('input[aria-label="导入目标上级目录"]')!;
+    await mounted.act(async () => mounted.setValue(parentInput, "/restore"));
+    assert.equal(mounted.button("确认恢复到新目录").disabled, false);
+
+    // 修改路径到 B -> 预览立即清空，确认按钮立刻禁用，不可带着 Paper A 的名字恢复 B
+    await mounted.act(async () => mounted.setValue(zipInput, "/downloads/b.zip"));
+    assert.doesNotMatch(mounted.body(), /来源项目：Paper A/);
+    assert.equal(mounted.button("确认恢复到新目录").disabled, true);
+    assert.equal(mounted.calls.filter((c) => c.cmd === "apply_project_transfer_import").length, 0);
+
+    // B04：搬迁后若返回 scheduleMigrationError，展示显式错误且不静默关窗
+    await mounted.act(async () =>
+      mounted.root.render(mounted.createElement(mounted.ProjectExitTransferModal, {
+        mode: "move", projectPath: "/src/proj", projectName: "Proj", onClose: () => { closedCount += 1; },
+      })),
+    );
+    const moveParent = mounted.document.querySelector<HTMLInputElement>('input[aria-label="目标上级目录"]')!;
+    await mounted.act(async () => mounted.setValue(moveParent, "/dst"));
+    await mounted.act(async () => mounted.button("确认安全移动项目").click());
+    assert.match(mounted.body(), /关联定时计划未能改绑到新目录/);
+    assert.equal(closedCount, 0, "定时计划迁移失败时不得静默关闭弹窗");
   } finally {
     await mounted.cleanup();
   }
