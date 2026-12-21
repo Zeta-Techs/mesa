@@ -157,6 +157,30 @@ function receiptBadgeTone(kind: MainChatReceiptKind): string {
   }
 }
 
+function shortTaskName(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/[\\/]/.test(trimmed)) return trimmed;
+  const parts = trimmed.split(/[\\/]+/).filter(Boolean);
+  return parts[parts.length - 1] ?? trimmed;
+}
+
+function displayReceiptTitle(entry: MainChatReceiptDto, badge: string): string {
+  const shortTask = shortTaskName(entry.taskLabel);
+  let title = entry.title.trim();
+  if (entry.taskLabel && shortTask && entry.taskLabel !== shortTask) {
+    title = title.split(entry.taskLabel).join(shortTask);
+  }
+  const exactBracketDup = `「${shortTask}」${badge}`;
+  if (shortTask && (title === exactBracketDup || title === `「${shortTask}」 ${badge}`)) {
+    return shortTask;
+  }
+  return title;
+}
+
+function displayReceiptSummary(summary: string): string {
+  return summary.split("Run 未能正常收尾").join("上次任务未能正常收尾");
+}
+
 function formatReceiptClock(iso: string): string {
   const formatted = formatRevisitTimestamp(iso);
   return formatted || iso;
@@ -843,10 +867,11 @@ export default function MainChatReceiptCards({
   }
 
   function sourceLinkLabel(entry: MainChatReceiptDto): string {
-    if (entry.sourceKind === "help") return `人工请求 · ${entry.taskLabel}`;
-    if (entry.sourceKind === "checklist") return `清单 · ${entry.taskLabel}`;
-    if (entry.worktreePath) return `任务 · ${entry.taskLabel}`;
-    return entry.taskLabel;
+    const label = shortTaskName(entry.taskLabel);
+    if (entry.sourceKind === "help") return `人工请求 · ${label}`;
+    if (entry.sourceKind === "checklist") return `清单 · ${label}`;
+    if (entry.worktreePath) return `任务 · ${label}`;
+    return label;
   }
 
   return (
@@ -888,6 +913,8 @@ export default function MainChatReceiptCards({
             const cardCollapsed = collapsedSeqs.has(entry.seq);
             const verifyNote = verifyNotesBySeq[entry.seq];
             const badge = receiptBadgeLabel(entry);
+            const shownTitle = displayReceiptTitle(entry, badge);
+            const shownSummary = entry.summary ? displayReceiptSummary(entry.summary) : "";
             return (
               <section
                 key={entry.idempotencyKey}
@@ -895,8 +922,8 @@ export default function MainChatReceiptCards({
                 data-receipt-kind={entry.kind}
                 data-receipt-seq={String(entry.seq)}
                 role="status"
-                aria-label={`Mesa 回执：${entry.title}`}
-                className="rounded-xl border border-hairline ccode-well px-3.5 py-2.5 text-xs text-l2"
+                aria-label={`回执：${shownTitle}`}
+                className="rounded-xl border border-hairline ccode-well px-3 py-2 text-xs text-l2"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
@@ -916,9 +943,6 @@ export default function MainChatReceiptCards({
                     >
                       {cardCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
                     </button>
-                    <span className="shrink-0 rounded bg-inset px-1.5 py-0.5 text-micro font-medium text-l3">
-                      Mesa
-                    </span>
                     <span
                       data-receipt-badge="1"
                       className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium ${receiptBadgeTone(entry.kind)}`}
@@ -936,7 +960,9 @@ export default function MainChatReceiptCards({
                       )}
                       {badge}
                     </span>
-                    <span className="truncate font-medium text-l1">{entry.title}</span>
+                    <span className="truncate font-medium text-l1" title={entry.title}>
+                      {shownTitle}
+                    </span>
                   </div>
 
                   <div className="flex shrink-0 items-center gap-1.5">
@@ -975,10 +1001,10 @@ export default function MainChatReceiptCards({
                 </div>
 
                 {!cardCollapsed && (
-                  <div className="mt-1.5 space-y-1 pl-5">
-                    {entry.summary && (
+                  <div className="mt-1 space-y-1 pl-5">
+                    {shownSummary && (
                       <p data-receipt-summary="1" className="break-words text-xs leading-5 text-l2">
-                        {entry.summary}
+                        {shownSummary}
                       </p>
                     )}
                     {verifyNote && (
@@ -989,7 +1015,7 @@ export default function MainChatReceiptCards({
                         {verifyNote}
                       </p>
                     )}
-                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-l4">
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-l3">
                       <span data-receipt-time="1" className="inline-flex items-center gap-1">
                         <Clock size={10.5} aria-hidden="true" />
                         {formatReceiptClock(entry.occurredAt)}
@@ -997,6 +1023,7 @@ export default function MainChatReceiptCards({
                       <button
                         type="button"
                         data-receipt-source-link="1"
+                        title={entry.taskLabel}
                         onClick={() => handleJumpToSource(entry)}
                         className="text-l3 underline decoration-dotted underline-offset-2 hover:text-l1"
                       >

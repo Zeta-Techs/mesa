@@ -1557,6 +1557,13 @@ test("【T11 · A25】断线重启对账：有停止凭据显示「已停止」�
       unknownCard!.querySelector("[data-receipt-badge='1']")?.textContent?.trim(),
       "状态未知 · 可核对",
     );
+    const unknownText = unknownCard!.textContent ?? "";
+    assert.equal(
+      unknownText.split("状态未知 · 可核对").length - 1,
+      1,
+      "状态未知胶囊与标题不应重复拼接两次「状态未知 · 可核对」",
+    );
+    assert.ok(!unknownText.includes("Run 未能正常收尾"), "回执摘要不直接暴露内部术语 Run");
     const verifyBtn = unknownCard!.querySelector(
       "[data-receipt-verify-btn='1']",
     ) as HTMLButtonElement | null;

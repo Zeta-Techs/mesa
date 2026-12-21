@@ -556,30 +556,32 @@ export default function ChatTimeline({
                   : "mt-auto max-w-[45rem] pb-4"
               }`}
             >
-              <div className="flex items-center justify-between gap-3 px-1">
-                <div className="flex items-baseline gap-3 text-xl font-medium tracking-tight text-l1">
-                  <MesaMark
-                    light={isLightTheme(theme)}
-                    blink
-                    className="h-[0.85em] w-auto shrink-0"
-                  />
-                  <span>{chatGreeting(new Date().getHours())}</span>
+              {!researchStartActive && (
+                <div className="flex items-center justify-between gap-3 px-1">
+                  <div className="flex items-baseline gap-3 text-xl font-medium tracking-tight text-l1">
+                    <MesaMark
+                      light={isLightTheme(theme)}
+                      blink
+                      className="h-[0.85em] w-auto shrink-0"
+                    />
+                    <span>{chatGreeting(new Date().getHours())}</span>
+                  </div>
+                  {!launchPick?.resumeSessionId && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void useAppStore
+                          .getState()
+                          .updateSettings({ newChatOverview: !newChatOverviewOn })
+                          .catch(() => {});
+                      }}
+                      className="rounded-md border border-hairline/75 bg-l1/[0.03] px-2 py-0.5 text-micro text-l3 transition-colors hover:border-hairline hover:bg-hover hover:text-l1"
+                    >
+                      {newChatOverviewOn ? "收起概览" : "显示概览"}
+                    </button>
+                  )}
                 </div>
-                {!launchPick?.resumeSessionId && !researchStartActive && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void useAppStore
-                        .getState()
-                        .updateSettings({ newChatOverview: !newChatOverviewOn })
-                        .catch(() => {});
-                    }}
-                    className="rounded-md border border-hairline/75 bg-l1/[0.03] px-2 py-0.5 text-micro text-l3 transition-colors hover:border-hairline hover:bg-hover hover:text-l1"
-                  >
-                    {newChatOverviewOn ? "收起概览" : "显示概览"}
-                  </button>
-                )}
-              </div>
+              )}
               {!launchPick?.resumeSessionId && (
                 <ResearchMainStartCard
                   cwd={cwd}
