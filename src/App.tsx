@@ -3144,35 +3144,6 @@ function App() {
                       {!collapsed && <span className="truncate">对话管理</span>}
                     </button>
                   </RailTooltip>
-                  {collapsed && (
-                    <RailTooltip
-                      label={
-                        contextLabel?.project
-                          ? `项目 · ${contextLabel.project}`
-                          : "项目"
-                      }
-                      collapsed={collapsed}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setPage("workspaces")}
-                        aria-current={page === "workspaces" ? "page" : undefined}
-                        aria-label="项目"
-                        className={`relative mb-0.5 flex h-8 w-full items-center justify-center rounded-lg transition-colors ${
-                          page === "workspaces"
-                            ? "ccode-rail-active bg-rail-sel text-l1"
-                            : "text-l2 hover:bg-hover hover:text-l1"
-                        }`}
-                      >
-                        <NAV_ICONS.workspaces
-                          size={15}
-                          strokeWidth={1.5}
-                          aria-hidden="true"
-                          className={page === "workspaces" ? "text-l1" : "text-l3"}
-                        />
-                      </button>
-                    </RailTooltip>
-                  )}
                 </div>
 
                 {!collapsed && (
