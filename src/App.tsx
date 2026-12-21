@@ -16,7 +16,6 @@ import {
   ListTree,
   LoaderCircle,
   Megaphone,
-  PanelLeft,
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
@@ -568,14 +567,14 @@ function RailLauncher({
             aria-expanded={open}
             aria-label={launcherTip}
             onClick={onToggle}
-            className={`relative mx-auto flex size-9 items-center justify-center rounded-lg transition-colors ${
+            className={`relative mx-auto flex size-8 items-center justify-center rounded-lg transition-colors ${
               open || activeToolItem
                 ? "ccode-popover-row-active text-l1"
                 : "text-l2 hover:bg-hover hover:text-l1"
             }`}
           >
             <NAV_ICONS.settings
-              size={16}
+              size={15}
               strokeWidth={1.6}
               aria-hidden="true"
               className={open || activeToolItem ? "text-l1" : ""}
@@ -583,7 +582,7 @@ function RailLauncher({
             {(appUpdateVersion || toolSummary.hasAny) && (
               <span
                 aria-hidden="true"
-                className={`absolute right-1.5 top-1.5 size-2 rounded-full border border-rail ${
+                className={`absolute right-1 top-1 size-2 rounded-full border border-rail ${
                   appUpdateVersion
                     ? installing
                       ? "bg-cta animate-pulse motion-reduce:animate-none"
@@ -1022,6 +1021,42 @@ function RailLauncher({
         </div>
       )}
     </div>
+  );
+}
+
+/** 顶栏侧栏三态同框图标：展开（宽左栏实填）/ 图标（窄左栏轻填）/ 完全隐藏（空心线框） */
+function SidebarModeIcon({ mode }: { mode: "expanded" | "icons" | "hidden" }) {
+  return (
+    <svg
+      width="15"
+      height="15"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {mode === "expanded" && (
+        <path
+          d="M5.5 3H9.75V21H5.5A2.5 2.5 0 0 1 3 18.5V5.5A2.5 2.5 0 0 1 5.5 3Z"
+          fill="currentColor"
+          fillOpacity="0.78"
+          stroke="none"
+        />
+      )}
+      {mode === "icons" && (
+        <path
+          d="M5.5 3H8V21H5.5A2.5 2.5 0 0 1 3 18.5V5.5A2.5 2.5 0 0 1 5.5 3Z"
+          fill="currentColor"
+          fillOpacity="0.24"
+          stroke="none"
+        />
+      )}
+      <rect x="3" y="3" width="18" height="18" rx="2.5" />
+      <path d={mode === "expanded" ? "M9.75 3v18" : mode === "icons" ? "M8 3v18" : "M9 3v18"} />
+    </svg>
   );
 }
 
@@ -2414,7 +2449,7 @@ function App() {
 
   /** 侧栏顶部主导航（展开态、图标态与悬停探出完整侧栏共用同一套结构与节奏） */
   const renderPrimaryNav = (isIconOnly: boolean, inPeek = false) => (
-    <div className={`shrink-0 ${isIconOnly ? "px-1.5 pt-2" : "border-b border-hairline/35 px-2.5 pb-2 pt-2"}`}>
+    <div className={`shrink-0 ${isIconOnly ? "px-[5px] pt-1.5" : "border-b border-hairline/35 px-2.5 pb-2 pt-2"}`}>
       <RailTooltip label="新对话" collapsed={isIconOnly}>
         <button
           type="button"
@@ -2525,7 +2560,7 @@ function App() {
 
   const renderOnboardingRail = (isIconOnly: boolean, inPeek = false) =>
     onboardingRail ? (
-      <div className="shrink-0 px-2 pb-1.5">
+      <div className={`shrink-0 pb-1.5 ${isIconOnly ? "px-[5px]" : "px-2"}`}>
         <RailTooltip
           label={`上手引导 ${onboardingRail.done}/${onboardingRail.total}${
             onboardingRail.next ? ` · 下一步：${onboardingRail.next}` : ""
@@ -2636,7 +2671,7 @@ function App() {
         data-rail-dock-merged={railDockMerged ? "1" : undefined}
         className={`shrink-0 ${
           isIconOnly
-            ? "px-1.5 py-2"
+            ? "px-[5px] py-1.5"
             : railDockMerged
               ? "border-t border-hairline/45 px-2.5 py-1.5"
               : "border-t border-hairline/45 px-2 py-2"
@@ -2724,7 +2759,7 @@ function App() {
                   ? // 窗口态左边由红绿灯占着，按钮靠侧栏右缘；全屏时系统收起红绿灯，按钮改靠左，免得左上角空一块
                     `${IS_MAC && !macFullscreen ? "justify-end" : "justify-start"} border-r border-hairline pr-2.5 ${railDragging ? "" : "ccode-rail-width-transition"}`
                   : "min-w-0 pr-2"
-              } ${macOverlayPadClass(IS_MAC, macFullscreen, "pl-3")}`}
+              } ${macOverlayPadClass(IS_MAC, macFullscreen, expandedRail ? "pl-3" : "pl-[7px]")}`}
             >
               <button
                 type="button"
@@ -2744,7 +2779,7 @@ function App() {
                     : "text-l2 hover:bg-hover hover:text-l1"
                 }`}
               >
-                <PanelLeft size={15} strokeWidth={1.5} aria-hidden="true" />
+                <SidebarModeIcon mode={chromeHidden ? "hidden" : collapsed ? "icons" : "expanded"} />
               </button>
               <button
                 type="button"
@@ -2998,7 +3033,7 @@ function App() {
               <RailPeek
                 closing={peekRender.exiting}
                 left={0}
-                fromWidth={chromeHidden ? 0 : (railRef.current?.offsetWidth ?? 52)}
+                fromWidth={chromeHidden ? 0 : (railRef.current?.offsetWidth ?? 42)}
                 width={railWidth}
                 onClose={() => {
                   setPeekMenuOpen(false);
@@ -3033,7 +3068,7 @@ function App() {
                 ref={railRef}
                 style={collapsed ? undefined : { width: railWidth }}
                 className={`ccode-app-rail relative flex min-h-0 shrink-0 flex-col overflow-visible ${
-                  collapsed ? "w-[52px]" : "border-r border-hairline"
+                  collapsed ? "w-[42px]" : "border-r border-hairline"
                 } ${railDragging ? "" : "ccode-rail-width-transition"}`}
               >
                 {renderPrimaryNav(collapsed)}
@@ -3048,7 +3083,7 @@ function App() {
                   </div>
                 )}
                 {collapsed && (
-                  <div className="flex min-h-0 flex-1 flex-col px-1.5 pt-1.5">
+                  <div className="flex min-h-0 flex-1 flex-col px-[5px] pt-1.5">
                     <RailTooltip label="项目与对话" collapsed>
                       <button
                         type="button"
