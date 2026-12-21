@@ -1259,7 +1259,7 @@ export default function SettingsPage({
           </div>
           <div className="ccode-well rounded-xl border border-hairline p-4">
           <div className="mb-1.5 text-micro font-medium text-l4">深色</div>
-          <div className="grid grid-cols-[repeat(7,minmax(4.5rem,1fr))] gap-2 overflow-x-auto">
+          <div className="-m-1 grid grid-cols-[repeat(7,minmax(4.5rem,1fr))] gap-2 overflow-x-auto p-1">
             {themeSwatches
               .filter((t) => !isLightTheme(t.id))
               .map((t) => (
@@ -1285,7 +1285,7 @@ export default function SettingsPage({
               ))}
           </div>
           <div className="mb-1.5 mt-3 text-micro font-medium text-l4">浅色</div>
-          <div className="grid grid-cols-[repeat(7,minmax(4.5rem,1fr))] gap-2 overflow-x-auto">
+          <div className="-m-1 grid grid-cols-[repeat(7,minmax(4.5rem,1fr))] gap-2 overflow-x-auto p-1">
             {themeSwatches
               .filter((t) => isLightTheme(t.id))
               .map((t) => (
@@ -1312,7 +1312,7 @@ export default function SettingsPage({
           </div>
 
           <div className="mb-1.5 mt-4 text-micro font-medium text-l4">我的配色</div>
-          <div className="grid grid-cols-[repeat(7,minmax(4.5rem,1fr))] gap-2 overflow-x-auto">
+          <div className="-m-1 grid grid-cols-[repeat(7,minmax(4.5rem,1fr))] gap-2 overflow-x-auto p-1">
             {customCards.map((card) => {
               const derived = deriveThemeTokens(card);
               return (

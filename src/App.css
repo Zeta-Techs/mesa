@@ -369,17 +369,17 @@
   --color-done: #2f8a63;
 }
 [data-theme="shadcn-light"] {
-  --color-rail: #f4f6f9; --color-rail2: #f0f3f8; --color-rail-sel: #e6ebf2;
-  --color-strip: #f5f7fb; --color-canvas: #eef1f6; --color-inset: #fafbfd;
+  --color-rail: #f6f7f9; --color-rail2: #f1f3f6; --color-rail-sel: #e8ebf0;
+  --color-strip: #f5f6f9; --color-canvas: #eff1f4; --color-inset: #fafbfd;
   --color-raised: #ffffff;
-  --color-seg-sel: #d2dae6; --color-hairline: #cfd6e3; --color-field: #b0b9ca;
-  --color-l1: #1b2230; --color-l2: #3a4457; --color-l3: #657083; --color-l4: #939eb0;
+  --color-seg-sel: #d6dce5; --color-hairline: #d5dbe3; --color-field: #b8c0cd;
+  --color-l1: #1e232c; --color-l2: #3d4554; --color-l3: #687182; --color-l4: #959eae;
   --color-cta: #c62424; --color-cta-text: #ffffff; --color-cta-bd: #991b1b;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #fadcdc; --color-cta-pill-text: #941a1a;
-  --color-folder: #73809a;
-  --color-link: #2470d8; --color-tabline: #475467;
-  --color-editor-bg: #ffffff; --color-editor-fg: #1e2736; --color-editor-line: #98a3b3;
+  --color-folder: #768094;
+  --color-link: #2470d8; --color-tabline: #4d5666;
+  --color-editor-bg: #ffffff; --color-editor-fg: #212733; --color-editor-line: #9aa3b2;
   --color-done: #2c7d5c;
 }
 
@@ -3584,8 +3584,8 @@ select:focus-visible {
 .ccode-rail-fade {
   overflow: hidden;
   white-space: nowrap;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
 }
 /* 侧栏长标题悬停自然滚动（RailTitle）：短标题零遮罩，溢出常态柔和右渐隐，滚动时双侧柔边、到达末尾解除右缘遮罩清晰展示尾字 */
 .ccode-rail-marquee {
@@ -3599,8 +3599,8 @@ select:focus-visible {
   will-change: transform;
 }
 .ccode-rail-marquee[data-rail-overflow="1"][data-rail-marquee="idle"] {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent);
 }
 .ccode-rail-marquee[data-rail-marquee="moving"],
 .ccode-rail-marquee[data-rail-marquee="returning"] {

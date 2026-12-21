@@ -30,7 +30,7 @@ export const PRESET_THEME_SWATCHES: Record<string, ThemeSwatch> = {
   "mocha-light": { rail: "#f6f5f9", canvas: "#f1f0f5", accent: "#7c34dd", ink: "#2a2934" },
   "neutral-light": { rail: "#f7f7f7", canvas: "#f1f1f1", accent: "#2e5d91", ink: "#202020" },
   "dracula-light": { rail: "#f7f5fa", canvas: "#f2eff7", accent: "#c0265e", ink: "#252031" },
-  "shadcn-light": { rail: "#f4f6f9", canvas: "#eef1f6", accent: "#c62424", ink: "#1b2230" },
+  "shadcn-light": { rail: "#f6f7f9", canvas: "#eff1f4", accent: "#c62424", ink: "#1e232c" },
 };
 
 export function themeSwatchFor(
