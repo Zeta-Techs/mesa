@@ -158,46 +158,30 @@ impl PtyManager {
         )
     }
 
-    /// 移除目录前的占用闸：有阻止项时给出可操作的中文报错（scope 如「工作区」「项目」，action 如「归档」「删除」）。
+    /// 移除目录前的占用闸（scope 如「工作区」「项目」，action 如「归档」「删除」）。
     fn ensure_dir_free(&self, dir_path: &str, scope: &str, action: &str) -> Result<(), String> {
-        match dir_busy_message(scope, &self.active_workspace_tasks(dir_path), action) {
-            Some(msg) => Err(msg),
-            None => Ok(()),
-        }
+        dir_busy_message(scope, &self.active_workspace_tasks(dir_path), action).map_or(Ok(()), Err)
     }
 
-    /// 移除工作树前的占用闸：有阻止项时给出可操作的中文报错（action 如「归档」「删除」）。
     pub(crate) fn ensure_workspace_free(&self, worktree_path: &str, action: &str) -> Result<(), String> {
         self.ensure_dir_free(worktree_path, "工作区", action)
     }
 }
 
-/// 应用唯一的 PTY 管理器（首次拉起终端时登记）。删除项目目录这类拿不到 tauri State 的
-/// 移除路径用它复查占用；从未开过终端时为 None = 无占用。
+/// 应用唯一的 PTY 管理器（首次拉起终端时登记）；仅 Windows 有进程工作目录占句柄问题，其它平台恒放行。
 static LIVE_MANAGER: std::sync::OnceLock<PtyManager> = std::sync::OnceLock::new();
 
-/// 不经命令层的工作树移除（如彻底删除项目时级联删工作区）调用：仅 Windows 有占用问题，
-/// 其它平台恒放行，行为不变。
-pub(crate) fn ensure_workspace_free_global(worktree_path: &str, action: &str) -> Result<(), String> {
-    if !cfg!(windows) {
-        return Ok(());
-    }
-    match LIVE_MANAGER.get() {
-        Some(m) => m.ensure_workspace_free(worktree_path, action),
-        None => Ok(()),
-    }
+fn ensure_dir_free_global(dir_path: &str, scope: &str, action: &str) -> Result<(), String> {
+    if !cfg!(windows) { return Ok(()); }
+    LIVE_MANAGER.get().map_or(Ok(()), |m| m.ensure_dir_free(dir_path, scope, action))
 }
 
-/// 删除项目目录前复查主目录内是否仍有存活的对话/终端标签（含无头会话）。
-/// 仅 Windows 有进程工作目录占句柄问题，其它平台恒放行。
+pub(crate) fn ensure_workspace_free_global(worktree_path: &str, action: &str) -> Result<(), String> {
+    ensure_dir_free_global(worktree_path, "工作区", action)
+}
+
 pub(crate) fn ensure_project_dir_free_global(dir_path: &str, action: &str) -> Result<(), String> {
-    if !cfg!(windows) {
-        return Ok(());
-    }
-    match LIVE_MANAGER.get() {
-        Some(m) => m.ensure_dir_free(dir_path, "项目", action),
-        None => Ok(()),
-    }
+    ensure_dir_free_global(dir_path, "项目", action)
 }
 
 /// 启动目录落在 root 内的存活终端数（任意用途，含普通 shell）。从未开过终端时为 0。
@@ -229,26 +213,13 @@ fn workspace_blockers<'a>(
 
 /// 阻止项 → 报错文案；空 = 放行
 fn dir_busy_message(scope: &str, kinds: &[&str], action: &str) -> Option<String> {
-    if kinds.is_empty() {
-        return None;
-    }
+    if kinds.is_empty() { return None; }
     let shells = kinds.iter().filter(|k| **k == "终端").count();
-    let where_hint = if scope == "项目" {
-        "请先关闭在这个项目里打开的对话或终端标签"
-    } else {
-        "请先在终端页关闭在这个工作区里打开的标签（标签目录在该工作区下的那些）"
-    };
     if shells == 0 {
-        return Some(format!(
-            "{scope}仍有 {} 个 agent/run 脚本在运行，请先停止或关闭对应标签再{action}",
-            kinds.len()
-        ));
+        return Some(format!("{scope}仍有 {} 个 agent/run 脚本在运行，请先停止或关闭对应标签再{action}", kinds.len()));
     }
-    Some(format!(
-        "{scope}目录正被 {} 个终端标签使用（其中 {shells} 个是普通终端）。Windows 不能删除正在使用中的目录，\
-         强行{action}只会删掉一半。{where_hint}，再{action}",
-        kinds.len()
-    ))
+    let hint = if scope == "项目" { "请先关闭在这个项目里打开的对话或终端标签" } else { "请先在终端页关闭在这个工作区里打开的标签（标签目录在该工作区下的那些）" };
+    Some(format!("{scope}目录正被 {} 个终端标签使用（其中 {shells} 个是普通终端）。Windows 不能删除正在使用中的目录，强行{action}只会删掉一半。{hint}，再{action}", kinds.len()))
 }
 
 /// 从缓冲头部取出尽可能多的完整 UTF-8 文本，返回 (文本, 消耗字节数)。

@@ -1086,9 +1086,24 @@ fn fs_noise_skip(path: &std::path::Path) -> bool {
     false
 }
 
+fn spawn_debounce_emit(app: tauri::AppHandle, id: &str, rx: std::sync::mpsc::Receiver<()>, ms: u64) {
+    use tauri::Emitter;
+    let event = format!("fs-changed-{id}");
+    let wait = std::time::Duration::from_millis(ms);
+    std::thread::spawn(move || loop {
+        match rx.recv_timeout(wait) {
+            Ok(_) => {
+                while rx.recv_timeout(wait).is_ok() {}
+                let _ = app.emit(&event, ());
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    });
+}
+
 #[tauri::command]
 pub fn watch_dir(app: tauri::AppHandle, path: String) -> Result<String, String> {
-    use tauri::Emitter;
     let id = uuid::Uuid::new_v4().to_string();
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -1100,38 +1115,11 @@ pub fn watch_dir(app: tauri::AppHandle, path: String) -> Result<String, String> 
     })
     .map_err(|e| format!("创建文件监听失败: {e}"))?;
     let watch_path = PathBuf::from(expand_tilde(&path));
-    notify::Watcher::watch(
-        &mut watcher,
-        &watch_path,
-        notify::RecursiveMode::Recursive,
-    )
-    .map_err(|e| format!("监听目录失败: {e}"))?;
-
-    // 防抖线程：事件涌入时等静默 500ms 再发一次
-    let event = format!("fs-changed-{id}");
-    std::thread::spawn(move || loop {
-        match rx.recv_timeout(std::time::Duration::from_millis(500)) {
-            Ok(_) => {
-                while rx
-                    .recv_timeout(std::time::Duration::from_millis(500))
-                    .is_ok()
-                {
-                    // 持续有事件，继续等静默
-                }
-                let _ = app.emit(&event, ());
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break, // watcher 已 drop
-        }
-    });
-
-    watchers().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
-        id.clone(),
-        WatchEntry {
-            path: watch_path,
-            _watcher: watcher,
-        },
-    );
+    notify::Watcher::watch(&mut watcher, &watch_path, notify::RecursiveMode::Recursive)
+        .map_err(|e| format!("监听目录失败: {e}"))?;
+    spawn_debounce_emit(app, &id, rx, 500);
+    watchers().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id.clone(), WatchEntry { path: watch_path, _watcher: watcher });
     Ok(id)
 }
 
@@ -1140,16 +1128,9 @@ pub fn watch_dir(app: tauri::AppHandle, path: String) -> Result<String, String> 
 /// 原子写（临时文件 rename 过来）的事件路径就是目标文件，照样命中。取消同 unwatch_dir
 #[tauri::command]
 pub fn watch_file(app: tauri::AppHandle, path: String) -> Result<String, String> {
-    use tauri::Emitter;
     let target = PathBuf::from(expand_tilde(&path));
-    let parent = target
-        .parent()
-        .ok_or_else(|| "文件没有所在文件夹".to_string())?
-        .to_path_buf();
-    let name = target
-        .file_name()
-        .ok_or_else(|| "路径不是文件".to_string())?
-        .to_os_string();
+    let parent = target.parent().ok_or_else(|| "文件没有所在文件夹".to_string())?.to_path_buf();
+    let name = target.file_name().ok_or_else(|| "路径不是文件".to_string())?.to_os_string();
     let id = uuid::Uuid::new_v4().to_string();
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
@@ -1162,27 +1143,9 @@ pub fn watch_file(app: tauri::AppHandle, path: String) -> Result<String, String>
     .map_err(|e| format!("创建文件监听失败: {e}"))?;
     notify::Watcher::watch(&mut watcher, &parent, notify::RecursiveMode::NonRecursive)
         .map_err(|e| format!("监听文件失败: {e}"))?;
-    let event = format!("fs-changed-{id}");
-    std::thread::spawn(move || loop {
-        match rx.recv_timeout(std::time::Duration::from_millis(300)) {
-            Ok(_) => {
-                while rx
-                    .recv_timeout(std::time::Duration::from_millis(300))
-                    .is_ok()
-                {}
-                let _ = app.emit(&event, ());
-            }
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
-            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
-        }
-    });
-    watchers().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
-        id.clone(),
-        WatchEntry {
-            path: parent,
-            _watcher: watcher,
-        },
-    );
+    spawn_debounce_emit(app, &id, rx, 300);
+    watchers().lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(id.clone(), WatchEntry { path: parent, _watcher: watcher });
     Ok(id)
 }
 
@@ -1191,21 +1154,13 @@ pub fn watch_file(app: tauri::AppHandle, path: String) -> Result<String, String>
 pub(crate) fn release_watchers_within(target: &std::path::Path) -> bool {
     let target_s = target.to_string_lossy();
     let removed: Vec<WatchEntry> = {
-        let mut map = watchers()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let drop_ids: Vec<String> = map
-            .iter()
-            .filter(|(_, entry)| {
-                crate::paths::path_within(&entry.path.to_string_lossy(), &target_s)
-            })
-            .map(|(id, _)| id.clone())
-            .collect();
+        let mut map = watchers().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let drop_ids: Vec<String> = map.iter()
+            .filter(|(_, e)| crate::paths::path_within(&e.path.to_string_lossy(), &target_s))
+            .map(|(id, _)| id.clone()).collect();
         drop_ids.into_iter().filter_map(|id| map.remove(&id)).collect()
     };
-    let had = !removed.is_empty();
-    drop(removed);
-    had
+    !removed.is_empty()
 }
 
 #[tauri::command]
