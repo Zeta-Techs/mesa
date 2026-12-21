@@ -21,8 +21,10 @@ interface Report {
   reportId: string;
   seat: Seat;
   model: string;
+  modelFamily?: string;
   state: "completed" | "pending_verify" | "failed" | "incomplete";
   readonlyVerified: boolean;
+  createdAt?: string;
   summary: string;
   findings: Finding[];
 }
@@ -67,6 +69,56 @@ const STATUS: Record<SubmissionStatus["status"], string> = {
   partial: "部分意见 · 待另一席",
   missing: "待同版评审",
 };
+
+function describeReviewScope(snapshot: SubmissionStatus): { badge: string; detail: string } {
+  const targetedCount = new Set([...snapshot.affectedLocations, ...snapshot.changedLocations]).size;
+  if (targetedCount > 0 && snapshot.retainedSections.length > 0) {
+    return {
+      badge: `增量复审 · ${targetedCount} 处位置`,
+      detail: `本版聚焦 ${targetedCount} 处观点变更/材料换版位置，其余 ${snapshot.retainedSections.length} 个未变章节沿用上一版意见`,
+    };
+  }
+  if (targetedCount > 0) {
+    return {
+      badge: `定向复审 · ${targetedCount} 处位置`,
+      detail: `本版重点核查 ${targetedCount} 处变更或受影响位置`,
+    };
+  }
+  return {
+    badge: "全稿首轮审阅",
+    detail: "按当前稿件全文独立审阅（非仅摘要）",
+  };
+}
+
+function seatStateBadge(report: Report | undefined): { label: string; toneClass: string } {
+  if (!report) {
+    return { label: "待启动", toneClass: "border-hairline bg-inset text-l3" };
+  }
+  if (report.state === "completed") {
+    return { label: `已出意见 · ${report.model}`, toneClass: "border-ok/30 bg-ok/10 text-ok-text" };
+  }
+  if (report.state === "incomplete") {
+    return { label: "待补齐位置", toneClass: "border-warn/30 bg-warn/10 text-warn-text" };
+  }
+  if (report.state === "failed") {
+    return { label: "本席失败", toneClass: "border-err/30 bg-err/10 text-err-text" };
+  }
+  return { label: "请求待核对", toneClass: "border-warn/30 bg-warn/10 text-warn-text" };
+}
+
+function seatGuidance(report: Report | undefined): string | null {
+  if (!report) return "本席尚未对当前版本出意见，请在下方选择连接与模型启动。";
+  if (report.state === "pending_verify") {
+    return "直连回执尚未确认；确认未收到后可点「标为未收到」，仅补跑剩余批次。";
+  }
+  if (report.state === "incomplete") {
+    return "本席仍有未覆盖位置，已收到的意见已保留，选择模型后点「仅重试此席」补齐。";
+  }
+  if (report.state === "failed") {
+    return "本席未产出有效结构化结论，可更换连接或模型后点「仅重试此席」。";
+  }
+  return null;
+}
 
 function FindingDecision({ finding, decision, busy, onDecide, onJump }: {
   finding: Finding;
@@ -182,9 +234,39 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
       {error && <InlineNotice tone="err">{error}</InlineNotice>}
       {!snapshot && !error && <p role="status" className="text-l3">正在核对稿件版本与交付文件…</p>}
       <button type="button" className={quietActionClass} aria-label="重新核对投稿门禁" disabled={busy} onClick={() => { setLoaded(null); refreshOnce((count) => count + 1); }}>重新核对</button>
-      {snapshot && <>
-        <p className="text-l1">{STATUS[snapshot.status]}</p>
+      {snapshot && (() => {
+        const reviewScope = describeReviewScope(snapshot);
+        return <>
+        <p className="font-medium text-l1">{STATUS[snapshot.status]}</p>
         <p className="break-words text-l3">{snapshot.manuscriptPath} · 版本 {snapshot.revision.slice(0, 12)}</p>
+        <div data-submission-scope="1" className="space-y-1.5 rounded border border-hairline bg-inset px-2.5 py-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="rounded border border-field bg-surface px-1.5 py-0.5 text-micro font-medium text-l1">
+              {reviewScope.badge}
+            </span>
+            <span className="text-l3">{reviewScope.detail}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5" aria-label="各席审阅进度">
+            {SEATS.map(({ id, label }) => {
+              const report = snapshot.reports.find((item) => item.seat === id);
+              const badge = seatStateBadge(report);
+              return (
+                <span
+                  key={id}
+                  data-seat-overview={id}
+                  className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-micro ${badge.toneClass}`}
+                >
+                  <span>{label}：{badge.label}</span>
+                  {report?.state === "completed" && (
+                    <span className="text-l3">
+                      · {report.readonlyVerified ? "只读已核验" : "未核验只读"}
+                    </span>
+                  )}
+                </span>
+              );
+            })}
+          </div>
+        </div>
         {snapshot.blockers.length > 0 && <ul className="list-disc space-y-1 pl-4 text-warn-text" aria-label="投稿阻塞项">{snapshot.blockers.map((blocker) => <li key={blocker}>{blocker}</li>)}</ul>}
         {snapshot.affectedLocations.length > 0 && <ul className="space-y-1" aria-label="需要复审的观点位置">{snapshot.affectedLocations.map((location) => <li key={location}><button type="button" aria-label={"查看观点变更 " + location} className={quietActionClass} onClick={() => jump(location)}>{location}</button></li>)}</ul>}
         {snapshot.changedLocations.length > 0 && <details className="rounded border border-hairline bg-inset p-2">
@@ -206,13 +288,39 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
         </details>}
         {!summaryOnly && SEATS.map(({ id, label, description }) => {
           const report = snapshot.reports.find((item) => item.seat === id);
+          const badge = seatStateBadge(report);
+          const guidance = seatGuidance(report);
           const retry = report?.state === "failed" || report?.state === "incomplete";
           const pendingVerify = report?.state === "pending_verify";
           const replace = snapshot.status === "self_check" && report?.state === "completed";
           const launchLabel = replace ? "换不同模型复核" : retry ? "仅重试此席" : "启动" + label;
+          const decidedCount = report
+            ? report.findings.filter((f) => snapshot.decisions.some((d) => d.findingId === f.findingId)).length
+            : 0;
           return <details key={id} className="space-y-2 rounded border border-field bg-inset p-2">
-            <summary aria-label={label} className="cursor-pointer font-medium text-l1">{label} · {report?.state === "completed" ? report.model : report?.state === "incomplete" ? "待补齐位置" : report?.state === "failed" ? "本席失败" : report ? "请求待核对" : "待启动"}</summary>
+            <summary aria-label={label} className="flex cursor-pointer flex-wrap items-center gap-1.5 font-medium text-l1">
+              <span>{label}</span>
+              <span className={`rounded border px-1.5 py-0.5 text-micro font-normal ${badge.toneClass}`}>
+                {badge.label}
+              </span>
+            </summary>
             <p className="text-l3">{description}</p>
+            <div data-seat-meta={id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-hairline bg-surface px-2 py-1 text-micro text-l3">
+              <span>审阅范围：{reviewScope.badge}</span>
+              {report && (
+                <span className={report.readonlyVerified ? "text-ok-text" : "text-warn-text"}>
+                  {report.readonlyVerified ? "工作区只读已核验" : "工作区只读未核验"}
+                </span>
+              )}
+              {report && report.state === "completed" && (
+                <span>
+                  {report.findings.length > 0
+                    ? `${report.findings.length} 条意见 · 已裁决 ${decidedCount}/${report.findings.length}`
+                    : "本席无新增阻塞意见"}
+                </span>
+              )}
+            </div>
+            {guidance && <p className="text-l3">{guidance}</p>}
             {report ? <>
               {report.summary && <p className="whitespace-pre-wrap break-words text-l2">{report.summary}</p>}
               {pendingVerify && <button type="button" className={quietActionClass} aria-label={"标为未收到 " + label} disabled={busy || ownerRunning} onClick={() => void markUnreceived(id, label)}>标为未收到</button>}
@@ -234,7 +342,8 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
             </>}
           </details>;
         })}
-      </>}
+      </>;
+      })()}
     </div>}
   </section>;
 }

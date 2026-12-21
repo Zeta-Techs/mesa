@@ -237,9 +237,85 @@ test("综述定稿逐条裁决提交当前版本，复现清单显示实际待�
     });
     assert.equal((jumps[0] as { line: number }).line, 2);
     assert.match(container.textContent!, /已记录：要求补证/);
+    // 核验新增的审阅范围与逐席只读/裁决进度呈现
+    const scopeBox = container.querySelector('[data-submission-scope="1"]');
+    assert.ok(scopeBox, "定稿评审面板应显性展示本版审阅范围与各席进度");
+    assert.match(scopeBox!.textContent!, /增量复审 · 1 处位置/);
+    assert.match(scopeBox!.textContent!, /论证席：已出意见 · a/);
+    assert.match(scopeBox!.textContent!, /只读已核验/);
+    assert.match(scopeBox!.textContent!, /证据席：待启动/);
+    const argMeta = container.querySelector('[data-seat-meta="argument"]');
+    assert.ok(argMeta, "每席详情内应展示审阅范围、只读核验与裁决进度");
+    assert.match(argMeta!.textContent!, /工作区只读已核验/);
+    assert.match(argMeta!.textContent!, /1 条意见 · 已裁决 1\/1/);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();
     Object.assign(globalThis, previous, { __MOCK_OPEN_FILE__: undefined, __MOCK_INVOKE__: undefined });
+  }
+});
+
+test("定稿评审首轮全稿与异常席态显性区分全稿审阅、待补齐与失败补跑引导", async () => {
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: "http://localhost:17575" });
+  const previous = { window: globalThis.window, document: globalThis.document };
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true });
+  const container = dom.window.document.getElementById("root")!;
+  const root = createRoot(container);
+  const fullRoundSnapshot = {
+    revision: "rev-first-round-01",
+    manuscriptPath: "manuscript/review-final.md",
+    status: "missing",
+    reports: [
+      {
+        reportId: "r-arg",
+        seat: "argument",
+        model: "claude-opus-4-6",
+        readonlyVerified: true,
+        state: "incomplete",
+        summary: "部分批次待补齐",
+        findings: [],
+      },
+      {
+        reportId: "r-ev",
+        seat: "evidence",
+        model: "gpt-5.4",
+        readonlyVerified: false,
+        state: "failed",
+        summary: "模型返回拒答，未计为有效意见",
+        findings: [],
+      },
+    ],
+    decisions: [],
+    blockers: ["论证席尚有未覆盖位置", "证据席失败"],
+    affectedLocations: [],
+    changedLocations: [],
+    retainedSections: [],
+    retainedReports: [],
+    retainedDecisions: [],
+  };
+  Object.assign(globalThis, {
+    __MOCK_INVOKE__: async (cmd: string) => {
+      if (cmd === "reviewer_submission_read") return fullRoundSnapshot;
+      return null;
+    },
+  });
+  const scope = { projectRoot: "/project", worktreePath: "/candidate", workspaceId: "ws-1", stepName: "润色与定稿" };
+  try {
+    await act(async () => root.render(createElement(SubmissionReviewPanel as never, { ...scope, revisionToken: "2" })));
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('button[aria-label="独立评审与作者裁决"]')!.click();
+    });
+    const text = container.textContent ?? "";
+    assert.match(text, /全稿首轮审阅/);
+    assert.match(text, /按当前稿件全文独立审阅（非仅摘要）/);
+    assert.match(text, /论证席：待补齐位置/);
+    assert.match(text, /证据席：本席失败/);
+    assert.match(container.querySelector('[data-seat-meta="evidence"]')?.textContent ?? "", /工作区只读未核验/);
+    assert.match(text, /本席仍有未覆盖位置/);
+    assert.match(text, /本席未产出有效结构化结论/);
+  } finally {
+    await act(async () => root.unmount());
+    dom.window.close();
+    Object.assign(globalThis, previous, { __MOCK_INVOKE__: undefined });
   }
 });
