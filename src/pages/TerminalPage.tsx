@@ -112,6 +112,7 @@ import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
 import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
+import RightPaneSchedules, { useProjectSchedulesSummary } from "../components/RightPaneSchedules";
 import { openAdvancedProjectFlowSettings } from "../components/ResearchAdvancedFlowGate";
 import ProjectOverviewPane from "../components/ProjectOverviewPane";
 import ResearchChecklistButton from "../components/ResearchChecklistButton";
@@ -1377,45 +1378,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     [openRightModule],
   );
   const focusedAsideState = focusedId ? chatAsideStateByTab[focusedId] : undefined;
-  const rightPaneSummary: RightPaneLiveSummary = useMemo(
-    () => ({
-      isGitRepo: Boolean(gitTotals?.isRepo),
-      gitFileCount: gitTotals?.isRepo ? gitTotals.files.length : 0,
-      gitAdd: gitTotals?.isRepo ? gitTotals.add : 0,
-      gitDel: gitTotals?.isRepo ? gitTotals.del : 0,
-      touchedFileCount: sessionTouchedFiles.length,
-      openFileName: preview?.name ?? null,
-      openFileCount: openPreviews.length,
-      openFileDirty: previewDirty,
-      previewPort: sortedBgPorts[0]?.port ?? null,
-      asideCount: focusedAsideState?.activeThreads ?? 0,
-      asideBusy: Boolean(focusedAsideState?.busy),
-      compareCount: focusedId ? (chatCompareCountByTab[focusedId] ?? 0) : 0,
-      bgRunCount: bgRuns.length,
-      bgPortCount: sortedBgPorts.length,
-      subagentCount: sessionWork.subagents.length,
-      activeSubagentCount,
-      sessionBgTaskCount: sessionWork.backgroundTasks.length,
-      activeSessionBgTaskCount,
-    }),
-    [
-      gitTotals,
-      sessionTouchedFiles.length,
-      preview?.name,
-      openPreviews.length,
-      previewDirty,
-      sortedBgPorts,
-      focusedAsideState?.activeThreads,
-      focusedAsideState?.busy,
-      focusedId,
-      chatCompareCountByTab,
-      bgRuns.length,
-      sessionWork.subagents.length,
-      activeSubagentCount,
-      sessionWork.backgroundTasks.length,
-      activeSessionBgTaskCount,
-    ],
-  );
 
   const openPreviewUrl = useCallback(
     (url: string) => {
@@ -4850,6 +4812,52 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const [workspaceList, setWorkspaceList] = useState<WorkspaceDto[]>([]);
   const projectPaths = useAppStore((s) => s.projectPaths);
   const resolvedProjectRoot = resolveProjectRoot(activeCwd, projectPaths, workspaceList, IS_WINDOWS);
+  const projectSchedules = useProjectSchedulesSummary(resolvedProjectRoot);
+  const rightPaneSummary: RightPaneLiveSummary = useMemo(
+    () => ({
+      isGitRepo: Boolean(gitTotals?.isRepo),
+      gitFileCount: gitTotals?.isRepo ? gitTotals.files.length : 0,
+      gitAdd: gitTotals?.isRepo ? gitTotals.add : 0,
+      gitDel: gitTotals?.isRepo ? gitTotals.del : 0,
+      touchedFileCount: sessionTouchedFiles.length,
+      openFileName: preview?.name ?? null,
+      openFileCount: openPreviews.length,
+      openFileDirty: previewDirty,
+      previewPort: sortedBgPorts[0]?.port ?? null,
+      asideCount: focusedAsideState?.activeThreads ?? 0,
+      asideBusy: Boolean(focusedAsideState?.busy),
+      compareCount: focusedId ? (chatCompareCountByTab[focusedId] ?? 0) : 0,
+      bgRunCount: bgRuns.length,
+      bgPortCount: sortedBgPorts.length,
+      subagentCount: sessionWork.subagents.length,
+      activeSubagentCount,
+      sessionBgTaskCount: sessionWork.backgroundTasks.length,
+      activeSessionBgTaskCount,
+      scheduleCount: projectSchedules.totalCount,
+      activeScheduleCount: projectSchedules.activeCount,
+      scheduleNextLabel: projectSchedules.nextLabel,
+    }),
+    [
+      gitTotals,
+      sessionTouchedFiles.length,
+      preview?.name,
+      openPreviews.length,
+      previewDirty,
+      sortedBgPorts,
+      focusedAsideState?.activeThreads,
+      focusedAsideState?.busy,
+      focusedId,
+      chatCompareCountByTab,
+      bgRuns.length,
+      sessionWork.subagents.length,
+      activeSubagentCount,
+      sessionWork.backgroundTasks.length,
+      activeSessionBgTaskCount,
+      projectSchedules.totalCount,
+      projectSchedules.activeCount,
+      projectSchedules.nextLabel,
+    ],
+  );
   const reviewPathInProject = preview && resolvedProjectRoot && focusedSurfaceMode === "chat" &&
     isProjectMainKeyFor(tabs.find((tab) => tab.id === focusedId)?.reuseKey, resolvedProjectRoot, IS_WINDOWS)
     ? projectReviewParagraphPath(preview.path, resolvedProjectRoot, IS_WINDOWS) : null;
@@ -5284,6 +5292,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   ports: sortedBgPorts,
                   onOpenTasks: openTasksPanel,
                 }}
+                schedules={resolvedProjectRoot ? { items: projectSchedules.schedules } : null}
                 onRunScript={(name, command) => runProjectScript(name, command, gitPanelCwd)}
                 onSelect={(mod) => {
                   setOverviewAnchor(null);
@@ -6707,10 +6716,16 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 openPreview(absPath, basename(absPath), previewRoot(absPath, root, IS_WINDOWS), undefined, line);
               }}
               onOpenResearchChecklist={() => openRightModule("research")}
+              onOpenSchedules={() => openRightModule("schedules")}
             />
           ) : (
             <div className="m-auto px-4 text-center text-xs text-l3">打开任一项目后即可在此查看项目概览。</div>
           )}
+        </div>
+
+        {/* 项目定时任务详情模块（直接侧边启停、运行、新建与管理文献雷达） */}
+        <div hidden={rightActive !== "schedules"} className={rightActive === "schedules" ? "flex min-h-0 flex-1 flex-col" : undefined}>
+          <RightPaneSchedules projectRoot={resolvedProjectRoot} active={rightOpen && rightActive === "schedules" && visible} />
         </div>
 
         {/* 科研唯一签字台与任务清单模块（M1b） */}

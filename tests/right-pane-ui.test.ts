@@ -146,6 +146,7 @@ test("RightPaneTabBar：按需标签 + 分组添加菜单展示实况数字，�
     assert.ok(menu.textContent?.includes("+42") && menu.textContent?.includes("−7"));
     assert.ok(menu.textContent?.includes(":5173"));
     assert.ok(menu.textContent?.includes("侧边对话") && menu.textContent?.includes("后台任务"));
+    assert.ok(menu.textContent?.includes("定时任务"), "+ 菜单应包含定时任务模块入口");
 
     // 点击「本地预览」触发 onAddModule("preview")
     const previewItem = Array.from(menu.querySelectorAll('button[role="menuitem"]')).find((el) =>
@@ -233,15 +234,38 @@ test("RightPaneOverview 与 RightPaneLauncher：去噪极简列表、随手聊�
     assert.ok(!idleText.includes("浏览目录"), "空闲态不应显示「浏览目录」占位字");
     assert.ok(!idleText.includes("本地 HTML"), "空闲态不应显示「本地 HTML」占位字");
     assert.ok(!idleText.includes("初始化 Git"), "随手聊目录不应显示 Git 初始化入口");
+    assert.ok(!idleText.includes("定时任务"), "随手聊目录不应显示项目定时任务区块");
 
-    // 1b. Git 仓库有改动：展示真实数据（+42 −7、:5173、分支 main）与浮层内轻提交框
+    // 1b. Git 仓库有改动 + 项目定时任务：展示真实数据（+42 −7、:5173、分支 main、定时任务列表与右栏直达）
     let refreshed = 0;
     await act(async () => {
       root.render(
         h(RightPaneOverview, {
           open: true,
           anchorRect: { right: 800, bottom: 44 },
-          summary: SAMPLE_SUMMARY,
+          summary: {
+            ...SAMPLE_SUMMARY,
+            scheduleCount: 1,
+            activeScheduleCount: 1,
+            scheduleNextLabel: "下次 明天 09:00",
+          },
+          schedules: {
+            items: [
+              {
+                id: "sch-1",
+                name: "文献雷达",
+                projectRoot: "/repo",
+                enabled: true,
+                frequency: "daily",
+                weekday: null,
+                intervalHours: null,
+                hour: 9,
+                minute: 0,
+                nextRunAt: null,
+                history: [],
+              },
+            ],
+          },
           git: {
             cwd: "/repo",
             isScratch: false,
@@ -268,6 +292,16 @@ test("RightPaneOverview 与 RightPaneLauncher：去噪极简列表、随手聊�
     assert.ok(doc.body.textContent?.includes("+42"));
     assert.ok(doc.body.textContent?.includes(":5173"));
     assert.ok(doc.body.textContent?.includes("main"));
+    assert.ok(doc.body.textContent?.includes("定时任务"), "项目工作概览应展示本项目定时任务小节");
+    assert.ok(doc.body.textContent?.includes("文献雷达"), "项目工作概览应展示具体定时任务名称");
+    const schedDetailBtn = Array.from(doc.querySelectorAll('button[role="menuitem"]')).find((el) =>
+      el.textContent?.includes("文献雷达"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(schedDetailBtn);
+    await act(async () => {
+      schedDetailBtn.click();
+    });
+    assert.ok(picked.includes("overview:schedules"), "点击概览里的定时任务应直达右栏 schedules 模块");
 
     // 点击「提交…」展开浮层内轻提交框并执行提交
     const openCommitBtn = Array.from(doc.querySelectorAll("button")).find((el) =>

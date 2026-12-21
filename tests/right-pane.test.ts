@@ -67,6 +67,14 @@ test("收起再开恢复上次激活标签；快捷键翻转当前模块", () =>
   assert.equal(s.open, true);
   assert.equal(s.active, "aside");
   assert.deepEqual(s.tabs, ["git", "files", "aside"]);
+
+  // 支持 schedules 定时任务模块开合与持久化恢复
+  s = openRightPaneModule(s, "schedules");
+  assert.equal(s.active, "schedules");
+  assert.ok(s.tabs.includes("schedules"));
+  const restored = createInitialRightPaneState({ savedTabs: ["schedules", "overview"], open: true });
+  assert.deepEqual(restored.tabs, ["schedules", "overview"]);
+  assert.equal(restored.active, "schedules");
 });
 
 test("辅助终端支持右栏与底部停靠切换", () => {

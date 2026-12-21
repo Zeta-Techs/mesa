@@ -16,6 +16,7 @@ export default function ProjectSchedulesView({
   onFocusHandled,
   onError,
   chatOnly = false,
+  onSchedulesChanged,
 }: {
   project: ProjectDto;
   focusToken?: number | null;
@@ -23,6 +24,7 @@ export default function ProjectSchedulesView({
   onError?: (msg: string) => void;
   /** 对话文件夹（附录 B）：只列定时任务，不出文献雷达 */
   chatOnly?: boolean;
+  onSchedulesChanged?: () => void;
 }) {
   const research = !chatOnly && normalizeWorkMode(project.workMode) === "research";
   const [cfg, setCfg] = useState<ProjectConfigDto | null>(null);
@@ -132,7 +134,10 @@ export default function ProjectSchedulesView({
           projectRoot={project.path}
           layout="card"
           subsVersion={subsVersion}
-          onSchedulesChanged={() => setSchedulesVersion((v) => v + 1)}
+          onSchedulesChanged={() => {
+            setSchedulesVersion((v) => v + 1);
+            onSchedulesChanged?.();
+          }}
           workMode={project.workMode}
           headerExtra={
             core?.enabled ? (

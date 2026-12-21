@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import {
   Activity,
   ChevronRight,
+  Clock3,
   FileDiff,
   FolderTree,
   Globe,
@@ -268,6 +269,29 @@ export default function RightPaneLauncher({
                   <span className="rounded border border-hairline bg-inset px-1 font-mono">
                     {IS_MAC ? "⌘;" : "Ctrl+;"}
                   </span>
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenModule("schedules")}
+                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <Clock3 size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+                <span>定时任务</span>
+                <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-micro text-l4">
+                  {(summary.activeScheduleCount ?? 0) > 0 ? (
+                    <>
+                      <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
+                      <span className="text-ok-text">
+                        {summary.scheduleNextLabel || `${summary.activeScheduleCount} 已开启`}
+                      </span>
+                    </>
+                  ) : (summary.scheduleCount ?? 0) > 0 ? (
+                    <span>共 {summary.scheduleCount} 条</span>
+                  ) : (
+                    <span>项目定时与文献雷达</span>
+                  )}
                 </span>
               </button>
 

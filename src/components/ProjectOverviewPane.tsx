@@ -119,6 +119,7 @@ export default function ProjectOverviewPane({
   extraSections,
   onOpenFile,
   onOpenResearchChecklist,
+  onOpenSchedules,
 }: {
   projectRoot: string;
   active?: boolean;
@@ -127,6 +128,7 @@ export default function ProjectOverviewPane({
   extraSections?: readonly ProjectOverviewSection[];
   onOpenFile?: (file: { path: string; root: string; line: number | null; fromOverview?: boolean }) => void;
   onOpenResearchChecklist?: (tab: "tasks" | "signoff") => void;
+  onOpenSchedules?: () => void;
 }) {
   const projectsVersion = useAppStore((s) => s.projectsVersion);
   const humanTasksTick = useAppStore((s) => s.humanTasksTick);
@@ -692,6 +694,15 @@ export default function ProjectOverviewPane({
           <span className="min-w-0 flex-1 truncate font-medium text-l1">
             {sched?.name ?? "定时任务结果"}
           </span>
+          {onOpenSchedules && (
+            <button
+              type="button"
+              onClick={onOpenSchedules}
+              className={quietActionClass}
+            >
+              管理全部
+            </button>
+          )}
         </div>
         <div
           data-testid="overview-schedule-detail"
@@ -1014,7 +1025,19 @@ export default function ProjectOverviewPane({
           >
             <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
               <h3 className="text-xs font-semibold text-l1">{sec.title}</h3>
-              {sec.subtitle && <span className="text-micro text-l4">{sec.subtitle}</span>}
+              <div className="flex items-center gap-2">
+                {sec.subtitle && <span className="text-micro text-l4">{sec.subtitle}</span>}
+                {sec.kind === "schedules" && onOpenSchedules && (
+                  <button
+                    type="button"
+                    data-testid="overview-open-schedules-btn"
+                    onClick={onOpenSchedules}
+                    className="text-micro font-medium text-l3 transition-colors hover:text-l1"
+                  >
+                    管理定时任务
+                  </button>
+                )}
+              </div>
             </div>
             {sec.rows.length === 0 ? (
               <p className="px-0.5 py-1 text-micro text-l4">{sec.emptyText}</p>

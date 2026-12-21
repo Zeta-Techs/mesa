@@ -4,6 +4,7 @@ import {
   Activity,
   AppWindow,
   ClipboardCheck,
+  Clock3,
   Columns2,
   FileDiff,
   FolderTree,
@@ -47,6 +48,9 @@ export interface RightPaneLiveSummary {
   activeSubagentCount?: number;
   sessionBgTaskCount?: number;
   activeSessionBgTaskCount?: number;
+  scheduleCount?: number;
+  activeScheduleCount?: number;
+  scheduleNextLabel?: string | null;
 }
 
 const MODULE_META: Record<
@@ -61,6 +65,7 @@ const MODULE_META: Record<
   aside: { label: "侧边对话", icon: MessagesSquare, hintMac: "⌘;", hintOther: "Ctrl+;" },
   compare: { label: "对照", icon: Columns2, hintMac: "", hintOther: "" },
   tasks: { label: "后台任务", icon: Activity, hintMac: "", hintOther: "" },
+  schedules: { label: "定时任务", icon: Clock3, hintMac: "", hintOther: "" },
   research: { label: "科研签字", icon: ClipboardCheck, hintMac: "", hintOther: "" },
 };
 
@@ -264,6 +269,19 @@ export default function RightPaneTabBar({
               ) : null,
             )}
             {renderMenuRow("research")}
+            {renderMenuRow(
+              "schedules",
+              (summary.activeScheduleCount ?? 0) > 0 ? (
+                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-micro text-ok-text">
+                  <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
+                  {summary.activeScheduleCount} 已开启
+                </span>
+              ) : (summary.scheduleCount ?? 0) > 0 ? (
+                <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
+                  {summary.scheduleCount} 条
+                </span>
+              ) : null,
+            )}
             {renderMenuRow(
               "tasks",
               bgActive > 0 ? (
@@ -476,7 +494,7 @@ export default function RightPaneTabBar({
             aria-haspopup="menu"
             aria-expanded={plusOpen}
             aria-label="添加右侧面板"
-            title="按需添加工作面板（概览 / 改动 / 本地预览 / 文件 / 终端 / 侧边对话 / 对照 / 后台任务）"
+            title="按需添加工作面板（概览 / 改动 / 本地预览 / 文件 / 终端 / 侧边对话 / 对照 / 定时任务 / 后台任务）"
             className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
               plusOpen ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
             }`}

@@ -27,6 +27,7 @@ export type RightPaneModule =
   | "aside"
   | "compare"
   | "tasks"
+  | "schedules"
   | "research";
 export type RightPaneActive = RightPaneModule | "empty";
 
@@ -51,6 +52,7 @@ const VALID_MODULES = new Set<string>([
   "aside",
   "compare",
   "tasks",
+  "schedules",
   "research",
 ]);
 

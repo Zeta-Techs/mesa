@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
+  Clock3,
   FileDiff,
   FolderGit2,
   FolderTree,
@@ -46,8 +47,9 @@ import type {
   SessionSubagentItem,
   SessionWorkStatus,
 } from "../right-pane";
+import { frequencyLabel, nextRunLabel } from "../schedule-tasks";
 import { toast } from "../toast";
-import type { CodingOpDto, GitCommitResultDto, PortInfoDto, RunDto } from "../types";
+import type { CodingOpDto, GitCommitResultDto, PortInfoDto, RunDto, ScheduleDto } from "../types";
 import ExternalEditorIcon from "./ExternalEditorIcon";
 import type { GitSummary } from "./GitPanel";
 import type { RightPaneLiveSummary } from "./RightPaneTabBar";
@@ -70,6 +72,10 @@ export interface RightPaneOverviewWorkContext {
   runs: readonly RunDto[];
   ports: readonly PortInfoDto[];
   onOpenTasks: (opts?: { filter?: RightPaneTaskFilter; itemId?: string }) => void;
+}
+
+export interface RightPaneOverviewSchedulesContext {
+  items: readonly ScheduleDto[];
 }
 
 function OverviewStatusIcon({ status }: { status: SessionWorkStatus }) {
@@ -98,6 +104,7 @@ export default function RightPaneOverview({
   summary,
   git = null,
   work = null,
+  schedules = null,
   onRunScript,
   onSelect,
   onClose,
@@ -110,6 +117,7 @@ export default function RightPaneOverview({
   summary: RightPaneLiveSummary;
   git?: RightPaneOverviewGitContext | null;
   work?: RightPaneOverviewWorkContext | null;
+  schedules?: RightPaneOverviewSchedulesContext | null;
   /** 一键在辅助终端执行项目脚本 */
   onRunScript?: (name: string, command: string) => void;
   onSelect: (id: RightPaneModule) => void;
@@ -261,9 +269,11 @@ export default function RightPaneOverview({
   const sessionBgTasks = work?.backgroundTasks ?? [];
   const bgRunsList = work?.runs ?? [];
   const bgPortsList = work?.ports ?? [];
+  const projectSchedules = schedules?.items ?? [];
   const bgTotal = summary.bgRunCount + summary.bgPortCount;
   const detailedBgTotal = sessionBgTasks.length + bgRunsList.length + bgPortsList.length;
-  const hasWorkPreview = subagents.length > 0 || detailedBgTotal > 0;
+  const hasSchedulePreview = !isScratch && projectSchedules.length > 0;
+  const hasWorkPreview = subagents.length > 0 || detailedBgTotal > 0 || hasSchedulePreview;
 
   const MENU_W = commitOpen || branchOpen || addingScript || hasWorkPreview ? 284 : 252;
   const mainRect = document.querySelector(".ccode-app-main")?.getBoundingClientRect() ?? null;
@@ -619,6 +629,22 @@ export default function RightPaneOverview({
           </span>
         ) : null}
       </button>
+
+      {!isScratch && hasRealDir && !hasSchedulePreview && (
+        <button
+          type="button"
+          role="menuitem"
+          title="在右栏查看与管理本项目的定时任务"
+          onClick={() => {
+            onClose();
+            onSelect("schedules");
+          }}
+          className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+        >
+          <Clock3 size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
+          <span className="shrink-0 whitespace-nowrap">定时任务</span>
+        </button>
+      )}
 
       {/* 外部编辑器打开 + 项目脚本（非空有效目录才展示，保持克制零噪音） */}
       {hasRealDir && (preferredEditor || (!isScratch && onRunScript)) && (
@@ -1097,6 +1123,69 @@ export default function RightPaneOverview({
               )}
             </div>
           )}
+        </>
+      )}
+
+      {/* 底部：本项目定时任务（有配置时展示最近 3 条与下次运行，点任一条或「管理」直接在右栏打开） */}
+      {hasSchedulePreview && (
+        <>
+          <div className="my-1.5 h-px bg-hairline" />
+          <div className="px-1 py-0.5">
+            <div className="mb-1 flex items-center gap-1.5 px-1">
+              <span className="text-micro font-medium text-l3">定时任务</span>
+              <span className="rounded-full bg-inset px-1.5 py-0.25 text-micro tabular-nums text-l3">
+                {projectSchedules.length}
+              </span>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClose();
+                  onSelect("schedules");
+                }}
+                className="ml-auto text-micro text-l4 transition-colors hover:text-l1"
+              >
+                右栏详情
+              </button>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              {projectSchedules.slice(0, 3).map((sched) => {
+                const timing =
+                  nextRunLabel(sched) ??
+                  (sched.enabled
+                    ? frequencyLabel(
+                        sched.frequency,
+                        sched.weekday ?? null,
+                        sched.hour,
+                        sched.minute,
+                        sched.intervalHours ?? null,
+                      )
+                    : "已暂停");
+                return (
+                  <button
+                    key={sched.id}
+                    type="button"
+                    role="menuitem"
+                    title={`${sched.name} · ${timing}`}
+                    onClick={() => {
+                      onClose();
+                      onSelect("schedules");
+                    }}
+                    className="flex h-7 w-full items-center gap-2 rounded-lg px-1.5 text-left text-xs text-l1 transition-colors hover:bg-hover"
+                  >
+                    <span
+                      className={`size-1.5 shrink-0 rounded-full ${
+                        sched.enabled ? "bg-ok-text" : "bg-l4/60"
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="min-w-0 flex-1 truncate">{sched.name}</span>
+                    <span className="shrink-0 whitespace-nowrap text-micro text-l4">{timing}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </>
       )}
 
