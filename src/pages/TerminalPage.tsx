@@ -5002,7 +5002,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 onClick={(e) => {
                   const r = e.currentTarget.getBoundingClientRect();
                   setOverviewAnchor(null);
-                  setHeadMenu({ x: Math.max(8, r.left), y: Math.max(46, r.bottom + 8) });
+                  setHeadMenu((cur) =>
+                    cur ? null : { x: Math.max(8, r.left), y: Math.max(46, r.bottom + 8) },
+                  );
                 }}
                 aria-haspopup="menu"
                 aria-expanded={headMenu != null}
