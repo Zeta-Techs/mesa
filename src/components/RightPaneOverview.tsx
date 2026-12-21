@@ -540,7 +540,7 @@ export default function RightPaneOverview({
       style={isPane ? undefined : { top, left, width: MENU_W, maxHeight }}
       className={
         isPane
-          ? "rounded-lg border border-hairline bg-card p-1.5"
+          ? "space-y-0.5"
           : "ccode-float-surface ccode-composer-popover fixed z-40 overflow-y-auto p-1.5"
       }
     >

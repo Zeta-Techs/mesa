@@ -121,15 +121,17 @@ export function toggleRightPaneModule(state: RightPaneState, id: RightPaneModule
   return openRightPaneModule(state, id);
 }
 
-/** 顶栏「工作概览」点击判定：右栏空着或关闭时直接在侧栏展开全貌；已在看概览则收起；右栏正处理其他任务时自动以浮窗弹出不打断当前工作 */
-export type OverviewTriggerAction = "open_pane" | "collapse_pane" | "toggle_popover";
+/**
+ * 顶栏「工作概览」点击判定（独立无标签窄概览侧栏 vs 右栏忙碌时轻量浮窗）：
+ * - 右侧任务工作栏关闭时（`!open`）：切换独立无标签窄概览侧栏（`toggle_drawer`），不打开带标签条的任务栏；
+ * - 右侧任务工作栏已打开时（`open`）：自动转为右上角轻量浮窗（`toggle_popover`），不顶掉当前侧栏任务也不挤出双侧栏。
+ */
+export type OverviewTriggerAction = "toggle_drawer" | "toggle_popover";
 
 export function resolveOverviewTriggerAction(
   state: Pick<RightPaneState, "open" | "active">,
 ): OverviewTriggerAction {
-  if (!state.open || state.active === "empty") return "open_pane";
-  if (state.active === "overview") return "collapse_pane";
-  return "toggle_popover";
+  return state.open ? "toggle_popover" : "toggle_drawer";
 }
 
 /** 顶栏「右栏开关」：开着就收起；收起时恢复已有标签，无标签则进空态启动页 */

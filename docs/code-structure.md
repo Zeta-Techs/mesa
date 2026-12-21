@@ -251,7 +251,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01；2026-12-11 融入 42px 窗口顶栏右侧并支持单文件模块标签升格）：按需动态标签条 + `+` 两组添加浮层（带实况数字、定时任务已开启数与快捷键）+ 恒定固定「新窗口 / 铺满 / 收起」；全关后安静显示「新建工作视图」
   components/RightPaneFileBar.tsx # 运行页右栏第 2 层统一文件上下文条（2026-12-11）：路径面包屑胶囊、图片/文档响应式快捷动作（窄宽自动折叠文字防裁切）、外部打开、更多菜单、右侧文件树开关及多模块并行时的紧凑文件切换条
   components/RightPaneOverview.tsx # 运行页工作概览双态视图（2026-12-01；2026-12-07 打通外部编辑器、项目脚本与 Git 分支；2026-12-21 支持 `variant="pane"` 侧栏内嵌与 `variant="popover"` 浮窗 +「固定到右栏」）：零红点呈现改动增删行、已开文件、监听端口、侧边对话、项目定时任务、子 Agent 与后台任务并一步直达
-  components/RightPaneOverviewPane.tsx # 运行页统一右侧栏「工作概览」面板与自适应触发钮（`OverviewTriggerButton`，2026-12-21）：右栏空闲/关闭时直接展开全高侧栏工作概览（已登记项目在单滚动区内融合快捷工具卡与 `ProjectOverviewPane` 完整项目全貌，随手聊亦保留完整快捷工具与后台任务）；右栏正处理其他任务时自动降级为右上角轻量浮窗不打断当前侧栏任务
+  components/RightPaneOverviewPane.tsx # 运行页独立无标签窄概览侧栏（`OverviewInspectorDrawer`）、自适应触发钮（`OverviewTriggerButton`）与任务栏完整项目概览壳（`RightPaneOverviewPane`，2026-12-21）：右侧任务栏关闭时在 42px 顶栏下方独立展开 296px 无标签环境/活动侧栏（平铺环境、分支、规则与记忆、项目与定时、更改与工作区、后台活动），不占用任务栏顶条；右侧任务栏已打开时点「工作概览」自动降级为右上角轻量浮窗不打断当前侧栏任务
   components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 6 行实况入口 + 本轮修改文件快捷芯片
   components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01；2026-12-07 支持 runRequest 一键起带脚本名的专属标签并执行命令）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开

@@ -12,6 +12,7 @@ const bundle = await build({
       export { default as RightPaneTabBar } from './src/components/RightPaneTabBar';
       export { default as RightPaneFileBar, formatPreviewBreadcrumb } from './src/components/RightPaneFileBar';
       export { default as RightPaneOverview } from './src/components/RightPaneOverview';
+      export { OverviewInspectorDrawer } from './src/components/RightPaneOverviewPane';
       export { default as RightPaneLauncher } from './src/components/RightPaneLauncher';
       export { default as RightPanePreview } from './src/components/RightPanePreview';
       export { default as RightPaneTasks } from './src/components/RightPaneTasks';
@@ -340,6 +341,48 @@ test("RightPaneOverview 与 RightPaneLauncher：去噪极简列表、随手聊�
     const paneRegion = doc.querySelector('[data-testid="right-pane-overview-tools"]') as HTMLElement | null;
     assert.ok(paneRegion, "variant=pane 应直接在右栏容器内嵌渲染而无需 anchorRect");
     assert.equal(paneRegion.closest("#root") !== null, true, "pane 形态应留在右栏容器而非 portal 到 body");
+
+    // 1d. 独立无标签窄概览侧栏（OverviewInspectorDrawer）：与任务工作栏分离，无标签条，展示环境/项目与定时/更改与工作区
+    const { OverviewInspectorDrawer } = loadExports();
+    let drawerClosed = 0;
+    await act(async () => {
+      root.render(
+        h(OverviewInspectorDrawer, {
+          open: true,
+          projectRoot: "/repo",
+          cwdLabel: "mesa",
+          summary: { ...SAMPLE_SUMMARY, scheduleCount: 1, activeScheduleCount: 1 },
+          git: {
+            cwd: "/repo",
+            isScratch: false,
+            summary: { isRepo: true, branch: "main", ahead: 1, behind: 0, add: 42, del: 7, inWorkspace: false, files: [{ path: "src/a.ts", status: "M", additions: 42, deletions: 7 }] },
+            agentBusy: false,
+            onRefreshGit: () => {},
+          },
+          work: null,
+          schedules: {
+            items: [{ id: "sch-1", name: "文献雷达", projectRoot: "/repo", enabled: true, frequency: "daily", weekday: null, intervalHours: null, hour: 9, minute: 0, nextRunAt: null, history: [] }],
+          },
+          onSelectModule: (id: string) => picked.push(`drawer:${id}`),
+          onCloseDrawer: () => {
+            drawerClosed += 1;
+          },
+        }),
+      );
+    });
+    const drawer = doc.querySelector('[data-testid="overview-inspector-drawer"]') as HTMLElement | null;
+    assert.ok(drawer, "应渲染独立无标签窄概览侧栏");
+    assert.equal(drawer.querySelector('[role="tablist"]'), null, "独立概览侧栏不应带有任务栏标签条");
+    assert.ok(drawer.textContent?.includes("环境") && drawer.textContent?.includes("main"));
+    assert.ok(drawer.textContent?.includes("指令与规则") && drawer.textContent?.includes("项目记忆"));
+    assert.ok(drawer.textContent?.includes("文献雷达"));
+    const fullOvBtn = doc.querySelector('[data-testid="inspector-open-full-overview"]') as HTMLButtonElement | null;
+    assert.ok(fullOvBtn);
+    await act(async () => {
+      fullOvBtn.click();
+    });
+    assert.equal(drawerClosed, 1, "从轻侧栏切入任务工作栏模块时应自动收起轻侧栏");
+    assert.ok(picked.includes("drawer:overview"));
 
     // 重新挂回 Git 浮层验证轻提交框
     await act(async () => {

@@ -115,7 +115,7 @@ import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
 import RightPaneSchedules, { useProjectSchedulesSummary } from "../components/RightPaneSchedules";
 import { useHasLegacyAssistantHistory } from "../components/ProjectAssistantHost";
 import { openAdvancedProjectFlowSettings } from "../components/ResearchAdvancedFlowGate";
-import RightPaneOverviewPane, { OverviewTriggerButton } from "../components/RightPaneOverviewPane";
+import RightPaneOverviewPane, { OverviewInspectorDrawer, OverviewTriggerButton } from "../components/RightPaneOverviewPane";
 import ResearchChecklistButton from "../components/ResearchChecklistButton";
 import { resolveProjectRoot } from "../workspace-flow";
 import WorkspaceFlowStrip from "../components/WorkspaceFlowStrip";
@@ -602,6 +602,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     }
   }, [auxTermHost, rightPane.terminalDock, auxTermBottomSlot, auxTermRightSlot]);
   const [overviewAnchor, setOverviewAnchor] = useState<{ right: number; bottom: number } | null>(null);
+  const [overviewDrawerOpen, setOverviewDrawerOpen] = useState(false);
+  useEffect(() => { if (rightOpen) setOverviewDrawerOpen(false); }, [rightOpen]);
   const overviewTriggerRef = useRef<HTMLButtonElement>(null);
   const headMenuButtonRef = useRef<HTMLButtonElement>(null);
   const renameImeRef = useRef(createImeLock());
@@ -5169,10 +5171,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             <span className={`${portaledHead ? "" : "ml-auto "}flex shrink-0 items-center gap-0.5`}>
               <ResearchChecklistButton cwd={resolvedProjectRoot} active={rightOpen && rightActive === "research"} onOpen={() => openRightModule("research")} />
               <OverviewTriggerButton
-                buttonRef={overviewTriggerRef} rightPane={rightPane} popoverOpen={overviewAnchor != null}
+                buttonRef={overviewTriggerRef} rightPane={rightPane} drawerOpen={overviewDrawerOpen} popoverOpen={overviewAnchor != null}
                 gitFileCount={count} gitAdd={gitTotals?.add ?? 0} gitDel={gitTotals?.del ?? 0}
-                onOpenPane={() => { setHeadMenu(null); setOverviewAnchor(null); openRightModule("overview"); }}
-                onCollapsePane={() => { setHeadMenu(null); setOverviewAnchor(null); setRightPane((prev) => ({ ...prev, open: false })); }}
+                onToggleDrawer={() => { setHeadMenu(null); setOverviewAnchor(null); setOverviewDrawerOpen((v) => !v); }}
                 onTogglePopover={(anchor) => { setHeadMenu(null); setOverviewAnchor((cur) => (cur ? null : anchor)); }}
               />
               <CollabMenuButton
@@ -6775,6 +6776,18 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             </button>
           )}
             </div>
+            <OverviewInspectorDrawer
+              open={!rightOpen && overviewDrawerOpen}
+              projectRoot={resolvedProjectRoot}
+              cwdLabel={isScratchCwd(activeCwd) ? "随手聊" : basename(activeCwd) || activeCwd}
+              summary={rightPaneSummary}
+              git={{ cwd: gitPanelCwd, isScratch: isScratchCwd(gitPanelCwd), summary: gitTotals, agentBusy: Boolean(focusedId && (statuses[focusedId]?.attention === "working" || statuses[focusedId]?.attention === "confirm" || sessionByTab[focusedId]?.pendingReply)), onRefreshGit: bumpFsChangeTick, onOpenReview: (p) => { setReviewAction(null); setReviewReturn(null); setReviewPath(p); setReviewRunId(null); }, onOpenPr: gitPanelOpenPr }}
+              work={{ subagents: sessionWork.subagents, backgroundTasks: sessionWork.backgroundTasks, runs: bgRuns, ports: sortedBgPorts, onOpenTasks: openTasksPanel }}
+              schedules={resolvedProjectRoot ? { items: projectSchedules.schedules } : null}
+              onRunScript={(name, command) => runProjectScript(name, command, gitPanelCwd)}
+              onSelectModule={openRightModule}
+              onCloseDrawer={() => setOverviewDrawerOpen(false)}
+            />
           </>
         );
       })()}
