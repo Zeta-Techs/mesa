@@ -12,6 +12,7 @@ const TRIGGER_LEAVE = "ccode-rail-peek-trigger-leave";
  */
 export function RailPeek({
   left = 0,
+  fromWidth = 0,
   width,
   closing = false,
   onClose,
@@ -21,6 +22,8 @@ export function RailPeek({
   closing?: boolean;
   /** 相对所在行容器的左边距（默认贴紧窗口左沿 0） */
   left?: number;
+  /** 展开动画起点宽：图标态取 56px 从图标栏原地向右舒展，全隐藏态取 0 从左上侧栏图标下方展开 */
+  fromWidth?: number;
   width: number;
   onClose: () => void;
   children: ReactNode;
@@ -122,7 +125,14 @@ export function RailPeek({
       ref={ref}
       role="navigation"
       aria-label="项目与对话"
-      style={{ left, width }}
+      style={
+        {
+          left,
+          "--ccode-peek-from": `${fromWidth}px`,
+          "--ccode-peek-to": `${width}px`,
+        } as React.CSSProperties
+      }
+      data-peek-origin={fromWidth > 0 ? "rail" : "edge"}
       data-shown={entered && !closing ? "true" : undefined}
       aria-hidden={closing || undefined}
       onMouseEnter={() => {
@@ -135,7 +145,9 @@ export function RailPeek({
       }}
       className="ccode-rail-peek absolute bottom-0 top-0 z-30 flex min-h-0 flex-col overflow-hidden"
     >
-      {children}
+      <div className="ccode-rail-peek-inner flex h-full min-h-0 flex-col">
+        {children}
+      </div>
     </div>
   );
 }

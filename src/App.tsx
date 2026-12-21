@@ -1233,12 +1233,12 @@ function App() {
   const peekVisible = railPeekOpen && (collapsed || chromeHidden);
   const railSearchHost = useAppStore((s) => s.railSearchHost);
   const setRailSearchHost = useAppStore((s) => s.setRailSearchHost);
-  // 收起也要有动画：关掉后再挂 180ms 播退场（重开会接着从当前位置滑回来，见 RailPeek / App.css .ccode-rail-peek）
-  const peekRender = useExitRender(peekVisible, 180);
-  // 顶栏侧栏图标悬停 0.14 秒 / 图标栏项目区 0.12 秒 / 完全隐藏时窗口左边缘 0.28 秒
-  const peekButtonTrigger = useRailPeekTrigger(140, collapsed || chromeHidden);
-  const peekTrigger = useRailPeekTrigger(120, collapsed && !chromeHidden);
-  const peekEdgeTrigger = useRailPeekTrigger(280, chromeHidden);
+  // 收起也要有动画：关掉后再挂 230ms 播退场（与 App.css 210ms 折叠收起对齐）
+  const peekRender = useExitRender(peekVisible, 230);
+  // 顶栏侧栏图标悬停 0.09 秒 / 图标栏项目区 0.1 秒 / 完全隐藏时窗口左边缘 0.22 秒
+  const peekButtonTrigger = useRailPeekTrigger(90, collapsed || chromeHidden);
+  const peekTrigger = useRailPeekTrigger(100, collapsed && !chromeHidden);
+  const peekEdgeTrigger = useRailPeekTrigger(220, chromeHidden);
   useEffect(() => {
     if (!collapsed && !chromeHidden) {
       setRailPeekOpen(false);
@@ -2733,7 +2733,7 @@ function App() {
               className={`ccode-titlebar-side relative flex h-full shrink-0 items-center gap-1 ${
                 expandedRail
                   ? // 窗口态左边由红绿灯占着，按钮靠侧栏右缘；全屏时系统收起红绿灯，按钮改靠左，免得左上角空一块
-                    `${IS_MAC && !macFullscreen ? "justify-end" : "justify-start"} border-r border-hairline pr-2.5 ${railDragging ? "" : "transition-[width] duration-150"}`
+                    `${IS_MAC && !macFullscreen ? "justify-end" : "justify-start"} border-r border-hairline pr-2.5 ${railDragging ? "" : "ccode-rail-width-transition"}`
                   : "min-w-0 pr-2"
               } ${macOverlayPadClass(IS_MAC, macFullscreen, "pl-3")}`}
             >
@@ -2749,7 +2749,11 @@ function App() {
                       : "收起为图标"
                 }
                 aria-label={chromeHidden ? "显示侧栏" : collapsed ? "展开侧栏" : "收起为图标"}
-                className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
+                className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+                  peekVisible
+                    ? "bg-hover text-l1"
+                    : "text-l2 hover:bg-hover hover:text-l1"
+                }`}
               >
                 <PanelLeft size={15} strokeWidth={1.5} aria-hidden="true" />
               </button>
@@ -3003,6 +3007,7 @@ function App() {
               <RailPeek
                 closing={peekRender.exiting}
                 left={0}
+                fromWidth={chromeHidden ? 0 : (railRef.current?.offsetWidth ?? 56)}
                 width={railWidth}
                 onClose={() => {
                   setPeekMenuOpen(false);
@@ -3038,7 +3043,7 @@ function App() {
                 style={collapsed ? undefined : { width: railWidth }}
                 className={`ccode-app-rail relative flex min-h-0 shrink-0 flex-col overflow-visible ${
                   collapsed ? "w-14" : "border-r border-hairline"
-                } ${railDragging ? "" : "transition-[width] duration-150"}`}
+                } ${railDragging ? "" : "ccode-rail-width-transition"}`}
               >
                 {renderPrimaryNav(collapsed)}
 

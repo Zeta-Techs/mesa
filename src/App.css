@@ -3270,40 +3270,75 @@ select:focus-visible {
   mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 100%);
 }
 
+/* 侧栏展开 ↔ 图标态平滑宽度过渡（与悬停探出共享同一条自然减速曲线） */
+.ccode-rail-width-transition {
+  transition: width 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 /* 探出完整侧栏（RailPeek，2026-12-21 对齐 Claude 客户端）：
    贴紧窗口最左沿与顶栏下沿（left=0、top=0、bottom=0，无空隙），与展开侧栏共用同一套底色、
    主入口、项目树与底坞；向右投出柔和层级阴影覆盖画布，不挤动内容。
-   用 transform + opacity 过渡（不再用 clip-path 裁掉右侧投影），半路折返不跳帧。 */
+   - 图标态（data-peek-origin="rail"）：从 56px 图标栏原地向右流畅展开至完整宽，左四项图标位置零跳动、
+     文字与会话树随边界自然舒展，收起时先折叠回 56px 再轻柔溶回图标栏；
+   - 全隐藏态（data-peek-origin="edge"）：从 0 宽直接自左上侧栏图标下方顺滑展平，内层固定目标宽不换行重排。 */
 .ccode-rail-peek {
+  width: var(--ccode-peek-from, 0px);
   background-color: var(--color-rail);
-  border-right: 1px solid var(--color-hairline);
-  box-shadow: 12px 0 32px -8px rgb(0 0 0 / 0.28);
+  border-right: 1px solid transparent;
+  box-shadow: 0 0 0 0 rgb(0 0 0 / 0);
   opacity: 0;
-  transform: translateX(-16px);
   transition:
-    opacity 120ms linear 40ms,
-    transform 170ms cubic-bezier(0.4, 0, 1, 1);
-  will-change: transform, opacity;
+    width 210ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 100ms ease-in 110ms,
+    border-right-color 160ms ease-out,
+    box-shadow 190ms ease-out;
+  will-change: width, opacity;
 }
-[data-theme$="-light"] .ccode-rail-peek {
-  box-shadow: 12px 0 28px -8px rgb(0 0 0 / 0.1);
+.ccode-rail-peek-inner {
+  width: var(--ccode-peek-to, 224px);
+  min-width: var(--ccode-peek-to, 224px);
+  transform: translate3d(-12px, -6px, 0);
+  transition: transform 210ms cubic-bezier(0.4, 0, 0.2, 1);
+  will-change: transform;
+}
+.ccode-rail-peek[data-peek-origin="rail"] .ccode-rail-peek-inner {
+  transform: none;
 }
 /* 还没滑到位、正在收起时不接鼠标：收起途中指针扫过不会把它叫住 */
 .ccode-rail-peek:not([data-shown]) {
   pointer-events: none;
 }
 .ccode-rail-peek[data-shown="true"] {
+  width: var(--ccode-peek-to, 224px);
+  border-right-color: var(--color-hairline);
+  box-shadow: 14px 0 34px -10px rgb(0 0 0 / 0.26);
   opacity: 1;
-  transform: none;
   transition:
-    opacity 90ms linear,
-    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+    width 270ms cubic-bezier(0.16, 1, 0.3, 1),
+    opacity 80ms ease-out,
+    border-right-color 180ms ease-out,
+    box-shadow 270ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+[data-theme$="-light"] .ccode-rail-peek[data-shown="true"] {
+  box-shadow: 14px 0 30px -10px rgb(0 0 0 / 0.09);
+}
+.ccode-rail-peek[data-shown="true"] .ccode-rail-peek-inner {
+  transform: none;
+  transition: transform 270ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 @media (prefers-reduced-motion: reduce) {
+  .ccode-rail-width-transition {
+    transition: none;
+  }
   .ccode-rail-peek,
   .ccode-rail-peek[data-shown="true"] {
-    transform: none;
+    width: var(--ccode-peek-to, 224px);
     transition: opacity 100ms linear;
+  }
+  .ccode-rail-peek-inner,
+  .ccode-rail-peek[data-shown="true"] .ccode-rail-peek-inner {
+    transform: none;
+    transition: none;
   }
 }
 .ccode-rail-peek .bg-rail-sel {
