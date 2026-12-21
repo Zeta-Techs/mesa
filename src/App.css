@@ -1211,6 +1211,7 @@ body {
 }
 
 /* 没有系统材质可透（Linux、系统「减少透明度」）：回到实心 rail，避免罩色直接透出窗口后的桌面。 */
+[data-platform="linux"] .ccode-app-shell,
 [data-platform="linux"] .ccode-titlebar,
 [data-platform="linux"] .ccode-app-rail {
   background: var(--color-rail);
@@ -1309,12 +1310,19 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   background: var(--color-canvas);
 }
 
-/* 侧栏收成图标态（2026-12-21 用户拍板）：顶栏与左图标栏融为连续 L 形外壳，
-   主画布左上角内嵌 12px 圆角并带连续 1px 发丝边，与外部圆角卡片式画布形态一致 */
+/* 侧栏收成图标态（2026-12-21 用户拍板）：顶栏与左图标栏融为连续外壳，
+   主画布四周以 12px 四角圆角 + 1px 发丝边完整浮嵌于壳内（右侧与底部各留 8px 壳边）；
+   右侧若停靠项目助手或文件栏，停靠位同步对齐右侧与底部 8px 留边 */
 .ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) .ccode-app-main {
-  border-top-left-radius: var(--ccode-radius-panel);
-  border-top: 1px solid var(--color-hairline);
-  border-left: 1px solid var(--color-hairline);
+  margin: 0 8px 8px 0;
+  border-radius: var(--ccode-radius-panel);
+  border: 1px solid var(--color-hairline);
+}
+.ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) #ccode-assistant-dock:has(> .contents .ccode-docked-panel) {
+  padding: 0 8px 8px 0;
+}
+.ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) #ccode-assistant-dock .ccode-docked-panel {
+  border: 1px solid var(--color-hairline);
 }
 
 /* 在统一工作台内微调所有常用曲率，使按钮、标签、面板共享同一条视觉曲线。 */
