@@ -1285,13 +1285,12 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   background-color: var(--color-rail-sel);
 }
 
-/* Windows 自绘标题栏（含最小化/最大化/关闭）恒在最上：页内全屏层与弹窗遮罩一律从标题栏下沿起铺，
-   否则 z-30 全屏页（流水线编辑器 / 历史 / 沉浸编辑）的右上角按钮压在窗口按钮底下——点「关闭」
-   会关掉整个 Mesa；z≥40 的弹窗遮罩则让用户开着弹窗时无法最小化 / 拖动窗口。
-   自带窗口按钮与拖拽区、要整窗覆盖的层（沉浸阅读）加 ccode-covers-titlebar 豁免。macOS 不走这里。 */
+/* Windows 自绘标题栏（含最小化/最大化/关闭）：页内全屏层（z-30 等非模态整页层）从标题栏下沿起铺，
+   避免右上角按钮压在窗口按钮底下；模态弹窗遮罩（.ccode-modal-backdrop，2026-12-21 对齐 macOS 与主流桌面客户端）
+   与整窗覆盖层（ccode-covers-titlebar）照常从 top:0 满窗均匀压暗，消除顶部露出 42px 亮白条的割裂感。 */
 [data-platform="windows"]
   .ccode-app-shell
-  .fixed.inset-0:is(.z-30, .z-40, .z-50, .z-60, .z-70):not(.ccode-covers-titlebar) {
+  .fixed.inset-0:is(.z-30, .z-40, .z-50, .z-60, .z-70):not(.ccode-covers-titlebar):not(.ccode-modal-backdrop) {
   top: var(--ccode-titlebar-h);
 }
 /* 三个平台：z-30 全屏页（全屏阅读 / 编辑、流水线编辑器、保存历史）也从标题栏下沿起铺。它们自己的头一行
@@ -3146,6 +3145,14 @@ select:focus-visible {
 }
 [data-theme$="-light"] .ccode-modal-backdrop {
   background-color: rgb(15 18 24 / 0.22);
+}
+/* 悬浮设置大窗遮罩：不糊化背后正文与侧栏，保持整窗均匀清透压暗（对齐参考图 2） */
+.ccode-modal-backdrop:has(.ccode-settings-modal) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+[data-theme$="-light"] .ccode-modal-backdrop:has(.ccode-settings-modal) {
+  background-color: rgb(15 18 24 / 0.25);
 }
 
 .ccode-modal-panel {

@@ -120,8 +120,7 @@
   - 外部 cmd 拉起用 `/S /K "<整行>"` + 外层 `^` 转义；带 `%` 或换行的参数走 `.cmd` 包装，只有包装里才把 `%` 翻倍。
   - 内嵌终端的 PowerShell 带 `-ExecutionPolicy Bypass`（仅本进程）；复制给用户粘贴的命令写 `.exe` / `.cmd` 绝对路径，
     不写裸名（裸名先命中 npm 的 `.ps1`，被 Restricted 策略拦）；往 shell 写命令以 `\r` 结尾、单引号用 `''` 转义。
-  - 界面：自绘标题栏恒在最上，页内全屏层与 z≥40 遮罩在 Windows 从标题栏下沿起铺，要整窗覆盖的层（沉浸阅读）
-    加 `ccode-covers-titlebar` 且自带拖拽区与 `WindowControls`；WebView2 的刷新 / 打印 / 查找 / 后退快捷键与默认右键
+  - 界面：自绘标题栏恒在最上，页内全屏层（z-30 等非模态层）在 Windows 从标题栏下沿起铺，模态弹窗遮罩（`.ccode-modal-backdrop`）与整窗覆盖层（`ccode-covers-titlebar`，如沉浸阅读）从 `top: 0` 整窗均匀压暗（2026-12-21 对齐 macOS 与主流桌面客户端，消除顶部 42px 亮条割裂；沉浸阅读自带拖拽区与 `WindowControls`）；WebView2 的刷新 / 打印 / 查找 / 后退快捷键与默认右键
     由 `windows-shell.ts` 收口；Windows 10 无 Mica 时 `data-material=none` 回实心底。
     **z-30 全屏页（全屏阅读 / 编辑、流水线编辑器、保存历史）三个平台都从标题栏下沿起铺**（2026-10-25，macOS 上它们的头一行与红绿灯、
     右上帮助 / ⌘K / 待处理叠字）；新增全屏页照用 `fixed inset-0 z-30`，要盖标题栏的才加 `ccode-covers-titlebar` 并自己给红绿灯让位。
