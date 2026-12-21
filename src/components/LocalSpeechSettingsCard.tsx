@@ -14,7 +14,7 @@ import { safeListen } from "../safe-listen";
 import { confirmDialog } from "./ConfirmDialog";
 import { toast } from "../toast";
 
-/** 设置页「通用 → 本地语音识别」卡片：轻量 / 标准 / 质量最好三档模型自选与语言偏好。 */
+/** 设置页「通用 → 本地语音识别」卡片：轻量 / 标准两档模型自选与语言偏好。 */
 export default function LocalSpeechSettingsCard() {
   const [status, setStatus] = useState<LocalSpeechStatusDto | null>(null);
   const [busyModelId, setBusyModelId] = useState<string | null>(null);
@@ -118,7 +118,7 @@ export default function LocalSpeechSettingsCard() {
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-micro leading-relaxed text-l3">
-          三档模型共用同一份运行引擎（只需下一次）。音频仅在本机转写、不上传云端，临时录音识别后立即删除。
+          两档模型共用同一份运行引擎（只需下一次）。音频仅在本机转写、不上传云端，临时录音识别后立即删除。
           {IS_WINDOWS ? "未下载前也可按 Win + H 使用系统听写。" : IS_MAC ? "未下载时沿用 macOS 系统听写。" : ""}
         </p>
         <label className="flex shrink-0 items-center gap-1.5 text-micro text-l2">

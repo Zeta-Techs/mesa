@@ -1,6 +1,6 @@
 /**
  * 本地离线语音识别纯逻辑（配 tests/local-speech.test.ts）：
- * - 对接 Rust `local_speech` 命令（按需下载共享 `sherpa-onnx` 运行时 + 三档模型自选）；
+ * - 对接 Rust `local_speech` 命令（按需下载共享 `sherpa-onnx` 运行时 + 两档模型自选）；
  * - 纯 TypeScript 将 `AudioContext` 采样的 Float32 PCM 重采样并编码为 16kHz 单声道 16-bit WAV；
  * - 决定每次点麦克风时走本地模型、macOS 原生 Web Speech，还是引导下载模型。
  */

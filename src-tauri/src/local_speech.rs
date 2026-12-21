@@ -1,9 +1,8 @@
-//! 本地离线语音识别（按需下载共享 `sherpa-onnx` 运行时 + 三档模型自选）。
+//! 本地离线语音识别（按需下载共享 `sherpa-onnx` 运行时 + 两档模型自选）。
 //!
 //! 档位（运行时只需下载一次，切换已下载模型即时生效）：
 //! - 轻量：`Whisper Tiny (INT8)`（~99 MB）——老机器 / 磁盘紧张 / 超快响应；
-//! - 标准（默认推荐）：`SenseVoice-Small (INT8)`（~226 MB）——中英混说、自动标点、CPU 速度最快；
-//! - 质量最好：`Whisper Large-v3-Turbo (INT8)`（~989 MB）——长段英文与专业术语准确率最高。
+//! - 标准（默认推荐）：`SenseVoice-Small (INT8)`（~226 MB）——中英混说、自动标点、CPU 速度最快。
 //!
 //! 全部文件落盘 `ccode_home/speech/`（遵循用户「数据与存储」盘符选择）；
 //! 运行时归档严格校验官方 SHA-256，模型优先走 `hf-mirror.com` 失败回落 `huggingface.co`；
@@ -63,12 +62,6 @@ const WHISPER_TINY_FILES: &[ModelFileSpec] = &[
     ModelFileSpec { name: "tiny-decoder.int8.onnx", bytes: 89_855_401 },
 ];
 
-const WHISPER_TURBO_FILES: &[ModelFileSpec] = &[
-    ModelFileSpec { name: "turbo-tokens.txt", bytes: 816_730 },
-    ModelFileSpec { name: "turbo-encoder.int8.onnx", bytes: 674_716_297 },
-    ModelFileSpec { name: "turbo-decoder.int8.onnx", bytes: 361_080_764 },
-];
-
 pub(crate) const MODEL_CATALOG: &[ModelSpec] = &[
     ModelSpec {
         id: "whisper-tiny-int8",
@@ -89,16 +82,6 @@ pub(crate) const MODEL_CATALOG: &[ModelSpec] = &[
         repo: "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
         recommended: true,
         files: SENSE_VOICE_FILES,
-    },
-    ModelSpec {
-        id: "whisper-turbo-int8",
-        tier: "质量最好",
-        label: "Whisper Large-v3-Turbo (INT8)",
-        summary: "英文学术长句与专业术语准确率最高，需约 1 GB 空间",
-        arch: ModelArch::Whisper,
-        repo: "csukuangfj/sherpa-onnx-whisper-turbo",
-        recommended: false,
-        files: WHISPER_TURBO_FILES,
     },
 ];
 
@@ -529,7 +512,7 @@ async fn download_to_file_with_fallback(
     let parent = dest.parent().ok_or("无效下载路径")?;
     fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
     let part = dest.with_extension("part");
-    let client = crate::net::client(crate::net::Route::Outbound, Some(Duration::from_secs(45 * 60)))?;
+    let client = crate::net::client(crate::net::Route::Outbound, Some(Duration::from_secs(30 * 60)))?;
     let mut last_err = String::new();
 
     for url in urls {
@@ -1006,12 +989,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn model_catalog_has_light_standard_best_tiers() {
-        assert_eq!(MODEL_CATALOG.len(), 3);
+    fn model_catalog_has_light_and_standard_tiers() {
+        assert_eq!(MODEL_CATALOG.len(), 2);
         let tiers: Vec<&str> = MODEL_CATALOG.iter().map(|m| m.tier).collect();
-        assert_eq!(tiers, vec!["轻量", "标准", "质量最好"]);
+        assert_eq!(tiers, vec!["轻量", "标准"]);
         assert!(MODEL_CATALOG[0].total_bytes() < MODEL_CATALOG[1].total_bytes());
-        assert!(MODEL_CATALOG[1].total_bytes() < MODEL_CATALOG[2].total_bytes());
         assert!(MODEL_CATALOG[1].recommended);
     }
 
@@ -1024,7 +1006,7 @@ mod tests {
         assert!(sv.contains(&"--sense-voice-language=zh".to_string()));
         assert!(sv.contains(&"--sense-voice-use-itn=1".to_string()));
 
-        let wh = build_infer_args(&MODEL_CATALOG[2], dir, "auto", 2, wav);
+        let wh = build_infer_args(&MODEL_CATALOG[0], dir, "auto", 2, wav);
         assert!(wh.iter().any(|a| a.starts_with("--whisper-encoder=")));
         assert!(wh.iter().any(|a| a.starts_with("--whisper-decoder=")));
         assert!(wh.contains(&"--whisper-language=".to_string()));
