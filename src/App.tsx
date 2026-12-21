@@ -2498,7 +2498,7 @@ function App() {
           {!isIconOnly && <span className="truncate">新项目</span>}
         </button>
       </RailTooltip>
-      <RailTooltip label="专家团" collapsed={isIconOnly}>
+      <RailTooltip label="模板库" collapsed={isIconOnly}>
         <button
           type="button"
           onClick={() => {
@@ -2506,8 +2506,8 @@ function App() {
             setPage("workbench");
           }}
           aria-current={page === "workbench" ? "page" : undefined}
-          aria-label="专家团"
-          title={`专家团${keyHint("workbench")}`}
+          aria-label="模板库"
+          title={`模板库${keyHint("workbench")}`}
           className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors ${
             isIconOnly ? "justify-center" : "px-2.5"
           } ${
@@ -2522,7 +2522,7 @@ function App() {
             className={`${isIconOnly ? "" : "mr-2.5 shrink-0"} ${page === "workbench" ? "text-l1" : "text-l2"}`}
             aria-hidden="true"
           />
-          {!isIconOnly && <span className="truncate">专家团</span>}
+          {!isIconOnly && <span className="truncate">模板库</span>}
         </button>
       </RailTooltip>
       <RailTooltip label="对话管理" collapsed={isIconOnly}>

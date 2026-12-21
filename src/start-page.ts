@@ -9,7 +9,7 @@ import { pathWithin, samePath } from "./path-utils.ts";
 
 export const START_PAGE_OPTIONS = [
   { id: "last-place", label: "上次待的地方" },
-  { id: "workbench", label: "专家团" },
+  { id: "workbench", label: "模板库" },
   { id: "last-chat", label: "上次的对话" },
   { id: "last-project", label: "上次的项目" },
   { id: "new-chat", label: "新对话" },

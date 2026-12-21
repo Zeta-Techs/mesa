@@ -598,6 +598,7 @@ export default function CommandPalette({
                   p.id,
                   "页面",
                   "page",
+                  ...(p.id === "workbench" ? ["专家团", "流程模板", "template", "mobanku"] : []),
                   ...(p.id === "skills" || p.id === "mcp" ? ["工具库", "tools"] : []),
                 ],
               },

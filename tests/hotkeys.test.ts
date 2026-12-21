@@ -101,7 +101,7 @@ test("PAGE_HOTKEY_DEFS：七页、顺序同展开的侧栏、不含已退役项�
   );
   assert.deepEqual(
     PAGE_HOTKEY_DEFS.slice(0, 2).map((p) => p.label),
-    ["专家团", "对话管理"],
+    ["模板库", "对话管理"],
     "字同侧栏入口",
   );
   const combos = PAGE_HOTKEY_DEFS.map((p) => p.combo);

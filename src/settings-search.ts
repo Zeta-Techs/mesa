@@ -306,7 +306,7 @@ export const SETTING_CONTROLS_INDEX: readonly SettingControlEntry[] = [
       "hotkeys",
       p.label,
       p.id === "workbench"
-        ? ["专家团快捷键", "发起研讨", "独立会审入口"]
+        ? ["模板库快捷键", "专家团", "专家团快捷键", "流程模板", "发起研讨", "独立会审入口"]
         : [`${p.label}快捷键`, p.id],
     ),
   ),
@@ -400,7 +400,7 @@ export function parseSettingTargetReq(
         : !rawControl && rawSection === "project-assistant"
           ? "项目助手"
           : !rawControl && (rawSection === "consult" || rawSection === "expert-teams")
-            ? "专家团"
+            ? "模板库"
             : !rawControl && rawSection === "update"
               ? "检查更新"
               : null;

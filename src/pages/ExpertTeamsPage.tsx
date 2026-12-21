@@ -349,7 +349,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
   return (
     <PageFrame width="wide" fill>
       <PageHeader
-        title="专家团"
+        title="模板库"
         meta="研究流程模板、岗位协作预设与我的任务包"
       />
 
@@ -360,7 +360,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           className="ccode-well mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-cta-bd/30 px-3.5 py-2 text-xs"
         >
           <p className="text-l1">
-            挑下方一套专家团直接建项目，或先建一个空项目。
+            挑下方一套流程模板直接建项目，或先建一个空项目。
           </p>
           <button
             type="button"

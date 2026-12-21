@@ -8,6 +8,7 @@ import {
   Clock,
   ChevronRight,
   Columns2,
+  Compass,
   BookOpen,
   ListOrdered,
   ListX,
@@ -20,7 +21,6 @@ import {
   GitFork,
   FolderOpen,
   MessageCircle,
-  MessageSquare,
   MessagesSquare,
   MoreHorizontal,
   Pencil,
@@ -1863,7 +1863,15 @@ function ProjectTreeBody({
     const unread = !selected && run != null && unreadSet.has(unreadKeyOf(run));
     const rowDot = withUnread(r.dot, unread);
     const inStep = stepLabel !== undefined;
-    const Icon = inStep ? null : r.kind === "terminal" ? SquareTerminal : r.kind === "new" ? SquarePen : null;
+    const Icon = inStep
+      ? null
+      : r.main
+        ? Compass
+        : r.kind === "terminal"
+          ? SquareTerminal
+          : r.kind === "new"
+            ? SquarePen
+            : null;
     const text = stepLabel || (r.kind === "chat" ? sidebarChatTitle(r.label, folderName) : r.label);
     return (
       <div
@@ -1896,7 +1904,14 @@ function ProjectTreeBody({
           }`}
           style={depth > 0 ? { paddingLeft: `${0.5 + (Math.min(depth, 3) - 1) * 0.875}rem` } : undefined}
         >
-          {Icon && <Icon size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />}
+          {Icon && (
+            <Icon
+              size={13}
+              strokeWidth={1.8}
+              aria-hidden="true"
+              className={`shrink-0 ${r.main ? "text-cta/85" : "text-l4"}`}
+            />
+          )}
           {depth > 0 && (
             <span aria-hidden="true" className="relative h-8 w-2.5 shrink-0" data-fork-link>
               <span className="absolute left-0.5 top-1 h-3 w-2 rounded-bl-[3px] border-b border-l border-l4" />
@@ -1986,21 +2001,29 @@ function ProjectTreeBody({
         data-rail-chat-group="1"
         className="ml-3.5 space-y-[3px] pb-1 pl-1 pt-[3px]"
       >
-        {showMainEntryRow && project && (
-          <div className="group/chat relative grid h-8 grid-cols-[1fr_auto] items-center rounded-md transition-colors hover:bg-hover">
-            <button
-              type="button"
-              data-rail-nav
-              data-rail-main-entry={project.path}
-              onClick={() => onSelect(project.path)}
-              title={`打开「${name}」的主对话`}
-              className="flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2 pr-1.5 text-l1"
-            >
-              <MessageSquare size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l4" />
-              <RailTitle text="主对话" />
-            </button>
-          </div>
-        )}
+        {showMainEntryRow && project && (() => {
+          const modeHint =
+            normalizeWorkMode(project.workMode) === "research"
+              ? "科研"
+              : normalizeWorkMode(project.workMode) === "coding"
+                ? "研发"
+                : "";
+          return (
+            <div className="group/chat relative grid h-8 grid-cols-[1fr_auto] items-center rounded-md transition-colors hover:bg-hover">
+              <button
+                type="button"
+                data-rail-nav
+                data-rail-main-entry={project.path}
+                onClick={() => onSelect(project.path)}
+                title={`打开「${name}」的${modeHint}主对话（总控流程、子任务与审阅）`}
+                className="flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2 pr-1.5 text-l1"
+              >
+                <Compass size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta/85" />
+                <RailTitle text="主对话" />
+              </button>
+            </div>
+          );
+        })()}
         {openedMain.map((r) => renderOpenRow(r))}
         {pinnedRows.map((r) => (
           <Fragment key={chatKey(r.s)}>

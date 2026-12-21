@@ -181,7 +181,7 @@ test("R29 / M14 & V29A：T19 合并/收归旧入口别名与平台条件过滤�
   });
   assert.deepEqual(parseSettingTargetReq("expert-teams"), {
     sectionId: "hotkeys",
-    controlTitle: "专家团",
+    controlTitle: "模板库",
   });
   const encoded = formatSettingTargetReq("appearance", "侧栏 / 顶栏透明度");
   assert.equal(resolveSettingSection(encoded), "appearance");

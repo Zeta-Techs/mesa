@@ -14,7 +14,7 @@ const ctx = { hasLastChat: true, lastProjectPath: "/p/a", projectPaths: ["/p/b",
 test("启动时进入：五种去处，默认「上次待的地方」，旧存值与未知值回落「上次待的地方」", () => {
   assert.deepEqual(
     START_PAGE_OPTIONS.map((o) => o.label),
-    ["上次待的地方", "专家团", "上次的对话", "上次的项目", "新对话"],
+    ["上次待的地方", "模板库", "上次的对话", "上次的项目", "新对话"],
   );
   for (const old of ["terminal", "sessions", "workspaces", undefined, 3]) {
     assert.equal(normalizeStartPage(old), "last-place");

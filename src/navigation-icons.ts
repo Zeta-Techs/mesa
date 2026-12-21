@@ -7,16 +7,16 @@ import {
   Folder,
   FolderPlus,
   Layers,
+  LayoutGrid,
   MessageCirclePlus,
   MessagesSquare,
   Settings,
   SquareTerminal,
-  Users,
   Wand2,
 } from "lucide-react";
 
 export const NAV_ICONS = {
-  workbench: Users,
+  workbench: LayoutGrid,
   workspaces: Folder,
   terminal: SquareTerminal,
   sessions: MessagesSquare,
