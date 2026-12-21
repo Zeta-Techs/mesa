@@ -3584,8 +3584,8 @@ select:focus-visible {
 .ccode-rail-fade {
   overflow: hidden;
   white-space: nowrap;
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent);
 }
 /* 侧栏长标题悬停自然滚动（RailTitle）：短标题零遮罩，溢出常态柔和右渐隐，滚动时双侧柔边、到达末尾解除右缘遮罩清晰展示尾字 */
 .ccode-rail-marquee {
@@ -3599,8 +3599,8 @@ select:focus-visible {
   will-change: transform;
 }
 .ccode-rail-marquee[data-rail-overflow="1"][data-rail-marquee="idle"] {
-  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
-  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent);
 }
 .ccode-rail-marquee[data-rail-marquee="moving"],
 .ccode-rail-marquee[data-rail-marquee="returning"] {

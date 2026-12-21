@@ -1765,7 +1765,7 @@ function ProjectTreeBody({
           {!dot && !(origin && originTag) && !isPicked && s.updatedAt && (
             <span
               data-chat-reltime
-              className={`shrink-0 pl-3 pr-2 text-micro tabular-nums text-l4 ${
+              className={`shrink-0 pl-4 pr-2 text-micro tabular-nums text-l4/75 ${
                 menuOpen ? "hidden" : "inline group-hover/chat:hidden group-focus-within/chat:hidden"
               }`}
             >
@@ -3075,7 +3075,7 @@ function ProjectTreeBody({
             delete el.dataset.scrolling;
           }, 900);
         }}
-        className="ccode-rail-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1.5 pb-3 pt-3 [mask-image:linear-gradient(to_bottom,transparent,black_6px,black_calc(100%_-_12px),transparent)]"
+        className="ccode-rail-scroll min-h-0 flex-1 overflow-y-auto overflow-x-hidden px-1.5 pb-5 pt-3 [mask-image:linear-gradient(to_bottom,transparent,black_6px,black_calc(100%_-_28px),transparent)]"
       >
         {/* 置顶的对话（2026-10-24）：跨课题钉在最上面，原课题下不重复列 */}
         {pinnedList.length > 0 && (

@@ -3068,10 +3068,8 @@ function App() {
                       onClick={() => void openQuickChat()}
                       aria-label="新对话"
                       title={`新对话：直接开一段空白对话，默认在随手聊里，可在输入框内换项目${keyHint("new-chat")}`}
-                      className={`group/new relative mb-1 flex h-8 w-full items-center rounded-lg text-sm font-medium text-l1 transition-colors ${
-                        collapsed
-                          ? "justify-center hover:bg-hover"
-                          : "border border-hairline/70 bg-l1/[0.04] px-2.5 hover:border-hairline hover:bg-l1/[0.08]"
+                      className={`group/new relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm font-medium text-l1 transition-colors hover:bg-hover ${
+                        collapsed ? "justify-center" : "px-2.5"
                       }`}
                     >
                       <NAV_ICONS.quickChat
