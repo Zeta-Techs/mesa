@@ -1,0 +1,272 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import test from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import {
+  deriveProjectSubsessions,
+  deriveRevisitChoiceCopy,
+} from "../src/main-chat-subsessions.ts";
+import type { RunOverviewInput } from "../src/run-overview.ts";
+import type { WorkspaceDto } from "../src/types.ts";
+
+function makeWs(overrides: Partial<WorkspaceDto> & { name: string; worktreePath: string; repoPath: string }): WorkspaceDto {
+  return {
+    id: `ws-${overrides.name}`,
+    branch: `mesa/${overrides.name}`,
+    status: "active",
+    createdAt: "2026-12-21T08:00:00Z",
+    mergedAt: null,
+    ...overrides,
+  };
+}
+
+test("deriveProjectSubsessions：按等你确认 → 进行中 → 待审阅 → 子对话排序，排除主对话/终端/已合入工作区", () => {
+  const projectRoot = "C:\\Projects\\HER";
+  const workspaces: WorkspaceDto[] = [
+    makeWs({ name: "lit-search", repoPath: projectRoot, worktreePath: "C:\\Projects\\HER\\.ccode\\ws\\lit-search" }),
+    makeWs({ name: "lit-notes", repoPath: projectRoot, worktreePath: "C:\\Projects\\HER\\.ccode\\ws\\lit-notes" }),
+    makeWs({
+      name: "done-outline",
+      repoPath: projectRoot,
+      worktreePath: "C:\\Projects\\HER\\.ccode\\ws\\done-outline",
+      mergedAt: "2026-12-21T09:00:00Z",
+    }),
+    makeWs({ name: "other-proj", repoPath: "C:\\Projects\\Other", worktreePath: "C:\\Projects\\Other\\.ccode\\ws\\x" }),
+  ];
+
+  const liveTabs: RunOverviewInput[] = [
+    {
+      tabId: "tab-main",
+      title: "主对话",
+      cwd: projectRoot,
+      reuseKey: "project-main:c:/projects/her",
+      running: true,
+      attention: "working",
+    },
+    {
+      tabId: "tab-notes",
+      title: "文献精读",
+      cwd: "C:\\Projects\\HER\\.ccode\\ws\\lit-notes",
+      running: true,
+      attention: "confirm",
+    },
+    {
+      tabId: "tab-child",
+      title: "补充公式核对",
+      cwd: projectRoot,
+      running: true,
+      attention: "working",
+    },
+    {
+      tabId: "tab-shell",
+      title: "终端",
+      cwd: projectRoot,
+      running: true,
+      shell: true,
+    },
+  ];
+
+  const items = deriveProjectSubsessions({
+    projectRoot,
+    mainTabId: "tab-main",
+    liveTabs,
+    workspaces,
+    isWindows: true,
+  });
+
+  assert.deepEqual(
+    items.map((i) => [i.title, i.status, i.statusLabel, i.canReview]),
+    [
+      ["文献精读", "awaiting", "等你确认", true],
+      ["补充公式核对", "working", "进行中", false],
+      ["lit-search", "review", "待审阅", true],
+    ],
+  );
+});
+
+test("deriveRevisitChoiceCopy：区分回访补充与返工，生成原对话继续与新开干净对话二选一文案", () => {
+  const revisitActive = deriveRevisitChoiceCopy(
+    { kind: "revisit", targetStepName: "文献检索", targetWorkspaceName: "lit-search" },
+    true,
+  );
+  assert.equal(revisitActive.recommended, "continue");
+  assert.equal(revisitActive.continueLabel, "在原「文献检索」对话继续");
+  assert.equal(revisitActive.freshLabel, "新开干净对话");
+
+  const reworkNoActive = deriveRevisitChoiceCopy(
+    { kind: "propose_rework", targetStepName: "综述初稿", targetWorkspaceName: "draft" },
+    false,
+  );
+  assert.equal(reworkNoActive.recommended, "fresh");
+  assert.equal(reworkNoActive.freshLabel, "新开干净对话返工");
+});
+
+const uiBundle = await build({
+  stdin: {
+    contents: `
+      export { createElement, act } from 'react';
+      export { createRoot } from 'react-dom/client';
+      export { default as MainChatSubsessionStrip, MainChatRevisitChoiceActions } from './src/components/MainChatSubsessionStrip';
+      export { useAppStore } from './src/store';
+      export { subscribeRightPaneModuleRequest } from './src/right-pane';
+    `,
+    resolveDir: process.cwd(),
+    loader: "tsx",
+  },
+  bundle: true,
+  write: false,
+  format: "cjs",
+  platform: "node",
+  jsx: "automatic",
+  define: { "import.meta.env.DEV": "false" },
+  external: ["react", "react-dom/client", "react/jsx-runtime"],
+  loader: { ".css": "empty", ".png": "dataurl", ".svg": "empty" },
+});
+
+function loadExports() {
+  const req = createRequire(import.meta.url);
+  const mod = { exports: {} as Record<string, any> };
+  new Function("require", "module", "exports", uiBundle.outputFiles[0].text)(req, mod, mod.exports);
+  return mod.exports;
+}
+
+test("MainChatSubsessionStrip 与 MainChatRevisitChoiceActions：实时展示子任务会话并一键切看/审阅与二选一触发", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+  let cb = 1;
+  Object.assign(dom.window, {
+    __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+    __TAURI_INTERNALS__: {
+      transformCallback: () => cb++,
+      invoke: async (cmd: string) => {
+        if (cmd === "list_workspaces") {
+          return [
+            makeWs({ name: "lit-search", repoPath: "/proj/her", worktreePath: "/proj/her/.ccode/ws/lit-search" }),
+            makeWs({ name: "lit-notes", repoPath: "/proj/her", worktreePath: "/proj/her/.ccode/ws/lit-notes" }),
+          ];
+        }
+        return null;
+      },
+    },
+  });
+
+  const {
+    createElement: h,
+    act,
+    createRoot,
+    MainChatSubsessionStrip,
+    MainChatRevisitChoiceActions,
+    useAppStore,
+    subscribeRightPaneModuleRequest,
+  } = loadExports();
+
+  const paneEvents: string[] = [];
+  const unsubPane = subscribeRightPaneModuleRequest((m: string) => paneEvents.push(m));
+
+  useAppStore.setState({
+    focusTabReq: null,
+    terminalRunInputs: [
+      {
+        tabId: "tab-main",
+        title: "主对话",
+        cwd: "/proj/her",
+        reuseKey: "project-main:/proj/her",
+        running: true,
+      },
+      {
+        tabId: "tab-notes",
+        title: "文献精读",
+        cwd: "/proj/her/.ccode/ws/lit-notes",
+        running: true,
+        attention: "working",
+      },
+    ],
+  });
+
+  const root = createRoot(dom.window.document.getElementById("root")!);
+  const doc = dom.window.document;
+
+  try {
+    await act(async () => {
+      root.render(
+        h(MainChatSubsessionStrip, {
+          cwd: "/proj/her",
+          tabId: "tab-main",
+          reuseKey: "project-main:/proj/her",
+          active: true,
+        }),
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const strip = doc.querySelector('[data-testid="main-chat-subsession-strip"]');
+    assert.ok(strip, "有活跃/待审阅子任务会话时应在主对话顶部渲染紧凑进度条");
+    assert.ok(strip.textContent?.includes("文献精读") && strip.textContent?.includes("进行中"));
+    assert.ok(strip.textContent?.includes("lit-search") && strip.textContent?.includes("待审阅"));
+
+    // 点击「切去查看」聚焦文献精读标签
+    const openNotesBtn = Array.from(strip.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("切去查看"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(openNotesBtn);
+    await act(async () => {
+      openNotesBtn.click();
+    });
+    assert.equal(useAppStore.getState().focusTabReq, "tab-notes");
+
+    // 点击「去审阅」直接打开右栏科研签字台
+    const reviewBtn = Array.from(strip.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("去审阅"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(reviewBtn);
+    await act(async () => {
+      reviewBtn.click();
+    });
+    assert.ok(paneEvents.includes("research"));
+
+    // 二选一确认按钮组：同时暴露原对话继续与新开干净对话
+    const choices: string[] = [];
+    await act(async () => {
+      root.render(
+        h(MainChatRevisitChoiceActions, {
+          card: { kind: "revisit", targetStepName: "文献检索", targetWorkspaceName: "lit-search", requiresConfirmation: true },
+          hasActiveConversation: true,
+          busy: false,
+          onChooseContinue: () => choices.push("continue"),
+          onChooseFresh: () => choices.push("fresh"),
+        }),
+      );
+    });
+    const contBtn = doc.querySelector('[data-revisit-choice="continue"]') as HTMLButtonElement | null;
+    const freshBtn = doc.querySelector('[data-revisit-choice="fresh"]') as HTMLButtonElement | null;
+    assert.ok(contBtn && freshBtn, "回访卡应同时渲染「在原对话继续」与「新开干净对话」两个选项");
+    await act(async () => {
+      contBtn.click();
+      freshBtn.click();
+    });
+    assert.deepEqual(choices, ["continue", "fresh"]);
+  } finally {
+    unsubPane();
+    await act(async () => root.unmount());
+    dom.window.close();
+    for (const [key, desc] of restore) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+  }
+});

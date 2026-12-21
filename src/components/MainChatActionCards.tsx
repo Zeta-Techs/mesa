@@ -65,6 +65,8 @@ import { resolveProjectEntryRoute } from "../workspace-flow";
 import type { ComposerSeed } from "./ChatComposer";
 import KickoffHost from "./KickoffHost";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
+import { MainChatRevisitChoiceActions } from "./MainChatSubsessionStrip";
+import { buildWorkspaceTerminalRequest } from "../pipeline-start";
 import MainChatReviewProposalCard from "./MainChatReviewProposalCard";
 import ProjectAutoCollabPanel, { refreshProjectAutoCollab, useProjectAutoCollab } from "./ProjectAutoCollabPanel";
 import { isIndependentReviewProposal, useMainChatAutoCollab } from "./useMainChatAutoCollab";
@@ -469,7 +471,11 @@ export default function MainChatActionCards({
   );
 
   const executeReadyCard = useCallback(
-    async (targetRoot: string, card: MainChatActionCardDto): Promise<string> => {
+    async (
+      targetRoot: string,
+      card: MainChatActionCardDto,
+      revisitMode?: "continue" | "fresh",
+    ): Promise<string> => {
       if (!(ALLOWED_MAIN_CHAT_ACTION_KINDS as readonly string[]).includes(card.kind)) {
         throw new Error("该动作不在 Mesa 主对话受控白名单内");
       }
@@ -607,6 +613,17 @@ export default function MainChatActionCards({
           return "已在右侧展开资料与文献导入面板";
         }
         case "revisit": {
+          if (revisitMode === "fresh") {
+            const cfg = await readCfg();
+            const hit = findTargetStep(cfg);
+            if (hit) {
+              await kickoff.openS07Choice({
+                stepIndex: hit.index,
+                stepName: hit.step.name,
+              });
+              return `已为「${hit.step.name}」打开新对话启动确认`;
+            }
+          }
           const inlineBlocks = getInlineTaskBlocks(targetRoot, IS_WINDOWS);
           const hitInline = inlineBlocks.find(
             (b) =>
@@ -621,7 +638,7 @@ export default function MainChatActionCards({
           const activeWs = wsList.find(
             (w) =>
               samePath(w.repoPath, targetRoot, IS_WINDOWS) &&
-              w.name === card.targetWorkspaceName &&
+              (w.name === card.targetWorkspaceName || w.name === card.targetStepName) &&
               w.status === "active" &&
               !w.mergedAt,
           );
@@ -633,8 +650,12 @@ export default function MainChatActionCards({
               );
             if (liveTab) {
               useAppStore.getState().setFocusTabReq(liveTab.tabId);
-              return `已切到「${card.targetStepName ?? activeWs.name}」现有对话标签`;
+              return `已切到「${card.targetStepName ?? activeWs.name}」原对话标签`;
             }
+            const req = await buildWorkspaceTerminalRequest(activeWs);
+            useAppStore.getState().setPendingTerminal(req);
+            useAppStore.getState().setPage("terminal");
+            return `已接回「${card.targetStepName ?? activeWs.name}」原任务对话`;
           }
           const cfg = await readCfg();
           const hit = findTargetStep(cfg);
@@ -671,6 +692,42 @@ export default function MainChatActionCards({
           return "已打开多模型协作发起面板";
         }
         case "propose_rework": {
+          if (revisitMode === "fresh") {
+            const cfg = await readCfg();
+            const hit = findTargetStep(cfg);
+            if (hit) {
+              await kickoff.openS07Choice({
+                stepIndex: hit.index,
+                stepName: hit.step.name,
+              });
+              return `已为「${hit.step.name}」打开新对话返工启动确认`;
+            }
+          }
+          if (revisitMode === "continue") {
+            const wsList = (await invoke<WorkspaceDto[] | null>("list_workspaces").catch(() => null)) ?? [];
+            const activeWs = wsList.find(
+              (w) =>
+                samePath(w.repoPath, targetRoot, IS_WINDOWS) &&
+                (w.name === card.targetWorkspaceName || w.name === card.targetStepName) &&
+                w.status === "active" &&
+                !w.mergedAt,
+            );
+            if (activeWs) {
+              const liveTab = useAppStore
+                .getState()
+                .terminalRunInputs.find(
+                  (r) => !r.preview && r.cwd && samePath(r.cwd, activeWs.worktreePath, IS_WINDOWS),
+                );
+              if (liveTab) {
+                useAppStore.getState().setFocusTabReq(liveTab.tabId);
+                return `已切回「${card.targetStepName ?? activeWs.name}」原对话继续修改`;
+              }
+              const req = await buildWorkspaceTerminalRequest(activeWs);
+              useAppStore.getState().setPendingTerminal(req);
+              useAppStore.getState().setPage("terminal");
+              return `已接回「${card.targetStepName ?? activeWs.name}」原任务对话继续修改`;
+            }
+          }
           if (card.targetStepIndex) {
             await runAssistantAction(
               {
@@ -720,7 +777,7 @@ export default function MainChatActionCards({
   );
 
   const handleExecuteCard = useCallback(
-    async (card: MainChatActionCardDto) => {
+    async (card: MainChatActionCardDto, revisitMode?: "continue" | "fresh") => {
       const targetRoot = currentRootRef.current;
       if (!targetRoot) return;
 
@@ -774,7 +831,7 @@ export default function MainChatActionCards({
             return;
           }
 
-          const resultSummary = await executeReadyCard(targetRoot, prep.card);
+          const resultSummary = await executeReadyCard(targetRoot, prep.card, revisitMode);
           const updated = await invoke<MainChatActionCardDto>(
             "record_main_chat_action_outcome",
             {
@@ -1034,31 +1091,49 @@ export default function MainChatActionCards({
                 )}
 
                 {(pres.canExecute || pres.canInspectCurrent) && (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {pres.canExecute && pres.primaryButtonLabel && (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        data-testid="mesa-action-card-confirm"
-                        onClick={() => void handleExecuteCard(card)}
-                        className={
-                          card.requiresConfirmation ? primaryActionClass : secondaryActionClass
-                        }
-                      >
-                        {isBusy ? "正在核对并执行…" : pres.primaryButtonLabel}
-                      </button>
-                    )}
-                    {pres.canInspectCurrent && (
-                      <button
-                        type="button"
-                        data-testid="mesa-action-card-inspect-current"
-                        onClick={() => openCurrentStateOnly(card)}
-                        className={secondaryActionClass}
-                      >
-                        查看当前最新状态
-                      </button>
-                    )}
-                  </div>
+                  pres.canExecute && (card.kind === "revisit" || card.kind === "propose_rework") ? (
+                    <MainChatRevisitChoiceActions
+                      card={card}
+                      hasActiveConversation={Boolean(
+                        terminalRunInputs.some(
+                          (r) =>
+                            !r.preview &&
+                            r.cwd &&
+                            ((card.targetWorkspaceName && r.cwd.includes(card.targetWorkspaceName)) ||
+                              (card.targetStepName && r.title === card.targetStepName)),
+                        ),
+                      )}
+                      busy={isBusy}
+                      onChooseContinue={() => void handleExecuteCard(card, "continue")}
+                      onChooseFresh={() => void handleExecuteCard(card, "fresh")}
+                    />
+                  ) : (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {pres.canExecute && pres.primaryButtonLabel && (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          data-testid="mesa-action-card-confirm"
+                          onClick={() => void handleExecuteCard(card)}
+                          className={
+                            card.requiresConfirmation ? primaryActionClass : secondaryActionClass
+                          }
+                        >
+                          {isBusy ? "正在核对并执行…" : pres.primaryButtonLabel}
+                        </button>
+                      )}
+                      {pres.canInspectCurrent && (
+                        <button
+                          type="button"
+                          data-testid="mesa-action-card-inspect-current"
+                          onClick={() => openCurrentStateOnly(card)}
+                          className={secondaryActionClass}
+                        >
+                          查看当前最新状态
+                        </button>
+                      )}
+                    </div>
+                  )
                 )}
               </div>
             );

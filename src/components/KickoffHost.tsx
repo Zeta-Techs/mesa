@@ -166,9 +166,12 @@ export default function KickoffHost({
           }`}
         >
           <div className="flex items-center justify-between gap-2">
-            <span className={`${compact ? "text-micro" : "text-xs"} font-medium text-l1`}>
-              选择「{s07State.step.name}」的执行方式
-            </span>
+            <div className="min-w-0">
+              <span className={`${compact ? "text-micro" : "text-xs"} font-medium text-l1`}>
+                选择「{s07State.step.name}」的执行方式
+              </span>
+              <span className="ml-2 text-micro text-l3">下一步可按需切换模型与权限</span>
+            </div>
             <button
               type="button"
               disabled={s07State.loading}
