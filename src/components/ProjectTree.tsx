@@ -8,7 +8,7 @@ import {
   Clock,
   ChevronRight,
   Columns2,
-  Compass,
+  MessageSquareText,
   BookOpen,
   ListOrdered,
   ListX,
@@ -1866,7 +1866,7 @@ function ProjectTreeBody({
     const Icon = inStep
       ? null
       : r.main
-        ? Compass
+        ? MessageSquareText
         : r.kind === "terminal"
           ? SquareTerminal
           : r.kind === "new"
@@ -1906,10 +1906,10 @@ function ProjectTreeBody({
         >
           {Icon && (
             <Icon
-              size={13}
-              strokeWidth={1.8}
+              size={13.5}
+              strokeWidth={1.65}
               aria-hidden="true"
-              className={`shrink-0 ${r.main ? "text-cta/85" : "text-l4"}`}
+              className={`shrink-0 ${r.main ? (selected ? "text-l2" : "text-l3") : "text-l4"}`}
             />
           )}
           {depth > 0 && (
@@ -2018,7 +2018,7 @@ function ProjectTreeBody({
                 title={`打开「${name}」的${modeHint}主对话（总控流程、子任务与审阅）`}
                 className="flex h-8 min-w-0 items-center gap-2 rounded-lg pl-2 pr-1.5 text-l1"
               >
-                <Compass size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta/85" />
+                <MessageSquareText size={13.5} strokeWidth={1.65} aria-hidden="true" className="shrink-0 text-l3" />
                 <RailTitle text="主对话" />
               </button>
             </div>
