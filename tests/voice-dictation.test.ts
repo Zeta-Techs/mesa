@@ -37,6 +37,9 @@ test("voiceErrorMessage 给出直白提示与平台系统听写指引", () => {
   assert.match(voiceErrorMessage("not-allowed", true), /麦克风/);
   assert.match(voiceErrorMessage("not-allowed", true), /Fn/);
   assert.match(voiceErrorMessage("audio-capture", false), /Win \+ H/);
+  assert.match(voiceErrorMessage("network", false), /本地语音识别/);
+  assert.doesNotMatch(voiceErrorMessage("network", false), /暂时连接不上/);
+  assert.match(voiceErrorMessage("network", true), /暂时连接不上/);
 });
 
 test("assembleSpeechTranscript 消除 WKWebView 累计覆写与首尾重叠重复", () => {

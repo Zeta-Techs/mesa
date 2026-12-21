@@ -44,6 +44,7 @@ import { listen } from "@tauri-apps/api/event";
 import { safeListen } from "../safe-listen";
 import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
 import { openSystemPermissionGuide, SystemPermissionsPanel } from "../components/SystemPermissionDialog";
+import LocalSpeechSettingsCard from "../components/LocalSpeechSettingsCard";
 import { applyTheme, useAppStore } from "../store";
 import type { AppSettings } from "../store";
 import {
@@ -2215,6 +2216,8 @@ export default function SettingsPage({
 
         <SubHeading title="系统权限" />
         <SystemPermissionsPanel />
+        <SubHeading title="本地语音识别" />
+        <LocalSpeechSettingsCard />
       </Section>
 
       {/* 快捷键：点击绑定钮进入录制态，按下新组合即保存；空串 = 禁用 */}

@@ -56,6 +56,7 @@ mod session_builtin_tools;
 mod hooks;
 mod html_preview;
 mod inbox_snapshot;
+mod local_speech;
 #[cfg(test)]
 mod mirror_contracts_tests;
 #[cfg(test)]
@@ -1363,6 +1364,11 @@ pub fn run() {
             route_check::route_exit_type,
             settings::app_storage_usage,
             settings::clear_storage_entry,
+            local_speech::local_speech_status,
+            local_speech::local_speech_download,
+            local_speech::local_speech_cancel,
+            local_speech::local_speech_remove,
+            local_speech::local_speech_transcribe,
             settings::scan_orphan_worktrees,
             settings::prune_orphan_worktrees,
             uninstall::uninstall_mesa,

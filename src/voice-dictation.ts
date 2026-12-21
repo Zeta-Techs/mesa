@@ -140,7 +140,9 @@ export function voiceErrorMessage(code: string | undefined, isMac: boolean): str
     case "no-speech":
       return "没有听到说话声，已停止听写";
     case "network":
-      return `语音识别服务暂时连接不上，请稍后重试（${sysTip}）`;
+      return isMac
+        ? `语音识别服务暂时连接不上，请稍后重试（${sysTip}）`
+        : `当前窗口的网页语音识别不可用，请在「设置 → 通用 → 本地语音识别」下载离线模型（${sysTip}）`;
     default:
       return `语音听写未能启动（${code || "当前窗口不支持"}），${sysTip}`;
   }

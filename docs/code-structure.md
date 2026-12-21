@@ -206,6 +206,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
   components/UsageFilterBar.tsx # 用量页 Agent 与项目自绘浮层筛选栏（2026-12-07）：替代系统原生 <select>，Agent 行带官方图标与会话数，项目浮层支持搜索并按「我的项目 / 随手聊（合并全部 scratch*）/ 其他目录（默认折叠）」分组
 session-mention.ts           # 输入框 @引用旧对话纯逻辑（2026-12-07，tests/session-mention.test.ts）：同项目优先检索历史对话、剥离 @查询、从已脱敏分页消息抽末尾核心问答并格式化跨会话上下文块
 voice-dictation.ts           # 语音输入与识别片段整理纯逻辑（2026-12-07，tests/voice-dictation.test.ts）：Web Speech API 兼容探测、assembleSpeechTranscript 消除 WKWebView 累计覆写与首尾重叠重复、确定性去口语词与标点规范及权限指引
+local-speech.ts              # 本地离线语音识别纯逻辑（2026-12-21，tests/local-speech.test.ts）：16kHz 单声道 16-bit PCM WAV 编码与重采样、base64 分块编码及本地模型 / 系统听写分流判定
 git-diff-views.ts            # 改动面板多文件连续通读与提交记录展示纯逻辑（2026-12-07，tests/git-diff-views.test.ts）：大型差异判定、多文件展开/上限裁剪与中文相对时间格式化
   components/OrderScheduleRow.tsx # 派活单「建成定时任务（先不启用）」（2026-11-08）：create_paused_schedule 一键建（Mesa 按单子生成技能、enabled=false），
                              #   就地「启用 / 停用 / 改一改 / 撤销」与技能全文；按「项目 + 派出时刻」记在 localStorage，定时任务页删掉了就回到可再建
@@ -440,6 +441,7 @@ components/AskAiModal.tsx  # 「问 AI」弹层（App 全局挂一份，store.as
                              #   没设过 MonacoEnvironment / 主题时自己补（单独打开时文件预览可能还没加载）；保存后只刷新这一页
   components/ConfirmDialog.tsx # 全局确认/提示框（confirmDialog/alertDialog，126 处共用）：语气图标 + 结构化正文（标题/对照表/注意条，
   components/SystemPermissionDialog.tsx # 全局系统隐私/通知权限引导弹层（openSystemPermissionGuide / SystemPermissionDialogHost）与设置页「系统权限」集中状态卡（SystemPermissionsPanel）；实时查状态、切回自动复检、一键拉起原生授权或跳对应系统设置页
+  components/LocalSpeechSettingsCard.tsx # 设置页「通用 → 本地语音识别」按需下载卡（2026-12-21）：实时展示 sherpa-onnx + SenseVoice-Small (INT8) 状态与下载进度，支持取消与移除
                              #   解析在 confirm-dialog.ts）+ 危险钮 dangerActionClass、按钮动词推断、危险默认焦点给取消
   components/DoctorDialog.tsx # 项目体检闸门（docs/archive/design/design-project-doctor.md）：doctorGate(id, intent, 步骤名) 先调 workspace_doctor，不拦就放行，
                              #   还拦着的弹框逐条列出、一键处理（click，点前 confirmDialog）或去哪处理（goto），「处理好了，继续」重查放行；z-60
@@ -557,7 +559,8 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              # portal 到 body（免疫祖先 opacity/transform 的 fixed 包含块问题）、滚动/缩放即关、
                              # up 参数支持锚点上方弹出（行内动作栏 tooltip 专用）；PageFrame 的 RowAction 内置上方 tooltip
   components/ProjectAssistantPanel.tsx # 项目助手抽屉与项目群/编程/目标嵌入主区（2026-12-04 对齐聊天层 UI、2026-12-08 复用 TeamComposerTools 补齐「＋」菜单/随手抓一屏/引用项目文件/提示词/语音输入/草稿暂存/看图标注台与框沿栖息宠物）：bg-chat-canvas、sticky .ccode-chat-fade、.ccode-chat-column、带悬停复制/编辑重发的聊天层气泡、回答底栏快捷操作 + ChatSelectionBar、ComposerAura + .ccode-composer-box、32px 底栏嵌 ChatSlotModelMenu 直写 assistant 槽；保留 @负责人、问他们/交给他们做、@文件、截图与全部派活/补料/知识卡
-  components/TeamComposerTools.tsx # 项目群与负责人私聊共用的聊天层输入与浏览工具集（2026-12-08）：「＋」菜单（文件或图片 / 随手抓一屏 / ProjectFilePicker 引用项目文件 / 常用提示词 / 草稿暂存）、语音口述（voice-dictation.ts）、草稿暂存条（composer-drafts.ts）、缩略图与 ChatImageStage 看图标注台（含发送前 exportMarkup 落盘）、ComposerPet 框沿栖息宠物、ChatOutlineButton 左缘提问刻度轨与 ⌘F/Ctrl+F 站内查找；ProjectAssistantPanel 与 OwnerDmView 共用
+  components/useVoiceDictation.ts # 语音口述输入统一 hook（2026-12-21，自 TeamComposerTools 抽出）：已下载本地模型时优先离线 PCM 录音转写，未下载时 macOS 沿用 Web Speech、Windows/Linux 引导下载模型或 Win + H
+  components/TeamComposerTools.tsx # 项目群与负责人私聊共用的聊天层输入与浏览工具集（2026-12-08）：「＋」菜单（文件或图片 / 随手抓一屏 / ProjectFilePicker 引用项目文件 / 常用提示词 / 草稿暂存）、语音口述（经 useVoiceDictation.ts 转发）、草稿暂存条（composer-drafts.ts）、缩略图与 ChatImageStage 看图标注台（含发送前 exportMarkup 落盘）、ComposerPet 框沿栖息宠物、ChatOutlineButton 左缘提问刻度轨与 ⌘F/Ctrl+F 站内查找；ProjectAssistantPanel 与 OwnerDmView 共用
   components/ProjectGroupView.tsx # 项目群主视图（P0–P5，docs/archive/design/design-expert-roster.md）：顶栏复用 22px 无字步进器花名册（StepperChain / StepperCell，点击进负责人私聊 OwnerDmView）+ 重启后待续走确认卡 + 老项目温和提示；中列嵌入 ProjectAssistantPanel + GroupWelcomeCard；右栏挂 GroupOverviewPane（待办、在办线程、传话放行、流程外单路活、定时与文件预览）；点击线程在主区切 GroupThreadPage
   components/GoalsTeamView.tsx # 目标页（日常工作与岗位并行「项目策划与交付团」，docs/archive/design/design-team-project-shell.md §4.1）：顶上目标条 + 岗位专家条 RoleRosterBar + 中间多专家项目群对话（@岗位专家问答与并行派活、底部并行任务实况 SpecialistActivityStrip）+ 右栏 GoalsOverviewPane；原页面收进「全部」
   components/GoalsOverviewPane.tsx # 目标页右栏概况：要你（去验收 / 看看）/ 在做 / 没开始 / 做完（最近 5 个 +「看全部」）+ 今天花费，外壳用 OverviewAside
@@ -1879,6 +1882,7 @@ src-tauri/src/
                              #   落盘复用 clipboard::paste_dir（paste-cap-*）与 7 天清理、PNG 魔数校验，测试态严禁触碰系统截屏 UI
   session_secrets.rs         # 防泄露「临时口令输入卡」后端（2026-12-07）：按目录/全局内存保存脚本临时口令 + 0600 临时 env 文件（撤销与退出覆零删除、启动清残留）；
                              #   严格拒绝系统/加载器/Agent 认证保留键；注入 pty.rs / ai.rs 子进程环境并汇入 profiles::stored_secrets 自动脱敏
+  local_speech.rs            # 本地离线语音识别（2026-12-21）：按需下载并 SHA-256 校验 sherpa-onnx v2.0.4 运行时 + SenseVoice-Small (INT8) 模型（优先 hf-mirror.com 回落 huggingface.co）落 ccode_home/speech/，支持取消、移除与 16kHz WAV 本机转写（TempFileGuard 即用即删）
   system_permissions.rs      # 系统隐私/通知权限探测与设置页深链跳转（2026-12-07）：check_system_permissions / request_system_permission / open_system_permission_settings；
                              #   macOS 只读查 AVFoundation / Speech / CGPreflightScreenCaptureAccess / AXIsProcessTrusted，拉起前校验 Info.plist 防 TCC SIGABRT，缺失或已拒直跳对应系统设置页；配套 src-tauri/Info.plist 权限声明
   sessions.rs                # 会话浏览（2026-11-10 起 SessionMetaDto 拍平带 SessionStepMeta：stepIndex 按档案卡步骤顺序 apply_step_index、；session_image_bytes（Codex 会话里内嵌图片累计字节，按文件大小与修改时间缓存）

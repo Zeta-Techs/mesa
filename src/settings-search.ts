@@ -126,7 +126,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
       "关闭窗口", "关闭窗口时", "关窗", "留在后台", "退出", "托盘",
       "导航形态", "默认侧栏形态", "默认导航形态", "侧栏", "导航", "隐藏侧栏", "展开侧栏", "图标侧栏",
       "通知", "系统通知", "播报",
-      "权限", "系统权限", "隐私权限", "麦克风", "语音识别", "录屏", "截屏", "辅助功能", "自动化",
+      "权限", "系统权限", "隐私权限", "麦克风", "语音识别", "本地语音识别", "离线语音", "语音模型", "SenseVoice", "Whisper", "听写", "录屏", "截屏", "辅助功能", "自动化",
       "general", "startup", "launch", "nav", "notification", "permission", "microphone",
     ],
   },
@@ -297,6 +297,7 @@ export const SETTING_CONTROLS_INDEX: readonly SettingControlEntry[] = [
   makeCtrl("startup:notifications", "startup", "系统通知", ["桌面通知", "完成通知"]),
   makeCtrl("startup:nav-mode", "startup", "默认侧栏形态", ["默认导航形态", "隐藏侧栏", "展开侧栏", "图标侧栏"]),
   makeCtrl("startup:permissions", "startup", "系统权限", ["麦克风", "录屏", "截屏", "辅助功能", "隐私权限"], "macos"),
+  makeCtrl("startup:local-speech", "startup", "本地语音识别", ["离线语音", "语音模型", "SenseVoice", "Whisper", "听写", "语音输入"]),
 
   // 快捷键（含动态页切行与 T19 合并旧入口别称）
   makeCtrl("hotkeys:pages", "hotkeys", "页面快捷键", ["页面切换", "页切快捷键"]),
