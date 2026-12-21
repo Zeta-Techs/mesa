@@ -11,7 +11,6 @@ import {
   Info,
   Keyboard,
   LoaderCircle,
-  MessageSquare,
   MessageSquareText,
   Palette,
   SlidersHorizontal,
@@ -37,7 +36,6 @@ import FeishuSettingsCard from "../components/FeishuSettingsCard";
 import type { LogEntryDto as LogEntry } from "../types";
 import MobileWorkbenchCard from "../components/MobileWorkbenchCard";
 import MesaBuddy from "../components/MesaBuddy";
-import { MesaMark } from "../components/MesaMark";
 import { normalizeBuddyStyle, type BuddyStyle } from "../buddy-sprite";
 import RouteCheckCard from "../components/RouteCheckCard";
 import { formatNoProxyLines, normalizeNoProxyInput } from "../route-check";
@@ -1209,7 +1207,6 @@ export default function SettingsPage({
   );
 
   const activeNav = SETTING_NAV.find((n) => n.id === activeSection) ?? SETTING_NAV[0];
-  const isLight = isLightTheme(settings?.theme ?? "");
 
   const sectionsBody = (
     <HideSectionHeaderContext.Provider value={mode === "modal"}>
@@ -3361,7 +3358,7 @@ export default function SettingsPage({
     );
   };
 
-  // 2026-12-04 聊天层悬浮设置大窗：左搜索+分区+底部反馈与版本，右粘性标题说明+×关闭+独立画布滚动区
+  // 2026-12-04 聊天层悬浮设置大窗：左搜索+分区导航，右标题说明+右上×关闭+独立画布滚动区
   if (mode === "modal") {
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden sm:flex-row">
@@ -3377,62 +3374,10 @@ export default function SettingsPage({
           </div>
           <nav
             aria-label="设置分区"
-            className="ccode-rail-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-3"
+            className="ccode-rail-scroll min-h-0 flex-1 overflow-y-auto px-2 pb-4"
           >
             {renderSectionNavItems(true)}
           </nav>
-          <div className="hidden shrink-0 flex-col gap-1 border-t border-hairline/45 px-2.5 py-2.5 sm:flex">
-            <button
-              type="button"
-              onClick={() => (onOpenFeedback ? onOpenFeedback() : setFeedbackOpen(true))}
-              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs text-l2 transition-colors hover:bg-l1/[0.045] hover:text-l1"
-            >
-              <MessageSquare size={14} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l3" />
-              <span className="truncate">发送反馈</span>
-            </button>
-            <div className="flex items-center gap-2 px-2 pt-1 text-micro text-l4">
-              <span className="flex size-5 shrink-0 items-center justify-center rounded-sm border border-hairline/60 bg-l1/[0.04]">
-                <MesaMark light={isLight} className="h-2.5 w-auto" />
-              </span>
-              <span className="font-medium text-l3">Mesa</span>
-              {appUpdate ? (
-                <button
-                  type="button"
-                  onClick={() => setActiveSection("about")}
-                  title={
-                    installing
-                      ? `正在更新到 v${appUpdate.version}`
-                      : `发现新版本 v${appUpdate.version}，点击前往更新`
-                  }
-                  className={`ml-auto inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-0.5 font-mono text-micro tabular-nums transition-opacity hover:opacity-85 ${
-                    installing
-                      ? "bg-cta-pill text-cta-pill-text"
-                      : "bg-ok text-ok-text"
-                  }`}
-                >
-                  {installing ? (
-                    <LoaderCircle
-                      size={10}
-                      strokeWidth={2.2}
-                      aria-hidden="true"
-                      className="animate-spin motion-reduce:animate-none"
-                    />
-                  ) : (
-                    <span aria-hidden="true" className="size-1.5 rounded-full bg-ok-text" />
-                  )}
-                  {installing
-                    ? appUpdateRailLabel(
-                        installPhase,
-                        installProgress?.downloaded ?? 0,
-                        installProgress?.total ?? null,
-                      )
-                    : `v${appUpdate.version}`}
-                </button>
-              ) : (
-                appVersion && <span className="ml-auto font-mono tabular-nums text-l4">v{appVersion}</span>
-              )}
-            </div>
-          </div>
         </aside>
         <div data-surface="canvas" className="ccode-settings-pane relative flex min-h-0 min-w-0 flex-1 flex-col">
           {onClose && (

@@ -409,7 +409,7 @@ test("侧栏与内容行按实际容器宽度响应，不靠整窗宽度挤压�
   assert.match(css, /position: sticky/);
 });
 
-test("悬浮设置大窗模式（mode=modal）：左搜索分区+底部反馈与版本，右粘性分区头与关闭钮且不重复画标题", async () => {
+test("悬浮设置大窗模式（mode=modal）：左搜索分区精简无底栏冗余，右标题头与关闭钮且不重复画标题", async () => {
   let closed = 0;
   let feedbackOpened = 0;
   const view = await renderSettings({
@@ -428,14 +428,18 @@ test("悬浮设置大窗模式（mode=modal）：左搜索分区+底部反馈与
     assert.match(header.textContent ?? "", /主题配色、窗口透明度/);
     // Section 内不再重复画第二份 h2
     assert.equal(view.content().querySelectorAll("section > header > h2").length, 0);
+    // 左侧导航栏底部已移除冗余的发送反馈与版本信息（统一留在「更新与关于」分区）
+    const asideText = view.host.querySelector("aside")?.textContent ?? "";
+    assert.doesNotMatch(asideText, /发送反馈/);
+    assert.doesNotMatch(asideText, /v1\.0\.0/);
 
     await view.select("网络");
     assert.match(view.host.querySelector("header")?.textContent ?? "", /网络/);
     assert.match(view.host.querySelector("header")?.textContent ?? "", /出网代理/);
 
-    // 底部版本标与「发送反馈」入口
-    assert.match(view.host.textContent ?? "", /v1\.0\.0/);
-    await view.click("发送反馈");
+    await view.select("更新与关于");
+    assert.match(view.content().textContent ?? "", /v1\.0\.0/);
+    await view.click("打开反馈表单");
     assert.equal(feedbackOpened, 1);
 
     await view.click("关闭设置");
