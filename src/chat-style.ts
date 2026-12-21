@@ -20,7 +20,7 @@ export type ChatScrollbar = (typeof CHAT_SCROLLBARS)[number];
 
 export const DEFAULT_CHAT_FONT_SIZE: ChatFontSize = "normal";
 export const DEFAULT_CHAT_FONT_FAMILY: ChatFontFamily = "system";
-export const DEFAULT_CHAT_ACCENT: ChatAccent = "warm";
+export const DEFAULT_CHAT_ACCENT: ChatAccent = "off";
 export const DEFAULT_CHAT_SCROLLBAR: ChatScrollbar = "auto";
 
 function pick<T extends string>(

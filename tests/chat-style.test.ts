@@ -44,7 +44,7 @@ test("没调过：不写任何内联变量，保证与改版前同一个样子",
 
 test("非法值落回默认", () => {
   assert.equal(normalizeChatFontSize("huge"), "normal");
-  assert.equal(normalizeChatAccent("neon"), "warm");
+  assert.equal(normalizeChatAccent("neon"), "off");
   assert.equal(normalizeChatScrollbar(undefined), "auto");
   assert.equal(chatFontSizePx("huge"), null);
   assert.equal(chatFontFamilyStack("comic"), null);

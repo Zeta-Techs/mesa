@@ -326,7 +326,7 @@ pub struct AppSettingsDto {
     pub chat_font_size: Option<String>,
     /// 聊天层正文字体（KNOWN_CHAT_FONT_FAMILIES），缺省 system
     pub chat_font_family: Option<String>,
-    /// 聊天层行内代码强调色（KNOWN_CHAT_ACCENTS），缺省 warm；off = 中性灰白
+    /// 聊天层行内代码强调色（KNOWN_CHAT_ACCENTS），缺省 off（中性墨色）
     pub chat_accent: Option<String>,
     /// 聊天滚动条（KNOWN_CHAT_SCROLLBARS）：auto = 闲置淡出，always = 常显；缺省 auto
     pub chat_scrollbar: Option<String>,
@@ -1088,7 +1088,7 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
             &KNOWN_CHAT_FONT_FAMILIES,
             "system",
         )),
-        chat_accent: Some(known_or(s.chat_accent, &KNOWN_CHAT_ACCENTS, "warm")),
+        chat_accent: Some(known_or(s.chat_accent, &KNOWN_CHAT_ACCENTS, "off")),
         chat_scrollbar: Some(known_or(s.chat_scrollbar, &KNOWN_CHAT_SCROLLBARS, "auto")),
         new_chat_horizon: Some(s.new_chat_horizon.unwrap_or(true)),
         composer_pet: Some(s.composer_pet.unwrap_or(true)),
@@ -2296,7 +2296,7 @@ mod tests {
         assert_eq!(invalid_full.nav_capsule_display_mode, None);
         assert_eq!(invalid_full.chrome_opacity, Some(100));
         assert_eq!(invalid_full.app_icon_style.as_deref(), Some("system"));
-        assert_eq!(invalid_full.chat_accent.as_deref(), Some("warm"));
+        assert_eq!(invalid_full.chat_accent.as_deref(), Some("off"));
         assert_eq!(invalid_full.chat_font_size.as_deref(), Some("normal"));
         assert_eq!(invalid_full.chat_font_family.as_deref(), Some("system"));
         assert_eq!(invalid_full.chat_scrollbar.as_deref(), Some("auto"));

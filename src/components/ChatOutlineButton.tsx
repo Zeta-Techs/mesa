@@ -543,16 +543,16 @@ export default function ChatOutlineButton({
               dotState === "active-marked"
                 ? "bg-cta ccode-outline-dot-active-marked"
                 : dotState === "active"
-                  ? "bg-l1/85 ccode-outline-dot-active"
+                  ? "bg-l1/75 ccode-outline-dot-active"
                   : dotState === "marked"
                     ? "bg-cta ccode-outline-dot-marked"
                     : isHover
-                      ? "bg-l1/90"
+                      ? "bg-l1/85"
                       : isNeighbor
-                        ? "bg-l3"
+                        ? "bg-l3/90"
                         : railEngaged
-                          ? "bg-l3/85"
-                          : "bg-l4/80";
+                          ? "bg-l3/75"
+                          : "bg-l4/40";
             return (
               <button
                 key={`t-${seg.item.turn}-${seg.item.messageIndex}`}
@@ -581,7 +581,7 @@ export default function ChatOutlineButton({
               >
                 <span
                   data-outline-dot-state={dotState}
-                  className={`ccode-outline-dot block size-[5px] rounded-full ${dotScale} ${dotTone}`}
+                  className={`ccode-outline-dot block size-[4px] rounded-full ${dotScale} ${dotTone}`}
                 />
               </button>
             );
@@ -593,12 +593,12 @@ export default function ChatOutlineButton({
               ? "scale-x-[1.12] scale-y-[1.06]"
               : "scale-100";
           const capTone = isHover
-            ? "bg-l1/90"
+            ? "bg-l1/85"
             : isNeighbor
-              ? "bg-l3"
+              ? "bg-l3/90"
               : railEngaged
-                ? "bg-l3/80"
-                : "bg-l4/75";
+                ? "bg-l3/75"
+                : "bg-l4/40";
           const foldAria = `${seg.side === "above" ? "更早" : "之后"}的第 ${seg.startTurn} 至 ${seg.endTurn} 轮（共 ${seg.items.length} 轮）`;
           return (
             <button
