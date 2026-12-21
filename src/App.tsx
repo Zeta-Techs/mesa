@@ -17,6 +17,7 @@ import {
   LoaderCircle,
   Megaphone,
   PanelLeft,
+  PanelLeftClose,
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
@@ -2664,7 +2665,8 @@ function App() {
     };
   }, []);
 
-  // 方案 C 单层贯通顶栏：展开侧栏时顶栏按侧栏宽度无缝切分为「左玻璃顶 + 右画布顶」
+  // 方案 C 单层贯通顶栏：展开侧栏时顶栏按侧栏宽度无缝切分为「左玻璃顶 + 右画布顶」；
+  // 收缩为图标态时顶栏与左图标栏融为连续 L 形外壳，主画布左上角内嵌圆角画布（App.css [data-nav="icons"]）
   const expandedRail = !chromeHidden && !collapsed;
 
   return (
@@ -2714,7 +2716,7 @@ function App() {
                 : undefined
             }
             className={`ccode-titlebar flex h-[42px] shrink-0 items-center ${
-              !expandedRail &&
+              chromeHidden &&
               (page === "terminal" ||
                 page === "workspaces" ||
                 page === "workbench" ||
@@ -2748,6 +2750,17 @@ function App() {
                   >
                     <PanelLeft size={15} strokeWidth={1.5} aria-hidden="true" />
                   </button>
+                  {collapsed && (
+                    <button
+                      type="button"
+                      onClick={toggleChromeHidden}
+                      title={`完全收起侧栏（${hideChromeComboLabel}）`}
+                      aria-label="完全收起侧栏"
+                      className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
+                    >
+                      <PanelLeftClose size={15} strokeWidth={1.5} aria-hidden="true" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => openRailSearch(collapsed)}
@@ -3043,9 +3056,9 @@ function App() {
               <aside
                 ref={railRef}
                 style={collapsed ? undefined : { width: railWidth }}
-                className={`ccode-app-rail relative flex min-h-0 shrink-0 flex-col overflow-visible border-r border-hairline ${
-                  railDragging ? "" : "transition-[width] duration-150"
-                } ${collapsed ? "w-14" : ""}`}
+                className={`ccode-app-rail relative flex min-h-0 shrink-0 flex-col overflow-visible ${
+                  collapsed ? "w-14" : "border-r border-hairline"
+                } ${railDragging ? "" : "transition-[width] duration-150"}`}
               >
                 {/* 主导航：突出「新对话」主入口，底部轻留白分隔导航与会话树 */}
                 <div className={`shrink-0 ${collapsed ? "px-1.5 pt-2" : "border-b border-hairline/45 px-2.5 pb-2 pt-2"}`}>

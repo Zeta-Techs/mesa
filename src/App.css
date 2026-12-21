@@ -1300,13 +1300,21 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
 /* 主区与 .ccode-page-frame 自己不滚（overflow hidden），不留滚动条槽：留了只在右边多出两条空白，
    左右不对称（2026-11-16 用户反馈右侧文件栏和项目之间间隙大）。真正滚动的区域各自留位 */
 .ccode-app-main {
-  /* 2026-12-04 方案 C：取消四周 5px 玻璃缝与浮动圆角盒，主内容区与单层顶栏严丝合缝贴合系统窗口圆角，消除两张皮割裂感 */
+  /* 2026-12-04 方案 C：展开态与隐藏态主内容区与单层顶栏严丝合缝贴合系统窗口圆角 */
   border-radius: 0;
   overflow: hidden;
 }
 
 .ccode-app-main {
   background: var(--color-canvas);
+}
+
+/* 侧栏收成图标态（2026-12-21 用户拍板）：顶栏与左图标栏融为连续 L 形外壳，
+   主画布左上角内嵌 12px 圆角并带连续 1px 发丝边，与外部圆角卡片式画布形态一致 */
+.ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) .ccode-app-main {
+  border-top-left-radius: var(--ccode-radius-panel);
+  border-top: 1px solid var(--color-hairline);
+  border-left: 1px solid var(--color-hairline);
 }
 
 /* 在统一工作台内微调所有常用曲率，使按钮、标签、面板共享同一条视觉曲线。 */
