@@ -32,8 +32,7 @@ export const NAV_GROUPS = [
     label: "资源",
     items: [
       { id: "profiles", label: "连接", Icon: NAV_ICONS.profiles },
-      { id: "skills", label: "技能", Icon: NAV_ICONS.skills },
-      { id: "mcp", label: "MCP", Icon: NAV_ICONS.mcp },
+      { id: "skills", label: "工具库", Icon: NAV_ICONS.tools, matchPages: ["skills", "mcp"] },
     ],
   },
 ] as const satisfies readonly { label: string; items: readonly NavItem[] }[];

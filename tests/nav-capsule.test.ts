@@ -98,10 +98,16 @@ test("hidden current page remains temporarily visible", () => {
   assert.equal(isNavCapsuleItemVisible("settings", "workbench", ["settings"]), true);
 });
 
-test("「运行」不上岛（2026-10-24）：不在可配名单里，正在运行页、存过旧名单都不显示", () => {
+test("「运行」与旧「项目」不上岛，且技能与 MCP 合并为单一「工具库」（skills）", () => {
   assert.ok(!(NAV_CAPSULE_ITEM_IDS as readonly string[]).includes("terminal"));
+  assert.ok(!(NAV_CAPSULE_ITEM_IDS as readonly string[]).includes("workspaces"));
+  assert.ok(!(NAV_CAPSULE_ITEM_IDS as readonly string[]).includes("mcp"));
   assert.equal(isNavCapsuleItemVisible("terminal", "terminal", ["terminal"]), false);
-  assert.deepEqual(normalizeNavCapsuleVisibleItems(["workbench", "terminal"]), ["workbench"]);
+  assert.equal(isNavCapsuleItemVisible("workspaces", "workspaces", ["workspaces"]), false);
+  assert.deepEqual(
+    normalizeNavCapsuleVisibleItems(["workbench", "terminal", "workspaces", "mcp", "skills"]),
+    ["workbench", "skills"],
+  );
 });
 
 /* --- 完全隐藏侧栏时的顶部灵动岛状态机 --- */

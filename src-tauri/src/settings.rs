@@ -127,15 +127,13 @@ const KNOWN_CHAT_FONT_SIZES: [&str; 4] = ["small", "normal", "large", "xlarge"];
 const KNOWN_CHAT_FONT_FAMILIES: [&str; 5] = ["system", "serif", "kai", "mono", "sans"];
 const KNOWN_CHAT_ACCENTS: [&str; 5] = ["off", "warm", "amber", "teal", "violet"];
 const KNOWN_CHAT_SCROLLBARS: [&str; 2] = ["auto", "always"];
-/// 顶部岛可配入口（与前端 nav-capsule.ts NAV_CAPSULE_ITEM_IDS 同步）；「运行」2026-10-24 起不上岛，存过的读出来丢掉
-const KNOWN_NAV_CAPSULE_ITEMS: [&str; 9] = [
+/// 顶部岛可配入口（与前端 nav-capsule.ts NAV_CAPSULE_ITEM_IDS 同步）；「运行」「项目」不上岛，技能与 MCP 合并为「工具库」（skills）
+const KNOWN_NAV_CAPSULE_ITEMS: [&str; 7] = [
     "quick-chat",
     "workbench",
     "sessions",
-    "workspaces",
     "profiles",
     "skills",
-    "mcp",
     "stats",
     "settings",
 ];

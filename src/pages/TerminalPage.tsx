@@ -4985,22 +4985,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               >
                 {title}
               </span>
-              {resolvedProjectRoot && (
-                <button
-                  type="button"
-                  data-testid="titlebar-project-overview-btn"
-                  aria-pressed={rightOpen && rightActive === "overview"}
-                  onClick={() => toggleRightModuleShortcut("overview")}
-                  title="打开或收起当前项目概览（目标、阶段、资料、最近决定、需重核成果与定时任务）"
-                  className={`shrink-0 rounded-md border px-2 py-0.5 text-micro font-medium transition-colors ${
-                    rightOpen && rightActive === "overview"
-                      ? "border-field bg-seg-sel text-l1"
-                      : "border-hairline bg-inset/60 text-l2 hover:bg-hover hover:text-l1"
-                  }`}
-                >
-                  概览
-                </button>
-              )}
               {p && p.state !== 0 && (
                 <span
                   className={`shrink-0 text-micro ${p.state === 2 ? "text-err-text" : "text-l4"}`}

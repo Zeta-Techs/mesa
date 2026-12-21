@@ -27,13 +27,13 @@ export interface ShellContextPlacement {
 
 export function shellContextPlacement(
   mode: ShellMode,
-  /** 现行规则与页面无关（芯片常驻）；保留参数位，规则若再按页细分不必改调用方 */
+  /** 现行规则与页面无关；保留参数位，规则若再按页细分不必改调用方 */
   _page: string,
 ): ShellContextPlacement {
   if (mode === "expanded") return { projectChip: false, activity: "none" };
-  // 侧栏不显示项目树时（图标态 / 全隐藏）芯片都常驻：它是唯一的切项目入口，在项目页也要能切。
-  // 项目页页头的课题名是身份，芯片是切换器，两者不算重复。
-  if (mode === "collapsed") return { projectChip: true, activity: "titlebar" };
+  // 图标态侧栏已有「项目与对话」探出入口，运行页标题与底栏也已带当前项目名；
+  // 顶栏不再重复放项目芯片，仅保留活动芯片；完全隐藏侧栏时仍保留项目芯片作快捷切换。
+  if (mode === "collapsed") return { projectChip: false, activity: "titlebar" };
   return { projectChip: true, activity: "island" };
 }
 

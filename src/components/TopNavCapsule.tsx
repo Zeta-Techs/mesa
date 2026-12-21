@@ -55,8 +55,12 @@ export default function TopNavCapsule({
   const configuredItems = normalizeNavCapsuleVisibleItems(visibleItems);
   const groups = NAV_GROUPS.map((group) => ({
     ...group,
-    items: group.items.filter((item) =>
-      isNavCapsuleItemVisible(item.id, page, configuredItems),
+    items: (group.items as readonly NavItem[]).filter((item) =>
+      isNavCapsuleItemVisible(
+        item.id,
+        item.matchPages?.includes(page) ? item.id : page,
+        configuredItems,
+      ),
     ),
   })).filter((group) => group.items.length > 0);
   const bottomItems = NAV_BOTTOM.filter((item) =>
@@ -236,7 +240,7 @@ export default function TopNavCapsule({
         <span key={group.label} className="contents">
           {showQuickChat && groupIndex === 0 && !quickChatAfterWorkbench && quickChatItem(interactive)}
           {group.items.map((item) => {
-            const active = page === item.id;
+            const active = page === item.id || Boolean(item.matchPages?.includes(page));
             const button = (
               <button
                 key={item.id}
@@ -317,7 +321,9 @@ export default function TopNavCapsule({
     ...NAV_GROUPS.flatMap((g): readonly NavItem[] => g.items),
     ...NAV_BOTTOM,
   ];
-  const currentNav = allNav.find((item) => item.id === page);
+  const currentNav = allNav.find(
+    (item) => item.id === page || Boolean(item.matchPages?.includes(page)),
+  );
   // 运行页上「你在哪」写正看着的对话名（2026-10-24 用户定 D），展开面同一格是切换器
   const chatLabel = useCurrentChatLabel();
 

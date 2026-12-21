@@ -32,10 +32,10 @@ test("侧栏三形态：展开时顶栏左侧不放任何重复信息", () => {
   }
 });
 
-test("图标态：项目芯片常驻（文件夹只管去项目页，项目页里也要能切），活动在顶栏", () => {
+test("图标态：侧栏已有项目与对话探出入口，顶栏不重复放项目芯片，活动仍在顶栏", () => {
   for (const page of ["workspaces", "terminal"]) {
     assert.deepEqual(shellContextPlacement("collapsed", page), {
-      projectChip: true,
+      projectChip: false,
       activity: "titlebar",
     });
   }

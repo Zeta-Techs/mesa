@@ -288,15 +288,17 @@ const START_PAGE_HINT: Record<StartPageId, string> = {
   "new-chat": "下次启动生效；直接开一段空白对话",
 };
 
-/** 顺序同岛上：新对话插在工作台后面（2026-10-24 侧栏改版同步）；「运行」不上岛，这里也不列 */
+/** 顺序同岛上：新对话插在专家团后面；「运行」「项目」不上岛，技能与 MCP 已合并为「工具库」 */
 const NAV_CAPSULE_SETTING_ITEMS: { id: NavCapsuleItemId; label: string; Icon: LucideIcon }[] = [
   ...NAV_GROUPS.flatMap((group) =>
-    group.items.filter((item) => item.id !== "terminal").flatMap((item) => [
-      { id: item.id as NavCapsuleItemId, label: item.label, Icon: item.Icon },
-      ...(item.id === "workbench"
-        ? [{ id: "quick-chat" as NavCapsuleItemId, label: "新对话", Icon: NAV_ICONS.quickChat }]
-        : []),
-    ]),
+    group.items
+      .filter((item) => item.id !== "terminal" && item.id !== "workspaces")
+      .flatMap((item) => [
+        { id: item.id as NavCapsuleItemId, label: item.label, Icon: item.Icon },
+        ...(item.id === "workbench"
+          ? [{ id: "quick-chat" as NavCapsuleItemId, label: "新对话", Icon: NAV_ICONS.quickChat }]
+          : []),
+      ]),
   ),
   ...NAV_BOTTOM.map((item) => ({
     id: item.id as NavCapsuleItemId,

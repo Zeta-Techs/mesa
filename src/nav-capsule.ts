@@ -9,16 +9,14 @@ export const NAV_CAPSULE_DISPLAY_MODES = ["both", "icons", "labels"] as const;
 export type NavCapsuleDisplayMode = (typeof NAV_CAPSULE_DISPLAY_MODES)[number];
 
 /** 可由用户配置的胶囊入口；恢复侧栏不在此列，始终保留。
- *  没有「运行」（2026-10-24 用户：「灵动岛岛上显示入口怎么还有运行」）：同展开的侧栏、命令面板、页面快捷键；
- *  岛上回到对话靠活动胶囊（「2 运行中」点开列着在跑的）或恢复侧栏 */
+ *  - 没有「运行」与旧「项目」（与侧栏收口保持一致，切项目/对话走顶栏项目芯片、对话切换器与左边缘探出）；
+ *  - 技能与 MCP 合并为单一「工具库」（skills，与侧栏左下角菜单同口径）。 */
 export const NAV_CAPSULE_ITEM_IDS = [
   "quick-chat",
   "workbench",
   "sessions",
-  "workspaces",
   "profiles",
   "skills",
-  "mcp",
   "stats",
   "settings",
 ] as const;
