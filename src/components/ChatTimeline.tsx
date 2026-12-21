@@ -523,7 +523,7 @@ export default function ChatTimeline({
           emptyLayout
             ? emptyHasCard
               ? "ccode-chat-scroll relative z-10 min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
-              : "relative z-10 min-h-0 flex-[0.75_1_0]"
+              : "relative z-10 min-h-0 flex-1"
             : "ccode-chat-scroll relative z-10 min-h-0 flex-1 overflow-auto [overflow-anchor:none]"
         }
       >
@@ -536,20 +536,24 @@ export default function ChatTimeline({
           />
         )}
         <div className="flex min-h-full flex-col px-4">
-        <div className="ccode-chat-column mx-auto flex w-full flex-1 flex-col pb-8 pt-8">
+        <div
+          className={`ccode-chat-column mx-auto flex w-full flex-1 flex-col ${
+            emptyLayout && !emptyHasCard ? "pb-3 pt-4" : "pb-8 pt-8"
+          }`}
+        >
           {!emptyLayout && (
             <ResearchMainStartCard cwd={cwd} tabId={tabId} reuseKey={reuseKey} onSeedInsert={onSeedInsert} resumeOnly />
           )}
           {emptyLayout && (
             // 空态问候 + 可折叠科研概览卡（2026-12-06 用户拍板）：
             // 有概览卡时采用固定顶锚点（不用 my-auto），点击热力图展开当日对话时整张卡纹丝不动不抖动，
-            // 仅由下方抽屉自然向下延展；收起概览卡时保持经典垂直居中空态
+            // 仅由下方抽屉自然向下延展；收起概览卡时上下等权 flex-1 使输入框严格垂直居中
             <div
               ref={greetRef}
               className={`mx-auto flex w-full flex-col gap-3 ${
                 emptyHasCard
                   ? "max-w-[40rem] pb-8 pt-6"
-                  : "mt-auto max-w-[45rem] pb-5"
+                  : "mt-auto max-w-[45rem] pb-4"
               }`}
             >
               <div className="flex items-center justify-between gap-3 px-1">
