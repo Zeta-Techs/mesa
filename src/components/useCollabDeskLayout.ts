@@ -25,6 +25,7 @@ import {
   type CollabDeskMembershipState,
   type DeskLayoutProjection,
 } from "../collab-desk-membership";
+import { subscribeSplitWithSubsession } from "../main-chat-subsessions";
 import type { SpaceViewMode } from "../space-layout";
 import type { CodingOverviewDto, WorkspaceDto } from "../types";
 
@@ -517,6 +518,35 @@ export function useCollabDeskLayout({
     ],
   );
 
+  useEffect(
+    () =>
+      subscribeSplitWithSubsession(({ anchorTabId, targetTabId }) => {
+        joinSplitTabs(anchorTabId, targetTabId);
+      }),
+    [joinSplitTabs],
+  );
+
+  const sameScopePeerTabIds = useMemo(() => {
+    const anchor = focusedId || activeId;
+    if (!activeScopeKey || !anchor) return [];
+    const seen = new Set<string>([anchor]);
+    const peers: string[] = [];
+    for (const t of tabs) {
+      if (seen.has(t.id)) continue;
+      if (scopeForTabId(t.id) === activeScopeKey) {
+        seen.add(t.id);
+        peers.push(t.id);
+      }
+    }
+    return peers;
+  }, [activeId, activeScopeKey, focusedId, scopeForTabId, tabs]);
+
+  const quickSplitPeers = useCallback(() => {
+    const anchor = focusedId || activeId;
+    if (!anchor || sameScopePeerTabIds.length === 0) return;
+    launchDesk([anchor, ...sameScopePeerTabIds.slice(0, 2)]);
+  }, [activeId, focusedId, launchDesk, sameScopePeerTabIds]);
+
   return {
     deskState,
     projection,
@@ -532,5 +562,7 @@ export function useCollabDeskLayout({
     handleChangeViewMode,
     handleSwapPanes,
     handleRevealHiddenMember,
+    sameScopePeerCount: sameScopePeerTabIds.length,
+    quickSplitPeers,
   };
 }

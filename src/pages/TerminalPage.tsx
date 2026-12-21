@@ -5195,8 +5195,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               </button>
               <CollabMenuButton
                 inCurrentScope={collabDesk.inCurrentScope}
+                listMode={collabDesk.listMode}
                 visiblePaneCount={visiblePaneIds.length}
                 memberCount={collabDesk.memberPaneIds.length}
+                quickSplitPeerCount={collabDesk.quickSplitPeerCount}
                 maxVisiblePanes={
                   computeSpaceLayout({
                     viewportWidth: window.innerWidth,
@@ -5211,6 +5213,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   setOverviewAnchor(null);
                   setHeadMenu(null);
                 }}
+                onToggleViewMode={collabDesk.toggleViewMode}
+                onQuickSplitPeers={collabDesk.quickSplitPeers}
                 onOpenPrimaryAction={collabDesk.openPrimaryActionModal}
                 onOpenPresetsLauncher={() => setDeskLauncherOpen(true)}
                 onOpenReviewPanel={collabDesk.openReviewPanel}

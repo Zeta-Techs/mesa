@@ -178,3 +178,25 @@ export function deriveRevisitChoiceCopy(
     hint: "原对话保留已有讨论与记录；新开对话可单独指定模型与权限，避免上下文过长。",
   };
 }
+
+export interface SubsessionSplitRequest {
+  anchorTabId: string;
+  targetTabId: string;
+}
+
+type SplitSubsessionListener = (req: SubsessionSplitRequest) => void;
+const splitSubsessionListeners = new Set<SplitSubsessionListener>();
+
+/** 从主对话子任务进度条一键请求把指定子会话与主对话并排成多栏视图。 */
+export function requestSplitWithSubsession(req: SubsessionSplitRequest): void {
+  for (const fn of splitSubsessionListeners) {
+    fn(req);
+  }
+}
+
+export function subscribeSplitWithSubsession(listener: SplitSubsessionListener): () => void {
+  splitSubsessionListeners.add(listener);
+  return () => {
+    splitSubsessionListeners.delete(listener);
+  };
+}

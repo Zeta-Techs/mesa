@@ -4,6 +4,7 @@ import {
   Columns3,
   FileText,
   History,
+  List,
   Scale,
   SlidersHorizontal,
   UserPlus,
@@ -35,12 +36,16 @@ import type {
  */
 export default function CollabMenuButton({
   inCurrentScope,
+  listMode = false,
   visiblePaneCount,
   memberCount,
   maxVisiblePanes,
+  quickSplitPeerCount = 0,
   reviewRecordCount = 0,
   activeReviewStageLabel = null,
   legacyConsultCount = 0,
+  onToggleViewMode,
+  onQuickSplitPeers,
   onOpenPrimaryAction,
   onOpenPresetsLauncher,
   onOpenReviewPanel,
@@ -49,12 +54,16 @@ export default function CollabMenuButton({
   onBeforeOpen,
 }: {
   inCurrentScope: boolean;
+  listMode?: boolean;
   visiblePaneCount: number;
   memberCount: number;
   maxVisiblePanes: number;
+  quickSplitPeerCount?: number;
   reviewRecordCount?: number;
   activeReviewStageLabel?: string | null;
   legacyConsultCount?: number;
+  onToggleViewMode?: () => void;
+  onQuickSplitPeers?: () => void;
   onOpenPrimaryAction: (action: CollabPrimaryAction) => void;
   onOpenPresetsLauncher: () => void;
   onOpenReviewPanel?: () => void;
@@ -122,6 +131,61 @@ export default function CollabMenuButton({
           aria-label="协作菜单"
           className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-2.5 w-60 p-1.5"
         >
+          {((inCurrentScope && onToggleViewMode) ||
+            (!inCurrentScope && quickSplitPeerCount > 0 && onQuickSplitPeers)) && (
+            <div
+              data-collab-quick-layout="1"
+              className="mb-1.5 space-y-0.5 border-b border-hairline/80 pb-1.5"
+            >
+              {inCurrentScope && onToggleViewMode ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-collab-toggle-view="1"
+                  onClick={() => {
+                    setOpen(false);
+                    onToggleViewMode();
+                  }}
+                  className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  {listMode ? (
+                    <Columns3 size={14} strokeWidth={1.8} className="mt-0.5 shrink-0 text-cta" />
+                  ) : (
+                    <List size={14} strokeWidth={1.8} className="mt-0.5 shrink-0 text-cta" />
+                  )}
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-l1">
+                      {listMode ? "切回多栏视图" : "切到列表视图"}
+                    </span>
+                    <span className="block text-micro text-l4">
+                      会话与传话协作保持互通，仅切换单栏 / 多栏排版
+                    </span>
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-collab-quick-split="1"
+                  onClick={() => {
+                    setOpen(false);
+                    onQuickSplitPeers?.();
+                  }}
+                  className="flex w-full items-start gap-2 rounded-lg px-2.5 py-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  <Columns3 size={14} strokeWidth={1.8} className="mt-0.5 shrink-0 text-cta" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium text-l1">
+                      一键并排同项目对话（{Math.min(3, quickSplitPeerCount + 1)} 栏）
+                    </span>
+                    <span className="block text-micro text-l4">
+                      把当前项目已开的对话直接排成一排对照交互
+                    </span>
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
           <div data-collab-primary-actions="1" className="space-y-0.5">
             <button
               type="button"

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, ChevronRight, ClipboardCheck, ExternalLink, GitBranch, MessageSquarePlus } from "lucide-react";
+import { ChevronDown, ChevronRight, ClipboardCheck, Columns2, ExternalLink, GitBranch, MessageSquarePlus } from "lucide-react";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
@@ -11,6 +11,7 @@ import { useAppStore } from "../store";
 import {
   deriveProjectSubsessions,
   deriveRevisitChoiceCopy,
+  requestSplitWithSubsession,
   type ProjectSubsessionItem,
 } from "../main-chat-subsessions";
 import type { MainChatActionCardDto } from "../main-chat-actions";
@@ -132,6 +133,33 @@ export default function MainChatSubsessionStrip({
     [workspaces],
   );
 
+  const handleSplitItem = useCallback(
+    async (item: ProjectSubsessionItem) => {
+      if (item.tabId && tabId) {
+        requestSplitWithSubsession({ anchorTabId: tabId, targetTabId: item.tabId });
+        return;
+      }
+      if (item.worktreePath) {
+        const st = useAppStore.getState();
+        const ws = workspaces.find((w) => samePath(w.worktreePath, item.worktreePath!, IS_WINDOWS));
+        if (ws) {
+          const req = await buildWorkspaceTerminalRequest(ws);
+          useAppStore.getState().setPendingTerminal({ ...req, split: true });
+          useAppStore.getState().setPage("terminal");
+          return;
+        }
+        st.setPendingTerminal({
+          cwd: item.worktreePath,
+          extraEnv: {},
+          title: item.title,
+          split: true,
+        });
+        st.setPage("terminal");
+      }
+    },
+    [tabId, workspaces],
+  );
+
   const handleReviewItem = useCallback((item: ProjectSubsessionItem) => {
     if (!item.worktreePath) return;
     requestResearchPaneTab("signoff");
@@ -205,6 +233,16 @@ export default function MainChatSubsessionStrip({
                     >
                       切去查看
                       <ExternalLink size={11} className="ml-1 inline" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      data-subsession-split={item.id}
+                      onClick={() => void handleSplitItem(item)}
+                      title="与主对话并排成多栏视图对照查看（可随时一键切回列表视图）"
+                      className={secondaryActionClass}
+                    >
+                      <Columns2 size={11} className="mr-1 inline" aria-hidden="true" />
+                      并排
                     </button>
                     {item.canReview && item.status === "review" && (
                       <button

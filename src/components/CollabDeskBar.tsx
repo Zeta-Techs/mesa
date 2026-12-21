@@ -6,6 +6,7 @@ import {
   Crown,
   FileText,
   History,
+  List,
   MessageCircleQuestion,
   MoreHorizontal,
   Pause,
@@ -618,7 +619,12 @@ export default function CollabDeskBar({
             }
             className="inline-flex h-6 items-center gap-1 rounded-md border border-hairline bg-canvas/80 px-2 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
           >
-            <span>{listMode ? "恢复多栏" : "列表视图"}</span>
+            {listMode ? (
+              <Columns3 size={11.5} strokeWidth={1.8} aria-hidden="true" />
+            ) : (
+              <List size={11.5} strokeWidth={1.8} aria-hidden="true" />
+            )}
+            <span>{listMode ? "多栏视图" : "列表视图"}</span>
           </button>
         )}
         {/* 结束协作（仅解除协作关系回到单栏，保留全部会话在侧栏继续运行，不开新分屏、不停进程） */}

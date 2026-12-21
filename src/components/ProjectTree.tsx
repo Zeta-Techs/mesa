@@ -867,7 +867,7 @@ function ProjectTreeBody({
       {
         label: "在右侧分屏打开",
         icon: Columns2,
-        title: "正看着的那段留在左边，这段放右边对照",
+        title: "与当前对话并排成多栏视图，可随时一键切回列表视图，传话与协作全程互通",
         onSelect: () => openChat(s, project, true),
       },
       // 接力对话：列表里只留最后接手那段，前面各段从这里打开（docs/design-chat-relay.md §3.6）

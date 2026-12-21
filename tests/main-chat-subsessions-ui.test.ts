@@ -108,6 +108,8 @@ const uiBundle = await build({
       export { createElement, act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as MainChatSubsessionStrip, MainChatRevisitChoiceActions } from './src/components/MainChatSubsessionStrip';
+      export { default as CollabMenuButton } from './src/components/CollabMenuButton';
+      export { subscribeSplitWithSubsession } from './src/main-chat-subsessions';
       export { useAppStore } from './src/store';
       export { subscribeRightPaneModuleRequest } from './src/right-pane';
     `,
@@ -169,12 +171,18 @@ test("MainChatSubsessionStrip 与 MainChatRevisitChoiceActions：实时展示子
     createRoot,
     MainChatSubsessionStrip,
     MainChatRevisitChoiceActions,
+    CollabMenuButton,
+    subscribeSplitWithSubsession,
     useAppStore,
     subscribeRightPaneModuleRequest,
   } = loadExports();
 
   const paneEvents: string[] = [];
   const unsubPane = subscribeRightPaneModuleRequest((m: string) => paneEvents.push(m));
+  const splitEvents: Array<{ anchorTabId: string; targetTabId: string }> = [];
+  const unsubSplit = subscribeSplitWithSubsession((req: { anchorTabId: string; targetTabId: string }) =>
+    splitEvents.push(req),
+  );
 
   useAppStore.setState({
     focusTabReq: null,
@@ -229,6 +237,16 @@ test("MainChatSubsessionStrip 与 MainChatRevisitChoiceActions：实时展示子
     });
     assert.equal(useAppStore.getState().focusTabReq, "tab-notes");
 
+    // 点击「并排」直接请求把当前主对话与文献精读排成多栏
+    const splitNotesBtn = Array.from(strip.querySelectorAll("button")).find(
+      (b) => b.textContent?.includes("并排"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(splitNotesBtn, "子任务行应提供一键「并排」按钮");
+    await act(async () => {
+      splitNotesBtn.click();
+    });
+    assert.deepEqual(splitEvents, [{ anchorTabId: "tab-main", targetTabId: "tab-notes" }]);
+
     // 点击「去审阅」直接打开右栏科研签字台
     const reviewBtn = Array.from(strip.querySelectorAll("button")).find(
       (b) => b.textContent?.includes("去审阅"),
@@ -260,8 +278,59 @@ test("MainChatSubsessionStrip 与 MainChatRevisitChoiceActions：实时展示子
       freshBtn.click();
     });
     assert.deepEqual(choices, ["continue", "fresh"]);
+
+    // 协作菜单：未开多栏且同项目有其他已开对话时提供一键并排；已开多栏时提供一键列表/多栏互切
+    const menuEvents: string[] = [];
+    await act(async () => {
+      root.render(
+        h(CollabMenuButton, {
+          inCurrentScope: false,
+          visiblePaneCount: 1,
+          memberCount: 0,
+          maxVisiblePanes: 3,
+          quickSplitPeerCount: 2,
+          onQuickSplitPeers: () => menuEvents.push("quick-split"),
+          onOpenPrimaryAction: () => {},
+          onOpenPresetsLauncher: () => {},
+        }),
+      );
+    });
+    await act(async () => {
+      (doc.querySelector('[data-desk-open-btn="1"]') as HTMLButtonElement).click();
+    });
+    const quickSplitBtn = doc.querySelector('[data-collab-quick-split="1"]') as HTMLButtonElement | null;
+    assert.ok(quickSplitBtn && quickSplitBtn.textContent?.includes("3 栏"));
+    await act(async () => {
+      quickSplitBtn.click();
+    });
+    assert.deepEqual(menuEvents, ["quick-split"]);
+
+    await act(async () => {
+      root.render(
+        h(CollabMenuButton, {
+          inCurrentScope: true,
+          listMode: false,
+          visiblePaneCount: 2,
+          memberCount: 2,
+          maxVisiblePanes: 3,
+          onToggleViewMode: () => menuEvents.push("toggle-view"),
+          onOpenPrimaryAction: () => {},
+          onOpenPresetsLauncher: () => {},
+        }),
+      );
+    });
+    await act(async () => {
+      (doc.querySelector('[data-desk-open-btn="1"]') as HTMLButtonElement).click();
+    });
+    const toggleViewBtn = doc.querySelector('[data-collab-toggle-view="1"]') as HTMLButtonElement | null;
+    assert.ok(toggleViewBtn && toggleViewBtn.textContent?.includes("切到列表视图"));
+    await act(async () => {
+      toggleViewBtn.click();
+    });
+    assert.deepEqual(menuEvents, ["quick-split", "toggle-view"]);
   } finally {
     unsubPane();
+    unsubSplit();
     await act(async () => root.unmount());
     dom.window.close();
     for (const [key, desc] of restore) {
