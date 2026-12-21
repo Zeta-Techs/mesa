@@ -13,6 +13,7 @@ const bundle = await build({
       export { default as RightPaneFileBar, formatPreviewBreadcrumb } from './src/components/RightPaneFileBar';
       export { default as RightPaneOverview } from './src/components/RightPaneOverview';
       export { OverviewInspectorDrawer } from './src/components/RightPaneOverviewPane';
+      export { default as OverviewQuickModalHost } from './src/components/OverviewQuickModals';
       export { default as RightPaneLauncher } from './src/components/RightPaneLauncher';
       export { default as RightPanePreview } from './src/components/RightPanePreview';
       export { default as RightPaneTasks } from './src/components/RightPaneTasks';
@@ -403,7 +404,12 @@ test("RightPaneOverview 与 RightPaneLauncher：去噪极简列表、随手聊�
     assert.ok(drawer, "应渲染独立无标签窄概览侧栏");
     assert.equal(drawer.querySelector('[role="tablist"]'), null, "独立概览侧栏不应带有任务栏标签条");
     assert.ok(drawer.textContent?.includes("环境") && drawer.textContent?.includes("main"));
-    assert.ok(drawer.textContent?.includes("指令与规则") && drawer.textContent?.includes("项目记忆"));
+    assert.ok(
+      drawer.textContent?.includes("指令") &&
+        drawer.textContent?.includes("记忆") &&
+        drawer.textContent?.includes("手机远程") &&
+        drawer.textContent?.includes("连接器"),
+    );
     assert.ok(drawer.textContent?.includes("文献雷达"));
     const fullOvBtn = doc.querySelector('[data-testid="inspector-open-full-overview"]') as HTMLButtonElement | null;
     assert.ok(fullOvBtn);
@@ -936,6 +942,353 @@ test("RightPaneTabBar 单文件模块标签升格 + RightPaneFileBar 路径面�
       (doc.querySelector('button[aria-label="收起文件树"]') as HTMLButtonElement).click();
     });
     assert.deepEqual(events, ["edit:annotate", "edit:edit", "external", "toggleTree"]);
+  } finally {
+    await act(async () => root.unmount());
+    env.cleanup();
+  }
+});
+
+test("RightPaneOverview 与 OverviewQuickModalHost：Claude 三段式（环境/连接器/更改）与指令/记忆紧凑轻弹窗", async () => {
+  const calls: { cmd: string; args: Record<string, unknown> }[] = [];
+  let mobileEnabled = false;
+  let projectMemEntries = [
+    {
+      meta: {
+        id: "mem-1",
+        createdAt: "2026-12-20T08:00:00Z",
+        goalName: "综述",
+        sourceVersion: null,
+        state: "active",
+        replaces: null,
+        reason: "人工确认",
+      },
+      text: "纳入标准以 2020 年后同行评审期刊为主",
+      stalePaths: [],
+    },
+  ];
+  let profileInject = true;
+
+  const env = setupDom(async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "list_mcp_servers") {
+      return [
+        {
+          id: "mcp-1",
+          name: "Claude Platform docs",
+          kind: "remote",
+          command: "",
+          args: [],
+          cwd: "",
+          env: [],
+          url: "https://docs.example.com/mcp",
+          headers: [],
+          apps: {},
+          enabled: true,
+          origin: "ccode",
+        },
+      ];
+    }
+    if (cmd === "mobile_workbench_status") {
+      return {
+        enabled: mobileEnabled,
+        running: mobileEnabled,
+        port: 17890,
+        localUrl: null,
+        tunnelMode: "cloudflare",
+        tailscaleHttpsPort: 8443,
+        customBaseUrl: "",
+        publicUrl: null,
+        devices: [],
+        pairingUrl: null,
+        pairingQrSvg: null,
+        pairingLeftSecs: 0,
+        cloudflare: { installed: false, running: false, url: null, lastError: null },
+        tailscale: { installed: false, loggedIn: false, dnsName: null, serving: false, lastError: null },
+        lastError: null,
+      };
+    }
+    if (cmd === "mobile_workbench_set_config") {
+      mobileEnabled = Boolean(args.enabled);
+      return {
+        enabled: mobileEnabled,
+        running: mobileEnabled,
+        port: 17890,
+        localUrl: null,
+        tunnelMode: "cloudflare",
+        tailscaleHttpsPort: 8443,
+        customBaseUrl: "",
+        publicUrl: null,
+        devices: [],
+        pairingUrl: null,
+        pairingQrSvg: null,
+        pairingLeftSecs: 0,
+        cloudflare: { installed: false, running: false, url: null, lastError: null },
+        tailscale: { installed: false, loggedIn: false, dnsName: null, serving: false, lastError: null },
+        lastError: null,
+      };
+    }
+    if (cmd === "list_dir") {
+      return [{ name: "AGENTS.md", path: "/repo/AGENTS.md", isDir: false }];
+    }
+    if (cmd === "read_file_preview") {
+      return {
+        text: "# AGENTS.md\n核心规范",
+        truncated: false,
+        revision: "rev-1",
+        readOnlyReason: null,
+        encoding: null,
+      };
+    }
+    if (cmd === "save_file_preview") {
+      return "rev-2";
+    }
+    if (cmd === "read_project_config") {
+      return {
+        version: "v1",
+        warnings: [],
+        config: {
+          workMode: "research",
+          settings: ["引用格式：APA"],
+          rulesOwned: true,
+          steps: [],
+        },
+      };
+    }
+    if (cmd === "write_project_config") {
+      return null;
+    }
+    if (cmd === "get_agent_instructions") {
+      return {
+        personalDefault: "默认中文回复",
+        personalUpdatedAt: 1,
+        agents: {},
+        connections: {},
+      };
+    }
+    if (cmd === "save_personal_instruction") {
+      return { personalDefault: args.body, personalUpdatedAt: 2, agents: {}, connections: {} };
+    }
+    if (cmd === "project_memory_read") {
+      return { revision: "mrev-1", legacyText: "", entries: projectMemEntries, candidates: [] };
+    }
+    if (cmd === "project_memory_update") {
+      if (args.action === "add") {
+        projectMemEntries = [
+          ...projectMemEntries,
+          {
+            meta: {
+              id: "mem-2",
+              createdAt: "2026-12-21T08:00:00Z",
+              goalName: "",
+              sourceVersion: null,
+              state: "active",
+              replaces: null,
+              reason: String(args.reason ?? ""),
+            },
+            text: String(args.text ?? ""),
+            stalePaths: [],
+          },
+        ];
+      }
+      return { revision: "mrev-2", legacyText: "", entries: projectMemEntries, candidates: [] };
+    }
+    if (cmd === "research_profile_read") {
+      return {
+        doc: {
+          revision: "prev-1",
+          legacyText: "",
+          entries: [
+            {
+              meta: { id: "p-1", goalName: "写作偏好", state: "active", createdAt: "2026-12-01", reason: "" },
+              text: "段落简洁克制",
+            },
+          ],
+        },
+        settings: { inject: profileInject },
+        categories: ["研究方向", "常用方法", "数据处理习惯", "写作偏好", "导师意见", "放弃的方向", "其他"],
+        context: "写作偏好：段落简洁克制",
+      };
+    }
+    if (cmd === "research_profile_set_inject") {
+      profileInject = Boolean(args.inject);
+      return null;
+    }
+    return null;
+  });
+
+  const { createElement: h, act, createRoot, RightPaneOverview, OverviewQuickModalHost } = loadExports();
+  const root = createRoot(env.dom.window.document.getElementById("root")!);
+
+  try {
+    const doc = env.dom.window.document;
+    await act(async () => {
+      root.render(
+        h(
+          "div",
+          null,
+          h(RightPaneOverview, {
+            variant: "pane",
+            open: true,
+            projectRoot: "/repo",
+            cwdLabel: "ccode",
+            summary: SAMPLE_SUMMARY,
+            git: {
+              cwd: "/repo",
+              isScratch: false,
+              summary: {
+                isRepo: true,
+                branch: "main",
+                ahead: 0,
+                behind: 0,
+                add: 42,
+                del: 7,
+                inWorkspace: false,
+                files: [{ path: "src/a.ts", status: "M", additions: 42, deletions: 7 }],
+              },
+              agentBusy: false,
+              onRefreshGit: () => {},
+            },
+            onSelect: () => {},
+            onClose: () => {},
+          }),
+          h(OverviewQuickModalHost),
+        ),
+      );
+    });
+    // 等待异步 list_mcp_servers / mobile_workbench_status 回填
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+
+    // 1. 连接器与手机远程开关就位
+    assert.ok(doc.body.textContent?.includes("Claude Platform docs"), "连接器应展示已启用的 MCP 名称");
+    assert.ok(doc.body.textContent?.includes("已连接 1 个"));
+    const remoteSwitch = doc.querySelector('button[role="switch"][aria-label="手机远程开关"]') as HTMLButtonElement | null;
+    assert.ok(remoteSwitch, "环境区应包含手机远程开关");
+    assert.equal(remoteSwitch.getAttribute("aria-checked"), "false");
+    await act(async () => {
+      remoteSwitch.click();
+    });
+    assert.ok(
+      calls.some((c) => c.cmd === "mobile_workbench_set_config" && c.args.enabled === true),
+      "拨动手机远程开关应调用 mobile_workbench_set_config",
+    );
+
+    // 2. 点击「指令」原地打开紧凑居中弹窗（此项目的所有成员 AGENTS.md -> 保存 -> 个人指令 -> 保存）
+    const openInstBtn = doc.querySelector('[data-testid="overview-open-instructions"]') as HTMLButtonElement | null;
+    assert.ok(openInstBtn);
+    await act(async () => {
+      openInstBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const instModal = doc.querySelector('[data-testid="overview-instructions-modal"]') as HTMLElement | null;
+    assert.ok(instModal, "点击概览「指令」应弹出紧凑居中指令弹窗");
+    assert.ok(instModal.textContent?.includes("ccode 的指令") && instModal.textContent?.includes("此项目的所有成员"));
+    assert.ok(instModal.textContent?.includes("AGENTS.md"));
+    const instTextarea = instModal.querySelector("textarea") as HTMLTextAreaElement;
+    assert.equal(instTextarea.value, "# AGENTS.md\n核心规范");
+
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(instTextarea, "# AGENTS.md\n核心规范\n新增约定");
+      instTextarea.dispatchEvent(new env.dom.window.Event("input", { bubbles: true }));
+    });
+    const saveInstBtn = Array.from(instModal.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "保存",
+    ) as HTMLButtonElement;
+    await act(async () => {
+      saveInstBtn.click();
+    });
+    assert.ok(
+      calls.some(
+        (c) =>
+          c.cmd === "save_file_preview" &&
+          c.args.path === "/repo/AGENTS.md" &&
+          c.args.expectedRevision === "rev-1",
+      ),
+      "保存团队共享指令应通过 save_file_preview 写回 AGENTS.md",
+    );
+
+    // 切到「个人指令 ›」并保存
+    const personalBtn = instModal.querySelector('[data-testid="instructions-switch-personal"]') as HTMLButtonElement;
+    assert.ok(personalBtn);
+    await act(async () => {
+      personalBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const personalTa = instModal.querySelector("textarea") as HTMLTextAreaElement;
+    assert.equal(personalTa.value, "默认中文回复");
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLTextAreaElement.prototype, "value")?.set;
+      setter?.call(personalTa, "默认中文回复，先给结论");
+      personalTa.dispatchEvent(new env.dom.window.Event("input", { bubbles: true }));
+    });
+    const savePersonalBtn = Array.from(instModal.querySelectorAll("button")).find(
+      (b) => b.textContent?.trim() === "保存",
+    ) as HTMLButtonElement;
+    await act(async () => {
+      savePersonalBtn.click();
+    });
+    assert.ok(
+      calls.some((c) => c.cmd === "save_personal_instruction" && c.args.body === "默认中文回复，先给结论"),
+      "保存个人指令应调用 save_personal_instruction",
+    );
+
+    // 3. 点击「记忆」原地打开紧凑居中记忆弹窗（新增项目记忆 + 切到个人研究档案开关）
+    const openMemBtn = doc.querySelector('[data-testid="overview-open-memory"]') as HTMLButtonElement | null;
+    assert.ok(openMemBtn);
+    await act(async () => {
+      openMemBtn.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    const memModal = doc.querySelector('[data-testid="overview-memory-modal"]') as HTMLElement | null;
+    assert.ok(memModal, "点击概览「记忆」应弹出紧凑居中记忆弹窗");
+    assert.ok(memModal.textContent?.includes("ccode 的记忆"));
+    assert.ok(memModal.textContent?.includes("纳入标准以 2020 年后同行评审期刊为主"));
+
+    const memInput = memModal.querySelector('input[aria-label="新增项目记忆"]') as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(env.dom.window.HTMLInputElement.prototype, "value")?.set;
+      setter?.call(memInput, "图表统一用 300 DPI");
+      memInput.dispatchEvent(new env.dom.window.Event("input", { bubbles: true }));
+    });
+    const addMemBtn = Array.from(memModal.querySelectorAll("button")).find((b) =>
+      b.textContent?.includes("记住"),
+    ) as HTMLButtonElement;
+    await act(async () => {
+      addMemBtn.click();
+    });
+    assert.ok(
+      calls.some((c) => c.cmd === "project_memory_update" && c.args.action === "add" && c.args.text === "图表统一用 300 DPI"),
+      "新增项目记忆应调用 project_memory_update",
+    );
+
+    const profileTab = Array.from(memModal.querySelectorAll('button[role="tab"]')).find((b) =>
+      b.textContent?.includes("个人研究档案"),
+    ) as HTMLButtonElement;
+    assert.ok(profileTab);
+    await act(async () => {
+      profileTab.click();
+    });
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+    assert.ok(memModal.textContent?.includes("段落简洁克制"));
+    const injectToggle = memModal.querySelector('button[role="switch"][aria-label="附给 AI"]') as HTMLButtonElement;
+    assert.ok(injectToggle);
+    await act(async () => {
+      injectToggle.click();
+    });
+    assert.ok(
+      calls.some((c) => c.cmd === "research_profile_set_inject" && c.args.inject === false),
+      "切换个人研究档案附带开关应调用 research_profile_set_inject",
+    );
   } finally {
     await act(async () => root.unmount());
     env.cleanup();

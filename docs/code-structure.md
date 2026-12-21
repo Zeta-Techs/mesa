@@ -250,7 +250,8 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/useProjectPeerCoord.tsx # 同项目多标签协调运行态控制器（自 TerminalPage.tsx 外抽）：监听 `project-mail-wake` 与 `.ccode` 非递归监听实现秒级留话送达、拉取同伴与撞车快照、为先开对话动态注入一次新同伴进场提醒
   components/RightPaneTabBar.tsx # 运行页统一右侧工作栏顶栏（Scheme D，2026-12-01；2026-12-11 融入 42px 窗口顶栏右侧并支持单文件模块标签升格）：按需动态标签条 + `+` 两组添加浮层（带实况数字、定时任务已开启数与快捷键）+ 恒定固定「新窗口 / 铺满 / 收起」；全关后安静显示「新建工作视图」
   components/RightPaneFileBar.tsx # 运行页右栏第 2 层统一文件上下文条（2026-12-11）：路径面包屑胶囊、图片/文档响应式快捷动作（窄宽自动折叠文字防裁切）、外部打开、更多菜单、右侧文件树开关及多模块并行时的紧凑文件切换条
-  components/RightPaneOverview.tsx # 运行页工作概览 100% 同源双态视图（2026-12-01；2026-12-07 打通外部编辑器、项目脚本与 Git 分支；2026-12-21 支持 `variant="pane"` 独立窄侧栏与 `variant="popover"` 贴钮浮窗完全同源）：纯实况呈现环境目录、指令与记忆、项目设置、更改增删行与本轮修改文件、Git 分支与轻提交、项目定时任务、活跃端口/侧边对话、子 Agent 与后台任务（不堆砌静态空白工具入口）
+  components/OverviewQuickModals.tsx # 工作概览「指令 / 记忆」居中紧凑弹窗宿主（App 顶层挂一份，2026-12-21）：对齐 Claude 风格弹窗，「指令」支持原地切换编辑「此项目的所有成员（AGENTS.md / CLAUDE.md）」「仅限我自己（Mesa 项目规则）」与「个人指令 ›」；「记忆」支持原地查阅/快录「本项目记忆」与「个人研究档案」（含附带开关），无需离开当前对话跳设置大窗
+  components/RightPaneOverview.tsx # 运行页工作概览 100% 同源双态视图（2026-12-01；2026-12-07 打通外部编辑器、项目脚本与 Git 分支；2026-12-21 升级 Claude 三段式风格，支持 `variant="pane"` 独立窄侧栏与 `variant="popover"` 贴钮浮窗完全同源）：「环境」（目录与外部编辑器、Git 分支切换、指令/记忆轻弹窗入口、手机远程开关）+「连接器」（已启用 MCP 列表与直达）+「更改」（单行 `+N −M` 配右侧组合操作胶囊或本轮改动文件）+ 按需运行态/项目定时任务/子 Agent 与后台任务
   components/RightPaneOverviewPane.tsx # 运行页独立无标签窄概览侧栏（`OverviewInspectorDrawer`，288px，直接包裹 `RightPaneOverview variant="pane"` 与浮窗 100% 同源）、自适应触发钮（`OverviewTriggerButton`）与任务栏完整项目概览壳（`RightPaneOverviewPane`，2026-12-21）：右侧任务栏关闭时在 42px 顶栏下方独立展开无标签实况侧栏，右侧任务栏已打开时点「工作概览」自动贴齐中栏触发按钮正下方弹出轻量浮窗不打断当前侧栏任务
   components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01；2026-12-21 升级「打开」2×3 工具卡片格）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 「打开」6 张实况工具卡片 + 完整项目概览与活跃后台任务行 + 本轮修改文件快捷芯片
   components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01；2026-12-07 支持 runRequest 一键起带脚本名的专属标签并执行命令）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换

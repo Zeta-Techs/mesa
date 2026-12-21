@@ -63,6 +63,7 @@ import ProjectAssistantHost from "./components/ProjectAssistantHost";
 import ProjectFilePaneHost from "./components/ProjectFilePaneHost";
 import ConsultHost from "./components/ConsultHost";
 import ProjectSettingsHost from "./components/ProjectSettingsHost";
+import OverviewQuickModalHost from "./components/OverviewQuickModals";
 import { toggleProjectAssistant } from "./assistant-actions";
 import { navigateToProjectDestination } from "./project-route";
 import type { HelpDialogKind } from "./components/HelpDialogs";
@@ -3277,6 +3278,7 @@ function App() {
           <ProjectFilePaneHost />
           <ConsultHost />
           <ProjectSettingsHost />
+          <OverviewQuickModalHost />
           {mountPromptManager && (
             <Suspense fallback={null}>
               <PromptManager />
