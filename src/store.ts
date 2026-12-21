@@ -778,6 +778,16 @@ export function runInboxAction(item: InboxItem) {
   }
 }
 
+/** 项目设置悬浮大窗的分区 ID（档案/规则/任务偏好/定时任务/高级流程/记录管理） */
+export type ProjectSettingsTab = "general" | "rules" | "agents" | "schedules" | "flow" | "manage";
+
+/** 单次项目设置弹窗请求：右键菜单、主对话 ⋯、缺失目录重定位统一落到这里 */
+export interface ProjectSettingsReq {
+  path: string;
+  tab?: ProjectSettingsTab;
+  nonce: number;
+}
+
 /** 当前项目·步骤上下文镜像（WorkspacesPage 唯一写入方） */
 export interface ContextLabel {
   project: string;
@@ -1097,9 +1107,9 @@ interface AppState {
   /** 「请专家团进来…」：专家团页按这个项目给团卡出「请进「X」」（附录 B） */
   teamTargetProject: { path: string; name: string } | null;
   setTeamTargetProject: (target: { path: string; name: string } | null) => void;
-  /** 侧栏 ⋯「项目设置…」：对话文件夹没有项目页，设置抽屉由 App 常驻宿主打开 */
-  projectSettingsReq: { path: string; nonce: number } | null;
-  setProjectSettingsReq: (req: { path: string; nonce: number } | null) => void;
+  /** 项目设置悬浮大窗请求（侧栏项目右键、主对话 ⋯、缺失目录重定位统一走这里，不再跳旧项目页） */
+  projectSettingsReq: ProjectSettingsReq | null;
+  setProjectSettingsReq: (req: ProjectSettingsReq | null) => void;
   /** 项目助手（2026-11-04 改成全局：工作台、项目页、红色报错提示都能叫出来；App 里的 ProjectAssistantHost 唯一消费）。
    *  question 有值 = 打开就问（nonce 变了才再问），focus = 「这次重点」 */
   assistantReq: {

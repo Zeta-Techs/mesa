@@ -1534,11 +1534,15 @@ function App() {
     if (page !== "schedules") return;
     const activeProject = useAppStore.getState().contextLabel?.projectPath ?? null;
     if (activeProject) {
-      void navigateToProjectDestination({ projectRoot: activeProject, focus: "schedules" });
+      useAppStore.getState().setProjectSettingsReq({
+        path: activeProject,
+        tab: "schedules",
+        nonce: Date.now(),
+      });
+      setPage("terminal");
       return;
     }
-    useAppStore.getState().setProjectSurfaceReq("schedules");
-    setPage("workspaces");
+    setPage("workbench");
   }, [page, setPage]);
 
   // 侧栏收展完全由用户手动控制（标题栏红绿灯右边的侧栏钮，2026-10-27 起；之前是品牌区点击）；曾有的按页面自动收展被用户否决（v3.43）

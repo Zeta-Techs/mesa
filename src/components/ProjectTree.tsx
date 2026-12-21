@@ -2253,13 +2253,15 @@ function ProjectTreeBody({
     const pinned = isPinned(pins, row.repoPath, IS_WINDOWS);
     return [
       ...(row.project ? [{
-        label: "项目管理与高级设置",
+        label: "项目设置",
         icon: Settings,
+        title: "项目档案、AI 规则、任务偏好、定时任务与高级流程",
         onSelect: () => {
-          const st = useAppStore.getState();
-          st.setSelectProjectReq(row.repoPath);
-          st.setProjectSurfaceReq("tasks");
-          st.setPage("workspaces");
+          useAppStore.getState().setProjectSettingsReq({
+            path: row.repoPath,
+            tab: "general",
+            nonce: Date.now(),
+          });
         },
       }] : []),
       {
@@ -2287,25 +2289,18 @@ function ProjectTreeBody({
             },
           ]
         : []),
-      // 对话文件夹没有项目页（附录 B）：请团与项目设置从这里进
+      // 普通对话文件夹：可随时从这里请专家团进来
       ...(row.project && kindByKey[pathKey(row.repoPath, IS_WINDOWS)] === "chat"
         ? [
             {
               label: "请专家团进来…",
               icon: UserPlus,
-              title: "到专家团页挑一个团请进这个文件夹，请进来才有项目页",
+              title: "到专家团页挑一个团请进这个文件夹",
               onSelect: () => {
                 const st = useAppStore.getState();
                 st.setTeamTargetProject({ path: row.repoPath, name: row.project!.name });
                 st.setPage("workbench");
               },
-            },
-            {
-              label: "项目设置…",
-              icon: Settings,
-              title: "项目规则、用哪家 Agent、定时任务",
-              onSelect: () =>
-                useAppStore.getState().setProjectSettingsReq({ path: row.repoPath, nonce: Date.now() }),
             },
           ]
         : []),
@@ -2592,16 +2587,9 @@ function ProjectTreeBody({
                 suppressClickRef.current = false;
                 return;
               }
-              // 2026-12-18 拍板：所有已添加项目行整行统一只做展开/收起（图标、名字、空白一致），不再点项目名隐式新开主对话；
+              // 2026-12-18 拍板：所有项目行整行统一只做展开/收起（图标、名字、空白一致），不再隐式跳旧项目页或新开主对话；
               // 团项目展开首行常驻「主对话」入口，开普通新对话统一走行尾 ＋
-              if (row.project) {
-                toggleFolder(fkey, open);
-              } else {
-                const st = useAppStore.getState();
-                st.setSelectProjectReq(row.repoPath);
-                st.setPage("workspaces");
-                if (!open) toggleFolder(fkey, false);
-              }
+              toggleFolder(fkey, open);
             }}
             data-rail-nav
             data-rail-folder={fkey}

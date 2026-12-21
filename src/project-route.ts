@@ -76,7 +76,7 @@ export async function navigateToProjectDestination(
     if (plan.warning) {
       toast(plan.warning, "info");
     }
-    st.setPage("workspaces");
+    st.setPage("workbench");
     return plan;
   }
 
@@ -90,9 +90,10 @@ export async function navigateToProjectDestination(
           onClick: () => {
             const s = useAppStore.getState();
             if (plan.reason === "dir_missing") {
-              s.setSelectProjectReq(plan.projectRoot);
+              s.setProjectSettingsReq({ path: plan.projectRoot, tab: "manage", nonce: Date.now() });
+            } else {
+              s.setAddProjectOpenReq(Date.now());
             }
-            s.setPage("workspaces");
           },
         },
       ],
@@ -102,14 +103,20 @@ export async function navigateToProjectDestination(
 
   if (plan.kind === "open_manage_page") {
     const token = Date.now();
-    st.setSelectProjectReq(plan.project.path);
-    st.setProjectSurfaceReq(plan.surfaceTab);
-    if (plan.focusKind === "schedule") {
-      st.setProjectFocusReq({ projectRoot: plan.project.path, focus: "schedule", token });
-    } else if (plan.focusKind === "goal" && plan.taskId) {
+    if (plan.focusKind === "goal" && plan.taskId) {
+      st.setSelectProjectReq(plan.project.path);
+      st.setProjectSurfaceReq(plan.surfaceTab);
       st.setTaskReviewReq({ projectRoot: plan.project.path, taskId: plan.taskId });
+      st.setPage("workspaces");
+      return plan;
     }
-    st.setPage("workspaces");
+    const tab =
+      plan.surfaceTab === "agents"
+        ? "agents"
+        : plan.surfaceTab === "schedules" || plan.focusKind === "schedule"
+          ? "schedules"
+          : "flow";
+    st.setProjectSettingsReq({ path: plan.project.path, tab, nonce: token });
     return plan;
   }
 

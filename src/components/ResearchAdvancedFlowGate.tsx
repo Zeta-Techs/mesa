@@ -10,15 +10,16 @@ import { ChevronDown, ChevronRight, FolderTree, LayoutList, ListChecks, MessageS
 import { consumeAdvancedFlowOpen, requestAdvancedFlowOpen, subscribeAdvancedFlowOpen } from "../advanced-flow-gate";
 import { IS_WINDOWS } from "../hotkeys";
 import { navigateToProjectDestination } from "../project-route";
+import { useAppStore } from "../store";
 import { primaryActionClass, secondaryActionClass } from "./PageFrame";
 
-/** 从主对话顶栏「更多（⋯）」直接跳入当前项目的「高级流程与项目设置」并自动展开高级编辑器。 */
+/** 从主对话顶栏「更多（⋯）」直接打开悬浮项目设置大窗并切到高级流程分区（普通项目自动回落基本信息）。 */
 export function openAdvancedProjectFlowSettings(projectRoot: string): void {
   requestAdvancedFlowOpen(projectRoot, IS_WINDOWS);
-  void navigateToProjectDestination({
-    projectRoot,
-    focus: "manage",
-    surfaceTab: "tasks",
+  useAppStore.getState().setProjectSettingsReq({
+    path: projectRoot,
+    tab: "flow",
+    nonce: Date.now(),
   });
 }
 

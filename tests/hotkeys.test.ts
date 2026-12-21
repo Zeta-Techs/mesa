@@ -93,19 +93,19 @@ test("captureDecision：冲突拒绝（多冲突方任一命中即拒）/ 正常
   });
 });
 
-test("PAGE_HOTKEY_DEFS：八页、顺序同展开的侧栏、没有「运行」（2026-10-24 用户二改）、默认 ⌘1–⌘8 唯一", () => {
-  assert.equal(PAGE_HOTKEY_DEFS.length, 8);
+test("PAGE_HOTKEY_DEFS：七页、顺序同展开的侧栏、不含已退役项目整页与「运行」、默认组合唯一", () => {
+  assert.equal(PAGE_HOTKEY_DEFS.length, 7);
   assert.deepEqual(
     PAGE_HOTKEY_DEFS.map((p) => p.id),
-    ["workbench", "sessions", "workspaces", "profiles", "skills", "mcp", "stats", "settings"],
+    ["workbench", "sessions", "profiles", "skills", "mcp", "stats", "settings"],
   );
   assert.deepEqual(
-    PAGE_HOTKEY_DEFS.slice(0, 3).map((p) => p.label),
-    ["专家团", "对话管理", "项目"],
+    PAGE_HOTKEY_DEFS.slice(0, 2).map((p) => p.label),
+    ["专家团", "对话管理"],
     "字同侧栏入口",
   );
   const combos = PAGE_HOTKEY_DEFS.map((p) => p.combo);
-  assert.deepEqual(combos, [1, 2, 3, 4, 5, 6, 7, 8].map((n) => `mod+${n}`));
+  assert.deepEqual(combos, [1, 2, 4, 5, 6, 7, 8].map((n) => `mod+${n}`));
 });
 
 
@@ -130,16 +130,15 @@ test("新对话 / 光标移到侧栏：默认 ⌘N / ⌘0，不和九页、命�
   assert.equal(globalHotkeyAllowed(false, false), true);
 });
 
-test("hotkeyClashes：存下的旧绑定和新默认撞车时两条都标出（项目存成旧默认 ⌘2，撞对话管理 ⌘2）；禁用不算撞", () => {
+test("hotkeyClashes：存下的旧绑定和新默认撞车时两条都标出（连接存成 ⌘2，撞对话管理 ⌘2）；禁用不算撞", () => {
   const pages = PAGE_HOTKEY_DEFS.map((p) => ({
     id: p.id,
     label: p.label,
-    // 重排前改过、存成旧默认的「项目」⌘2
-    combo: p.id === "workspaces" ? "mod+2" : p.combo,
+    combo: p.id === "profiles" ? "mod+2" : p.combo,
   }));
   const clashes = hotkeyClashes([...pages, { id: "newChat", label: "新对话", combo: "" }]);
-  assert.equal(clashes.get("workspaces"), "对话管理");
-  assert.equal(clashes.get("sessions"), "项目");
+  assert.equal(clashes.get("profiles"), "对话管理");
+  assert.equal(clashes.get("sessions"), "连接");
   assert.equal(clashes.size, 2);
   assert.equal(hotkeyClashes(PAGE_HOTKEY_DEFS.map((p) => ({ ...p }))).size, 0, "默认绑定互不相撞");
   assert.equal(

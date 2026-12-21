@@ -27,7 +27,6 @@ import { useAppStore } from "../store";
 import { normalizeWorkMode, type WorkMode } from "../work-mode";
 import { TEAM_CHOICE_LABEL, teamChoiceOf, type ProjectKind, type TeamChoice } from "../project-kind";
 import { pathKey } from "../path-utils";
-import { requestAdvancedFlowOpen } from "../advanced-flow-gate";
 import { IS_WINDOWS } from "../hotkeys";
 import type { AcceptanceLogEntryDto, ProjectConfigReadDto } from "../types";
 
@@ -45,7 +44,7 @@ function teamItemsFor(current: TeamChoice): readonly { id: TeamChoice; label: st
 }
 
 /** 侧栏现算的归类 → 这一行亮哪一格；记过目标的老科研项目按办公团显示 */
-function teamOfKind(kind: ProjectKind | undefined, rawMode: string | null | undefined): TeamChoice {
+export function teamOfKind(kind: ProjectKind | undefined, rawMode: string | null | undefined): TeamChoice {
   if (kind === "chat") return "chat";
   if (kind === "pipeline") return "research";
   if (kind === "coding") return "coding";
@@ -308,11 +307,13 @@ export function SettingsDrawerShell({
 }
 
 /** 分区一：基本信息（科研 / 编程 / 工作统一具备：项目名就地改、课题主题/项目简介就地改、路径复制+打开文件夹、切换工作方式） */
-function SettingsBasicSection({
+export function SettingsBasicSection({
   projectPath,
   projectName,
   activeMode,
   team,
+  hideAdvancedFlowLink = false,
+  onOpenAdvancedFlow,
   onNameSaved,
   onTeamChanged,
   onPickResearchTeam,
@@ -323,6 +324,9 @@ function SettingsBasicSection({
   projectName: string;
   activeMode: WorkMode;
   team: TeamChoice;
+  /** 悬浮项目设置大窗左侧已常驻「高级流程」分区时，基本档案区不再重复展示跳转行 */
+  hideAdvancedFlowLink?: boolean;
+  onOpenAdvancedFlow?: () => void;
   onNameSaved: (nextName: string) => void;
   onTeamChanged: (next: TeamChoice) => void;
   /** 还没有步骤的项目选研究流程团：得先到专家团页挑一个团 */
@@ -588,7 +592,7 @@ function SettingsBasicSection({
           </div>
         </div>
 
-        {team === "research" && (
+        {team === "research" && !hideAdvancedFlowLink && (
           <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2.5">
             <span className="text-xs text-l3">高级流程编辑（步骤模板、交付合同与副本恢复）</span>
             <button
@@ -596,15 +600,15 @@ function SettingsBasicSection({
               data-testid="drawer-open-advanced-flow"
               className={rowActionClass}
               onClick={() => {
-                requestAdvancedFlowOpen(projectPath, IS_WINDOWS);
-                const st = useAppStore.getState() as {
-                  setSelectProjectReq?: (p: string) => void;
-                  setProjectSurfaceReq?: (t: "tasks") => void;
-                  setPage: (p: "workspaces") => void;
-                };
-                st.setSelectProjectReq?.(projectPath);
-                st.setProjectSurfaceReq?.("tasks");
-                st.setPage("workspaces");
+                if (onOpenAdvancedFlow) {
+                  onOpenAdvancedFlow();
+                  return;
+                }
+                useAppStore.getState().setProjectSettingsReq({
+                  path: projectPath,
+                  tab: "flow",
+                  nonce: Date.now(),
+                });
               }}
             >
               打开高级流程编辑…
@@ -669,7 +673,7 @@ export function SettingsRulesSection({
 }
 
 /** 分区四：记录与管理（只读验收账本 + 研究记录与导出 + 低频移除项目注册） */
-function SettingsRecordsAndManageSection({
+export function SettingsRecordsAndManageSection({
   projectPath,
   projectName,
   onClose,

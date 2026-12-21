@@ -5,14 +5,12 @@
  */
 
 /** 页切绑定清单单一出处（App.tsx 全局监听、设置页录制 UI、命令面板同源）：
- *  顺序与展开的侧栏一致：工作台 · 对话管理 · 项目 · 连接 · 技能 · MCP · 用量 · 设置，⌘1–⌘8。
- *  「运行」不在里面（2026-10-24 用户二改：「快捷键也还有运行」）——展开的侧栏、命令面板、灵动岛都不列它，
- *  回到对话点侧栏里那一段；同日早先一版是九页、按图标态侧栏排（⌘2 运行 / ⌘3 搜对话 / ⌘4 项目），再早是 ⌘2 项目 / ⌘3 运行 / ⌘4 对话。
+ *  顺序与展开的侧栏一致：专家团 · 对话管理 · 连接 · 技能 · MCP · 用量 · 设置（原项目整页已退役并收口进悬浮项目设置大窗，不再占 ⌘3 / Ctrl+3）。
+ *  「运行」不在里面（2026-10-24 用户二改）——回到对话点侧栏里那一段。
  *  label = 侧栏上的入口名，hint = 设置页悬停说明。combo 为该页默认绑定（settings.hotkeyPages 按页 id 覆盖） */
 export const PAGE_HOTKEY_DEFS = [
   { id: "workbench", label: "专家团", combo: "mod+1", hint: "按研究流程挑专家团开项目" },
   { id: "sessions", label: "对话管理", combo: "mod+2", hint: "打开对话页，光标落在搜索框" },
-  { id: "workspaces", label: "项目", combo: "mod+3", hint: "当前课题的项目页" },
   { id: "profiles", label: "连接", combo: "mod+4", hint: "API 连接与官方账号" },
   { id: "skills", label: "技能", combo: "mod+5", hint: "给 Agent 装的技能" },
   { id: "mcp", label: "MCP", combo: "mod+6", hint: "给 Agent 接的 MCP 服务" },

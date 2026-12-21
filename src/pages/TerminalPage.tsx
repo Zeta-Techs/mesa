@@ -5128,9 +5128,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             ...(resolvedProjectRoot
               ? [
                   {
-                    label: "高级流程与项目设置",
+                    label: "项目设置",
                     icon: SlidersHorizontal,
-                    title: "打开本项目的步骤流程编辑、任务级偏好与高级项目设置",
+                    title: "打开本项目的档案、AI 规则、任务偏好、定时任务与高级流程",
                     onSelect: () => openAdvancedProjectFlowSettings(resolvedProjectRoot),
                   },
                   {

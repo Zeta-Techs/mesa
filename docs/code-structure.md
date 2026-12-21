@@ -576,7 +576,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/RememberCard.tsx # 对话与项目助手起草的「记下这个决定？」卡片（R10）：支持选范围（本项目 / 仅这轮）及「记进项目知识 / 改成项目规则 / 暂不保存」，命中现有规则或记忆冲突时并排展示并提供「从下轮替换 / 仅本轮例外 / 保留原决定」
   components/AssistantProposalCards.tsx # 项目助手 MCP 起草、点了才落盘的两张卡：专家卡（请进项目 → experts_save）与管理类改动卡（任务书草稿追加 / 长期要求写入；定时与授权清单只复制草稿并带去对应页）
   components/ConsultView.tsx  # 研讨回放（2026-11-11）：useConsult（consult_read + consult-event 事件：started/done/idle 重读、step/text 只更新进行中）；第一轮并排卡片（有人还在答时只写「已答完 · 等其他几家」）、各家结论对照条（原话、不判谁对）、交叉与追问流、点名胶囊输入框；记进项目知识复用 RememberCard，起草派活单经 openAssistant 交给项目助手；MemberAvatar = 成员所选模型的厂商图标
-  components/ProjectSettingsHost.tsx # 没有项目页的对话文件夹的项目设置抽屉唯一挂载处（挂 App）：消费 store.projectSettingsReq（侧栏 ⋯「项目设置…」、兜底卡），list_projects 找到项目后开 ProjectSettingsDrawer，对话文件夹多挂「用哪家 Agent」（ProjectAgentsView chatOnly）与「定时任务」（ProjectSchedulesView chatOnly）两节
+  components/ProjectSettingsHost.tsx # 统一悬浮项目设置大窗全局宿主（挂 App，2026-12-21 彻底替代整页 WorkspacesPage）：消费 store.projectSettingsReq（侧栏项目右键「项目设置」、主对话 ⋯、缺失目录重定位），复用 .ccode-settings-modal 居中悬浮壳面统一收纳基本信息、AI 规则与记忆、任务偏好（ProjectAgentsView）、定时任务（ProjectSchedulesView）、高级流程（就地叠开 PipelineEditor / TemplatePickModal / HistoryOverlay 与工作副本清理）与记录管理
   components/ConsultHost.tsx  # 研讨发起请求转接宿主（挂 App，T19d / A42）：旧独立研讨发起弹层 ConsultStartDialog 退场后，消费遗留或快捷 consultReq 统一规范化为独立会审种子并带入目标项目主对话拉起 IndependentReviewModal（历史研讨记录经「协作 → 历史研讨记录」保留只读回看）
   components/ResearchAdvancedFlowGate.tsx # 科研项目日常步进器退场引导与「高级流程编辑」按需展开门控（T19b / A42、A43）：项目管理页科研分支默认展示主对话直达卡并折叠步进器，从主对话「更多（⋯）→ 高级流程与项目设置」或「项目设置」进入时自动展开高级流程编辑器
   components/ConsultListSection.tsx # 对话页列表顶上「研讨」一组：不混进会话行（键、↑↓、批量勾选只认会话），成员模型图标叠
