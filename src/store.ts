@@ -206,16 +206,6 @@ export interface AppSettings {
   /** 主题跟随系统深浅（缺省关）：开着时系统外观变化即把 theme 换成同名 twin 写回（theme-follow.ts）；
    *  原生窗口外观交还系统（setTheme(null)），自定义配色不跟随 */
   themeFollowSystem?: boolean;
-  /** 顶部导航胶囊离开后的自动隐藏延迟（毫秒） */
-  navCapsuleHideDelayMs?: number;
-  /** 顶部导航胶囊**展开面**的内容显示：both（符号+文字）/icons（仅符号）/labels（仅文字）。
-   *  只管展开态那排导航项；休眠面（「恢复侧栏」）恒带文字，不跟随此设置。 */
-  navCapsuleDisplayMode?: "both" | "icons" | "labels";
-  /** 顶部导航胶囊中显示的入口 id；缺省 = 全部显示 */
-  navCapsuleVisibleItems?: string[];
-  /** 顶部岛的跑完/跑挂播报开关（默认开）。关掉只影响岛上那一行字，
-      系统通知与收件箱各自独立。 */
-  navCapsuleRunAnnounce?: boolean;
   /** 「停用」的 profile id（字段名沿用旧称）：软停用 = 不被自动路径挑中，手动指定仍可用 */
   hiddenProfiles?: string[];
   /** 「设为全局」追踪：agent id → 上次由 Mesa 写入该 Agent 全局配置的 profile id

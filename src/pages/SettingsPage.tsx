@@ -24,8 +24,6 @@ import {
 } from "lucide-react";
 import appIconDark from "../assets/app-icon/dark.png";
 import appIconLight from "../assets/app-icon/light.png";
-import { NAV_BOTTOM, NAV_GROUPS } from "../navigation";
-import { NAV_ICONS } from "../navigation-icons";
 import {
   focusSettingControlInContainer,
   parseSettingTargetReq,
@@ -68,14 +66,7 @@ import { comboLabel, IS_MAC, IS_WINDOWS } from "../hotkeys";
 import { normalizeStartPage, START_PAGE_OPTIONS, type StartPageId } from "../start-page";
 import { formatUiZoom, normalizeUiZoom, UI_ZOOM_STEPS } from "../ui-zoom";
 import { useDepInstall } from "../dep-install";
-import {
-  NAV_CAPSULE_ITEM_IDS,
-  normalizeNavCapsuleDelay,
-  normalizeNavCapsuleDisplayMode,
-  normalizeNavCapsuleVisibleItems,
-  resolveStartupNavMode,
-  type NavCapsuleItemId,
-} from "../nav-capsule";
+import { resolveStartupNavMode } from "../nav-capsule";
 import {
   aiGatewayChoices,
   aiProfileChoices,
@@ -288,25 +279,6 @@ const START_PAGE_HINT: Record<StartPageId, string> = {
   "new-chat": "下次启动生效；直接开一段空白对话",
 };
 
-/** 顺序同岛上：新对话插在专家团后面；「运行」「项目」不上岛，技能与 MCP 已合并为「工具库」 */
-const NAV_CAPSULE_SETTING_ITEMS: { id: NavCapsuleItemId; label: string; Icon: LucideIcon }[] = [
-  ...NAV_GROUPS.flatMap((group) =>
-    group.items
-      .filter((item) => item.id !== "terminal" && item.id !== "workspaces")
-      .flatMap((item) => [
-        { id: item.id as NavCapsuleItemId, label: item.label, Icon: item.Icon },
-        ...(item.id === "workbench"
-          ? [{ id: "quick-chat" as NavCapsuleItemId, label: "新对话", Icon: NAV_ICONS.quickChat }]
-          : []),
-      ]),
-  ),
-  ...NAV_BOTTOM.map((item) => ({
-    id: item.id as NavCapsuleItemId,
-    label: item.label,
-    Icon: item.Icon,
-  })),
-];
-
 /** 精确注意力标记支持清单条目（与后端 hooks::HookSupportDto 对应） */
 type HookSupport = {
   agent: string;
@@ -340,7 +312,7 @@ const SETTING_NAV: {
   { id: "chat", label: "聊天", group: "basic", icon: MessageSquareText, description: "对话字体排版、行内代码配色、默认工作界面与新对话显示" },
   { id: "pet", label: "宠物与助手", group: "basic", icon: Cat, description: "助手形象、桌面悬浮宠物与聊天输入框栖息宠物" },
   { id: "terminal", label: "终端", group: "basic", icon: SquareTerminal, description: "内置终端显示与字体、外部终端与自定义运行时" },
-  { id: "startup", label: "通用", group: "basic", icon: SlidersHorizontal, description: "启动页面、关闭行为、导航与顶部灵动岛、系统通知与权限" },
+  { id: "startup", label: "通用", group: "basic", icon: SlidersHorizontal, description: "启动页面、关闭行为、侧栏导航、系统通知与权限" },
   { id: "hotkeys", label: "快捷键", group: "basic", icon: Keyboard, description: "点绑定钮后按下新组合即保存，Esc 取消" },
   { id: "integration", label: "AI 与 Agent", group: "ai", icon: Sparkles, description: "内置 AI 模型、会话自动命名、出图、环境变量与注意力标记" },
   { id: "collab", label: "手机与协作", group: "ai", icon: Smartphone, description: "手机工作台、给导师或同门的只读围观链接与飞书机器人" },
@@ -2212,15 +2184,15 @@ export default function SettingsPage({
         </Row>
 
         <SubHeading
-          title="导航与顶部灵动岛"
+          title="侧栏导航"
           hint={
             (settings?.hotkeyHideChrome ?? "mod+\\")
-              ? `平时按 ${comboLabel(settings?.hotkeyHideChrome ?? "mod+\\")} 可随时切换隐藏侧栏`
-              : undefined
+              ? `平时按 ${comboLabel(settings?.hotkeyHideChrome ?? "mod+\\")} 可随时切换隐藏侧栏，悬停左上侧栏图标即可预览`
+              : "隐藏侧栏后，悬停左上侧栏图标即可无缝预览完整侧栏"
           }
         />
         <Row
-          label="默认导航形态"
+          label="默认侧栏形态"
           hint="下次启动生效"
         >
           <SegTabs
@@ -2230,7 +2202,7 @@ export default function SettingsPage({
             items={[
               { id: "expanded", label: "展开侧栏" },
               { id: "collapsed", label: "图标侧栏" },
-              { id: "hidden", label: "顶部灵动岛" },
+              { id: "hidden", label: "隐藏侧栏" },
             ]}
             value={resolveStartupNavMode(
               settings?.startupNavMode,
@@ -2243,111 +2215,6 @@ export default function SettingsPage({
             }
           />
         </Row>
-        <Row
-          label="灵动岛自动收起"
-          labelTitle="完全隐藏侧栏时，灵动岛始终停在顶部，只留「恢复侧栏」；鼠标移入或键盘聚焦展开完整导航，移开后按此延时收起。选「立即」适合只借岛点一下就走，不留停在半开的岛"
-        >
-          <MenuSelect
-            aria-label="灵动岛自动收起延时"
-            className="w-36 max-w-full"
-            value={String(normalizeNavCapsuleDelay(settings?.navCapsuleHideDelayMs))}
-            onChange={(v) => void patch({ navCapsuleHideDelayMs: Number(v) })}
-            options={[
-              { value: "0", label: "立即" },
-              { value: "500", label: "0.5 秒" },
-              { value: "1000", label: "1 秒" },
-              { value: "2000", label: "2 秒" },
-              { value: "5000", label: "5 秒" },
-            ]}
-          />
-        </Row>
-        <Row
-          label="跑完播报"
-          hint="Agent 跑完或断开时在岛上报一句，4 秒消失"
-          labelTitle="只报跑完一个回合和断开这两种刚发生的事，报在岛收起时那一行；等你确认的事在「待处理」里看"
-        >
-          <Toggle
-            label="顶部岛跑完播报"
-            checked={settings?.navCapsuleRunAnnounce !== false}
-            onChange={(v) => void patch({ navCapsuleRunAnnounce: v })}
-          />
-        </Row>
-        <Row label="展开内容">
-          <SegTabs
-            variant="boxed"
-            size="sm"
-            items={[
-              { id: "both", label: "图标 + 文字" },
-              { id: "icons", label: "仅图标" },
-              { id: "labels", label: "仅文字" },
-            ]}
-            value={normalizeNavCapsuleDisplayMode(settings?.navCapsuleDisplayMode)}
-            onChange={(id) =>
-              void patch({
-                navCapsuleDisplayMode: id as "both" | "icons" | "labels",
-              })
-            }
-          />
-        </Row>
-        <Card
-          title="岛上显示的入口"
-          hint="「恢复侧栏」始终保留"
-          action={
-            <button
-              type="button"
-              className={`${ghostActionClass} shrink-0 text-xs`}
-              onClick={() => void patch({ navCapsuleVisibleItems: [...NAV_CAPSULE_ITEM_IDS] })}
-            >
-              全部显示
-            </button>
-          }
-        >
-          {/* 9 个入口按 3×3 开关行排布：中性图标与文字 + 右侧全站 Toggle，避免整格强调色铺满 */}
-          <div className="grid grid-cols-1 gap-x-6 py-1 sm:grid-cols-2 md:grid-cols-3">
-            {NAV_CAPSULE_SETTING_ITEMS.map((item) => {
-              const selected = normalizeNavCapsuleVisibleItems(
-                settings?.navCapsuleVisibleItems,
-              ).includes(item.id);
-              const Icon = item.Icon;
-              const onToggle = (nextChecked: boolean) => {
-                const current = normalizeNavCapsuleVisibleItems(
-                  settings?.navCapsuleVisibleItems,
-                );
-                const next = nextChecked
-                  ? [...new Set([...current, item.id])]
-                  : current.filter((id) => id !== item.id);
-                void patch({ navCapsuleVisibleItems: next });
-              };
-              return (
-                <div
-                  key={item.id}
-                  className="flex min-h-10 items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-hover"
-                >
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Icon
-                      aria-hidden="true"
-                      className={`h-4 w-4 shrink-0 transition-colors ${
-                        selected ? "text-l2" : "text-l4"
-                      }`}
-                    />
-                    <span
-                      className={`truncate text-xs font-medium transition-colors ${
-                        selected ? "text-l1" : "text-l3"
-                      }`}
-                    >
-                      {item.label}
-                    </span>
-                  </div>
-                  <Toggle
-                    label={`在灵动岛显示${item.label}`}
-                    checked={selected}
-                    onChange={onToggle}
-                  />
-                </div>
-              );
-            })}
-          </div>
-        </Card>
 
         <SubHeading title="系统权限" />
         <SystemPermissionsPanel />

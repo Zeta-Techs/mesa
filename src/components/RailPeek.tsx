@@ -5,14 +5,13 @@ import { useAppStore } from "../store";
 const TRIGGER_LEAVE = "ccode-rail-peek-trigger-leave";
 
 /**
- * 探出整栏（2026-10-24 用户定 A+D+E，对照稿 docs/archive/mockups/design-collapsed-rail-chats-mockup.html）：侧栏收成图标、
- * 或完全隐藏时，项目树临时盖在内容上（不挤动内容）；侧栏本身的形态不变。
- * 开：悬停图标栏中段空白 / 贴窗口左边缘停一下 / ⌘0（App 管）。收：鼠标离开一会儿、Esc、点到外面；
- * 去了别处（换页、换了正看着的那段、选了另一个项目）时，鼠标还在里面就先不收（2026-10-25 用户：点了不要立马收，
- * 移开再收），鼠标不在里面（⌘0 键盘选的）才立刻收。树里正开着菜单或正在改名时，鼠标离开不收。
+ * 探出整栏（2026-12-21 统一为 Claude 客户端式贴边完整侧栏）：
+ * 侧栏收成图标、或完全隐藏时，悬停左上侧栏图标 / 图标栏项目入口 / 窗口左边缘或按 ⌘0，
+ * 完整侧栏从窗口最左沿（left=0、顶栏下沿到底边）无缝滑出盖在画布之上（无空隙、不挤动内容）；
+ * 离开一会儿、Esc、点到外面或点击左上侧栏图标固定展开时收起。
  */
 export function RailPeek({
-  left,
+  left = 0,
   width,
   closing = false,
   onClose,
@@ -20,8 +19,8 @@ export function RailPeek({
 }: {
   /** 正在播收起（App 用 useExitRender 多挂一会儿）：这时不接鼠标，样式退回藏着的位置 */
   closing?: boolean;
-  /** 相对所在行容器的左边距（图标栏右边 / 窗口左边） */
-  left: number;
+  /** 相对所在行容器的左边距（默认贴紧窗口左沿 0） */
+  left?: number;
   width: number;
   onClose: () => void;
   children: ReactNode;
@@ -134,7 +133,7 @@ export function RailPeek({
         pointerInside.current = false;
         closeLater();
       }}
-      className="ccode-rail-peek ccode-float-surface absolute bottom-[5px] top-0 z-30 flex min-h-0 flex-col overflow-hidden rounded-lg border border-field pt-2"
+      className="ccode-rail-peek absolute bottom-0 top-0 z-30 flex min-h-0 flex-col overflow-hidden"
     >
       {children}
     </div>
@@ -142,26 +141,38 @@ export function RailPeek({
 }
 
 /**
- * 触发区的悬停：停够一会儿才开（鼠标只是路过图标栏 / 左边缘不算），离开时交给 RailPeek 自己收。
- * 返回挂到触发区上的事件
+ * 触发区的悬停：停够一会儿才开（鼠标只是路过图标 / 左边缘不算），按下指针立即清定时避免与点击竞态，
+ * 离开时交给 RailPeek 自己收。enabled 为 false 时不触发（展开态侧栏图标不探出）。
  */
-export function useRailPeekTrigger(delayMs = 320) {
+export function useRailPeekTrigger(delayMs = 320, enabled = true) {
   const timer = useRef<number | null>(null);
-  useEffect(() => () => {
+  const enabledRef = useRef(enabled);
+  enabledRef.current = enabled;
+  const clear = () => {
     if (timer.current !== null) window.clearTimeout(timer.current);
-  }, []);
+    timer.current = null;
+  };
+  useEffect(() => {
+    if (!enabled) clear();
+  }, [enabled]);
+  useEffect(() => clear, []);
   return {
     "data-rail-peek-trigger": true,
+    onPointerDown: () => {
+      clear();
+    },
     onMouseEnter: () => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
+      if (!enabledRef.current) return;
+      clear();
       timer.current = window.setTimeout(() => {
         timer.current = null;
+        if (!enabledRef.current) return;
         useAppStore.getState().setRailPeekOpen(true);
       }, delayMs);
     },
     onMouseLeave: () => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
-      timer.current = null;
+      clear();
+      if (!enabledRef.current) return;
       window.dispatchEvent(new Event(TRIGGER_LEAVE));
     },
   } as const;

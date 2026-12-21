@@ -656,11 +656,10 @@ body {
   text-rendering: auto;
 }
 
-/* 顶部上下文栏 + 导航胶囊：Chromium/WebView2 对 Segoe UI Variable 不走 GDI
+/* 顶部上下文栏：Chromium/WebView2 对 Segoe UI Variable 不走 GDI
    hinting，小字发糊。只换静态 Segoe UI、关掉 optical sizing；字号/字重
    仍继承正文（14px / 400），不另压小或加粗。macOS/Linux 不走此块。 */
-[data-platform="windows"] .ccode-titlebar,
-[data-platform="windows"] .ccode-nav-island {
+[data-platform="windows"] .ccode-titlebar {
   font-family: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
   font-optical-sizing: none;
   font-kerning: none;
@@ -697,11 +696,6 @@ body {
     0.5627 42.86%, 0.6538 50%, 0.733 57.14%, 0.8001 64.29%, 0.8571 71.43%,
     0.9038 78.57%, 0.9428 85.71%, 0.9739 92.86%, 1
   );
-  /* 完全隐藏侧栏时的顶部导航岛，嵌在标题栏里，不下沉到内容上。
-     岛是 content-box：总高 = 行高 + 上下各 2px padding + 各 1px 边框 = 行高 + 6px。
-     行 22px → 总高 28px；macOS 标题栏 2.25rem×14 = 31.5px、Windows 2.25rem×16 = 36px，
-     两边都装得下，岛不再越出栏外，内容也就不必让位。 */
-  --ccode-island-row: 22px;
   /* 单层贯通顶栏高度 42px（与 macOS 红绿灯垂直中轴对齐；全屏遮罩、首启提示等按此定位） */
   --ccode-titlebar-h: 42px;
   /* 原生表单控件配色模式：保留全局深色默认值；Windows 浅色主题单独覆盖，
@@ -1973,254 +1967,12 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   align-items: center;
 }
 
-/* 完全隐藏侧栏时的顶部灵动岛（替代旧的"幽灵胶囊"）。
-   旧结构是一条隐形热区 + 悬停唤出后自己跑掉的胶囊，全收起后窗口顶部是空的，
-   用户不主动去摸就以为导航没了。现在岛常驻，只在休眠/展开两态之间收缩展开：
-
-     dormant   恢复侧栏（恒带文字）+ 播报（若有），始终可见，宽度按内容自适应
-     expanded  完整导航（分组 / 新对话 / 恢复侧栏），悬停或聚焦时展开
-
-   玻璃拟态三要素保留：低不透明度底 + 强 backdrop blur/saturate + 边缘高光。 */
-.ccode-nav-island {
-  /* 嵌在标题栏里：绝对定位到栏中央（含 padding 与边框一起居中），
-     不再 fixed 到视口顶部、悬在标题栏下沿沉到内容上去。
-     这里用 translate 而非 inset+margin:auto —— 岛宽由 JS 写入，居中方式不必依赖宽度数学。 */
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  z-index: 1;
-  /* z-1 只在标题栏内抬到左右两组按钮之上。岛的水平居中位置正是右侧「命令面板 / 待处理」
-     的地盘，展开时会短暂压住它们；收件箱下拉在 header 之外且 z-40，仍稳稳盖过岛。 */
-  border: 1px solid;
-  border-radius: 999px;
-  /* 内容盒：JS 量到多宽就写多宽，padding 与边框长在外侧，不必在 JS 里复刻盒模型。
-     这条是必需的，不是风格选择——用 border-box 时 width 要自己加上 2+2+1+1，
-     一旦改 padding 或边框而 JS 没同步，摆进去的内容就会从右边被 overflow 切掉。 */
-  box-sizing: content-box;
-  /* 宽高由 JS 按两副面孔的自然尺寸写入：宽度决定形变，高度就取行高 */
-  padding: 2px;
-  overflow: hidden;
-  isolation: isolate;
-  background: color-mix(in srgb, var(--color-raised) 58%, transparent);
-  -webkit-backdrop-filter: blur(26px) saturate(150%);
-  backdrop-filter: blur(26px) saturate(150%);
-  border-color: color-mix(in srgb, var(--color-l1) 12%, transparent);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.26);
-  transition:
-    width 180ms var(--ccode-motion-ease),
-    height 180ms var(--ccode-motion-ease),
-    /* box-shadow 必须在名单里：展开态的投影若不参与过渡，切态那一刻重影会先跳没，
-       而宽高还要 180ms 才缩完——先"塌影"后"收盒"，看着就是散架。
-       稍长一点（220ms）让影子的淡出比盒子慢半拍，收起才像沉下去而不是被关掉。 */
-    box-shadow 220ms var(--ccode-motion-ease),
-    background-color 150ms var(--ccode-motion-ease);
-}
-
-/* 展开态深一点、投影重一点：形变之外再给一层"抬起来了"的读数
-   （扁平语言零阴影原则不变，投影只用于表达层级） */
-.ccode-nav-island[data-state="expanded"] {
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.26),
-    inset 0 -1px 0 rgb(0 0 0 / 0.06),
-    0 12px 32px rgb(0 0 0 / 0.2);
-}
-
-/* Windows：backdrop-filter 画在同一层会把文字一起栅格化发糊。
-   模糊挪到伪元素，文字在上层按 hinted 字体画。macOS 玻璃效果保持原样。 */
-[data-platform="windows"] .ccode-nav-island {
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-[data-platform="windows"] .ccode-nav-island::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  border-radius: inherit;
-  background: inherit;
-  -webkit-backdrop-filter: blur(26px) saturate(150%);
-  backdrop-filter: blur(26px) saturate(150%);
-  pointer-events: none;
-}
-
-[data-theme$="-light"] .ccode-nav-island {
-  background: color-mix(in srgb, var(--color-canvas) 55%, transparent);
-  -webkit-backdrop-filter: blur(30px) saturate(170%);
-  backdrop-filter: blur(30px) saturate(170%);
-  border-color: color-mix(in srgb, var(--color-l1) 9%, transparent);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.85);
-}
-[data-theme$="-light"] .ccode-nav-island[data-state="expanded"] {
-  box-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 0.85),
-    inset 0 -1px 0 rgb(44 48 64 / 0.05),
-    0 10px 28px rgb(63 70 92 / 0.12);
-}
-
-/* 两副面孔绝对叠放：容器做尺寸形变，面孔只做透明度过渡。
-   这样不必给每个导航项做位移动画，切换时也不会互相挤压重排。 */
-.ccode-nav-island-face {
-  position: relative;
-  width: 100%;
-  height: 100%;
-}
-
-.ccode-nav-island-row {
-  display: flex;
-  height: var(--ccode-island-row);
-  align-items: center;
-  gap: 1px;
-}
-
-/* 休眠面在文档流里量自然宽（容器此刻是同一宽度，两者不构成自反馈环：
-   宽度只在切态时由 JS 写入，量值本身不反过来改内容）。
-   水平居中，理由和展开面同一条：收回时容器是「两头一起往中间收」，
-   若休眠面仍按 left:0 排，它的内容会在盒子变窄的过程中被推着向右平移
-   半个宽度差——一次横移叠在一次淡入上，收尾那下就是顿挫。 */
-.ccode-nav-island-row-dormant {
-  width: max-content;
-  margin-inline: auto;
-  opacity: 1;
-  transition: opacity 120ms var(--ccode-motion-ease);
-}
-/* 展开面脱离文档流，按 max-content 量自身的完整宽度，宽度不受容器夹持。
-   未展开时保持挂载并接受测量，否则拿不到目标宽度、形变就无从谈起。
-   同样水平居中（left:50% + translateX(-50%)）：展开面比休眠面宽，
-   左对齐时收缩过程是整条导航向左滑出去被 overflow 切掉，像被推走；
-   居中则两头同时往中间收，读起来才是缩回去。 */
-.ccode-nav-island-row-expanded {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: max-content;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 120ms var(--ccode-motion-ease);
-}
-
-.ccode-nav-island[data-state="expanded"] .ccode-nav-island-row-dormant {
-  opacity: 0;
-  pointer-events: none;
-}
-.ccode-nav-island[data-state="expanded"] .ccode-nav-island-row-expanded {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-/* 休眠面＝状态（2026-10-17 改版，取代「只有一颗恢复侧栏」）：当前页标签 + 活动状态 + 播报。
-   当前页标签带文字、不跟 displayMode 走——没有文字的光图标看不出是入口；文字 l1、图标走
-   导航强调色，读作「你在这里」。它是状态不是开关：点/聚焦只展开岛，不换页。
-   左右各多留 2px：带字胶囊用 7px 横内距会贴字显挤。 */
-.ccode-nav-island-current {
-  color: var(--color-l1);
-  padding: 0 9px;
-}
-.ccode-nav-island-current svg {
-  color: var(--color-nav-accent);
-}
-.ccode-nav-island-current:hover {
-  /* 指针一进岛就展开，这里的 hover 底只会闪一帧——不给，免得像可点的按钮 */
-  background: transparent;
-}
-
-/* 休眠面的活动状态（只读，可点的胶囊在展开面）：与当前页之间用一颗中点分隔的语气，
-   字色比当前页弱一档（l2）；有 agent 等确认时整句转提醒色。 */
-.ccode-nav-island-status {
-  display: inline-flex;
-  min-height: 22px;
-  align-items: center;
-  gap: 6px;
-  padding: 0 8px 0 4px;
-  color: var(--color-l2);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  white-space: nowrap;
-}
-.ccode-nav-island-status::before {
-  content: "";
-  width: 1px;
-  height: 12px;
-  margin-right: 4px;
-  background: var(--color-hairline);
-}
-.ccode-nav-island-status-warn {
-  color: var(--color-warn-text);
-}
-
-
-/* 跑完/跑挂播报：排在休眠面行尾的一句话（休眠面里只读，展开面里同一句是可点按钮），不是岛的新形态。
-   颜色比导航项弱一档（l3 而非 l2）——它是刚过去的事，不该和入口抢注意力；
-   只有失败用红点。不做入场动画：播报是「突然出现的一句话」，
-   淡入反而让它显得像界面的一部分而不是刚发生的事。 */
-.ccode-nav-island-announce {
-  display: inline-flex;
-  min-height: 22px;
-  /* 长项目名会把休眠面撑出去。这里封顶 + 省略号，而不是收窄整个岛：
-     省略号是可见的「还有」，导航项被裁没有信号——所以上限只加在这句话上。 */
-  max-width: 180px;
-  align-items: center;
-  gap: 6px;
-  border-radius: 999px;
-  padding: 0 8px 0 7px;
-  overflow: hidden;
-  color: var(--color-l3);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  transition: background-color 120ms var(--ccode-motion-ease);
-}
-button.ccode-nav-island-announce:hover {
-  background: var(--color-hover, var(--color-strip));
-  color: var(--color-l1);
-}
-.ccode-nav-island-announce-dot {
-  width: 6px;
-  height: 6px;
-  flex: none;
-  border-radius: 999px;
-  background: var(--color-ok-text);
-}
-.ccode-nav-island-announce-failed .ccode-nav-island-announce-dot {
-  background: var(--color-err-text);
-}
-
-/* ── 岛展开时，标题栏两侧的上下文让位 ───────────────────────────────────────
-   岛居中在 z-1，左组（项目上下文、"N 运行中"）在它下面会被盖住，右组 z-3 在它
-   上面会盖住岛的右端。同一件事在两侧出的是相反的毛病，靠比 z-index 大小决不出
-   胜负——所以不决胜负：岛一展开，两侧一起淡出并交出指针。
-
-   为什么是淡出而不是收窄岛：兜住左边要压到导航内容自己滚，而滚动是没有可见提示
-   的（你只会发现某个入口没了）。岛压着的时候那些按钮本来也点不到（指针事件被岛
-   截走），既然不可点就不要再以可点的样子亮着——淡出是承认这件事，不是遮掩。
-
-   visibility 参与过渡而不是直接切：opacity 到 0 的按钮仍在 Tab 序里，键盘会走进
-   一片看不见的东西里。visibility 在淡出结束后才翻，延迟取 140ms（比 120ms 略长
-   一点），保证淡完才不可达。
-
-   延迟只写在展开态那条上——那条管的是「变不可见」这个方向。基态是「可见」，
-   它的 visibility 过渡必须零延迟：否则从展开收回时，透明度和可见性一起被推迟
-   140ms，淡入变成原地藏 140ms 再整块蹦出来，正是要修的那个闪。 */
 .ccode-titlebar-side {
-  transition:
-    opacity 120ms var(--ccode-motion-ease),
-    visibility 0s linear;
+  transition: opacity 120ms var(--ccode-motion-ease);
 }
 /* 窗口退到后台时，顶栏图标与标题随原生红绿灯一同柔暗；点回 Mesa 立刻恢复清亮 */
-.ccode-app-shell[data-window-inactive="true"] .ccode-titlebar:not([data-island="expanded"]) .ccode-titlebar-side {
+.ccode-app-shell[data-window-inactive="true"] .ccode-titlebar .ccode-titlebar-side {
   opacity: 0.56;
-}
-.ccode-titlebar[data-island="expanded"] .ccode-titlebar-side {
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition:
-    opacity 120ms var(--ccode-motion-ease),
-    visibility 0s linear 140ms;
 }
 /* 顶栏右侧管理页主操作与全局快捷项、以及全局快捷项与当前对话操作之间的细竖线：
    两侧任一为空时自动隐藏，避免悬空竖线；挂进 42px 顶栏的管理页控件统一收齐为 28px（h-7）。 */
@@ -2259,118 +2011,6 @@ button.ccode-nav-island-announce:hover {
   background-color: color-mix(in srgb, var(--color-strip) 60%, transparent);
 }
 
-/* 首启提示：挂在标题栏下沿一句说明，首次真正展开过或 3.2 秒后消失。
-   岛已收进栏内，提示不能再按岛底边定位（那会盖住栏里的岛），改按栏高往下让 6px。
-   pointer-events: none：它只是句话，别挡住下面内容的点击。 */
-.ccode-nav-island-hint {
-  position: fixed;
-  top: calc(var(--ccode-titlebar-h) + 6px);
-  left: 50%;
-  z-index: 39;
-  transform: translateX(-50%);
-  white-space: nowrap;
-  border: 1px solid var(--color-hairline);
-  border-radius: var(--ccode-radius-control);
-  padding: 6px 10px;
-  background: var(--color-raised);
-  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.05);
-  color: var(--color-l3);
-  font-size: 11px;
-  pointer-events: none;
-  animation: ccode-fade 120ms var(--ccode-motion-ease);
-}
-
-/* Linux 没有系统材质可透，岛上的玻璃感会退化成"深色板贴浅色条"，
-   这里改成与标题栏同底、去掉玻璃，只留一颗安静的胶囊。 */
-[data-platform="linux"] .ccode-nav-island {
-  background: var(--color-rail);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border-color: var(--color-hairline);
-}
-
-@media (prefers-reduced-transparency: reduce) {
-  .ccode-nav-island {
-    background: var(--color-raised);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-
-.ccode-nav-island::-webkit-scrollbar {
-  display: none;
-}
-
-.ccode-top-nav-item {
-  display: inline-flex;
-  /* 与 --ccode-island-row 同高：嵌进标题栏后行只有 22px，
-     按钮再是 28px 会把岛撑出栏外（原先 28px 是岛悬在内容的时代留下的）。 */
-  min-height: 22px;
-  align-items: center;
-  gap: 4px;
-  border-radius: 999px;
-  padding: 0 7px;
-  color: var(--color-l2);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 16px;
-  white-space: nowrap;
-  text-rendering: optimizeLegibility;
-  transition:
-    background-color 120ms var(--ccode-motion-ease),
-    color 120ms var(--ccode-motion-ease);
-}
-
-[data-platform="windows"] .ccode-top-nav-item {
-  font-family: inherit;
-  font-optical-sizing: none;
-  text-rendering: auto;
-  -webkit-font-smoothing: auto;
-}
-
-.ccode-top-nav-item:hover,
-.ccode-top-nav-item:focus-visible {
-  background: var(--color-hover);
-  color: var(--color-l1);
-  outline: none;
-}
-
-.ccode-top-nav-item-active {
-  background: var(--color-seg-sel);
-  color: var(--color-l1);
-}
-
-.ccode-top-nav-item-active svg {
-  color: var(--color-nav-accent);
-}
-
-.ccode-top-nav-separator {
-  width: 1px;
-  /* 行 22px，分隔线留 12px 才不像顶到边的竖杠 */
-  height: 12px;
-  flex: 0 0 auto;
-  background: var(--color-hairline);
-}
-
-/* Tab 从岛尾绕回岛头的落点：贴着标题栏下沿，看不见但可聚焦。
-   top 跟栏高走，不再写死 40px——换了根字号或栏高，它不会掉到别处。 */
-.ccode-nav-capsule-sentinel {
-  position: fixed;
-  top: var(--ccode-titlebar-h);
-  left: 50%;
-  z-index: 44;
-  width: 120px;
-  height: 4px;
-  transform: translateX(-50%);
-  opacity: 0;
-  pointer-events: auto;
-}
-
-.ccode-nav-capsule-sentinel:focus-visible {
-  opacity: 0.08;
-  outline: 1px solid var(--color-nav-accent);
-}
-
 /* 遮罩入场：只做透明度淡入，避免明暗瞬间切换的生硬感 */
 .ccode-fade {
   animation: ccode-fade 120ms var(--ccode-motion-ease);
@@ -2399,8 +2039,6 @@ button.ccode-nav-island-announce:hover {
 @media (prefers-reduced-motion: reduce) {
   .ccode-float-surface,
   .ccode-fade,
-  .ccode-nav-island,
-  .ccode-nav-island-hint,
   .ccode-app-main > div,
   .ccode-app-shell :where(.animate-spin),
   :where(.animate-pulse),
@@ -3632,29 +3270,23 @@ select:focus-visible {
   mask-image: linear-gradient(to right, transparent 0, #000 16px, #000 100%);
 }
 
-/* 探出整栏（RailPeek，2026-10-24）：同一棵项目树盖在内容上，所以不能用侧栏的半透明罩色——实心 rail2 底，
-   选中胶囊用实心 rail-sel（不乘透明度系数），字号、选中左条与侧栏同一套（上面几条并列了 .ccode-rail-peek）。
-   浮层外壳的描边与内高光沿用 .ccode-float-surface，但不要它的 pop 关键帧。
-
-   动画（2026-10-24 用户：「弹出和收起的动画丝滑一点」；2026-10-30 用户：「细腻一点、更跟手」）：用过渡、不用关键帧，
-   滑出一半被叫回能半路改向不跳。读作从图标栏边上拉出来的一张抽屉，不是凭空浮现：
-   - 藏着 = 往左 12px + 右边裁到 0 宽（clip-path 从左往右展开），整块透明；data-shown 时归位、裁切放开。
-   - 进场：展开与位移 280ms easeOutQuint（一出手就动、轻轻停住），透明度 90ms 就到——先看见边缘跟着展开，
-     不是一整块淡进来；以前位移 16px + 透明度 160ms，前半程是半透明的一块在滑，看着发虚、慢半拍。
-   - 退场：同一条路反着收回图标栏边上，170ms 先慢后快（cubic-bezier(0.4,0,1,1)），透明度晚一点才走（delay 50ms），
-     收的过程看得见；和 App 里 useExitRender(180) 对齐。
-   裁切四边留 -1px，浅色主题外描边（0.5px 外阴影）不被裁掉；圆角同 rounded-lg。transform 只平移不缩放——树里的字不会糊 */
+/* 探出完整侧栏（RailPeek，2026-12-21 对齐 Claude 客户端）：
+   贴紧窗口最左沿与顶栏下沿（left=0、top=0、bottom=0，无空隙），与展开侧栏共用同一套底色、
+   主入口、项目树与底坞；向右投出柔和层级阴影覆盖画布，不挤动内容。
+   用 transform + opacity 过渡（不再用 clip-path 裁掉右侧投影），半路折返不跳帧。 */
 .ccode-rail-peek {
-  background-color: var(--color-rail2);
-  animation: none;
+  background-color: var(--color-rail);
+  border-right: 1px solid var(--color-hairline);
+  box-shadow: 12px 0 32px -8px rgb(0 0 0 / 0.28);
   opacity: 0;
-  transform: translateX(-12px);
-  clip-path: inset(-1px 100% -1px -1px round 0.5rem);
+  transform: translateX(-16px);
   transition:
-    opacity 120ms linear 50ms,
-    transform 170ms cubic-bezier(0.4, 0, 1, 1),
-    clip-path 170ms cubic-bezier(0.4, 0, 1, 1);
-  will-change: transform, opacity, clip-path;
+    opacity 120ms linear 40ms,
+    transform 170ms cubic-bezier(0.4, 0, 1, 1);
+  will-change: transform, opacity;
+}
+[data-theme$="-light"] .ccode-rail-peek {
+  box-shadow: 12px 0 28px -8px rgb(0 0 0 / 0.1);
 }
 /* 还没滑到位、正在收起时不接鼠标：收起途中指针扫过不会把它叫住 */
 .ccode-rail-peek:not([data-shown]) {
@@ -3663,17 +3295,14 @@ select:focus-visible {
 .ccode-rail-peek[data-shown="true"] {
   opacity: 1;
   transform: none;
-  clip-path: inset(-1px -1px -1px -1px round 0.5rem);
   transition:
     opacity 90ms linear,
-    transform 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    clip-path 280ms cubic-bezier(0.22, 1, 0.36, 1);
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 @media (prefers-reduced-motion: reduce) {
   .ccode-rail-peek,
   .ccode-rail-peek[data-shown="true"] {
     transform: none;
-    clip-path: none;
     transition: opacity 100ms linear;
   }
 }

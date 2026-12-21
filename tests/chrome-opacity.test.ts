@@ -114,7 +114,7 @@ test("浅色选中行仍是 rail-sel 同乘系数，88% 只作为基数出现", 
 /* 顶栏自己不铺：深浅两套都靠壳那层罩（深色 28%、浅色 60%）。
    这一条钉住「顶栏那条规则没有藏着 percentage」，否则会与壳叠成两层。 */
 test("顶栏不自己铺罩色：颜色由壳那层代表", () => {
-  const titlebar = /\.ccode-titlebar\s*\{[^}]*\}/.exec(css);
+  const titlebar = /\n\.ccode-titlebar\s*\{[^}]*\}/.exec(css);
   assert.ok(titlebar, "找不到 .ccode-titlebar 规则");
   assert.match(titlebar[0], /background:\s*transparent/);
   assert.ok(!titlebar[0].includes("color-mix"), "顶栏不该有 color-mix：会和壳那层叠起来");

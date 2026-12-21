@@ -26,27 +26,18 @@ test("侧栏三形态：展开时顶栏左侧不放任何重复信息", () => {
   assert.equal(shellMode(true, true), "hidden");
   for (const page of ["workbench", "workspaces", "settings"]) {
     assert.deepEqual(shellContextPlacement("expanded", page), {
-      projectChip: false,
       activity: "none",
     });
   }
 });
 
-test("图标态：侧栏已有项目与对话探出入口，顶栏不重复放项目芯片，活动仍在顶栏", () => {
-  for (const page of ["workspaces", "terminal"]) {
-    assert.deepEqual(shellContextPlacement("collapsed", page), {
-      projectChip: false,
-      activity: "titlebar",
-    });
-  }
-});
-
-test("全隐藏：项目芯片常驻（唯一切项目入口），活动进灵动岛", () => {
-  for (const page of ["workspaces", "workbench"]) {
-    assert.deepEqual(shellContextPlacement("hidden", page), {
-      projectChip: true,
-      activity: "island",
-    });
+test("图标态与全隐藏：均经左上侧栏图标悬停预览完整侧栏，顶栏只保留运行活动芯片", () => {
+  for (const mode of ["collapsed", "hidden"] as const) {
+    for (const page of ["workspaces", "terminal", "workbench"]) {
+      assert.deepEqual(shellContextPlacement(mode, page), {
+        activity: "titlebar",
+      });
+    }
   }
 });
 

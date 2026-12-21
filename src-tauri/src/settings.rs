@@ -12,7 +12,6 @@ pub const DEFAULT_BREW_MIRROR: bool = true;
 pub const DEFAULT_NOTIFICATIONS_ENABLED: bool = true;
 /// 会话自动命名（聊完起名 + 打开对话页补名去重）默认开；关 = 全停，手改标题不受影响
 pub const DEFAULT_AUTO_TITLE_SESSIONS: bool = true;
-pub const DEFAULT_NAV_CAPSULE_RUN_ANNOUNCE: bool = true;
 /// 关主窗口默认留在后台（2026-10-31 用户拍板），见 window_close.rs
 pub const DEFAULT_CLOSE_TO_BACKGROUND: bool = true;
 /// 首次安装的主题与「跟随系统深浅」（2026-10-26 用户拍板：极简灰蓝深色 + 不跟随；
@@ -35,7 +34,6 @@ pub const DEFAULT_HOTKEY_RAIL_SEARCH: &str = "mod+shift+f";
 /// 打开 / 收起项目助手（2026-11-08；问的是项目页上次看的那个项目）
 pub const DEFAULT_HOTKEY_ASSISTANT: &str = "mod+j";
 pub const DEFAULT_HOTKEY_PAGE_SWITCH: bool = true;
-pub const DEFAULT_NAV_CAPSULE_HIDE_DELAY_MS: u32 = 1000;
 /// 侧栏 / 顶栏罩色的透明度系数（百分比，100 = 各主题本来的罩色，越小越透）。
 /// 挡位不是范围：见 KNOWN_CHROME_OPACITIES 的说明。
 pub const DEFAULT_CHROME_OPACITY: u32 = 100;
@@ -101,10 +99,6 @@ const KNOWN_EXTERNAL_TERMINALS: [&str; 10] = [
     "xterm",
 ];
 const KNOWN_STARTUP_NAV_MODES: [&str; 3] = ["expanded", "collapsed", "hidden"];
-/// 顶部岛自动收起延时档位。必须与前端 src/nav-capsule.ts 的 NAV_CAPSULE_DELAYS 一致：
-/// 这里是入库存真值的白名单，不在表里的值会被静默落回默认，前端再怎么加选项都不生效。
-/// 0 = 立即（指针一离开就收），是合法取值而不是「没设置」——Option 的 None 才表示没设置。
-const KNOWN_NAV_CAPSULE_DELAYS_MS: [u32; 5] = [0, 500, 1000, 2000, 5000];
 /// 侧栏 / 顶栏罩色的档位（百分比）。**这是各主题自己的罩色基数上的倍率，不是不透明度**：
 /// 100 = 各主题本来的样子（深色侧栏 42%、浅色 78%、图标态 28%），0 = 完全不铺罩色、
 /// 直接透出壁纸。两端含义在三套基数下一致，中间档则同一档在深浅主题里浓淡不同——
@@ -116,7 +110,6 @@ const KNOWN_NAV_CAPSULE_DELAYS_MS: [u32; 5] = [0, 500, 1000, 2000, 5000];
 /// 只允许单向会让另一半用户没法调。0 有对比度风险，由 hint 讲明，不做硬拦——
 /// 这是外观设置，用户看得见自己调坏的样子，也能立刻调回来。
 const KNOWN_CHROME_OPACITIES: [u32; 6] = [0, 25, 50, 75, 85, 100];
-const KNOWN_NAV_CAPSULE_DISPLAY_MODES: [&str; 3] = ["both", "icons", "labels"];
 /// 应用图标外观（设置 → 外观 → 应用图标）：system = 交给打包资源（macOS 26+ 随系统外观），
 /// dark / light = 运行中强制换图。只影响运行中的程序坞 / 主窗 / 托盘，见 app_icon.rs
 pub(crate) const KNOWN_APP_ICON_STYLES: [&str; 3] = ["system", "dark", "light"];
@@ -127,16 +120,6 @@ const KNOWN_CHAT_FONT_SIZES: [&str; 4] = ["small", "normal", "large", "xlarge"];
 const KNOWN_CHAT_FONT_FAMILIES: [&str; 5] = ["system", "serif", "kai", "mono", "sans"];
 const KNOWN_CHAT_ACCENTS: [&str; 5] = ["off", "warm", "amber", "teal", "violet"];
 const KNOWN_CHAT_SCROLLBARS: [&str; 2] = ["auto", "always"];
-/// 顶部岛可配入口（与前端 nav-capsule.ts NAV_CAPSULE_ITEM_IDS 同步）；「运行」「项目」不上岛，技能与 MCP 合并为「工具库」（skills）
-const KNOWN_NAV_CAPSULE_ITEMS: [&str; 7] = [
-    "quick-chat",
-    "workbench",
-    "sessions",
-    "profiles",
-    "skills",
-    "stats",
-    "settings",
-];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -361,15 +344,6 @@ pub struct AppSettingsDto {
     pub start_page: Option<String>,
     /// 启动时的导航形态；缺省时前端尊重旧 navCollapsed 偏好
     pub startup_nav_mode: Option<String>,
-    /// 顶部导航胶囊离开后的自动隐藏延迟（毫秒）
-    pub nav_capsule_hide_delay_ms: Option<u32>,
-    /// 顶部导航胶囊内容显示：both（符号+文字）/icons（仅符号）/labels（仅文字）
-    pub nav_capsule_display_mode: Option<String>,
-    /// 顶部导航胶囊中显示的入口 id；缺省 = 全部显示
-    pub nav_capsule_visible_items: Option<Vec<String>>,
-    /// 顶部岛的跑完/跑挂播报开关。
-    /// 关掉不影响系统通知与收件箱——那两条各自独立，这里只管岛上那一行字。
-    pub nav_capsule_run_announce: Option<bool>,
     /// 「停用」的 profile id 列表（字段名沿用旧称 hidden_profiles，不改存储）：软停用 =
     /// 不被自动路径挑中（启动栏预选/兜底、恢复会话 pickResumeProfile、AI 功能最近使用回落），
     /// 手动指定仍可用。**不删数据、不改任何启动行为**——已选中它的标签照常工作，配置页照常列出。
@@ -1107,23 +1081,6 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         startup_nav_mode: s
             .startup_nav_mode
             .filter(|m| KNOWN_STARTUP_NAV_MODES.contains(&m.as_str())),
-        nav_capsule_hide_delay_ms: Some(
-            s.nav_capsule_hide_delay_ms
-                .filter(|delay| KNOWN_NAV_CAPSULE_DELAYS_MS.contains(delay))
-                .unwrap_or(DEFAULT_NAV_CAPSULE_HIDE_DELAY_MS),
-        ),
-        nav_capsule_display_mode: s
-            .nav_capsule_display_mode
-            .filter(|mode| KNOWN_NAV_CAPSULE_DISPLAY_MODES.contains(&mode.as_str())),
-        nav_capsule_visible_items: s.nav_capsule_visible_items.map(|items| {
-            items
-                .into_iter()
-                .filter(|id| KNOWN_NAV_CAPSULE_ITEMS.contains(&id.as_str()))
-                .collect()
-        }),
-        nav_capsule_run_announce: s
-            .nav_capsule_run_announce
-            .or(Some(DEFAULT_NAV_CAPSULE_RUN_ANNOUNCE)),
         hidden_profiles: s.hidden_profiles,
         // 后端维护的「设为全局」追踪：原样透传，不做默认值填充
         active_global_profiles: s.active_global_profiles,
@@ -1358,18 +1315,6 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     }
     if patch.startup_nav_mode.is_some() {
         cur.startup_nav_mode = patch.startup_nav_mode;
-    }
-    if patch.nav_capsule_hide_delay_ms.is_some() {
-        cur.nav_capsule_hide_delay_ms = patch.nav_capsule_hide_delay_ms;
-    }
-    if patch.nav_capsule_display_mode.is_some() {
-        cur.nav_capsule_display_mode = patch.nav_capsule_display_mode;
-    }
-    if patch.nav_capsule_visible_items.is_some() {
-        cur.nav_capsule_visible_items = patch.nav_capsule_visible_items;
-    }
-    if patch.nav_capsule_run_announce.is_some() {
-        cur.nav_capsule_run_announce = patch.nav_capsule_run_announce;
     }
     if patch.hidden_profiles.is_some() {
         cur.hidden_profiles = patch.hidden_profiles;
@@ -2215,9 +2160,6 @@ mod tests {
         // 100 = 各主题原有罩色，是「没调过和以前一模一样」的那一档
         assert_eq!(full.chrome_opacity, Some(100));
         assert_eq!(full.startup_nav_mode, None);
-        assert_eq!(full.nav_capsule_hide_delay_ms, Some(1000));
-        assert_eq!(full.nav_capsule_display_mode, None);
-        assert_eq!(full.nav_capsule_visible_items, None);
         std::fs::remove_dir_all(p.parent().unwrap()).ok();
     }
 
@@ -2257,70 +2199,35 @@ mod tests {
             &mut cur,
             AppSettingsDto {
                 startup_nav_mode: Some("hidden".into()),
-                nav_capsule_hide_delay_ms: Some(2000),
-                nav_capsule_display_mode: Some("icons".into()),
-                nav_capsule_visible_items: Some(vec!["workbench".into(), "settings".into()]),
                 ..Default::default()
             },
         );
         write_to(&p, &cur).unwrap();
         let full = with_defaults(read_from(&p));
         assert_eq!(full.startup_nav_mode.as_deref(), Some("hidden"));
-        assert_eq!(full.nav_capsule_hide_delay_ms, Some(2000));
-        assert_eq!(full.nav_capsule_display_mode.as_deref(), Some("icons"));
-        assert_eq!(
-            full.nav_capsule_visible_items,
-            Some(vec!["workbench".into(), "settings".into()])
-        );
 
         let mut invalid = read_from(&p);
         merge(
             &mut invalid,
             AppSettingsDto {
                 startup_nav_mode: Some("nope".into()),
-                nav_capsule_hide_delay_ms: Some(999),
                 chrome_opacity: Some(999),
                 app_icon_style: Some("neon".into()),
                 chat_font_size: Some("huge".into()),
                 chat_font_family: Some("comic".into()),
                 chat_accent: Some("neon".into()),
                 chat_scrollbar: Some("never".into()),
-                nav_capsule_display_mode: Some("text".into()),
-                nav_capsule_visible_items: Some(vec!["workbench".into(), "unknown".into()]),
                 ..Default::default()
             },
         );
         let invalid_full = with_defaults(invalid);
         assert_eq!(invalid_full.startup_nav_mode, None);
-        assert_eq!(invalid_full.nav_capsule_hide_delay_ms, Some(1000));
-        assert_eq!(invalid_full.nav_capsule_display_mode, None);
         assert_eq!(invalid_full.chrome_opacity, Some(100));
         assert_eq!(invalid_full.app_icon_style.as_deref(), Some("system"));
         assert_eq!(invalid_full.chat_accent.as_deref(), Some("off"));
         assert_eq!(invalid_full.chat_font_size.as_deref(), Some("normal"));
         assert_eq!(invalid_full.chat_font_family.as_deref(), Some("system"));
         assert_eq!(invalid_full.chat_scrollbar.as_deref(), Some("auto"));
-        assert_eq!(
-            invalid_full.nav_capsule_visible_items,
-            Some(vec!["workbench".into()])
-        );
-
-        // 0 = 立即，是合法档位而非「未设置」：前端加这一档时 Rust 白名单没跟上，
-        // 0 被判非法后静默落回 1000，用户看到的就是「选了立即还是 1 秒」。
-        // 这条断言把两侧白名单钉在一起，任何一边漏加都会在这里红。
-        let mut zero = read_from(&p);
-        merge(
-            &mut zero,
-            AppSettingsDto {
-                nav_capsule_hide_delay_ms: Some(0),
-                ..Default::default()
-            },
-        );
-        write_to(&p, &zero).unwrap();
-        assert_eq!(
-            with_defaults(read_from(&p)).nav_capsule_hide_delay_ms,
-            Some(0)
-        );
         std::fs::remove_dir_all(p.parent().unwrap()).ok();
     }
 

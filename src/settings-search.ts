@@ -124,7 +124,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     aliases: [
       "启动", "启动行为", "开机自启", "默认页面", "启动时进入",
       "关闭窗口", "关闭窗口时", "关窗", "留在后台", "退出", "托盘",
-      "导航形态", "默认导航形态", "侧栏", "导航", "顶部岛", "灵动岛", "灵动岛自动收起", "岛", "自动收起", "跑完播报", "展开内容", "岛上显示的入口",
+      "导航形态", "默认侧栏形态", "默认导航形态", "侧栏", "导航", "隐藏侧栏", "展开侧栏", "图标侧栏",
       "通知", "系统通知", "播报",
       "权限", "系统权限", "隐私权限", "麦克风", "语音识别", "录屏", "截屏", "辅助功能", "自动化",
       "general", "startup", "launch", "nav", "notification", "permission", "microphone",
@@ -295,11 +295,7 @@ export const SETTING_CONTROLS_INDEX: readonly SettingControlEntry[] = [
   makeCtrl("startup:default-page", "startup", "启动时进入", ["默认页面", "启动行为", "开机进入"]),
   makeCtrl("startup:close-behavior", "startup", "关闭窗口时", ["关窗留在后台", "最小化到托盘", "直接退出"]),
   makeCtrl("startup:notifications", "startup", "系统通知", ["桌面通知", "完成通知"]),
-  makeCtrl("startup:nav-mode", "startup", "默认导航形态", ["顶部灵动岛", "展开侧栏", "图标侧栏"]),
-  makeCtrl("startup:island-auto-collapse", "startup", "灵动岛自动收起", ["顶部岛自动收起"]),
-  makeCtrl("startup:island-announce", "startup", "跑完播报", ["灵动岛播报"]),
-  makeCtrl("startup:island-content", "startup", "展开内容", ["灵动岛展开内容"]),
-  makeCtrl("startup:island-entries", "startup", "岛上显示的入口", ["灵动岛入口"]),
+  makeCtrl("startup:nav-mode", "startup", "默认侧栏形态", ["默认导航形态", "隐藏侧栏", "展开侧栏", "图标侧栏"]),
   makeCtrl("startup:permissions", "startup", "系统权限", ["麦克风", "录屏", "截屏", "辅助功能", "隐私权限"], "macos"),
 
   // 快捷键（含动态页切行与 T19 合并旧入口别称）

@@ -68,7 +68,6 @@ import ProjectSettingsHost from "./components/ProjectSettingsHost";
 import { toggleProjectAssistant } from "./assistant-actions";
 import { navigateToProjectDestination } from "./project-route";
 import type { HelpDialogKind } from "./components/HelpDialogs";
-import TopNavCapsule from "./components/TopNavCapsule";
 import TopbarQuickActions from "./components/TopbarQuickActions";
 import RailQuotaStrip, { useRailQuotaItems } from "./components/RailQuotaStrip";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
@@ -104,13 +103,6 @@ import {
 import UpdateProgressBar from "./components/UpdateProgressBar";
 import { useRouteWatch } from "./route-watch";
 import { bulkReadableItems, groupInbox, inboxHighestUrgency } from "./inbox";
-import {
-  RUN_ANNOUNCE_LINGER_MS,
-  announceLabel,
-  mergeAnnouncements,
-  runFinished,
-  type RunAnnouncement,
-} from "./run-announce";
 import type { RunOverviewInput } from "./run-overview";
 import {
   catchupNotify,
@@ -144,14 +136,14 @@ import { NAV_ICONS } from "./navigation-icons";
 import { RAIL_TOOL_ITEMS } from "./navigation";
 import { Modal } from "./components/Modal";
 import { isLightTheme } from "./themes";
-import ProjectTree, { TitlebarProjectChip } from "./components/ProjectTree";
+import ProjectTree from "./components/ProjectTree";
 import { openNewProject } from "./project-add";
 import { RunActivityButton, useSleepGuardSync } from "./components/RunActivity";
 import { shellContextPlacement, shellMode } from "./shell-context";
 import RunCaret from "./components/RunCaret";
 import { RailPeek, useRailPeekTrigger } from "./components/RailPeek";
 import { useExitRender } from "./exit-animation";
-import { normalizeNavCapsuleDelay, resolveStartupNavMode } from "./nav-capsule";
+import { resolveStartupNavMode } from "./nav-capsule";
 import { chromeOpacityScale } from "./chrome-opacity";
 import {
   chatStyleVars,
@@ -468,187 +460,6 @@ function handleMenuArrowKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
           ? items[(idx + 1 + items.length) % items.length]
           : items[(idx - 1 + items.length) % items.length];
   next.focus();
-}
-
-/** 侧栏完全隐藏（灵动岛模式）时顶栏右侧的更新胶囊 + 帮助下拉菜单；独立组件订阅下载进度，避免 100ms 刷屏重绘整棵 App */
-function TopbarHelpControl({
-  open,
-  rootRef,
-  onToggle,
-  onClose,
-  onOpenFeedback,
-  onOpenHelpDialog,
-  onOpenHelpUrl,
-}: {
-  open: boolean;
-  rootRef: React.RefObject<HTMLDivElement | null>;
-  onToggle: () => void;
-  onClose: () => void;
-  onOpenFeedback: () => void;
-  onOpenHelpDialog: (kind: HelpDialogKind) => void;
-  onOpenHelpUrl: (url: string) => void;
-}) {
-  const appUpdateVersion = useAppStore((s) => s.appUpdate?.version ?? null);
-  const { installing, phase: installPhase, progress: installProgress } = useAppUpdateInstall();
-  const updateShort = appUpdateVersion
-    ? appUpdateRailLabel(
-        installing ? installPhase : null,
-        installProgress?.downloaded ?? 0,
-        installProgress?.total ?? null,
-      )
-    : null;
-  const updateTip = appUpdateVersion
-    ? appUpdateRailTooltip(
-        appUpdateVersion,
-        installing ? installPhase : null,
-        installProgress?.downloaded ?? 0,
-        installProgress?.total ?? null,
-      )
-    : null;
-
-  return (
-    <div className="relative flex items-center gap-1" ref={rootRef}>
-      {appUpdateVersion && updateShort && (
-        <button
-          type="button"
-          onClick={() => {
-            onClose();
-            if (installing) {
-              onOpenHelpDialog("update");
-              return;
-            }
-            void startAppUpdateInstall().then(() => {
-              if (getAppUpdateInstallError()) onOpenHelpDialog("update");
-            });
-          }}
-          title={
-            installing
-              ? (updateTip ?? `正在更新 Mesa v${appUpdateVersion}`)
-              : `点击立即下载并安装 Mesa v${appUpdateVersion}`
-          }
-          aria-label={
-            installing
-              ? (updateTip ?? `正在更新 Mesa v${appUpdateVersion}`)
-              : `立即更新到 Mesa v${appUpdateVersion}`
-          }
-          className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro font-medium tabular-nums transition-opacity hover:opacity-90 ${
-            installing
-              ? "bg-cta-pill text-cta-pill-text"
-              : "bg-ok text-ok-text"
-          }`}
-        >
-          {installing ? (
-            <LoaderCircle
-              size={12}
-              strokeWidth={2}
-              aria-hidden="true"
-              className="animate-spin motion-reduce:animate-none"
-            />
-          ) : (
-            <CircleArrowUp size={12} strokeWidth={1.8} aria-hidden="true" />
-          )}
-          <span>{installing ? updateShort : `更新 v${appUpdateVersion}`}</span>
-        </button>
-      )}
-      <button
-        type="button"
-        onClick={onToggle}
-        title={updateTip ? `帮助（${updateTip}）` : "帮助"}
-        aria-label="帮助"
-        aria-expanded={open}
-        aria-haspopup="menu"
-        className={`relative flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
-          open ? "bg-hover text-l1" : "text-l2 hover:bg-hover hover:text-l1"
-        }`}
-      >
-        <CircleHelp size={15} strokeWidth={1.5} className="shrink-0" aria-hidden="true" />
-        {appUpdateVersion && (
-          <span
-            className={`absolute right-1 top-1 size-1.5 rounded-full ${
-              installing ? "bg-cta animate-pulse motion-reduce:animate-none" : "bg-ok-text"
-            }`}
-            aria-hidden="true"
-          />
-        )}
-      </button>
-      {open && (
-        <div
-          role="menu"
-          aria-label="帮助菜单"
-          onKeyDown={handleMenuArrowKeyDown}
-          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-40 mt-1.5 w-64 p-1.5"
-        >
-          {HELP_MENU.map((group, gIdx) => (
-            <div key={group.label}>
-              {gIdx > 0 && <div className="mx-1.5 my-1 h-px bg-hairline/75" />}
-              <div className="px-2.5 pb-0.5 pt-1 text-micro text-l4">{group.label}</div>
-              <div className="space-y-0.5">
-                {group.items.map((item) => (
-                  <button
-                    key={item.text}
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      if (item.feedback) {
-                        onClose();
-                        onOpenFeedback();
-                      } else if (item.guide) {
-                        onClose();
-                        openOnboardingGuide();
-                      } else if (item.url) {
-                        onOpenHelpUrl(item.url);
-                      } else if (item.dialog) {
-                        onClose();
-                        onOpenHelpDialog(item.dialog);
-                      }
-                    }}
-                    className="flex h-8 w-full items-center gap-2.5 rounded-md px-2.5 text-left text-xs text-l2 outline-none transition-colors hover:bg-hover hover:text-l1 focus-visible:bg-hover"
-                  >
-                    <item.icon
-                      size={13}
-                      strokeWidth={1.6}
-                      className="shrink-0 text-l3"
-                      aria-hidden="true"
-                    />
-                    <span className="min-w-0 flex-1 truncate">{item.text}</span>
-                    {item.url && (
-                      <ExternalLink
-                        size={11}
-                        strokeWidth={1.6}
-                        className="shrink-0 text-l4"
-                        aria-hidden="true"
-                      />
-                    )}
-                    {item.dialog === "update" && appUpdateVersion && updateShort && (
-                      <span
-                        className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px font-mono text-micro tabular-nums ${
-                          installing
-                            ? "bg-cta-pill text-cta-pill-text"
-                            : "bg-ok text-ok-text"
-                        }`}
-                      >
-                        {installing ? (
-                          <LoaderCircle
-                            size={10}
-                            strokeWidth={2.2}
-                            aria-hidden="true"
-                            className="animate-spin motion-reduce:animate-none"
-                          />
-                        ) : (
-                          <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
-                        )}
-                        {installing ? updateShort : `v${appUpdateVersion}`}
-                      </span>
-                    )}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  );
 }
 
 /** 侧栏左下角单入口 + 向上弹出菜单（图 1 风格）：收拢连接/技能/MCP/用量、悬浮设置大窗、实时更新进度与帮助反馈；
@@ -1223,7 +1034,6 @@ function App() {
   const userCollapsed = useAppStore((s) => s.navCollapsed);
   const cycleNavState = useAppStore((s) => s.cycleNavState);
   const chromeHidden = useAppStore((s) => s.chromeHidden);
-  const exitChromeHidden = useAppStore((s) => s.exitChromeHidden);
   const toggleChromeHidden = useAppStore((s) => s.toggleChromeHidden);
   // 窄窗（如 720×480）临时自动折起左栏且不改写 localStorage 偏好；拉宽后自动复位
   const [winWidth, setWinWidth] = useState(() => window.innerWidth);
@@ -1245,7 +1055,17 @@ function App() {
   const collapsedRef = useRef(collapsed);
   collapsedRef.current = collapsed;
   const handleToggleNavRail = () => {
-    if (isNarrowWindow && !chromeHidden) {
+    const st = useAppStore.getState();
+    st.setRailPeekOpen(false);
+    // 完全隐藏态下点左上侧栏图标直接恢复并展开完整侧栏（与悬停预览无缝定格）；
+    // 快捷键 ⌘\ / Ctrl+\ 仍走 toggleChromeHidden 保留原形态记忆
+    if (chromeHidden) {
+      st.exitChromeHidden();
+      st.setNavCollapsed(false);
+      if (isNarrowWindow) setNarrowCollapsedOverride(false);
+      return;
+    }
+    if (isNarrowWindow) {
       setNarrowCollapsedOverride(!collapsed);
       return;
     }
@@ -1368,94 +1188,6 @@ function App() {
     if (!sameKeys(next, st.unreadChats)) st.setUnreadChats(next);
   }, [terminalRunInputs, page, terminalActiveTabId, appInFront]);
 
-  const [islandExpanded, setIslandExpanded] = useState(false);
-  /* 岛收起 / 切回有侧栏时归位。有侧栏（!chromeHidden）时岛整个不挂载，
-     它卸载时的回调会把这里清成 false；这一条兜住另一个方向：切形态这一帧
-     chromeHidden 先变、岛后卸载，中间会留一帧淡着的两侧。 */
-  useEffect(() => {
-    if (!chromeHidden) setIslandExpanded(false);
-  }, [chromeHidden]);
-
-  /* 跑完 / 跑挂播报。检测放这里而不是 TerminalPage：那边是懒挂载页，
-     让一个「可能没打开过」的页面持有全应用的事件检测，等于把功能的成立条件
-     押在别人身上。terminalRunInputs 是标签状态的实时镜像，跟页面可见性无关，
-     谁在这读都一样，而在 App 读就与「用户此刻在哪一页」彻底解耦。
-
-     基线 ref 存上一次的 attention/running，与 TerminalPage 里系统通知那条
-     （attentionPrevRef）同构：首帧只建基线不播报，否则开机会把历史状态全报一遍。 */
-  const announceEnabled = useAppStore(
-    (s) => s.settings?.navCapsuleRunAnnounce !== false,
-  );
-  const [announcements, setAnnouncements] = useState<RunAnnouncement[]>([]);
-  const runBaselineRef = useRef(new Map<string, RunOverviewInput>());
-  const announceTimersRef = useRef(new Map<string, number>());
-  useEffect(() => {
-    const seen = runBaselineRef.current;
-    const live = new Set<string>();
-    const arrived: RunAnnouncement[] = [];
-    for (const input of terminalRunInputs) {
-      live.add(input.tabId);
-      const prev = seen.get(input.tabId);
-      seen.set(input.tabId, input);
-      const outcome = runFinished(prev, input);
-      if (!outcome) continue;
-      arrived.push({
-        kind: "run",
-        outcome,
-        label: announceLabel(input.title, input.cwd),
-        tabId: input.tabId,
-        count: 1,
-        at: Date.now(),
-      });
-    }
-    // 关掉的标签清掉基线，防 id 复用时沿用旧状态（同 attentionPrevRef 口径）
-    for (const id of [...seen.keys()]) if (!live.has(id)) seen.delete(id);
-    if (!arrived.length || !announceEnabled) return;
-    setAnnouncements((cur) =>
-      arrived.reduce(
-        (acc, item) => mergeAnnouncements(acc, item, item.at),
-        cur,
-      ),
-    );
-  }, [terminalRunInputs, announceEnabled]);
-  // 每条播报到期自清。停留时长用 run-announce 自己的常量，不跟用户的收起延时——
-  // 那个档位是导航的节奏，选「立即」时会把刚出来的播报一并瞬杀掉。
-  useEffect(() => {
-    const timers = announceTimersRef.current;
-    for (const item of announcements) {
-      const key = `${item.tabId}:${item.at}`;
-      if (timers.has(key)) continue;
-      timers.set(
-        key,
-        window.setTimeout(() => {
-          timers.delete(key);
-          setAnnouncements((cur) =>
-            cur.filter((a) => !(a.tabId === item.tabId && a.at === item.at)),
-          );
-        }, RUN_ANNOUNCE_LINGER_MS),
-      );
-    }
-    for (const [key, timer] of [...timers]) {
-      if (!announcements.some((a) => `${a.tabId}:${a.at}` === key)) {
-        window.clearTimeout(timer);
-        timers.delete(key);
-      }
-    }
-  }, [announcements]);
-  useEffect(() => {
-    const timers = announceTimersRef.current;
-    return () => {
-      for (const timer of timers.values()) window.clearTimeout(timer);
-      timers.clear();
-    };
-  }, []);
-  /* 抑制规则：岛只在收侧栏时存在（chromeHidden 由渲染门控兜住），运行页自己就在
-     跑这件事、不会再需要岛报一次；窗口失焦时 OS 通知已经在喊，岛是被挡在后面的。
-     只留最新一条——岛上是「刚发生了什么」，不是队列。 */
-  const runAnnouncement =
-    chromeHidden && page !== "terminal" && announcements.length > 0
-      ? announcements[announcements.length - 1]
-      : null;
   // 「待你处理」收件箱：业务条目由 WorkspacesPage 写入，手机/线路/项目助手由 visibleInboxItems 现算合并
   const rawInboxItems = useAppStore((s) => s.inboxItems);
   const inboxDismissed = useAppStore((s) => s.inboxDismissed);
@@ -1503,9 +1235,10 @@ function App() {
   const setRailSearchHost = useAppStore((s) => s.setRailSearchHost);
   // 收起也要有动画：关掉后再挂 180ms 播退场（重开会接着从当前位置滑回来，见 RailPeek / App.css .ccode-rail-peek）
   const peekRender = useExitRender(peekVisible, 180);
-  // 图标栏中段 0.12 秒（2026-10-24 用户两次「再快一点」：0.32 → 0.2 → 0.12）；完全隐藏时的左边缘留 0.32 秒——鼠标常往窗口左边甩，太快会误弹
-  const peekTrigger = useRailPeekTrigger(120);
-  const peekEdgeTrigger = useRailPeekTrigger(320);
+  // 顶栏侧栏图标悬停 0.14 秒 / 图标栏项目区 0.12 秒 / 完全隐藏时窗口左边缘 0.28 秒
+  const peekButtonTrigger = useRailPeekTrigger(140, collapsed || chromeHidden);
+  const peekTrigger = useRailPeekTrigger(120, collapsed && !chromeHidden);
+  const peekEdgeTrigger = useRailPeekTrigger(280, chromeHidden);
   useEffect(() => {
     if (!collapsed && !chromeHidden) {
       setRailPeekOpen(false);
@@ -1619,13 +1352,15 @@ function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [titleInboxOpen]);
-  // 顶栏/侧栏帮助菜单：开关态 + Esc 关闭，关闭范式与收件箱下拉一致（遮罩在 JSX 尾部 z-20）
-  const [helpOpen, setHelpOpen] = useState(false);
-  // 侧栏左下角统一弹出菜单（图 1 风格：收拢连接/技能/MCP/用量、设置大窗与帮助反馈）
+  // 侧栏左下角统一弹出菜单（收拢连接/工具库/用量、设置大窗与帮助反馈）；探出完整侧栏用独立状态与 ref 防同时挂载冲突
   const [railMenuOpen, setRailMenuOpen] = useState(false);
   const [railMenuView, setRailMenuView] = useState<"root" | "help">("root");
   const railMenuRootRef = useRef<HTMLDivElement | null>(null);
   const railDockRef = useRef<HTMLDivElement | null>(null);
+  const [peekMenuOpen, setPeekMenuOpen] = useState(false);
+  const [peekMenuView, setPeekMenuView] = useState<"root" | "help">("root");
+  const peekMenuRootRef = useRef<HTMLDivElement | null>(null);
+  const peekDockRef = useRef<HTMLDivElement | null>(null);
   const railQuotas = useRailQuotaItems();
   const [appVersion, setAppVersion] = useState<string | null>(null);
   useEffect(() => {
@@ -1654,35 +1389,31 @@ function App() {
   const mountFeedback = useEverTrue(feedbackOpen);
   const mountHelpDialogs = useEverTrue(helpDialog !== null);
   const mountAskAi = useEverTrue(useAppStore((s) => s.askAiReq !== null));
-  // 帮助菜单/收件箱下拉的包裹层 ref：「点外面关闭」要放行菜单与触发钮自身的按下
-  const helpRootRef = useRef<HTMLDivElement | null>(null);
+  // 收件箱下拉的包裹层 ref：「点外面关闭」要放行菜单与触发钮自身的按下
   const inboxRootRef = useRef<HTMLDivElement | null>(null);
   // 遮罩 z-20 盖不住标题栏自身（.ccode-titlebar z-39，点标题栏空白——含 macOS
   // 拖拽区——永远打不到遮罩，菜单不消失）。补 document 捕获阶段 mousedown：落点
   // 不在对应包裹层内即关；捕获先于拖拽区处理，按下不动它也不会误拖窗口。
   useEffect(() => {
-    if (!helpOpen && !titleInboxOpen && !railMenuOpen) return;
+    if (!titleInboxOpen && !railMenuOpen && !peekMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
-      if (helpOpen && !helpRootRef.current?.contains(t)) setHelpOpen(false);
       if (titleInboxOpen && !inboxRootRef.current?.contains(t))
         setTitleInboxOpen(false);
       if (railMenuOpen && !railMenuRootRef.current?.contains(t)) {
         setRailMenuOpen(false);
         setRailMenuView("root");
       }
+      if (peekMenuOpen && !peekMenuRootRef.current?.contains(t)) {
+        setPeekMenuOpen(false);
+        setPeekMenuView("root");
+      }
     };
     document.addEventListener("mousedown", onDown, true);
     return () => document.removeEventListener("mousedown", onDown, true);
-  }, [helpOpen, titleInboxOpen, railMenuOpen]);
+  }, [titleInboxOpen, railMenuOpen, peekMenuOpen]);
   // 菜单打开时聚焦首项（方向键立即可用）。放 effect 而不是内联 ref 回调：
   // App 重渲染会重挂 ref 回调、把焦点反复拉回首项，打断方向键导航。
-  useEffect(() => {
-    if (!helpOpen) return;
-    helpRootRef.current
-      ?.querySelector<HTMLElement>('[role="menuitem"]')
-      ?.focus();
-  }, [helpOpen]);
   useEffect(() => {
     if (!railMenuOpen) return;
     railMenuRootRef.current
@@ -1692,24 +1423,38 @@ function App() {
     void useAppStore.getState().refreshToolUpdateBadges();
   }, [railMenuOpen, railMenuView]);
   useEffect(() => {
-    if (!helpOpen && !railMenuOpen) return;
+    if (!peekMenuOpen) return;
+    peekMenuRootRef.current
+      ?.querySelector<HTMLElement>('[role="menuitem"]')
+      ?.focus();
+    void useAppStore.getState().refreshToolUpdateBadges();
+  }, [peekMenuOpen, peekMenuView]);
+  useEffect(() => {
+    if (!railMenuOpen && !peekMenuOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
+      if (peekMenuOpen) {
+        e.preventDefault();
+        if (peekMenuView === "help") setPeekMenuView("root");
+        else setPeekMenuOpen(false);
+        return;
+      }
       if (railMenuOpen) {
         e.preventDefault();
         if (railMenuView === "help") setRailMenuView("root");
         else setRailMenuOpen(false);
-        return;
       }
-      if (helpOpen) setHelpOpen(false);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [helpOpen, railMenuOpen, railMenuView]);
+  }, [railMenuOpen, railMenuView, peekMenuOpen, peekMenuView]);
   const setSettingsSectionReq = useAppStore((s) => s.setSettingsSectionReq);
   /** 帮助菜单 → 外链（文档 / 安全报告）：关菜单再交系统浏览器打开 */
   const openHelpUrl = (url: string) => {
-    setHelpOpen(false);
+    setRailMenuOpen(false);
+    setRailMenuView("root");
+    setPeekMenuOpen(false);
+    setPeekMenuView("root");
     openUrl(url).catch(() => toast("浏览器没打开，稍后再试", "warning"));
   };
   const loadAll = useAppStore((s) => s.loadAll);
@@ -1797,9 +1542,6 @@ function App() {
     const st = useAppStore.getState();
     st.updateSettings({ uiZoom: next }).catch((err) => toast(`界面大小没改成：${String(err)}`, "warning"));
   }, []);
-  const navCapsuleDelay = normalizeNavCapsuleDelay(
-    settings?.navCapsuleHideDelayMs,
-  );
   // 顶栏快捷入口的键位提示：跟随设置页自定义绑定；命令面板禁用（空串）时回落默认展示
   const paletteComboLabel = comboLabel(settings?.hotkeyPalette || "mod+k");
   const assistantComboLabel = (settings?.hotkeyAssistant ?? DEFAULT_ASSISTANT_HOTKEY)
@@ -2666,8 +2408,271 @@ function App() {
   }, []);
 
   // 方案 C 单层贯通顶栏：展开侧栏时顶栏按侧栏宽度无缝切分为「左玻璃顶 + 右画布顶」；
-  // 收缩为图标态时顶栏与左图标栏融为连续 L 形外壳，主画布左上角内嵌圆角画布（App.css [data-nav="icons"]）
+  // 图标态与隐藏态均在顶栏左上常驻侧栏图标，悬停无缝探出完整侧栏、点击展开固定
   const expandedRail = !chromeHidden && !collapsed;
+
+  /** 侧栏顶部主导航（展开态、图标态与悬停探出完整侧栏共用同一套结构与节奏） */
+  const renderPrimaryNav = (isIconOnly: boolean, inPeek = false) => (
+    <div className={`shrink-0 ${isIconOnly ? "px-1.5 pt-2" : "border-b border-hairline/45 px-2.5 pb-2 pt-2"}`}>
+      <RailTooltip label="新对话" collapsed={isIconOnly}>
+        <button
+          type="button"
+          onClick={() => {
+            if (inPeek) setRailPeekOpen(false);
+            void openQuickChat();
+          }}
+          aria-label="新对话"
+          title={`新对话：直接开一段空白对话，默认在随手聊里，可在输入框内换项目${keyHint("new-chat")}`}
+          className={`group/new relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm font-medium text-l1 transition-colors hover:bg-hover ${
+            isIconOnly ? "justify-center" : "px-2.5"
+          }`}
+        >
+          <NAV_ICONS.quickChat
+            size={15}
+            strokeWidth={1.6}
+            className={`${isIconOnly ? "" : "mr-2.5 shrink-0"} text-l1`}
+            aria-hidden="true"
+          />
+          {!isIconOnly && (
+            <>
+              <span className="truncate">新对话</span>
+              <span className="ml-auto font-mono text-micro font-normal text-l4 opacity-0 transition-opacity group-hover/new:opacity-100">
+                {comboLabel(settings?.hotkeyNewChat ?? DEFAULT_NEW_CHAT_HOTKEY)}
+              </span>
+            </>
+          )}
+        </button>
+      </RailTooltip>
+      <RailTooltip label="新项目" collapsed={isIconOnly}>
+        <button
+          type="button"
+          onClick={() => {
+            if (inPeek) setRailPeekOpen(false);
+            openNewProject();
+          }}
+          aria-label="新项目"
+          title={`新项目：新建一个项目文件夹，或把已有文件夹登记成项目${keyHint("new-project")}`}
+          className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors hover:bg-hover ${
+            isIconOnly ? "justify-center" : "px-2.5"
+          }`}
+        >
+          <NAV_ICONS.newProject
+            size={15}
+            strokeWidth={1.5}
+            className={`${isIconOnly ? "" : "mr-2.5 shrink-0"} text-l2`}
+            aria-hidden="true"
+          />
+          {!isIconOnly && <span className="truncate">新项目</span>}
+        </button>
+      </RailTooltip>
+      <RailTooltip label="专家团" collapsed={isIconOnly}>
+        <button
+          type="button"
+          onClick={() => {
+            if (inPeek) setRailPeekOpen(false);
+            setPage("workbench");
+          }}
+          aria-current={page === "workbench" ? "page" : undefined}
+          aria-label="专家团"
+          title={`专家团${keyHint("workbench")}`}
+          className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors ${
+            isIconOnly ? "justify-center" : "px-2.5"
+          } ${
+            page === "workbench"
+              ? "ccode-rail-active bg-rail-sel font-medium"
+              : "hover:bg-hover"
+          }`}
+        >
+          <NAV_ICONS.workbench
+            size={15}
+            strokeWidth={1.5}
+            className={`${isIconOnly ? "" : "mr-2.5 shrink-0"} ${page === "workbench" ? "text-l1" : "text-l2"}`}
+            aria-hidden="true"
+          />
+          {!isIconOnly && <span className="truncate">专家团</span>}
+        </button>
+      </RailTooltip>
+      <RailTooltip label="对话管理" collapsed={isIconOnly}>
+        <button
+          type="button"
+          onClick={() => {
+            if (inPeek) setRailPeekOpen(false);
+            useAppStore.getState().goEntry("sessions");
+          }}
+          aria-current={page === "sessions" ? "page" : undefined}
+          aria-label="对话管理"
+          title={`对话管理：在所有项目的对话里搜索、筛选，也在那里归档、导出、批量整理${keyHint("sessions")}`}
+          className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors ${
+            isIconOnly ? "justify-center" : "px-2.5"
+          } ${
+            page === "sessions"
+              ? "ccode-rail-active bg-rail-sel font-medium"
+              : "hover:bg-hover"
+          }`}
+        >
+          <NAV_ICONS.sessions
+            size={15}
+            strokeWidth={1.5}
+            className={`${isIconOnly ? "" : "mr-2.5 shrink-0"} ${page === "sessions" ? "text-l1" : "text-l2"}`}
+            aria-hidden="true"
+          />
+          {!isIconOnly && <span className="truncate">对话管理</span>}
+        </button>
+      </RailTooltip>
+    </div>
+  );
+
+  const renderOnboardingRail = (isIconOnly: boolean, inPeek = false) =>
+    onboardingRail ? (
+      <div className="shrink-0 px-2 pb-1.5">
+        <RailTooltip
+          label={`上手引导 ${onboardingRail.done}/${onboardingRail.total}${
+            onboardingRail.next ? ` · 下一步：${onboardingRail.next}` : ""
+          }`}
+          collapsed={isIconOnly}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              if (inPeek) setRailPeekOpen(false);
+              setOnboardingWizardOpen(true);
+            }}
+            aria-label="上手引导"
+            className={`group relative flex w-full items-center rounded-lg text-left transition-colors ${
+              isIconOnly ? "h-8 justify-center" : "gap-2.5 px-2.5 py-1.5"
+            } ${
+              onboardingRail.open
+                ? "bg-rail-sel text-l1"
+                : "text-l2 hover:bg-hover hover:text-l1"
+            }`}
+          >
+            <OnboardingRing
+              done={onboardingRail.done}
+              total={onboardingRail.total}
+              size={20}
+            />
+            {!isIconOnly && (
+              <>
+                <span className="min-w-0 flex-1">
+                  <span className="flex items-baseline justify-between gap-2 text-sm">
+                    <span className="truncate font-medium">上手引导</span>
+                    <span className="shrink-0 text-micro tabular-nums text-l3">
+                      {onboardingRail.done}/{onboardingRail.total}
+                    </span>
+                  </span>
+                  {onboardingRail.next && (
+                    <span className="block truncate text-micro text-l3">
+                      下一步：{onboardingRail.next}
+                    </span>
+                  )}
+                </span>
+                <ChevronRight
+                  size={13}
+                  strokeWidth={1.6}
+                  aria-hidden="true"
+                  className="shrink-0 text-l4 opacity-0 transition-all duration-150 group-hover:translate-x-0.5 group-hover:opacity-100"
+                />
+              </>
+            )}
+          </button>
+        </RailTooltip>
+      </div>
+    ) : null;
+
+  const renderRailDock = (
+    isIconOnly: boolean,
+    dockRef: React.RefObject<HTMLDivElement | null>,
+    menuOpen: boolean,
+    setMenuOpen: React.Dispatch<React.SetStateAction<boolean>>,
+    menuView: "root" | "help",
+    setMenuView: React.Dispatch<React.SetStateAction<"root" | "help">>,
+    menuRootRef: React.RefObject<HTMLDivElement | null>,
+    inPeek = false,
+  ) => {
+    const railDockMerged = !isIconOnly && railQuotas.items.length > 0;
+    const launcherEl = (
+      <RailLauncher
+        collapsed={isIconOnly}
+        compact={railDockMerged}
+        page={page}
+        appVersion={appVersion}
+        open={menuOpen}
+        view={menuView}
+        rootRef={menuRootRef}
+        onToggle={() => {
+          setMenuOpen((v) => !v);
+          setMenuView("root");
+          setTitleInboxOpen(false);
+        }}
+        onClose={() => {
+          setMenuOpen(false);
+          setMenuView("root");
+        }}
+        onSetView={setMenuView}
+        onNavigate={(id) => {
+          if (inPeek) setRailPeekOpen(false);
+          setPage(id);
+        }}
+        onOpenSettings={() => {
+          if (inPeek) setRailPeekOpen(false);
+          setSettingsOpen(true);
+        }}
+        onOpenFeedback={() => {
+          if (inPeek) setRailPeekOpen(false);
+          setFeedbackOpen(true);
+        }}
+        onOpenHelpDialog={(kind) => {
+          if (inPeek) setRailPeekOpen(false);
+          setHelpDialog(kind);
+        }}
+        onOpenHelpUrl={openHelpUrl}
+      />
+    );
+    return (
+      <div
+        ref={dockRef}
+        data-rail-dock
+        data-rail-dock-merged={railDockMerged ? "1" : undefined}
+        className={`shrink-0 border-t border-hairline/75 ${
+          isIconOnly
+            ? "px-1.5 py-2"
+            : railDockMerged
+              ? "px-2.5 py-1.5"
+              : "px-2 py-2"
+        }`}
+      >
+        {railDockMerged ? (
+          <div className="flex items-center justify-between gap-2">
+            {launcherEl}
+            <RailQuotaStrip
+              collapsed={false}
+              inline
+              itemsOverride={railQuotas}
+              anchorContainerRef={dockRef}
+              suppressPopover={menuOpen}
+              onOpenPopover={() => {
+                setMenuOpen(false);
+                setMenuView("root");
+              }}
+            />
+          </div>
+        ) : (
+          <>
+            <RailQuotaStrip
+              collapsed={isIconOnly}
+              itemsOverride={railQuotas}
+              suppressPopover={menuOpen}
+              onOpenPopover={() => {
+                setMenuOpen(false);
+                setMenuView("root");
+              }}
+            />
+            {launcherEl}
+          </>
+        )}
+      </div>
+    );
+  };
 
   return (
     <BootGate ready={bootDataReady || bootCapReached}>
@@ -2708,13 +2713,6 @@ function App() {
               右侧直接涂主画布色与主内容区无缝融合，对话标题与右上操作经 portal 直接落入本栏，彻底告别双层顶栏。 */}
           <header
             data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
-            data-island={
-              chromeHidden
-                ? islandExpanded
-                  ? "expanded"
-                  : "hidden"
-                : undefined
-            }
             className={`ccode-titlebar flex h-[42px] shrink-0 items-center ${
               chromeHidden &&
               (page === "terminal" ||
@@ -2739,69 +2737,65 @@ function App() {
                   : "min-w-0 pr-2"
               } ${macOverlayPadClass(IS_MAC, macFullscreen, "pl-3")}`}
             >
-              {!chromeHidden && (
-                <>
-                  <button
-                    type="button"
-                    onClick={handleToggleNavRail}
-                    title={collapsed ? "展开侧栏" : "收起为图标"}
-                    aria-label={collapsed ? "展开侧栏" : "收起为图标"}
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
-                  >
-                    <PanelLeft size={15} strokeWidth={1.5} aria-hidden="true" />
-                  </button>
-                  {collapsed && (
-                    <button
-                      type="button"
-                      onClick={toggleChromeHidden}
-                      title={`完全收起侧栏（${hideChromeComboLabel}）`}
-                      aria-label="完全收起侧栏"
-                      className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
-                    >
-                      <PanelLeftClose size={15} strokeWidth={1.5} aria-hidden="true" />
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => openRailSearch(collapsed)}
-                    title={`搜索对话和项目${keyHint("rail-search")}`}
-                    aria-label="搜索对话和项目"
-                    aria-haspopup="dialog"
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
-                  >
-                    <NAV_ICONS.search size={15} strokeWidth={1.5} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canGoBack(navHistory)}
-                    onClick={() => stepNav(-1)}
-                    title={`后退（${IS_MAC ? "⌘[" : "Alt+←"}）`}
-                    aria-label="后退"
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:pointer-events-none disabled:opacity-35"
-                  >
-                    <ChevronLeft size={15} strokeWidth={1.5} aria-hidden="true" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!canGoForward(navHistory)}
-                    onClick={() => stepNav(1)}
-                    title={`前进（${IS_MAC ? "⌘]" : "Alt+→"}）`}
-                    aria-label="前进"
-                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:pointer-events-none disabled:opacity-35"
-                  >
-                    <ChevronRight size={15} strokeWidth={1.5} aria-hidden="true" />
-                  </button>
-                </>
+              <button
+                type="button"
+                {...(collapsed || chromeHidden ? peekButtonTrigger : {})}
+                onClick={handleToggleNavRail}
+                title={
+                  chromeHidden
+                    ? `显示侧栏${hideChromeComboLabel ? `（${hideChromeComboLabel}）` : ""} · 悬停预览`
+                    : collapsed
+                      ? "展开侧栏 · 悬停预览"
+                      : "收起为图标"
+                }
+                aria-label={chromeHidden ? "显示侧栏" : collapsed ? "展开侧栏" : "收起为图标"}
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <PanelLeft size={15} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              {collapsed && !chromeHidden && (
+                <button
+                  type="button"
+                  onClick={toggleChromeHidden}
+                  title={`完全收起侧栏（${hideChromeComboLabel}）`}
+                  aria-label="完全收起侧栏"
+                  className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  <PanelLeftClose size={15} strokeWidth={1.5} aria-hidden="true" />
+                </button>
               )}
-              {shellPlacement.projectChip && (
-                <TitlebarProjectChip
-                  name={contextLabel?.project ?? null}
-                  path={contextLabel?.projectPath ?? null}
-                  onSelect={openProject}
-                />
-              )}
+              <button
+                type="button"
+                onClick={() => openRailSearch(collapsed || chromeHidden)}
+                title={`搜索对话和项目${keyHint("rail-search")}`}
+                aria-label="搜索对话和项目"
+                aria-haspopup="dialog"
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
+              >
+                <NAV_ICONS.search size={15} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={!canGoBack(navHistory)}
+                onClick={() => stepNav(-1)}
+                title={`后退（${IS_MAC ? "⌘[" : "Alt+←"}）`}
+                aria-label="后退"
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:pointer-events-none disabled:opacity-35"
+              >
+                <ChevronLeft size={15} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                disabled={!canGoForward(navHistory)}
+                onClick={() => stepNav(1)}
+                title={`前进（${IS_MAC ? "⌘]" : "Alt+→"}）`}
+                aria-label="前进"
+                className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:pointer-events-none disabled:opacity-35"
+              >
+                <ChevronRight size={15} strokeWidth={1.5} aria-hidden="true" />
+              </button>
               {shellPlacement.activity === "titlebar" && (
-                <RunActivityButton variant="titlebar" />
+                <RunActivityButton />
               )}
             </div>
             <div
@@ -2856,29 +2850,14 @@ function App() {
                   aria-hidden="true"
                   className="ccode-titlebar-page-sep mx-0.5 h-3.5 w-px shrink-0 bg-hairline/80"
                 />
-                {chromeHidden && (
-                  <TopbarHelpControl
-                    open={helpOpen}
-                    rootRef={helpRootRef}
-                    onToggle={() => {
-                      setHelpOpen((v) => !v);
-                      setTitleInboxOpen(false);
-                      setRailMenuOpen(false);
-                    }}
-                    onClose={() => setHelpOpen(false)}
-                    onOpenFeedback={() => setFeedbackOpen(true)}
-                    onOpenHelpDialog={(kind) => setHelpDialog(kind)}
-                    onOpenHelpUrl={openHelpUrl}
-                  />
-                )}
                 <TopbarQuickActions
                   paletteComboLabel={paletteComboLabel}
                   assistantComboLabel={assistantComboLabel}
                   hideChromeComboLabel={hideChromeComboLabel}
                   onBeforeAction={() => {
-                    setHelpOpen(false);
                     setTitleInboxOpen(false);
                     setRailMenuOpen(false);
+                    setPeekMenuOpen(false);
                   }}
                   onOpenPalette={() => setPaletteOpen(true)}
                   onOpenSettingsAppearance={() => {
@@ -2894,8 +2873,8 @@ function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        setHelpOpen(false);
                         setRailMenuOpen(false);
+                        setPeekMenuOpen(false);
                         setTitleInboxOpen((v) => !v);
                       }}
                       aria-expanded={titleInboxOpen}
@@ -3005,21 +2984,6 @@ function App() {
               />
               {IS_WINDOWS && <WindowControls className="ccode-titlebar-win-controls relative z-3 shrink-0" />}
             </div>
-            {chromeHidden && (
-              <TopNavCapsule
-                page={page}
-                settingsOpen={settingsOpen}
-                onPage={(p) => useAppStore.getState().goEntry(p)}
-                onQuickChat={() => void openQuickChat()}
-                onRestore={exitChromeHidden}
-                hideDelayMs={navCapsuleDelay}
-                displayMode={settings?.navCapsuleDisplayMode}
-                visibleItems={settings?.navCapsuleVisibleItems}
-                announcement={runAnnouncement}
-                onAnnouncementClick={() => setPage("terminal")}
-                onExpandedChange={setIslandExpanded}
-              />
-            )}
           </header>
           <div className="relative flex min-h-0 flex-1">
             {chromeHidden && (
@@ -3038,11 +3002,16 @@ function App() {
             {peekRender.render && (
               <RailPeek
                 closing={peekRender.exiting}
-                left={chromeHidden ? 6 : (railRef.current?.offsetWidth ?? 56) + 6}
+                left={0}
                 width={railWidth}
-                onClose={() => setRailPeekOpen(false)}
+                onClose={() => {
+                  setPeekMenuOpen(false);
+                  setPeekMenuView("root");
+                  setRailPeekOpen(false);
+                }}
               >
-                <div className="flex min-h-0 flex-1 flex-col">
+                {renderPrimaryNav(false, true)}
+                <div className="flex min-h-0 flex-1 flex-col pt-1">
                   <ProjectTree
                     selectedRoot={contextLabel?.projectPath ?? null}
                     active={page === "workspaces"}
@@ -3050,6 +3019,17 @@ function App() {
                     onSelect={openProject}
                   />
                 </div>
+                {renderOnboardingRail(false, true)}
+                {renderRailDock(
+                  false,
+                  peekDockRef,
+                  peekMenuOpen,
+                  setPeekMenuOpen,
+                  peekMenuView,
+                  setPeekMenuView,
+                  peekMenuRootRef,
+                  true,
+                )}
               </RailPeek>
             )}
             {!chromeHidden && (
@@ -3060,102 +3040,7 @@ function App() {
                   collapsed ? "w-14" : "border-r border-hairline"
                 } ${railDragging ? "" : "transition-[width] duration-150"}`}
               >
-                {/* 主导航：突出「新对话」主入口，底部轻留白分隔导航与会话树 */}
-                <div className={`shrink-0 ${collapsed ? "px-1.5 pt-2" : "border-b border-hairline/45 px-2.5 pb-2 pt-2"}`}>
-                  <RailTooltip label="新对话" collapsed={collapsed}>
-                    <button
-                      type="button"
-                      onClick={() => void openQuickChat()}
-                      aria-label="新对话"
-                      title={`新对话：直接开一段空白对话，默认在随手聊里，可在输入框内换项目${keyHint("new-chat")}`}
-                      className={`group/new relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm font-medium text-l1 transition-colors hover:bg-hover ${
-                        collapsed ? "justify-center" : "px-2.5"
-                      }`}
-                    >
-                      <NAV_ICONS.quickChat
-                        size={15}
-                        strokeWidth={1.6}
-                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} text-l1`}
-                        aria-hidden="true"
-                      />
-                      {!collapsed && (
-                        <>
-                          <span className="truncate">新对话</span>
-                          <span className="ml-auto font-mono text-micro font-normal text-l4 opacity-0 transition-opacity group-hover/new:opacity-100">
-                            {comboLabel(settings?.hotkeyNewChat ?? DEFAULT_NEW_CHAT_HOTKEY)}
-                          </span>
-                        </>
-                      )}
-                    </button>
-                  </RailTooltip>
-                  <RailTooltip label="新项目" collapsed={collapsed}>
-                    <button
-                      type="button"
-                      onClick={() => openNewProject()}
-                      aria-label="新项目"
-                      title={`新项目：新建一个项目文件夹，或把已有文件夹登记成项目${keyHint("new-project")}`}
-                      className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors hover:bg-hover ${
-                        collapsed ? "justify-center" : "px-2.5"
-                      }`}
-                    >
-                      <NAV_ICONS.newProject
-                        size={15}
-                        strokeWidth={1.5}
-                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} text-l2`}
-                        aria-hidden="true"
-                      />
-                      {!collapsed && <span className="truncate">新项目</span>}
-                    </button>
-                  </RailTooltip>
-                  <RailTooltip label="专家团" collapsed={collapsed}>
-                    <button
-                      type="button"
-                      onClick={() => setPage("workbench")}
-                      aria-current={page === "workbench" ? "page" : undefined}
-                      aria-label="专家团"
-                      title={`专家团${keyHint("workbench")}`}
-                      className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors ${
-                        collapsed ? "justify-center" : "px-2.5"
-                      } ${
-                        page === "workbench"
-                          ? "ccode-rail-active bg-rail-sel font-medium"
-                          : "hover:bg-hover"
-                      }`}
-                    >
-                      <NAV_ICONS.workbench
-                        size={15}
-                        strokeWidth={1.5}
-                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} ${page === "workbench" ? "text-l1" : "text-l2"}`}
-                        aria-hidden="true"
-                      />
-                      {!collapsed && <span className="truncate">专家团</span>}
-                    </button>
-                  </RailTooltip>
-                  <RailTooltip label="对话管理" collapsed={collapsed}>
-                    <button
-                      type="button"
-                      onClick={() => useAppStore.getState().goEntry("sessions")}
-                      aria-current={page === "sessions" ? "page" : undefined}
-                      aria-label="对话管理"
-                      title={`对话管理：在所有项目的对话里搜索、筛选，也在那里归档、导出、批量整理${keyHint("sessions")}`}
-                      className={`relative mb-0.5 flex h-8 w-full items-center rounded-lg text-sm text-l1 transition-colors ${
-                        collapsed ? "justify-center" : "px-2.5"
-                      } ${
-                        page === "sessions"
-                          ? "ccode-rail-active bg-rail-sel font-medium"
-                          : "hover:bg-hover"
-                      }`}
-                    >
-                      <NAV_ICONS.sessions
-                        size={15}
-                        strokeWidth={1.5}
-                        className={`${collapsed ? "" : "mr-2.5 shrink-0"} ${page === "sessions" ? "text-l1" : "text-l2"}`}
-                        aria-hidden="true"
-                      />
-                      {!collapsed && <span className="truncate">对话管理</span>}
-                    </button>
-                  </RailTooltip>
-                </div>
+                {renderPrimaryNav(collapsed)}
 
                 {!collapsed && (
                   <div className="flex min-h-0 flex-1 flex-col pt-1">
@@ -3171,7 +3056,7 @@ function App() {
                     <RailTooltip label="项目与对话" collapsed>
                       <button
                         type="button"
-                        data-rail-peek-trigger
+                        {...peekTrigger}
                         aria-label="项目与对话"
                         aria-expanded={peekVisible}
                         onClick={(e) => {
@@ -3187,136 +3072,16 @@ function App() {
                   </div>
                 )}
 
-                {onboardingRail && (
-                  <div className="shrink-0 px-2 pb-1.5">
-                    <RailTooltip
-                      label={`上手引导 ${onboardingRail.done}/${onboardingRail.total}${
-                        onboardingRail.next ? ` · 下一步：${onboardingRail.next}` : ""
-                      }`}
-                      collapsed={collapsed}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => setOnboardingWizardOpen(true)}
-                        aria-label="上手引导"
-                        className={`group relative flex w-full items-center rounded-lg text-left transition-colors ${
-                          collapsed ? "h-8 justify-center" : "gap-2.5 px-2.5 py-1.5"
-                        } ${
-                          onboardingRail.open
-                            ? "bg-rail-sel text-l1"
-                            : "text-l2 hover:bg-hover hover:text-l1"
-                        }`}
-                      >
-                        <OnboardingRing
-                          done={onboardingRail.done}
-                          total={onboardingRail.total}
-                          size={20}
-                        />
-                        {!collapsed && (
-                          <>
-                            <span className="min-w-0 flex-1">
-                              <span className="flex items-baseline justify-between gap-2 text-sm">
-                                <span className="truncate font-medium">上手引导</span>
-                                <span className="shrink-0 text-micro tabular-nums text-l3">
-                                  {onboardingRail.done}/{onboardingRail.total}
-                                </span>
-                              </span>
-                              {onboardingRail.next && (
-                                <span className="block truncate text-micro text-l3">
-                                  下一步：{onboardingRail.next}
-                                </span>
-                              )}
-                            </span>
-                            <ChevronRight
-                              size={13}
-                              strokeWidth={1.6}
-                              aria-hidden="true"
-                              className="shrink-0 text-l4 opacity-0 transition-all duration-150 group-hover:translate-x-0.5 group-hover:opacity-100"
-                            />
-                          </>
-                        )}
-                      </button>
-                    </RailTooltip>
-                  </div>
+                {renderOnboardingRail(collapsed)}
+                {renderRailDock(
+                  collapsed,
+                  railDockRef,
+                  railMenuOpen,
+                  setRailMenuOpen,
+                  railMenuView,
+                  setRailMenuView,
+                  railMenuRootRef,
                 )}
-
-                {/* 侧栏统一底部操作坞（方案 A · 形态 1，2026-12-04）：
-                    展开态有额度圆环时合并为单行（左下「⚙ 设置」+ 细竖线 + 右侧圆环横排），
-                    未配置任何额度时自动退回整行「设置与工具」；图标侧栏保持竖排叠放 */}
-                {(() => {
-                  const railDockMerged = !collapsed && railQuotas.items.length > 0;
-                  const launcherEl = (
-                    <RailLauncher
-                      collapsed={collapsed}
-                      compact={railDockMerged}
-                      page={page}
-                      appVersion={appVersion}
-                      open={railMenuOpen}
-                      view={railMenuView}
-                      rootRef={railMenuRootRef}
-                      onToggle={() => {
-                        setRailMenuOpen((v) => !v);
-                        setRailMenuView("root");
-                        setTitleInboxOpen(false);
-                        setHelpOpen(false);
-                      }}
-                      onClose={() => {
-                        setRailMenuOpen(false);
-                        setRailMenuView("root");
-                      }}
-                      onSetView={setRailMenuView}
-                      onNavigate={(id) => setPage(id)}
-                      onOpenSettings={() => setSettingsOpen(true)}
-                      onOpenFeedback={() => setFeedbackOpen(true)}
-                      onOpenHelpDialog={(kind) => setHelpDialog(kind)}
-                      onOpenHelpUrl={openHelpUrl}
-                    />
-                  );
-                  return (
-                    <div
-                      ref={railDockRef}
-                      data-rail-dock
-                      data-rail-dock-merged={railDockMerged ? "1" : undefined}
-                      className={`shrink-0 border-t border-hairline/75 ${
-                        collapsed
-                          ? "px-1.5 py-2"
-                          : railDockMerged
-                            ? "px-2.5 py-1.5"
-                            : "px-2 py-2"
-                      }`}
-                    >
-                      {railDockMerged ? (
-                        <div className="flex items-center justify-between gap-2">
-                          {launcherEl}
-                          <RailQuotaStrip
-                            collapsed={false}
-                            inline
-                            itemsOverride={railQuotas}
-                            anchorContainerRef={railDockRef}
-                            suppressPopover={railMenuOpen}
-                            onOpenPopover={() => {
-                              setRailMenuOpen(false);
-                              setRailMenuView("root");
-                            }}
-                          />
-                        </div>
-                      ) : (
-                        <>
-                          <RailQuotaStrip
-                            collapsed={collapsed}
-                            itemsOverride={railQuotas}
-                            suppressPopover={railMenuOpen}
-                            onOpenPopover={() => {
-                              setRailMenuOpen(false);
-                              setRailMenuView("root");
-                            }}
-                          />
-                          {launcherEl}
-                        </>
-                      )}
-                    </div>
-                  );
-                })()}
                 {!collapsed && (
                   <div
                     role="separator"
@@ -3336,12 +3101,6 @@ function App() {
                 onClick={() => setTitleInboxOpen(false)}
               />
             )}
-            {helpOpen && (
-              <div
-                className="fixed inset-0 z-20"
-                onClick={() => setHelpOpen(false)}
-              />
-            )}
             <main className="ccode-app-main min-h-0 min-w-0 flex-1">
               {/* 页面保持挂载，切换标签不销毁终端；未访问过的页不挂载（懒加载）。
                   工作台=概览、项目=选中课题详情（选中经 selectProjectReq 一次性请求，
@@ -3352,7 +3111,7 @@ function App() {
                 }
               >
                 {visited.has("workbench") && (
-                  <TitlebarPageContext.Provider value={page === "workbench" && !chromeHidden}>
+                  <TitlebarPageContext.Provider value={page === "workbench"}>
                     <Suspense fallback={<PageLoading />}>
                       <ExpertTeamsPage visible={page === "workbench"} />
                     </Suspense>
@@ -3398,7 +3157,7 @@ function App() {
                 }
               >
                 {visited.has("profiles") && (
-                  <TitlebarPageContext.Provider value={page === "profiles" && !chromeHidden}>
+                  <TitlebarPageContext.Provider value={page === "profiles"}>
                     <Suspense fallback={<PageLoading />}>
                       <ProfilesPage visible={page === "profiles"} />
                     </Suspense>
@@ -3414,7 +3173,7 @@ function App() {
               </div>
               <div className={page === "sessions" ? "h-full" : "hidden"}>
                 {visited.has("sessions") && (
-                  <TitlebarPageContext.Provider value={page === "sessions" && !chromeHidden}>
+                  <TitlebarPageContext.Provider value={page === "sessions"}>
                     <Suspense fallback={<PageLoading />}>
                       <SessionsPage visible={page === "sessions"} />
                     </Suspense>
@@ -3431,7 +3190,7 @@ function App() {
               </div>
               <div className={page === "skills" ? "h-full" : "hidden"}>
                 {visited.has("skills") && (
-                  <TitlebarPageContext.Provider value={page === "skills" && !chromeHidden}>
+                  <TitlebarPageContext.Provider value={page === "skills"}>
                     <Suspense fallback={<PageLoading />}>
                       <SkillsPage visible={page === "skills"} />
                     </Suspense>
@@ -3442,7 +3201,7 @@ function App() {
                 className={page === "mcp" ? "h-full overflow-auto" : "hidden"}
               >
                 {visited.has("mcp") && (
-                  <TitlebarPageContext.Provider value={page === "mcp" && !chromeHidden}>
+                  <TitlebarPageContext.Provider value={page === "mcp"}>
                     <Suspense fallback={<PageLoading />}>
                       <McpPage visible={page === "mcp"} />
                     </Suspense>
@@ -3453,7 +3212,7 @@ function App() {
                 className={page === "stats" ? "h-full overflow-auto" : "hidden"}
               >
                 {visited.has("stats") && (
-                  <TitlebarPageContext.Provider value={page === "stats" && !chromeHidden}>
+                  <TitlebarPageContext.Provider value={page === "stats"}>
                     <Suspense fallback={<PageLoading />}>
                       <StatsPage visible={page === "stats"} />
                     </Suspense>

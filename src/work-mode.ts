@@ -1,56 +1,15 @@
 /**
  * 项目工作方式与编程状态归类纯逻辑。
  * 科研 / 编程 / 工作终身一种主界面；缺省或旧档案卡 = 科研。
- * 项目栏按方式分段见 groupByWorkMode。
  */
 
 export type WorkMode = "research" | "coding" | "office";
-
-export const WORK_MODES: readonly WorkMode[] = ["research", "coding", "office"];
 
 export const WORK_MODE_LABEL: Record<WorkMode, string> = {
   research: "科研",
   coding: "编程",
   office: "工作",
 };
-
-/** 项目栏分段：三种工作方式之后才是未添加仓库。 */
-export type RailWorkMode = WorkMode | "unregistered";
-
-export const RAIL_WORK_MODE_ORDER: readonly RailWorkMode[] = [
-  ...WORK_MODES,
-  "unregistered",
-];
-
-export const RAIL_WORK_MODE_LABEL: Record<RailWorkMode, string> = {
-  ...WORK_MODE_LABEL,
-  unregistered: "未添加",
-};
-
-/**
- * 项目栏按工作方式分段。组内保持传入顺序（最近打开）；空组不出现。
- * `modeOf` 返回 `"unregistered"` 表示尚未添加的仓库，沉在最下；其余走 normalizeWorkMode。
- */
-export function groupByWorkMode<T>(
-  items: readonly T[],
-  modeOf: (item: T) => string | null | undefined,
-): { mode: RailWorkMode; items: T[] }[] {
-  const buckets: Record<RailWorkMode, T[]> = {
-    research: [],
-    coding: [],
-    office: [],
-    unregistered: [],
-  };
-  for (const item of items) {
-    const raw = modeOf(item);
-    const mode: RailWorkMode =
-      raw === "unregistered" ? "unregistered" : normalizeWorkMode(raw);
-    buckets[mode].push(item);
-  }
-  return RAIL_WORK_MODE_ORDER.filter((mode) => buckets[mode].length > 0).map(
-    (mode) => ({ mode, items: buckets[mode] }),
-  );
-}
 
 export function normalizeWorkMode(value?: string | null): WorkMode {
   const v = value?.trim();

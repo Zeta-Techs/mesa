@@ -412,7 +412,7 @@ export default function TopbarQuickActions({
           label: chromeHidden ? "展开侧栏" : "隐藏侧栏",
           title: chromeHidden
             ? `展开侧栏${hideChromeComboLabel ? `（${hideChromeComboLabel}）` : ""} · 右键自定义顶栏`
-            : `隐藏侧栏，切进灵动岛${hideChromeComboLabel ? `（${hideChromeComboLabel}）` : ""} · 右键自定义顶栏`,
+            : `完全隐藏侧栏（悬停左上侧栏图标预览）${hideChromeComboLabel ? `（${hideChromeComboLabel}）` : ""} · 右键自定义顶栏`,
           active: chromeHidden,
         };
     }

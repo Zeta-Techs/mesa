@@ -55,7 +55,7 @@ export const TOPBAR_QUICK_ACTIONS: readonly TopbarQuickActionDef[] = [
   {
     id: "chrome",
     label: "隐藏或展开侧栏",
-    desc: "一键收起侧栏切进顶部灵动岛，再点恢复",
+    desc: "一键完全隐藏侧栏（悬停左上侧栏图标预览），再点恢复",
   },
 ] as const;
 

@@ -350,23 +350,17 @@ components/ImageMarkDialog.tsx  # 审阅给一张图加意见的弹层（2026-11
                              #   不在任何项目里的单列「其他打开的」（展开态没有「运行」行了，在跑靠各行行尾的光标 + 折起项目头上的光标）
                              #   （2026-10-17）根节点 flex-1 吃满父 flex 列（否则长列表被 aside overflow-hidden 裁掉不滚动）；
                              #   搜索框 .ccode-rail-search 玻璃薄雾、课题 >5 个才出；active=page 是项目页才铺选中底，
-                             #   否则当前课题只加粗；分组折叠记 localStorage ccode.projectTreeGroups；
-                             #   同文件 TitlebarProjectChip（顶栏项目芯片）+ useProjectSwitch + ProjectSwitchPanel 专用面板（不用 ContextMenu：
-                             #   自动聚焦搜索、>8 个先列「最近」5 个、分组可折叠且与树共用 GROUPS_KEY、搜索态扁平结果+命中加亮+
-                             #   方式标签、↑↓/回车/Esc、限高内滚、视口钳制）
+                             #   否则当前课题只加粗；
                              #   （projectRailStatus 复用），待处理黄点归顶栏收件箱不在此算。选中高亮吃 contextLabel.projectPath
                              #   （项目页唯一写入方的当前项目镜像，单一事实源）。「＋ 添加项目」经 store.addProjectOpenReq
                              #   一次性请求交项目页（完整注册流程在那里），同时 setPage("workspaces") 保证消费方已挂载。
   components/RenameProjectModal.tsx # 重命名项目弹窗（register_project 幂等 upsert）：从 WorkspacesPage 拆出（页面是懒加载 chunk，
 components/ProjectIdentityHeader.tsx  # 项目页身份头（WorkspacesPage 唯一消费者）：注册名/路径（~ 折叠）/工作方式与课题主题就地编辑（写 project.toml）、config 警告行、未注册给「添加到 Mesa」；⋯ 菜单（设置/编辑器/历史/从 Mesa 移除）经 ProjectChromeAction 一次性请求 chromeReq 驱动，动作由页面执行
                              #   侧栏树在主 chunk，静态引入会把整页拖进主包），树右键与页面共用同一份
-  navigation.ts              # 导航清单单一出处（九页全量）。侧栏本身不按本表渲染（App.tsx 自排三段），本表供隐藏态导航胶囊
-navigation-icons.ts        # 九页＋新对话/新项目/搜索/定时任务的 Lucide 图标表 NAV_ICONS（图标单一出处）：侧栏三段（App.tsx）、navigation.ts 导航清单、命令面板、灵动岛/对话切换器、连接页 agent 分组头共用——换图标只改这里（2026-10-27 用户拍板「对话管理」统一 NAV_ICONS.sessions 弃放大镜）
+  navigation.ts              # 侧栏左下角工具页清单 RAIL_TOOL_ITEMS（连接 / 工具库（聚合 skills 与 mcp）/ 用量）
+navigation-icons.ts        # 九页＋新对话/新项目/搜索/定时任务的 Lucide 图标表 NAV_ICONS（图标单一出处）：侧栏三段（App.tsx）、navigation.ts 工具菜单、命令面板、连接页 agent 分组头共用——换图标只改这里（2026-10-27 用户拍板「对话管理」统一 NAV_ICONS.sessions 弃放大镜）
 ipc.ts                     # 类型化 Tauri invokeCommand 封装：命令名受 src/generated/commands.gen.ts（scripts/gen-commands.mjs 从 lib.rs 自动提取）编译期约束
 types.ts                   # 共享 DTO 与小闭集总表（全前端 100+ 文件 import，已逐步接入 src/generated/dto.gen.ts ts-rs 编译期生成类型统一再导出）：Profile/ComboSurfaceDto（逐字段通道表）/Gateway*、会话（SessionMetaDto/瘦身/搜索/导入导出）、工作区（评审冻结/合并/PR/产物）、人工事项、任务卡、用量（含活跃度四列口径）、MCP、定时任务、目标 Run/评审快照等后端 DTO，另出十家 agent id 清单与 AGENT_PROTOCOLS。纯类型＋常量、不放逻辑
-                             #   （TopNavCapsule）、设置页「岛上显示的入口」勾选消费——删页会静默弄坏这两处；顺序与字同图标态侧栏
-                             #   （2026-10-24：工作台 · 运行 · 对话管理（10-27 前叫「搜对话」）· 项目；新对话不是页，岛上插在工作台后；page = 停在这一页时报的页名）；
-                             #   「运行」只留给岛上休眠面报页名，不是任何地方的入口（同日撤出图标态侧栏、岛、快捷键）
   App.css                    # 主题令牌与壳层样式。侧栏罩色：展开 42%、图标态 28%、选中行 88%；Linux 与减少透明度回落实心
   feedback.ts                # 反馈与提需求纯逻辑（2026-11-02 加 localStatsText：本机使用计数一行，勾选才进自动附带段与负载）：类型闭集/环境行/正文与主题拼装/mailto 与网页邮箱链接/端点负载/截图常量（≤3 张 ≤2MB）/发送方式闭集与默认（记本机 ccode.feedback.channel）/附件注记（tests/feedback.test.ts）
   components/FeedbackModal.tsx # 反馈表单弹层（帮助菜单、诊断弹窗「附到反馈」、设置→关于三入口）：端点已配只走端点，否则用户选发送方式（邮件应用/网页邮箱/邮箱直发）；附件=截图缩略图+诊断包（默认经 CompactDiagnosticsPreviewPanel 预览并附上不含日志与研究内容的精简诊断包，完整诊断包另选，后端按路径白名单自读）；邮件类通道附件落盘+交接提示（清空/保留草稿由人定）；邮箱直发配置视图（保存并测试、结果就地显示、首存失败回滚授权码）
@@ -447,7 +441,7 @@ components/AskAiModal.tsx  # 「问 AI」弹层（App 全局挂一份，store.as
                              #   还拦着的弹框逐条列出、一键处理（click，点前 confirmDialog）或去哪处理（goto），「处理好了，继续」重查放行；z-60
   components/ContextMenu.tsx # 全站右键 / ⋯ 菜单（25 处共用）：fixed 全屏遮罩 + 视口钳制浮层、图标列按需、danger 沉底、
                              #   键盘导航；条目形状与分组整理在 context-menu.ts（口径见 design-system「右键 / ⋯ 菜单统一口径」）
-  shell-context.ts           # 顶栏左侧/灵动岛分工（shellContextPlacement：按侧栏形态定项目芯片与活动落点；侧栏无项目树时芯片常驻）+ 运行摘要
+  shell-context.ts           # 顶栏运行活动分工（shellContextPlacement：展开态不重复放，图标态与隐藏态统一放顶栏活动芯片）+ 运行摘要
                              #   runActivitySummary（shell 不算、待确认排首、外部 live 会话回落计数；tests/shell-context.test.ts）
   components/RunCaret.tsx    # 运行状态光标（M▁ 那一道，样式 App.css .ccode-run-caret）；place row / inline / free，decorative 不念
   components/RunActivity.tsx # 活动芯片/岛胶囊 RunActivityButton（titlebar / island；展开侧栏「运行」行尾那份 10-24 随该行撤掉）+ agent 列表浮层（portal 到 body，点行直达那段对话）；useRunActivity 供岛上休眠面（图标态「运行」图标 2026-10-24 撤掉）
@@ -664,7 +658,6 @@ task-md-sections.ts        # TASK.md「文献来源」段单一出处（renderTa
   components/ProjectToolBindingModal.tsx # 项目步骤与版本按项挂载弹层（并发冲突保留草稿待核对）及工具升级/删除依赖影响预览与选择性升级、多版本并存边界提示、删除前一键解绑弹层（R19）
   session-builtin-tools.ts   # 会话内置工具（Mesa 内置只读与待确认提案动作）客户端与外部同名工具来源区分辅助（R48 · V48A/V48B；tests/chat-channel.test.ts）
   run-overview.ts            # 运行中聚合视图纯逻辑（按「要你管」排序）+ 项目列表状态点 projectRailStatus
-run-announce.ts            # 顶部岛跑完播报纯逻辑（App.tsx 算、TopNavCapsule 休眠面报一行）：只报「跑完/断开」事件不持状态——等确认归收件箱，收件箱已持有计数的岛不得再持一份；runFinished 去重（attention 在会话尾部 sticky，同回合反复上报不重播；failed=此前 running 现在不 running 且不在等确认，正常退出与崩溃不区分——对用户都是「它没了」）；mergeAnnouncements 1.5s 窗口内同标签后到顶替、多标签同结局合并成「N 个已跑完」不轮流霸屏；停留 4s 刻意不跟随导航收起档（用户选「立即」是嫌导航挡路，不是嫌播报碍事）（tests/run-announce.test.ts）
                              # + tabRunInput（标签折成 terminalRunInputs 一行；没上报状态先用开标签时的 Agent / 目录 / 要接的会话，侧栏不闪「新对话」）
   run-model.ts               # Project→Task→Run 前端镜像：inferTaskKind / canonicalizeReuseKey（与 runs.rs 共读
                              # tests/fixtures/run-task-kind.json）/ 任务入口键判定 isTaskReuseKey / compareRunIdentity（tests/run-model.test.ts）
@@ -1443,18 +1436,10 @@ kickoff-launch.ts          # 开工启动挑选纯逻辑：pickKickoffLaunch（�
                              # runtimeModelSwitch 按连接收窄运行中切模型（Kimi 接口连接只带一个模型，/model 别名换不了）
   topbar-quick-actions.ts    # 顶栏右上角可自定义快捷操作纯逻辑与本地同步快照（2026-12-04）：7 项（从手机添加 / 问项目助手 / 命令面板 / 深浅外观 / 切换主题 / 常用提示词 / 隐藏侧栏），默认露出前 3 项，支持开关、排序、全关极简、一键深浅切换目标计算与跨组件 useSyncExternalStore 订阅（tests/topbar-quick-actions.test.ts）
   components/TopbarQuickActions.tsx # 顶栏右上角纯图标快捷操作栏（App 挂，紧邻 #ccode-titlebar-chat-actions 前）：统一 size-7 纯图标钮、手机接收绿点、「问项目助手」多团项目直弹小选单、「切换主题」七列迷你窗口色卡浮层（内置 7 深 7 浅成对对齐 + 跟随系统 + 我的配色，卡下置名无截断无遮挡 tooltip，点击连续试色不弹通知）、任意图标右键就地勾选与排序；与「设置 → 外观 → 顶栏快捷操作」共享快照实时同步
-  components/TopNavCapsule.tsx # 隐藏侧栏时的灵动岛：休眠面＝状态（当前页标签 + RunActivityStatus 只读活动 + 只读播报，当前页格聚焦/点击只展开岛）；
-                             #   展开面＝操作（恢复侧栏居首 + 对话切换器 + 导航 + 可点活动胶囊 + 可点播报）。休眠面控件指针够不着，只放展示；不挂导航角标；
-                             #   运行页上休眠面写正看着的对话名（ChatSwitcher.useCurrentChatLabel）；「运行」不上岛（nav-capsule 可见判定拦掉）
-  components/ChatSwitcher.tsx # 灵动岛对话切换器（2026-10-24 A+D+E 的 D）：按钮写正看着那段 / 「打开的对话 N」，点开弹打开的对话（sidebar-chats.paletteOpenChats，
-                             #   portal 到 body 同活动面板）+ 最近对话（没开着的，sidebar-chats.recentChats，点了走 openConversation；2026-10-30 取代「对话管理…」）；
-                             #   活动胶囊管「谁在跑」，这里管「切到哪段」
-  components/RailPeek.tsx    # 探出整栏（2026-10-24 A+E）：图标态 / 完全隐藏时把同一棵 ProjectTree 盖在内容上滑出（App 挂、store.railPeekOpen）；
-                             #   放大镜不探出整栏：App 另挂一棵 display:none 的树只托搜索弹层（store.railSearchHost，弹层关了 onSearchClosed 撤，2026-10-30）；
-                             #   鼠标离开、Esc、点外面收，去了别处（换页 / 换正看着的标签 / 选项目）时鼠标还在里面不收、不在里面（⌘0 键盘选的）才立刻收（2026-10-25）；开着菜单、搜索或在改名时离开不收；Esc 返回原焦点；useRailPeekTrigger 管悬停触发
-                             #   （图标栏中段空白 0.12 秒、隐藏态左边缘 8px 0.32 秒），图标态「项目与对话」按钮、⌘0 也开。ProjectTree 的 focusRailReq 是 store 待办、领走即清（探出层挂上时也领，领过的不再抢焦点，2026-10-30）；
-                             #   动画是 data-shown 驱动的 CSS 过渡（App.css .ccode-rail-peek，可半路改向），收起由 App 的 useExitRender(180) 多挂一会儿
-  nav-capsule.ts             # 侧栏可配置胶囊入口（恢复侧栏始终保留，不在此列）
+  components/RailPeek.tsx    # 探出完整侧栏（2026-12-21 对齐 Claude 客户端）：图标态 / 完全隐藏时，悬停顶栏左上侧栏图标（140ms）、图标栏项目与对话区（120ms）、隐藏态窗口左边缘（280ms）或按 ⌘0，完整侧栏（主入口 + ProjectTree + 底坞）从窗口最左沿（left=0、顶栏下沿到底边、无空隙）无缝滑出盖在画布之上（App 挂、store.railPeekOpen）；
+                             #   放大镜不探出整栏：App 另挂一棵 display:none 的树只托搜索弹层（store.railSearchHost，弹层关了 onSearchClosed 撤）；
+                             #   鼠标离开、Esc、点外面或点击左上侧栏图标固定展开时收起；开着菜单、搜索或在改名时离开不收；Esc 返回原焦点；useRailPeekTrigger 管悬停触发并在 pointerDown 时清定时防点击竞态；动画由 data-shown 驱动 transform + opacity（App.css .ccode-rail-peek）
+  nav-capsule.ts             # 侧栏三态（展开 / 图标 / 完全隐藏）纯状态迁移与启动形态解析（tests/nav-capsule.test.ts）
   components/WindowControls.tsx # Windows 自绘窗口按钮（最小化/最大化-还原/关闭，46px 宽、关闭悬停红）；仅 Windows 渲染，
 components/PdfFigurePeek.tsx  # 沉浸阅读区对照窗（2026-11-05）：PdfContinuousView 渲染、portal 到 body 的整窗浮窗（可拖到笔记 / 对话栏上），把一块页内区域（圈选「钉住对照」）或某张图所在整页（正文 / 笔记点 Fig. N，先滚到图注）按区域单独渲染；几项并存是标签，拖头换位、右下角改大小（记 ccode.readerPeekFloat），窗内 ⌘/Ctrl+滚轮只缩这扇窗；几何纯逻辑在 reader.ts（clampPdfPeekWin 等，tests/reader.test.ts），UI 测试 tests/figure-peek-ui.test.ts；导出 PdfRegionThumb（正文图号悬停小图）
 components/ReaderTranslatePanel.tsx  # 沉浸阅读区译文浮窗（2026-11-06 用户选「只留浮窗」，取代右栏原位 + 「译」悬浮球）：挂覆盖层根、只在 PDF 栏里（bounds）；摆位请求 TlPlace（划词选区或原文段外框）换 key 就按 readerTlWinPlace 摆到原文段下方 / 上方；拖表头换位、拖右下角改大小（readerTlCard 记住，双击复位）；Mesa 图标样「译」悬浮球 ReaderTlBall 贴窗左侧与窗一体（拖球或表头一起走，点球收起 / 展开）；表头 原文 / 存进笔记 / 复制 / ⋯（问这段、历史——在窗里列）/ ×（彻底关、连球收掉，PDF 顶栏「译文 N」再开）；onDisplay 报正文摆着哪条供 PDF 标原文段（tests/reader-translate-ui.test.ts）

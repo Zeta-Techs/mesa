@@ -38,9 +38,9 @@ const rel = (f: string) => f.slice(SRC.length + 1);
  *  60  评审内弹层
  *  70  确认框（ConfirmDialog）
  *  100 顶栏档：toast 区与「待确认跳转提醒条」——结果回执，要在确认框未处理时也可见
- *  39/44 外壳档：标题栏与导航岛哨兵，与岛自身（z-1）同层叠上下文
+ *  39  外壳档：标题栏（.ccode-titlebar）
  */
-const GLOBAL = new Set([20, 39, 40, 44, 50, 60, 70, 100]);
+const GLOBAL = new Set([20, 39, 40, 50, 60, 70, 100]);
 
 /**
  * 局部档：只在 `relative`/`sticky`/`absolute` 父级内自层叠，不参与整窗排序。
@@ -127,7 +127,7 @@ test("z 类只用已入座的值，禁造新档", () => {
       `确实需要新档就同时改 design-system.md 的台账与本文件的集合：\n${bad.join("\n")}`,
   );
   // 反过来也钉一下：集合里的值必须真的有人用，否则台账会慢慢长出幽灵档。
-  // 判据是「源码 ∪ CSS」——39/44 这类外壳档只写在 App.css 里，没有 className 引用。
+  // 判据是「源码 ∪ CSS」——39 这类外壳档只写在 App.css 里，没有 className 引用。
   for (const value of SANCTIONED) {
     if (!used.has(value) && !CSS_SCAN.values.has(value)) {
       assert.fail(`z-${value} 在台账里但源码与 CSS 里都已无人使用，请从测试与文档中移除`);

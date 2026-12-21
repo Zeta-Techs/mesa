@@ -1,13 +1,12 @@
 /**
- * 顶栏 / 灵动岛的「位置与活动」分工（纯逻辑，tests/shell-context.test.ts）。
+ * 顶栏的「运行活动」分工（纯逻辑，tests/shell-context.test.ts）。
  *
- * 2026-10-17 侧栏工作台化后定的规矩：同一件事在每种侧栏形态下只出现在一处。
- *   展开     项目在项目树、运行在项目树各对话行尾的点（折起的项目头上也有）→ 顶栏左侧什么都不放；
- *            侧栏「运行」行 2026-10-24 撤掉，只在图标态留一个图标（没有树时靠它回到对话）
- *   图标态   项目树不可见 → 顶栏项目芯片常驻（回项目 + 切换；侧栏文件夹只管去项目页，不再兼做切换）；活动芯片在顶栏
- *   全隐藏   没有侧栏 → 项目芯片常驻（这是唯一的切项目入口）；活动挪进灵动岛，顶栏不再报
+ * 2026-12-21 统一侧栏悬停预览口径：同一件事在每种侧栏形态下只出现在一处。
+ *   展开     项目与对话在左侧完整侧栏、运行状态在各对话行尾光标 → 顶栏不再重复放活动芯片；
+ *   图标态 / 全隐藏
+ *            侧栏收起或完全隐藏时，悬停左上侧栏图标即可无缝探出完整侧栏（不再在顶栏另放
+ *            割裂的「选项目」芯片或灵动岛）；运行活动摘要统一放顶栏。
  */
-import { announceLabel } from "./run-announce.ts";
 import { itemRank, type RunOverviewInput } from "./run-overview.ts";
 import type { RunCaretState } from "./run-caret.ts";
 
@@ -19,10 +18,8 @@ export function shellMode(collapsed: boolean, hidden: boolean): ShellMode {
 }
 
 export interface ShellContextPlacement {
-  /** 顶栏左侧的项目芯片 */
-  projectChip: boolean;
-  /** 运行活动摘要放在哪：顶栏芯片 / 灵动岛 / 不单独放（展开态项目树的对话行已承担） */
-  activity: "titlebar" | "island" | "none";
+  /** 运行活动摘要放在哪：顶栏芯片 / 不单独放（展开态项目树的对话行已承担） */
+  activity: "titlebar" | "none";
 }
 
 export function shellContextPlacement(
@@ -30,11 +27,8 @@ export function shellContextPlacement(
   /** 现行规则与页面无关；保留参数位，规则若再按页细分不必改调用方 */
   _page: string,
 ): ShellContextPlacement {
-  if (mode === "expanded") return { projectChip: false, activity: "none" };
-  // 图标态侧栏已有「项目与对话」探出入口，运行页标题与底栏也已带当前项目名；
-  // 顶栏不再重复放项目芯片，仅保留活动芯片；完全隐藏侧栏时仍保留项目芯片作快捷切换。
-  if (mode === "collapsed") return { projectChip: false, activity: "titlebar" };
-  return { projectChip: true, activity: "island" };
+  if (mode === "expanded") return { activity: "none" };
+  return { activity: "titlebar" };
 }
 
 export type RunActivityState = "confirm" | "working" | "done" | "running";
@@ -81,6 +75,13 @@ function baseName(path: string): string {
   return parts[parts.length - 1] ?? path;
 }
 
+function tabDisplayLabel(title: string, cwd: string): string {
+  const trimmed = title.trim();
+  if (trimmed) return trimmed;
+  const parts = cwd.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? "终端";
+}
+
 /** 活动芯片 / 图标态「运行」上那一道光标（run-caret.ts）：有等确认的 > 有在干活的（Mesa 外在写的也算）> 都闲着 */
 export function runActivityCaret(summary: RunActivitySummary): RunCaretState | null {
   if (summary.tone === "idle") return null;
@@ -105,7 +106,7 @@ export function runActivitySummary(
     .sort((a, b) => itemRank(a) - itemRank(b));
   const agents = live.map((i) => ({
     tabId: i.tabId,
-    label: announceLabel(i.title, i.cwd),
+    label: tabDisplayLabel(i.title, i.cwd),
     where: baseName(i.cwd),
     agentId: i.agentId,
     state: STATE_OF(i),

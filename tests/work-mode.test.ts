@@ -12,8 +12,6 @@ import {
   officeDocKind,
   officePreviewMode,
   WORK_MODE_LABEL,
-  RAIL_WORK_MODE_LABEL,
-  groupByWorkMode,
 } from "../src/work-mode.ts";
 
 test("缺省与非法值都归科研", () => {
@@ -33,32 +31,6 @@ test("顶栏课题主题：科研项目都展示（含无流程科研），编�
   assert.equal(headerShowsTopic({ registered: true, workMode: "coding" }), false);
   assert.equal(headerShowsTopic({ registered: true, workMode: "office" }), false);
   assert.equal(headerShowsTopic({ registered: false, workMode: "research" }), false);
-});
-
-test("项目栏按科研/编程/办公分段，未添加沉底，空组不出现", () => {
-  const items = [
-    { id: "a", mode: "office" },
-    { id: "b", mode: "research" },
-    { id: "c", mode: "office" },
-    { id: "d", mode: "coding" },
-    { id: "e", mode: undefined },
-    { id: "f", mode: "unregistered" },
-  ];
-  const grouped = groupByWorkMode(items, (x) => x.mode);
-  assert.deepEqual(
-    grouped.map((g) => [g.mode, g.items.map((i) => i.id)]),
-    [
-      ["research", ["b", "e"]],
-      ["coding", ["d"]],
-      ["office", ["a", "c"]],
-      ["unregistered", ["f"]],
-    ],
-  );
-  assert.equal(RAIL_WORK_MODE_LABEL.unregistered, "未添加");
-  assert.deepEqual(
-    groupByWorkMode([], () => "research"),
-    [],
-  );
 });
 
 test("已注册或档案卡已落盘则锁定工作方式，空档案卡不锁", () => {

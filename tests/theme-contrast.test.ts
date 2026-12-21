@@ -758,7 +758,7 @@ test("顶栏工具图标激活清晰、窗口失焦柔暗，且输入框内图�
   // 2026-12-11：修复顶栏按钮常驻偏暗（text-l3）且窗口聚焦无反馈的问题，并锁定输入框内控件对 composer 底的对比度。
   assert.match(
     css,
-    /\.ccode-app-shell\[data-window-inactive="true"\] \.ccode-titlebar:not\(\[data-island="expanded"\]\) \.ccode-titlebar-side \{\s*opacity:\s*0\.5\d;/,
+    /\.ccode-app-shell\[data-window-inactive="true"\] \.ccode-titlebar \.ccode-titlebar-side \{\s*opacity:\s*0\.5\d;/,
     "缺少窗口失焦时的顶栏柔暗规则",
   );
   const appSrc = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");

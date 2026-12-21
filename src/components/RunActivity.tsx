@@ -14,7 +14,7 @@ import {
 import { AGENTS } from "../types";
 import RunCaret from "./RunCaret";
 
-/** 运行摘要（顶栏芯片 / 灵动岛胶囊共用同一份口径） */
+/** 运行摘要 */
 export function useRunActivity(): RunActivitySummary {
   const inputs = useAppStore((s) => s.terminalRunInputs);
   const liveCount = useAppStore((s) => Object.keys(s.liveSessions).length);
@@ -48,16 +48,11 @@ export function useSleepGuardSync(): void {
   );
 }
 
-/** 运行活动入口：一枚芯片报「谁在跑 / 谁在等你」，点开是 Agent 列表、点行直达那段对话。
- *  取代旧「N 运行中」——那只是个跳页按钮，看不到哪个 Agent 在等确认。
- *  没有在跑的就不渲染（无状态不占位）。variant 只管外形：顶栏是平铺小按钮，岛上是岛内胶囊。
- *  （展开侧栏原先「运行」行尾那一份 2026-10-24 随这一行撤掉：项目树各对话行尾的光标已经报了）。
- *  状态不画绿点 / 黄点，字后面跟一道运行状态光标（RunCaret，2026-10-24） */
+/** 运行活动入口：顶栏一枚芯片报「谁在跑 / 谁在等你」，点开是 Agent 列表、点行直达那段对话。
+ *  没有在跑的就不渲染（无状态不占位）。状态不画绿点 / 黄点，字后面跟一道运行状态光标（RunCaret） */
 export function RunActivityButton({
-  variant,
   tabIndex,
 }: {
-  variant: "titlebar" | "island";
   tabIndex?: number;
 }) {
   const summary = useRunActivity();
@@ -85,18 +80,14 @@ export function RunActivityButton({
           const r = e.currentTarget.getBoundingClientRect();
           setAnchor({ left: r.left, top: r.bottom + 6 });
         }}
-        className={
-          variant === "island"
-            ? `ccode-top-nav-item shrink-0 ${summary.tone === "confirm" ? "text-warn-text" : ""}`
-            : `flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro transition-colors hover:bg-hover hover:text-l1 ${
-                summary.tone === "confirm" ? "text-warn-text" : "text-l3"
-              }`
-        }
+        className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro transition-colors hover:bg-hover hover:text-l1 ${
+          summary.tone === "confirm" ? "text-warn-text" : "text-l3"
+        }`}
       >
         {summary.label}
-        {/* 光标贴着字（两种外形的 gap 都收回到 2px），读作「运行中▁」 */}
-        <RunCaret state={caret} decorative className={variant === "island" ? "-ml-0.5" : "-ml-1"} />
-        {awakeActive && variant === "titlebar" && (
+        {/* 光标贴着字（gap 收回到 2px），读作「运行中▁」 */}
+        <RunCaret state={caret} decorative className="-ml-1" />
+        {awakeActive && (
           <span
             aria-label="防睡眠中"
             className="inline-flex items-center gap-0.5 rounded bg-inset px-1 py-0 text-micro text-l3"
@@ -258,23 +249,5 @@ function RunActivityPanel({
       </div>
     </div>,
     document.body,
-  );
-}
-
-/** 灵动岛休眠面用的被动版：只报状态、不可点。休眠面上的控件鼠标根本点不到
- *  （指针一进岛就展开、休眠面被藏），所以那里只放展示，可点的胶囊在展开面。 */
-export function RunActivityStatus() {
-  const summary = useRunActivity();
-  const caret = runActivityCaret(summary);
-  if (!caret) return null;
-  return (
-    <span
-      className={`ccode-nav-island-status ${
-        summary.tone === "confirm" ? "ccode-nav-island-status-warn" : ""
-      }`}
-    >
-      {summary.label}
-      <RunCaret state={caret} decorative className="-ml-1" />
-    </span>
   );
 }
