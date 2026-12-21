@@ -17,7 +17,6 @@ import {
   LoaderCircle,
   Megaphone,
   PanelLeft,
-  PanelLeftClose,
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
@@ -1057,16 +1056,18 @@ function App() {
   const handleToggleNavRail = () => {
     const st = useAppStore.getState();
     st.setRailPeekOpen(false);
-    // 完全隐藏态下点左上侧栏图标直接恢复并展开完整侧栏（与悬停预览无缝定格）；
+    // 单钮三态轮切：展开 → 图标 → 完全隐藏 → 展开；
     // 快捷键 ⌘\ / Ctrl+\ 仍走 toggleChromeHidden 保留原形态记忆
-    if (chromeHidden) {
-      st.exitChromeHidden();
-      st.setNavCollapsed(false);
-      if (isNarrowWindow) setNarrowCollapsedOverride(false);
-      return;
-    }
     if (isNarrowWindow) {
-      setNarrowCollapsedOverride(!collapsed);
+      if (chromeHidden) {
+        st.exitChromeHidden();
+        st.setNavCollapsed(false);
+        setNarrowCollapsedOverride(false);
+      } else if (collapsed) {
+        st.enterChromeHidden();
+      } else {
+        setNarrowCollapsedOverride(true);
+      }
       return;
     }
     cycleNavState();
@@ -2731,12 +2732,12 @@ function App() {
                 onClick={handleToggleNavRail}
                 title={
                   chromeHidden
-                    ? `显示侧栏${hideChromeComboLabel ? `（${hideChromeComboLabel}）` : ""} · 悬停预览`
+                    ? `展开侧栏${hideChromeComboLabel ? `（${hideChromeComboLabel}）` : ""} · 悬停预览`
                     : collapsed
-                      ? "展开侧栏 · 悬停预览"
+                      ? `完全收起侧栏${hideChromeComboLabel ? `（${hideChromeComboLabel}）` : ""} · 悬停预览`
                       : "收起为图标"
                 }
-                aria-label={chromeHidden ? "显示侧栏" : collapsed ? "展开侧栏" : "收起为图标"}
+                aria-label={chromeHidden ? "展开侧栏" : collapsed ? "完全收起侧栏" : "收起为图标"}
                 className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
                   peekVisible
                     ? "bg-hover text-l1"
@@ -2745,17 +2746,6 @@ function App() {
               >
                 <PanelLeft size={15} strokeWidth={1.5} aria-hidden="true" />
               </button>
-              {collapsed && !chromeHidden && (
-                <button
-                  type="button"
-                  onClick={toggleChromeHidden}
-                  title={`完全收起侧栏（${hideChromeComboLabel}）`}
-                  aria-label="完全收起侧栏"
-                  className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
-                >
-                  <PanelLeftClose size={15} strokeWidth={1.5} aria-hidden="true" />
-                </button>
-              )}
               <button
                 type="button"
                 onClick={() => openRailSearch(collapsed || chromeHidden)}
@@ -2764,7 +2754,20 @@ function App() {
                 aria-haspopup="dialog"
                 className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
               >
-                <NAV_ICONS.search size={15} strokeWidth={1.5} aria-hidden="true" />
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="10.5" cy="10.5" r="6.25" />
+                  <path d="m14.92 14.92 4.83 4.83" />
+                </svg>
               </button>
               <button
                 type="button"

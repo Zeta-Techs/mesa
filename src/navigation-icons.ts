@@ -9,7 +9,6 @@ import {
   Layers,
   MessageCirclePlus,
   MessagesSquare,
-  Search,
   Settings,
   SquareTerminal,
   Users,
@@ -30,7 +29,6 @@ export const NAV_ICONS = {
   stats: BarChart3,
   settings: Settings,
   quickChat: MessageCirclePlus,
-  // 侧栏顶部「新项目」与标题栏「搜索对话和项目」（2026-10-27）
+  // 侧栏顶部「新项目」入口（2026-10-27）
   newProject: FolderPlus,
-  search: Search,
 } satisfies Record<string, LucideIcon>;

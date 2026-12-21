@@ -9,7 +9,7 @@ import {
   toggleChromeHiddenState,
 } from "../src/nav-capsule.ts";
 
-test("brand button toggles expanded ↔ collapsed without entering hidden", () => {
+test("sidebar button cycles expanded → collapsed → hidden → expanded", () => {
   const expanded = {
     navCollapsed: false,
     chromeHidden: false,
@@ -17,8 +17,13 @@ test("brand button toggles expanded ↔ collapsed without entering hidden", () =
   };
   const collapsed = cycleBrandState(expanded);
   assert.deepEqual(collapsed, { ...expanded, navCollapsed: true });
-  assert.deepEqual(cycleBrandState(collapsed), expanded);
-  assert.equal(cycleBrandState(collapsed).chromeHidden, false);
+  const hidden = cycleBrandState(collapsed);
+  assert.deepEqual(hidden, {
+    navCollapsed: true,
+    chromeHidden: true,
+    chromeHiddenReturnCollapsed: true,
+  });
+  assert.deepEqual(cycleBrandState(hidden), expanded);
 });
 
 test("direct hidden toggle snapshots expanded state too", () => {

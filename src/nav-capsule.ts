@@ -42,8 +42,16 @@ export function toggleChromeHiddenState(state: NavShellState): NavShellState {
   return state.chromeHidden ? exitChromeHidden(state) : enterChromeHidden(state);
 }
 
-/** 顶栏侧栏切换钮：展开 ↔ 图标；从完全隐藏恢复时退回进入隐藏前的形态。 */
+/** 顶栏侧栏切换钮（三态轮切）：展开 → 图标 → 完全隐藏 → 展开。 */
 export function cycleBrandState(state: NavShellState): NavShellState {
-  if (state.chromeHidden) return exitChromeHidden(state);
-  return { ...state, navCollapsed: !state.navCollapsed };
+  if (state.chromeHidden) {
+    return {
+      ...state,
+      navCollapsed: false,
+      chromeHidden: false,
+      chromeHiddenReturnCollapsed: null,
+    };
+  }
+  if (state.navCollapsed) return enterChromeHidden(state);
+  return { ...state, navCollapsed: true };
 }
