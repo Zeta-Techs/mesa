@@ -77,16 +77,25 @@ test("浅色浮起梯度每一档都可分辨（canvas→strip→inset→raised 
   }
 });
 
-test("浅色浮起次序：rail < canvas < rail2 < strip < inset < raised", () => {
+test("浅色浮起次序与清透浅侧栏：canvas < rail2 < strip < inset < raised 且 canvas < rail < raised（中性浅主题零蓝偏色）", () => {
+  // 2026-12-21 对齐清透浅色侧栏：浅色侧栏提亮到近白纸感（略高于 canvas 卡片页底、低于纯白聊天画布与 raised），
+  // 消除旧 #e4–#ec 重灰发暗观感；neutral-light 同步深色 neutral 强制零蓝偏色（R=G=B）。
   for (const id of LIGHT_THEMES) {
     const t = tokens(id);
-    const order = ["rail", "canvas", "rail2", "strip", "inset", "raised"];
+    const order = ["canvas", "rail2", "strip", "inset", "raised"];
     for (let i = 0; i < order.length - 1; i++) {
       assert.ok(
         lum(t[order[i]]) < lum(t[order[i + 1]]),
         `${id}: ${order[i]} 不比 ${order[i + 1]} 暗，浮起方向反了`,
       );
     }
+    assert.ok(lum(t.rail) > lum(t.canvas), `${id}: 浅色侧栏应清透轻于 canvas 底色`);
+    assert.ok(lum(t.rail) < lum(t.raised), `${id}: 浅色侧栏应略柔于纯白浮层 raised`);
+  }
+  const nl = tokens("neutral-light");
+  for (const k of ["canvas", "rail", "rail2", "rail-sel", "strip", "inset", "raised", "hairline", "field", "l1", "l2", "l3", "l4"]) {
+    const [r, g, b] = hex2rgb(nl[k]);
+    assert.ok(r === g && g === b, `neutral-light.${k} (${nl[k]}) 出现色偏，应保持纯中性 R=G=B`);
   }
 });
 

@@ -283,10 +283,10 @@
 /* ===== 七套浅色模式（2026-12-04 旗舰校准：干净画廊纸面 + 聊天层自动提亮至 #f9fafc–#fbfaf7 纯净纸白） ===== */
 
 [data-theme="midnight-light"] {
-  --color-rail: #e7e7e7; --color-rail2: #f2f2f2; --color-rail-sel: #dcdcdc;
+  --color-rail: #f6f6f6; --color-rail2: #f2f2f2; --color-rail-sel: #e9e9e9;
   --color-strip: #f6f6f6; --color-canvas: #f0f0f0; --color-inset: #fafafa;
   --color-raised: #ffffff;
-  --color-seg-sel: #d0d0d0; --color-hairline: #d9d9d9; --color-field: #bebebe;
+  --color-seg-sel: #d8d8d8; --color-hairline: #d9d9d9; --color-field: #bebebe;
   --color-l1: #202022; --color-l2: #434347; --color-l3: #707076; --color-l4: #9a9aa0;
   --color-cta: #b33672; --color-cta-text: #ffffff; --color-cta-bd: #91285b;
   --color-nav-accent: var(--color-cta);
@@ -297,10 +297,10 @@
   --color-done: #2e7d5f;
 }
 [data-theme="terracotta-light"] {
-  --color-rail: #ebe6e0; --color-rail2: #f5f1ec; --color-rail-sel: #dfd9d1;
+  --color-rail: #f7f4f0; --color-rail2: #f5f1ec; --color-rail-sel: #eae5de;
   --color-strip: #f8f5f1; --color-canvas: #f3efe9; --color-inset: #fcfaf7;
   --color-raised: #ffffff;
-  --color-seg-sel: #d3ccc3; --color-hairline: #dcd5cd; --color-field: #c2b8ae;
+  --color-seg-sel: #d8d1c8; --color-hairline: #dcd5cd; --color-field: #c2b8ae;
   --color-l1: #26211d; --color-l2: #49423c; --color-l3: #797169; --color-l4: #a49b92;
   --color-cta: #a44d31; --color-cta-text: #ffffff; --color-cta-bd: #843c24;
   --color-nav-accent: var(--color-cta);
@@ -311,10 +311,10 @@
   --color-done: #4a7d4f;
 }
 [data-theme="ayu-light"] {
-  --color-rail: #ece8e1; --color-rail2: #f5f2eb; --color-rail-sel: #e0dbd2;
+  --color-rail: #f7f5ef; --color-rail2: #f5f2eb; --color-rail-sel: #ebe7dd;
   --color-strip: #f8f6f0; --color-canvas: #f4f0e8; --color-inset: #fcfbf7;
   --color-raised: #ffffff;
-  --color-seg-sel: #d4cfc5; --color-hairline: #ddd7cc; --color-field: #c2bab0;
+  --color-seg-sel: #d9d4c9; --color-hairline: #ddd7cc; --color-field: #c2bab0;
   --color-l1: #2a231b; --color-l2: #483f35; --color-l3: #7a7066; --color-l4: #a69e94;
   --color-cta: #d98e14; --color-cta-text: #221702; --color-cta-bd: #a16807;
   --color-nav-accent: var(--color-cta);
@@ -326,10 +326,10 @@
   --color-done: #4f7a3a;
 }
 [data-theme="mocha-light"] {
-  --color-rail: #e7e6ed; --color-rail2: #f3f2f7; --color-rail-sel: #dcd9e3;
+  --color-rail: #f6f5f9; --color-rail2: #f3f2f7; --color-rail-sel: #e8e6f0;
   --color-strip: #f6f5f9; --color-canvas: #f1f0f5; --color-inset: #fbfafd;
   --color-raised: #ffffff;
-  --color-seg-sel: #d0cdd8; --color-hairline: #d8d5e0; --color-field: #bab6c6;
+  --color-seg-sel: #d6d3e1; --color-hairline: #d8d5e0; --color-field: #bab6c6;
   --color-l1: #2a2934; --color-l2: #434150; --color-l3: #6f6d7b; --color-l4: #9b99a7;
   --color-cta: #7c34dd; --color-cta-text: #ffffff; --color-cta-bd: #6224b8;
   --color-nav-accent: var(--color-cta);
@@ -340,25 +340,25 @@
   --color-done: #3f7d6a;
 }
 [data-theme="neutral-light"] {
-  /* 与深色「极简灰蓝」同走极净微冷石板画廊纸白 */
-  --color-rail: #e7e9ee; --color-rail2: #f2f4f7; --color-rail-sel: #dbdfe6;
-  --color-strip: #f6f7f9; --color-canvas: #f0f2f5; --color-inset: #fafbfd;
+  /* 与深色「极简中性」同走纯中性零蓝偏色画廊纸白（R=G=B），侧栏清透近白不发灰发蓝 */
+  --color-rail: #f7f7f7; --color-rail2: #f3f3f3; --color-rail-sel: #eaeaea;
+  --color-strip: #f6f6f6; --color-canvas: #f1f1f1; --color-inset: #fafafa;
   --color-raised: #ffffff;
-  --color-seg-sel: #ced3dc; --color-hairline: #d5dae2; --color-field: #b7bfcb;
-  --color-l1: #1e2229; --color-l2: #404651; --color-l3: #6b7280; --color-l4: #969dab;
+  --color-seg-sel: #dadada; --color-hairline: #dcdcdc; --color-field: #c0c0c0;
+  --color-l1: #202020; --color-l2: #444444; --color-l3: #707070; --color-l4: #9a9a9a;
   --color-cta: #2e5d91; --color-cta-text: #ffffff; --color-cta-bd: #214670;
   --color-nav-accent: var(--color-cta);
   --color-cta-pill: #dce7f4; --color-cta-pill-text: #20456e;
-  --color-folder: #7c8391;
+  --color-folder: #787878;
   --color-link: #2e5d91; --color-tabline: #555555;
-  --color-editor-bg: #ffffff; --color-editor-fg: #242932; --color-editor-line: #9aa1af;
+  --color-editor-bg: #ffffff; --color-editor-fg: #262626; --color-editor-line: #9e9e9e;
   --color-done: #3a7d60;
 }
 [data-theme="dracula-light"] {
-  --color-rail: #e9e5f1; --color-rail2: #f4f2f9; --color-rail-sel: #ded8e7;
+  --color-rail: #f7f5fa; --color-rail2: #f4f2f9; --color-rail-sel: #eae4f2;
   --color-strip: #f7f4fa; --color-canvas: #f2eff7; --color-inset: #fbfafe;
   --color-raised: #ffffff;
-  --color-seg-sel: #d1cbdd; --color-hairline: #d9d3e3; --color-field: #bdb5cb;
+  --color-seg-sel: #d7d0e2; --color-hairline: #d9d3e3; --color-field: #bdb5cb;
   --color-l1: #252031; --color-l2: #443e52; --color-l3: #716a80; --color-l4: #9d96ac;
   --color-cta: #c0265e; --color-cta-text: #ffffff; --color-cta-bd: #991c4a;
   --color-nav-accent: var(--color-cta);
@@ -369,10 +369,10 @@
   --color-done: #2f8a63;
 }
 [data-theme="shadcn-light"] {
-  --color-rail: #e4e9f1; --color-rail2: #f0f3f8; --color-rail-sel: #d6dde8;
+  --color-rail: #f4f6f9; --color-rail2: #f0f3f8; --color-rail-sel: #e6ebf2;
   --color-strip: #f5f7fb; --color-canvas: #eef1f6; --color-inset: #fafbfd;
   --color-raised: #ffffff;
-  --color-seg-sel: #c8d0de; --color-hairline: #cfd6e3; --color-field: #b0b9ca;
+  --color-seg-sel: #d2dae6; --color-hairline: #cfd6e3; --color-field: #b0b9ca;
   --color-l1: #1b2230; --color-l2: #3a4457; --color-l3: #657083; --color-l4: #939eb0;
   --color-cta: #c62424; --color-cta-text: #ffffff; --color-cta-bd: #991b1b;
   --color-nav-accent: var(--color-cta);
@@ -495,9 +495,9 @@
   --color-l4: #656472;
 }
 [data-platform="windows"][data-theme="neutral-light"] {
-  --color-l2: #2f3540;
-  --color-l3: #4e5564;
-  --color-l4: #636a78;
+  --color-l2: #323232;
+  --color-l3: #525252;
+  --color-l4: #666666;
 }
 [data-platform="windows"][data-theme="dracula-light"] {
   --color-l2: #352f43;
@@ -566,8 +566,8 @@
   --color-l4: #7d7b89;
 }
 [data-platform="mac"][data-theme="neutral-light"] {
-  --color-l3: #5c6372;
-  --color-l4: #79808f;
+  --color-l3: #5f5f5f;
+  --color-l4: #7a7a7a;
 }
 [data-platform="mac"][data-theme="dracula-light"] {
   --color-l3: #625c72;
