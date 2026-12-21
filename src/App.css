@@ -1304,28 +1304,28 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   background: var(--color-canvas);
 }
 
-/* 有侧栏形态（展开态与图标态，2026-12-21 用户拍板）：顶栏与左侧栏融为连续壳面，
-   主画布统一以 12px 四角圆角 + 极淡光学描边与轻浮投影嵌于壳内（右侧与底部各留 6px 壳边）；
+/* 侧栏收成图标态（2026-12-21 用户拍板）：展开态保持全高直切无缝贴边；
+   图标态下顶栏与左图标栏融为连续壳面，主画布四周以 12px 四角圆角 + 极淡光学描边与轻浮投影嵌于壳内（右侧与底部各留 6px 壳边）；
    右侧若停靠项目助手或文件栏，停靠位同步对齐 6px 留边与同级柔边 */
-.ccode-app-shell:not([data-nav-hidden="true"]) .ccode-app-main {
+.ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) .ccode-app-main {
   margin: 0 6px 6px 0;
   border-radius: var(--ccode-radius-panel);
   border: 1px solid color-mix(in srgb, var(--color-hairline) 72%, transparent);
   box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.025);
 }
-[data-theme$="-light"] .ccode-app-shell:not([data-nav-hidden="true"]) .ccode-app-main {
+[data-theme$="-light"] .ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) .ccode-app-main {
   border-color: color-mix(in srgb, var(--color-hairline) 48%, transparent);
   box-shadow:
     0 1px 3px rgb(20 18 14 / 0.03),
     0 0 0 0.5px color-mix(in srgb, var(--color-l1) 3.5%, transparent);
 }
-.ccode-app-shell:not([data-nav-hidden="true"]) #ccode-assistant-dock:has(> .contents .ccode-docked-panel) {
+.ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) #ccode-assistant-dock:has(> .contents .ccode-docked-panel) {
   padding: 0 6px 6px 0;
 }
-.ccode-app-shell:not([data-nav-hidden="true"]) #ccode-assistant-dock .ccode-docked-panel {
+.ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) #ccode-assistant-dock .ccode-docked-panel {
   border: 1px solid color-mix(in srgb, var(--color-hairline) 72%, transparent);
 }
-[data-theme$="-light"] .ccode-app-shell:not([data-nav-hidden="true"]) #ccode-assistant-dock .ccode-docked-panel {
+[data-theme$="-light"] .ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) #ccode-assistant-dock .ccode-docked-panel {
   border-color: color-mix(in srgb, var(--color-hairline) 48%, transparent);
   box-shadow: 0 1px 3px rgb(20 18 14 / 0.03);
 }

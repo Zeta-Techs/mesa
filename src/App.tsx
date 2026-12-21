@@ -2733,7 +2733,7 @@ function App() {
               className={`ccode-titlebar-side relative flex h-full shrink-0 items-center gap-1 ${
                 expandedRail
                   ? // 窗口态左边由红绿灯占着，按钮靠侧栏右缘；全屏时系统收起红绿灯，按钮改靠左，免得左上角空一块
-                    `${IS_MAC && !macFullscreen ? "justify-end" : "justify-start"} pr-2.5 ${railDragging ? "" : "ccode-rail-width-transition"}`
+                    `${IS_MAC && !macFullscreen ? "justify-end" : "justify-start"} border-r border-hairline pr-2.5 ${railDragging ? "" : "ccode-rail-width-transition"}`
                   : "min-w-0 pr-2"
               } ${macOverlayPadClass(IS_MAC, macFullscreen, "pl-3")}`}
             >
@@ -2804,12 +2804,40 @@ function App() {
             </div>
             <div
               data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
-              className="flex h-full min-w-0 flex-1 items-center"
+              className={`flex h-full min-w-0 flex-1 items-center ${
+                expandedRail
+                  ? `${
+                      page === "workspaces"
+                        ? "bg-rail2"
+                        : page === "terminal"
+                          ? "bg-chat-canvas"
+                          : "bg-canvas"
+                    } ${
+                      page === "sessions"
+                        ? "border-b border-hairline"
+                        : page === "terminal" ||
+                            page === "workspaces" ||
+                            page === "workbench" ||
+                            page === "profiles" ||
+                            page === "skills" ||
+                            page === "mcp" ||
+                            page === "stats"
+                          ? "border-b border-hairline/40"
+                          : ""
+                    }`
+                  : ""
+              }`}
             >
               <div
                 data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
                 className={`flex h-full min-w-0 flex-1 items-center gap-2 ${
-                  expandedRail ? "pl-1.5" : "pl-1"
+                  expandedRail
+                    ? page === "terminal"
+                      ? "pl-4"
+                      : page === "sessions"
+                        ? "pl-3.5"
+                        : "pl-6"
+                    : "pl-1"
                 } ${IS_WINDOWS ? "pr-1" : "pr-3"}`}
               >
               <div
@@ -3014,7 +3042,7 @@ function App() {
                 ref={railRef}
                 style={collapsed ? undefined : { width: railWidth }}
                 className={`ccode-app-rail relative flex min-h-0 shrink-0 flex-col overflow-visible ${
-                  collapsed ? "w-[52px]" : ""
+                  collapsed ? "w-[52px]" : "border-r border-hairline"
                 } ${railDragging ? "" : "ccode-rail-width-transition"}`}
               >
                 {renderPrimaryNav(collapsed)}
