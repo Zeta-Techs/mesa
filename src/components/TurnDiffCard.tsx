@@ -24,8 +24,8 @@ const KIND_TAG: Partial<Record<TurnFileChange["kind"], { label: string; cls: str
 
 /**
  * 每轮改动摘要卡（Turn Diff Card，Topic 4 / P1-B）：
- * 挂在已完成助手回答下方，默认折叠成一行「本轮改动 · N 个文件 +X −Y ›」；
- * 展开为简洁文件清单（类型图标 + 文件名 + 目录 + 右对齐增删数，顶栏右侧提供一键「审阅」），
+ * 挂在已完成助手回答下方，默认折叠成与对话列等宽的通栏细卡「本轮改动 · N 个文件 +X −Y ›   [审阅]」；
+ * 展开为简洁文件清单（类型图标 + 文件名 + 目录 + 右对齐增删数），
  * 点击任意行可展开行内差异并逐行添加批注，悬停行浮出快捷「预览 / 对比」。
  */
 export default function TurnDiffCard({
@@ -114,17 +114,13 @@ export default function TurnDiffCard({
   return (
     <div
       data-turn-diff-card="1"
-      className={`mt-2.5 mb-1.5 overflow-hidden rounded-xl border transition-colors duration-150 ${
+      className={`mt-2.5 mb-1.5 w-full overflow-hidden rounded-xl border transition-colors duration-150 ${
         open
-          ? "ccode-well w-full border-hairline/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.03)]"
-          : "w-fit min-w-[14rem] max-w-full border-hairline/80 bg-l1/[0.032]"
+          ? "ccode-well border-hairline/90 shadow-[inset_0_1px_0_rgb(255_255_255/0.03)]"
+          : "border-hairline/80 bg-l1/[0.025] hover:border-field/85"
       }`}
     >
-      <div
-        className={`flex items-center gap-2 ${
-          open ? "px-3.5 py-2" : "px-3.5 py-1.5"
-        }`}
-      >
+      <div className="flex items-center gap-2 px-3.5 py-2">
         <button
           type="button"
           aria-expanded={open}
@@ -164,14 +160,14 @@ export default function TurnDiffCard({
           )}
         </button>
 
-        {open && canHeaderReview && (
+        {canHeaderReview && (
           <button
             type="button"
             onClick={handleHeaderReview}
             title={canReviewDiff ? "在右侧改动面板审阅全部差异" : "在右侧预览打开"}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-hairline bg-l1/[0.04] px-2.5 text-xs font-medium text-l1 transition-colors hover:border-field hover:bg-hover active:bg-seg-sel/60"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-hairline bg-surface/80 px-2.5 text-xs font-medium text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1 active:bg-seg-sel/60"
           >
-            <FileDiff size={13} strokeWidth={1.7} aria-hidden="true" className="text-l2" />
+            <FileDiff size={13} strokeWidth={1.7} aria-hidden="true" className="text-l3" />
             <span>{canReviewDiff ? "审阅" : "预览"}</span>
           </button>
         )}

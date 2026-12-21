@@ -1792,14 +1792,16 @@ test("每轮改动摘要卡（Turn Diff Card）行内批注带入输入框，以
       );
     });
 
-    // 1. Turn Diff Card 默认收起并展示文件数与行数，展开后可对差异行写批注并带入输入框
+    // 1. Turn Diff Card 默认收起为通栏细卡并直接提供右侧「审阅」入口，展开后可对差异行写批注并带入输入框
     const card = env.rootEl.querySelector("[data-turn-diff-card='1']") as HTMLElement | null;
     assert.ok(card, "完成修改文件的回合应渲染每轮改动摘要卡");
+    assert.ok(card.className.includes("w-full"), "本轮改动卡折叠态也应与对话列等宽（w-full）");
     assert.ok(card.textContent?.includes("本轮改动 · 1 个文件"));
+    assert.ok(findButton(card, "审阅"), "折叠态右侧也应常驻一键审阅入口");
     await act(async () => {
       (card.querySelector("button") as HTMLButtonElement).click();
     });
-    assert.ok(findButton(card, "审阅"), "展开后顶栏右侧应提供一键审阅入口");
+    assert.ok(findButton(card, "审阅"), "展开后顶栏右侧继续保留一键审阅入口");
     const fileRow = card.querySelector("[data-turn-diff-file='demo.ts']") as HTMLElement | null;
     assert.ok(fileRow);
     assert.ok(fileRow.querySelector("[data-file-symbol='ts']"), "TS 文件应渲染专业 TS 矢量图标");
