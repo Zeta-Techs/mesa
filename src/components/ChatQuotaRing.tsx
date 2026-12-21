@@ -175,8 +175,8 @@ function textToneClass(tone: ChatQuotaTone): string {
 /** 浮层刻度条：正常档固定语义绿（2026-12-03 用户：有的主题强调色偏粉 / 橙，会和黄、红撞上），
  *  警示 / 危急换语义黄、红；底栏圆环平时仍是灰色 */
 function barToneClass(tone: ChatQuotaTone): string {
-  if (tone === "danger") return "bg-err-text";
-  if (tone === "warn") return "bg-caution-text";
+  if (tone === "danger") return "bg-err-meter";
+  if (tone === "warn") return "bg-warn-meter";
   return "bg-ok-meter";
 }
 

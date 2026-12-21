@@ -312,7 +312,7 @@ export function NoticesOverlay({ text, onClose }: { text: string; onClose: () =>
 export function SubHeading({ title, hint }: { title: string; hint?: string }) {
   return (
     <div data-setting-heading={title} className="mb-2 mt-6 px-0.5 first:mt-0">
-      <h3 className="text-xs font-semibold tracking-wide text-l2">{title}</h3>
+      <h3 className="text-sm font-medium text-l1">{title}</h3>
       {hint && <p className="mt-0.5 text-xs leading-5 text-l3">{hint}</p>}
     </div>
   );
@@ -357,7 +357,7 @@ export function Card({
         <div className="mb-2 flex items-start justify-between gap-3 px-0.5">
           <div className="min-w-0">
             {title && (
-              <div className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-l2">
+              <div className="flex items-center gap-1.5 text-sm font-medium text-l1">
                 <span>{title}</span>
                 {hintTitle && <InfoTip text={hintTitle} />}
               </div>
@@ -424,7 +424,7 @@ export function Row({
     <div
       data-setting-control={label}
       aria-disabled={disabled || undefined}
-      className={`flex flex-wrap gap-x-6 gap-y-2 py-3 ${
+      className={`flex flex-wrap gap-x-6 gap-y-2 py-3.5 ${
         align === "center" ? "items-center" : "items-start"
       } ${disabled ? "pointer-events-none opacity-50" : ""}`}
     >

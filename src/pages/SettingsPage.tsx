@@ -3210,8 +3210,8 @@ export default function SettingsPage({
           compact
             ? `relative flex h-8 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors sm:w-full ${
                 activeSection === id
-                  ? "bg-l1/[0.09] font-medium text-l1"
-                  : "text-l2 hover:bg-l1/[0.045] hover:text-l1"
+                  ? "bg-l1/[0.075] font-medium text-l1"
+                  : "text-l2 hover:bg-l1/[0.04] hover:text-l1"
               }`
             : `relative flex h-8.5 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors @min-[48rem]/pane:w-full ${
                 activeSection === id
@@ -3228,8 +3228,8 @@ export default function SettingsPage({
         )}
         <Icon
           aria-hidden="true"
-          strokeWidth={1.6}
-          className={`h-4 w-4 shrink-0 ${activeSection === id ? "text-l1" : "text-l3"}`}
+          strokeWidth={compact ? 1.5 : 1.6}
+          className={`${compact ? "h-[15px] w-[15px]" : "h-4 w-4"} shrink-0 ${activeSection === id ? "text-l1" : "text-l3"}`}
         />
         <span className="min-w-0 truncate">{label}</span>
         {groupHint && (
@@ -3365,7 +3365,7 @@ export default function SettingsPage({
   if (mode === "modal") {
     return (
       <div className="flex h-full min-h-0 flex-col overflow-hidden sm:flex-row">
-        <aside className="ccode-settings-rail flex w-full shrink-0 flex-col border-b sm:w-[212px] sm:border-b-0 sm:border-r">
+        <aside className="ccode-settings-rail flex w-full shrink-0 flex-col border-b sm:w-[216px] sm:border-b-0 sm:border-r">
           <div className="shrink-0 px-3 pb-2 pt-3">
             <PaneSearch
               value={sectionQuery}
@@ -3434,8 +3434,19 @@ export default function SettingsPage({
             </div>
           </div>
         </aside>
-        <div data-surface="canvas" className="ccode-settings-pane flex min-h-0 min-w-0 flex-1 flex-col">
-          <header className="flex shrink-0 items-start justify-between gap-4 px-8 pb-2 pt-6">
+        <div data-surface="canvas" className="ccode-settings-pane relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="关闭设置"
+              title="关闭设置（Esc）"
+              className="absolute right-4 top-4 z-10 inline-flex size-7 items-center justify-center rounded-lg text-l3 transition-colors hover:bg-l1/[0.06] hover:text-l1"
+            >
+              <X size={16} strokeWidth={1.6} aria-hidden="true" />
+            </button>
+          )}
+          <header className="shrink-0 px-10 pb-3 pt-7 pr-14">
             <div className="min-w-0">
               <h2 className="truncate text-xl font-semibold tracking-[-0.015em] text-l1">
                 {activeNav?.label ?? "设置"}
@@ -3444,24 +3455,13 @@ export default function SettingsPage({
                 <p className="mt-1 text-xs text-l3">{activeNav.description}</p>
               )}
             </div>
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                aria-label="关闭设置"
-                title="关闭设置（Esc）"
-                className="-mr-1.5 -mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-l3 transition-colors hover:bg-l1/[0.06] hover:text-l1"
-              >
-                <X size={16} strokeWidth={1.6} aria-hidden="true" />
-              </button>
-            )}
           </header>
           <div
             ref={contentRef}
             id="settings-content"
             role="region"
             aria-labelledby={`settings-nav-${activeSection}`}
-            className="@container/settings ccode-rail-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-8 pb-8 pt-3"
+            className="@container/settings ccode-rail-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-10 pb-8 pt-2"
           >
             {sectionsBody}
           </div>

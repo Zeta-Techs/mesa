@@ -77,6 +77,8 @@
   --color-ok-text: var(--color-done);
   /* 图形化进度环与 40 格额度刻度条的正常绿：深色同 ok-text，浅色单独提亮为清透翡翠绿，避免像文本绿那样发暗发闷 */
   --color-ok-meter: var(--color-ok-text);
+  --color-warn-meter: #f0b44c;
+  --color-err-meter: #f06a78;
   --color-err: #381e24;
   --color-err-text: #f07070;
   /* 2026-12-01 用户拍板（方向 A）：警告黄对齐通过绿的低饱和口径，从高饱和荧光黄 #f0c010 收为暖沙琥珀 #d4a759，
@@ -406,7 +408,10 @@
   --color-ok: #e2efe9; --color-ok-text: #286e53;
   --color-ok-meter: #30a46c;
   --color-err: #fbe3e6; --color-err-text: #b02a42;
-  --color-warn: #fdf1cd; --color-warn-text: #8a6100;
+  --color-err-meter: #e5484d;
+  --color-warn: #fdf1cd; --color-warn-text: #9a5700;
+  --color-warn-meter: #ed9b0c;
+  --color-caution-text: #b36200;
 
   /* diff 增删「行数」文字（text-add/text-del，画在 canvas 上不是画在 pill 上）：
      深色值 #8fd3a8/#d98a93 在浅底上约 1.8:1，读不了，与 diff 行 fg 取同值 */
@@ -801,7 +806,7 @@ body {
     background-color: rgb(0 0 0 / 0.032);
     box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.065);
   }
-  /* 悬浮设置大窗右侧采用独立画布表面：深色微抬柔边，浅色纯白卡片 + 轻光学描边，彻底消除灰底叠灰盒闷感 */
+  /* 悬浮设置大窗右侧采用独立画布表面：深色微抬柔边，浅色纯白卡片 + 极淡光学描边，贴近图 2 干净白底层次 */
   .ccode-settings-modal :where(.ccode-well) {
     background-color: color-mix(in srgb, var(--color-canvas) 72%, var(--color-raised));
     border-color: color-mix(in srgb, var(--color-hairline) 65%, transparent);
@@ -809,8 +814,8 @@ body {
   }
   [data-theme$="-light"] .ccode-settings-modal :where(.ccode-well) {
     background-color: #ffffff;
-    border-color: color-mix(in srgb, var(--color-hairline) 50%, transparent);
-    box-shadow: 0 1px 2px rgb(20 18 14 / 0.025);
+    border-color: color-mix(in srgb, var(--color-l1) 8%, transparent);
+    box-shadow: none;
   }
 
   /* 设置页/用量页分组卡：统一对齐 --ccode-radius-panel（12px）+ 发丝边，与 projectWellClass 同曲率 */
@@ -2502,12 +2507,14 @@ select:focus-visible {
   background-color: color-mix(in srgb, var(--color-caution-text) 10%, transparent);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-caution-text) 24%, transparent);
 }
-/* 聊天层悬浮设置大窗（2026-12-04；2026-12-21 对齐轻盈悬浮比例 + 左轻灰右纯白清透卡片）：
-   居中悬浮在当前聊天/项目上方，左右留白呼吸感清晰，Esc 秒回原处 */
+/* 聊天层悬浮设置大窗（2026-12-04；2026-12-21 对齐图 2 轻盈居中悬浮比例 + 左轻灰右纯白清透卡片）：
+   四周保留充足主窗呼吸边，Esc 秒回原处 */
 .ccode-settings-modal {
-  width: min(920px, calc(100vw - 88px));
-  height: min(680px, calc(100vh - 96px));
-  max-height: calc(100vh - 64px);
+  width: min(880px, calc(100vw - 120px));
+  min-width: min(680px, calc(100vw - 32px));
+  height: min(620px, calc(100vh - 136px));
+  min-height: min(460px, calc(100vh - 72px));
+  max-height: calc(100vh - 72px);
   border-radius: var(--ccode-radius-dialog);
   border: 1px solid color-mix(in oklab, var(--color-raised), var(--color-l1) 9%);
   background: var(--color-canvas);
@@ -2518,34 +2525,38 @@ select:focus-visible {
 }
 [data-theme$="-light"] .ccode-settings-modal {
   border-color: color-mix(in srgb, var(--color-l1) 9%, transparent);
-  background: color-mix(in oklab, var(--color-canvas) 6%, #ffffff);
+  background: #ffffff;
   box-shadow:
-    0 24px 64px -16px rgb(20 18 14 / 0.20),
+    0 24px 64px -16px rgb(20 18 14 / 0.22),
     0 4px 16px -4px rgb(20 18 14 / 0.08),
     inset 0 1px 0 rgb(255 255 255 / 0.96);
 }
 .ccode-settings-modal .ccode-settings-rail {
   background: color-mix(in srgb, var(--color-rail2) 88%, var(--color-canvas));
-  border-color: color-mix(in srgb, var(--color-hairline) 65%, transparent);
+  border-color: color-mix(in srgb, var(--color-hairline) 50%, transparent);
 }
 [data-theme$="-light"] .ccode-settings-modal .ccode-settings-rail {
-  background: color-mix(in oklab, var(--color-rail2) 72%, #ffffff);
-  border-color: color-mix(in srgb, var(--color-hairline) 50%, transparent);
+  background: color-mix(in oklab, var(--color-rail2) 66%, #ffffff);
+  border-color: color-mix(in srgb, var(--color-l1) 5.5%, transparent);
 }
 .ccode-settings-modal .ccode-settings-pane {
   background: var(--color-canvas);
 }
 [data-theme$="-light"] .ccode-settings-modal .ccode-settings-pane {
-  background: color-mix(in oklab, var(--color-canvas) 6%, #ffffff);
+  background: #ffffff;
 }
-/* 设置大窗左侧搜索框：无硬边框浅灰圆角胶囊，聚焦浮出轻描边 */
+/* 设置大窗左侧搜索框：无硬边框浅灰圆角胶囊，聚焦浮出轻描边，图标同步收精 */
 .ccode-settings-modal .ccode-search-shell {
   border-color: transparent;
   border-radius: 10px;
-  background-color: color-mix(in srgb, var(--color-l1) 5.5%, transparent);
+  background-color: color-mix(in srgb, var(--color-l1) 5%, transparent);
+}
+.ccode-settings-modal .ccode-search-shell svg {
+  width: 13px;
+  height: 13px;
 }
 .ccode-settings-modal .ccode-search-shell:focus-within {
-  border-color: color-mix(in srgb, var(--color-l1) 18%, transparent);
+  border-color: color-mix(in srgb, var(--color-l1) 16%, transparent);
   background-color: var(--color-canvas);
 }
 [data-theme$="-light"] .ccode-settings-modal .ccode-search-shell:focus-within {
@@ -2553,22 +2564,22 @@ select:focus-visible {
 }
 /* 设置大窗内部分隔线与边框柔化 */
 .ccode-settings-modal .divide-hairline > :not(:last-child) {
-  border-color: color-mix(in srgb, var(--color-hairline) 46%, transparent);
+  border-color: color-mix(in srgb, var(--color-l1) 6%, transparent);
 }
 .ccode-settings-modal .border-b.border-hairline {
-  border-bottom-color: color-mix(in srgb, var(--color-hairline) 46%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--color-l1) 6%, transparent);
 }
-/* 设置大窗分段切换器：升级为轻盈药丸滑轨 + 纯白微影滑块 */
+/* 设置大窗分段切换器：轻盈药丸滑轨 + 纯白微影滑块 */
 .ccode-settings-modal .ccode-seg-boxed {
   border-radius: 9999px;
   border-color: transparent;
-  background: color-mix(in srgb, var(--color-l1) 6%, transparent);
-  padding: 2px;
+  background: color-mix(in srgb, var(--color-l1) 5.5%, transparent);
+  padding: 3px;
 }
 .ccode-settings-modal .ccode-seg-boxed .ccode-seg-indicator,
 .ccode-settings-modal .ccode-seg-boxed.is-sm .ccode-seg-indicator {
-  top: 2px;
-  bottom: 2px;
+  top: 3px;
+  bottom: 3px;
   border-radius: 9999px;
   border-color: color-mix(in srgb, var(--color-l1) 10%, transparent);
   background: color-mix(in srgb, var(--color-l1) 14%, var(--color-raised));
@@ -2576,21 +2587,43 @@ select:focus-visible {
 [data-theme$="-light"] .ccode-settings-modal .ccode-seg-boxed .ccode-seg-indicator,
 [data-theme$="-light"] .ccode-settings-modal .ccode-seg-boxed.is-sm .ccode-seg-indicator {
   background: #ffffff;
-  border-color: color-mix(in srgb, var(--color-l1) 8%, transparent);
-  box-shadow: 0 1px 3px rgb(20 18 14 / 0.08);
+  border-color: color-mix(in srgb, var(--color-l1) 7%, transparent);
+  box-shadow: 0 1px 3px rgb(20 18 14 / 0.10);
 }
-.ccode-settings-modal .ccode-seg-boxed .ccode-seg-boxed-item {
+.ccode-settings-modal .ccode-seg-boxed .ccode-seg-boxed-item,
+.ccode-settings-modal .ccode-seg-boxed.is-sm .ccode-seg-boxed-item {
+  height: 1.75rem;
   border-radius: 9999px;
-  padding-inline: 0.7rem;
+  padding-inline: 0.75rem;
 }
-/* 设置大窗浅色开关关闭态与外框控件柔化 */
+/* 设置大窗开关：升级为圆润无框 40×22 触感滑块（18px 纯白圆钮） */
+.ccode-settings-modal .ccode-toggle {
+  height: 22px;
+  width: 40px;
+  border-width: 0;
+}
+.ccode-settings-modal .ccode-toggle .ccode-toggle-knob {
+  top: 2px;
+  left: 2px;
+  height: 18px;
+  width: 18px;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.20);
+}
+.ccode-settings-modal .ccode-toggle[aria-checked="true"] .ccode-toggle-knob {
+  transform: translateX(18px);
+}
+.ccode-settings-modal .ccode-toggle:active .ccode-toggle-knob {
+  width: 21px;
+}
+.ccode-settings-modal .ccode-toggle[aria-checked="true"]:active .ccode-toggle-knob {
+  transform: translateX(15px);
+}
 [data-theme$="-light"] .ccode-settings-modal .ccode-toggle[aria-checked="false"] {
-  border-color: transparent;
-  background-color: color-mix(in srgb, var(--color-l1) 15%, transparent);
+  background-color: color-mix(in srgb, var(--color-l1) 16%, transparent);
 }
 [data-theme$="-light"] .ccode-settings-modal select,
 [data-theme$="-light"] .ccode-settings-modal .border-field {
-  border-color: color-mix(in srgb, var(--color-hairline) 75%, transparent);
+  border-color: color-mix(in srgb, var(--color-l1) 11%, transparent);
   background-color: #ffffff;
   box-shadow: 0 1px 2px rgb(20 18 14 / 0.025);
 }

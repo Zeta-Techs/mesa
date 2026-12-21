@@ -57,21 +57,21 @@ const SINGLE_RING_R = 6.5;
 const SINGLE_RING_CIRC = 2 * Math.PI * SINGLE_RING_R;
 
 function multiRingStrokeClass(tone: ChatQuotaTone): string {
-  if (tone === "danger") return "text-err-text";
-  if (tone === "warn") return "text-caution-text";
+  if (tone === "danger") return "text-err-meter";
+  if (tone === "warn") return "text-warn-meter";
   return "text-ok-meter";
 }
 
-/** 极简单环配色：健康走低调中性灰，偏紧亮暖琥珀黄，耗尽亮珊瑚红 */
+/** 极简单环配色：健康走低调中性灰，偏紧亮清透琥珀金，耗尽亮珊瑚红 */
 function singleRingStrokeClass(tone: ChatQuotaTone): string {
-  if (tone === "danger") return "text-err-text";
-  if (tone === "warn") return "text-caution-text";
+  if (tone === "danger") return "text-err-meter";
+  if (tone === "warn") return "text-warn-meter";
   return "text-l2/80";
 }
 
 function overviewBarClass(tone: ChatQuotaTone): string {
-  if (tone === "danger") return "bg-err-text";
-  if (tone === "warn") return "bg-caution-text";
+  if (tone === "danger") return "bg-err-meter";
+  if (tone === "warn") return "bg-warn-meter";
   return "bg-ok-meter";
 }
 
