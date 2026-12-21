@@ -168,7 +168,7 @@ export function ensureWalletBalanceFresh(): void {
 
 function textToneClass(tone: ChatQuotaTone): string {
   if (tone === "danger") return "text-err-text";
-  if (tone === "warn") return "text-caution-text";
+  if (tone === "warn") return "text-warn-text";
   return "text-l3";
 }
 
@@ -771,7 +771,7 @@ export default function ChatQuotaRing({
                       <span className="truncate text-l2">{walletAmountCaption(view.row.source)}</span>
                       <span
                         className={`shrink-0 text-base font-semibold tabular-nums ${
-                          effectiveTone === "ok" ? "text-l1" : textToneClass(effectiveTone)
+                          effectiveTone === "danger" ? "text-err-text" : "text-l1"
                         }`}
                       >
                         {walletLabel}

@@ -77,7 +77,7 @@ function overviewBarClass(tone: ChatQuotaTone): string {
 
 function textToneClass(tone: ChatQuotaTone): string {
   if (tone === "danger") return "text-err-text";
-  if (tone === "warn") return "text-caution-text";
+  if (tone === "warn") return "text-warn-text";
   return "text-l2";
 }
 
@@ -346,7 +346,7 @@ function QuotaItemDetailBody({
           </span>
           <span
             className={`shrink-0 text-base font-semibold tabular-nums ${
-              item.tone === "ok" ? "text-l1" : textToneClass(item.tone)
+              item.tone === "danger" ? "text-err-text" : "text-l1"
             }`}
           >
             {item.walletLabel}
@@ -914,7 +914,7 @@ export default function RailQuotaStrip({
                     {alertSummary && (
                       <span
                         className={`text-micro font-medium ${
-                          dangerCount > 0 ? "text-err-text" : "text-caution-text"
+                          dangerCount > 0 ? "text-err-text" : "text-warn-text"
                         }`}
                       >
                         {alertSummary}

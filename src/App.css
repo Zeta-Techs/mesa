@@ -409,8 +409,8 @@
   --color-ok-meter: #30a46c;
   --color-err: #fbe3e6; --color-err-text: #b02a42;
   --color-err-meter: #e5484d;
-  --color-warn: #fdf1cd; --color-warn-text: #9a5700;
-  --color-warn-meter: #ed9b0c;
+  --color-warn: #fdf1cd; --color-warn-text: #9a6206;
+  --color-warn-meter: #b57507;
   --color-caution-text: #b36200;
 
   /* diff 增删「行数」文字（text-add/text-del，画在 canvas 上不是画在 pill 上）：

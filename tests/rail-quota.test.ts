@@ -461,3 +461,90 @@ test("RailQuotaStrip UI：支持全部圆环（multi）与极简单环（single�
     dom.window.close();
   }
 });
+
+test("RailQuotaStrip UI：warn 档主余额保持 text-l1，仅刻度与剩余百分比使用 warn 语义色；danger 档主余额标红", async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
+  const restore: Array<[string, PropertyDescriptor | undefined]> = [];
+  for (const [key, value] of Object.entries({
+    window: dom.window,
+    document: dom.window.document,
+    navigator: dom.window.navigator,
+    HTMLElement: dom.window.HTMLElement,
+    Node: dom.window.Node,
+    localStorage: dom.window.localStorage,
+    IS_REACT_ACT_ENVIRONMENT: true,
+  })) {
+    restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
+    Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
+  }
+
+  const { createElement, act, createRoot, RailQuotaStrip, setRailQuotaStyle: setBundledStyle, useAppStore } = loadUiMod();
+  const doc = dom.window.document;
+  const root = createRoot(doc.getElementById("root")!);
+  setBundledStyle("single");
+
+  try {
+    useAppStore.setState({
+      profiles: [],
+      gateways: [],
+      agents: [],
+      planQuotaRows: [],
+      walletBalanceRows: [
+        makeWallet({
+          gatewayId: "gw-warn",
+          gatewayName: "Zeta",
+          source: "token",
+          currency: "CNY",
+          remaining: 342.02,
+          used: 1318.18,
+          total: 1660.2,
+        }),
+      ],
+    });
+    await act(async () => {
+      root.render(createElement(RailQuotaStrip, { collapsed: false, inline: true }));
+    });
+    const hollowBtn = doc.querySelector<HTMLButtonElement>('[data-rail-quota-hollow="1"]')!;
+    assert.ok(hollowBtn);
+    await act(async () => {
+      hollowBtn.click();
+    });
+    const warnDialog = doc.querySelector('[role="dialog"][aria-label="Zeta用量详情"]')!;
+    assert.ok(warnDialog);
+    const warnAmount = [...warnDialog.querySelectorAll("span")].find((el) => el.textContent === "¥342.02")!;
+    assert.ok(warnAmount.className.includes("text-l1"), "warn 档主余额应保持 text-l1");
+    assert.ok(!warnAmount.className.includes("text-warn-text") && !warnAmount.className.includes("text-caution-text"));
+    const warnPct = [...warnDialog.querySelectorAll("span")].find((el) => el.textContent === "剩余 21%")!;
+    assert.ok(warnPct.className.includes("text-warn-text"), "warn 档剩余百分比应使用 text-warn-text");
+    assert.ok(warnDialog.querySelector(".bg-warn-meter"), "warn 档刻度条应使用 bg-warn-meter");
+
+    await act(async () => {
+      useAppStore.setState({
+        walletBalanceRows: [
+          makeWallet({
+            gatewayId: "gw-warn",
+            gatewayName: "Zeta",
+            source: "token",
+            currency: "CNY",
+            remaining: 100,
+            used: 1560.2,
+            total: 1660.2,
+          }),
+        ],
+      });
+    });
+    const dangerAmount = [...warnDialog.querySelectorAll("span")].find((el) => el.textContent === "¥100.00")!;
+    assert.ok(dangerAmount.className.includes("text-err-text"), "danger 档主余额应使用 text-err-text");
+
+    await act(async () => {
+      root.unmount();
+    });
+  } finally {
+    setBundledStyle("multi");
+    for (const [key, desc] of restore) {
+      if (desc) Object.defineProperty(globalThis, key, desc);
+      else delete (globalThis as Record<string, unknown>)[key];
+    }
+    dom.window.close();
+  }
+});

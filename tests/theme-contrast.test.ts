@@ -160,6 +160,12 @@ test("浅色状态语义色是浅底深字（pill 底比文字浅）", () => {
     const ratio = contrast(b, f);
     assert.ok(ratio >= 4.5, `浅色 ${bg}/${fg} 对比度仅 ${ratio.toFixed(2)}:1`);
   }
+  for (const k of ["ok-meter", "warn-meter", "err-meter"]) {
+    const c = get(k);
+    assert.ok(c, `缺令牌 ${k}`);
+    const ratio = contrast("#ffffff", c);
+    assert.ok(ratio >= 3.0, `浅色 ${k}(${c}) 对纯白对比度仅 ${ratio.toFixed(2)}:1，低于 3.0:1`);
+  }
 });
 
 test("开关令牌深浅都成立：滑块必须比轨道浅", () => {
