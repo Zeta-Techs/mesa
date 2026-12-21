@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { AlertTriangle, ListChecks } from "lucide-react";
 import { IS_WINDOWS } from "../hotkeys";
-import { samePath } from "../path-utils";
+import { pathKey, samePath } from "../path-utils";
 import { useAppStore } from "../store";
 import type { ProjectDto } from "../types";
 import { requestResearchPaneTab, useResearchChecklist } from "../use-research-checklist";
@@ -10,9 +10,9 @@ import { resolveProjectEntryRoute } from "../workspace-flow";
 
 /**
  * 科研项目主对话顶栏「清单 n」入口按钮（T03，对应 docs/design-research-main-chat.md §03、§06.C，验收 A04、A05）：
- * - 仅在已登记科研项目的对话中渲染，编程项目、日常项目与随手聊一律不显示；
- * - 数字按事项组计（0..3），与右栏「科研签字 → 任务与清单」同源消费 `useResearchChecklist`；
- * - 读取失败显式展示「清单 · 读取失败」，绝不静默伪装成 0；
+ * - 仅在已登记科研流程项目的对话中渲染，普通对话文件夹（chat）、编程项目、日常项目与随手聊一律不显示；
+ * - 无待处理事项组且无已纳入正式文献（且未在查看该面板 / 无读取错误）时自动隐藏，绝不在顶栏常驻「清单 0」噪音；
+ * - 数字按事项组计（1..3），若待处理为 0 但已有正式纳入库则温和呈现「清单 · N 篇」；读取失败显式展示「清单 · 读取失败」；
  * - 点击展开右栏「科研签字」并强制落到「任务与清单」子页签。
  */
 export default function ResearchChecklistButton({
@@ -26,6 +26,7 @@ export default function ResearchChecklistButton({
 }) {
   const [researchProject, setResearchProject] = useState<ProjectDto | null>(null);
   const projectsVersion = useAppStore((s) => s.projectsVersion);
+  const projectKinds = useAppStore((s) => s.projectKinds);
 
   useEffect(() => {
     let alive = true;
@@ -38,8 +39,9 @@ export default function ResearchChecklistButton({
         if (!alive) return;
         const safe = Array.isArray(list) ? list : [];
         const hit = safe.find((p) => samePath(p.path, cwd, IS_WINDOWS)) ?? null;
+        const kind = hit ? projectKinds[pathKey(hit.path, IS_WINDOWS)] : undefined;
         setResearchProject(
-          hit && resolveProjectEntryRoute(hit).workKind === "research" ? hit : null,
+          hit && kind !== "chat" && resolveProjectEntryRoute(hit).workKind === "research" ? hit : null,
         );
       })
       .catch(() => {
@@ -48,7 +50,7 @@ export default function ResearchChecklistButton({
     return () => {
       alive = false;
     };
-  }, [cwd, projectsVersion]);
+  }, [cwd, projectsVersion, projectKinds]);
 
   const { snapshot } = useResearchChecklist(researchProject?.path ?? null, {
     enabled: Boolean(researchProject),
@@ -59,6 +61,19 @@ export default function ResearchChecklistButton({
   const isError = snapshot.status === "error";
   const isLoading = snapshot.status === "loading";
   const candDiff = snapshot.status === "ready" && snapshot.candidateDiff?.hasChanges ? snapshot.candidateDiff : null;
+
+  // 零噪音：加载中不闪占位，且无待处理事项、无正式纳入文献、无候选差异、当前未激活该面板时不露「清单 0」
+  if (isLoading && !active) return null;
+  if (
+    snapshot.status === "ready" &&
+    snapshot.groupCount === 0 &&
+    snapshot.includedCount === 0 &&
+    !candDiff &&
+    !active
+  ) {
+    return null;
+  }
+
   const diffSuffix = candDiff
     ? ` · 正式纳入 ${snapshot.includedCount} 篇（${candDiff.summaryText}）`
     : "";
@@ -68,7 +83,16 @@ export default function ResearchChecklistButton({
       ? "正在读取科研项目待处理清单…"
       : snapshot.groupCount > 0
         ? `待处理清单共 ${snapshot.groupCount} 组（待确认 ${snapshot.pendingConfirmCount} 篇 · 缺全文 ${snapshot.missingFulltextCount} 篇 · 待审 ${snapshot.reviewCandidateCount} 份）${diffSuffix}`
-        : `科研任务与清单（当前无待处理事项组）${diffSuffix}`;
+        : `科研任务与清单（正式纳入 ${snapshot.includedCount} 篇，当前无待处理事项组）${diffSuffix}`;
+  const label = isError
+    ? "清单 · 读取失败"
+    : isLoading
+      ? "清单 …"
+      : snapshot.groupCount > 0
+        ? `清单 ${snapshot.groupCount}`
+        : snapshot.includedCount > 0
+          ? `清单 · ${snapshot.includedCount} 篇`
+          : "清单";
 
   return (
     <button
@@ -96,9 +120,7 @@ export default function ResearchChecklistButton({
       ) : (
         <ListChecks size={13.5} strokeWidth={1.6} aria-hidden="true" />
       )}
-      <span>
-        {isError ? "清单 · 读取失败" : isLoading ? "清单 …" : `清单 ${snapshot.groupCount}`}
-      </span>
+      <span>{label}</span>
       {candDiff && (
         <span data-checklist-btn-diff="1" className="tabular-nums opacity-85">
           · 正式 {snapshot.includedCount}

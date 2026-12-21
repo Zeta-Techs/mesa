@@ -4996,6 +4996,24 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               >
                 {title}
               </span>
+              <button
+                ref={headMenuButtonRef}
+                type="button"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  setOverviewAnchor(null);
+                  setHeadMenu({ x: Math.max(8, r.left), y: Math.max(46, r.bottom + 8) });
+                }}
+                aria-haspopup="menu"
+                aria-expanded={headMenu != null}
+                title="更多对话操作"
+                aria-label="更多操作"
+                className={`flex size-6 shrink-0 items-center justify-center rounded-md transition-colors ${
+                  headMenu ? "bg-hover text-l1" : "text-l3 hover:bg-hover hover:text-l1"
+                }`}
+              >
+                <MoreHorizontal size={14} strokeWidth={1.6} aria-hidden="true" />
+              </button>
               {p && p.state !== 0 && (
                 <span
                   className={`shrink-0 text-micro ${p.state === 2 ? "text-err-text" : "text-l4"}`}
@@ -5067,18 +5085,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   },
                 ]
               : []),
-            {
-              label: "独立会审…",
-              icon: Columns3,
-              title: "默认一位主持 + 两位固定只读评审，首轮盲审隔离互不可见",
-              onSelect: () => collabDesk.openPrimaryActionModal("independent-review"),
-            },
-            {
-              label: collabDesk.inCurrentScope ? "协作预设与常用桌…" : "多栏协作预设…",
-              icon: Columns3,
-              title: "查看预设编队与常用协作桌配置",
-              onSelect: () => setDeskLauncherOpen(true),
-            },
+            ...(!collabDesk.inCurrentScope && collabDesk.quickSplitPeerCount > 0
+              ? [{ label: `并排同项目对话（${collabDesk.quickSplitPeerCount + 1}）`, icon: Columns2, title: "把同项目对话一键切为多栏并排，随时可切回列表视图", onSelect: collabDesk.quickSplitPeers }]
+              : []),
+            { label: "独立会审…", icon: Columns3, title: "默认一位主持 + 两位固定只读评审，首轮盲审隔离互不可见", onSelect: () => collabDesk.openPrimaryActionModal("independent-review") },
+            { label: collabDesk.inCurrentScope ? "协作预设与常用桌…" : "多栏协作预设…", icon: Columns3, title: "查看预设编队与常用协作桌配置", onSelect: () => setDeskLauncherOpen(true) },
             ...(collabDesk.inCurrentScope
               ? [
                   {
@@ -5170,78 +5181,31 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           const actionsNode = (
             <span className={`${portaledHead ? "" : "ml-auto "}flex shrink-0 items-center gap-0.5`}>
               <ResearchChecklistButton cwd={resolvedProjectRoot} active={rightOpen && rightActive === "research"} onOpen={() => openRightModule("research")} />
+              {(collabDesk.inCurrentScope || Boolean(collabDesk.activeReviewStageLabel)) && (
+                <CollabMenuButton
+                  inCurrentScope={collabDesk.inCurrentScope} listMode={collabDesk.listMode} visiblePaneCount={visiblePaneIds.length} memberCount={collabDesk.memberPaneIds.length} quickSplitPeerCount={collabDesk.quickSplitPeerCount}
+                  maxVisiblePanes={computeSpaceLayout({ viewportWidth: window.innerWidth, rightPaneOpen: rightOpen, memberCount: collabDesk.memberPaneIds.length }).maxVisiblePanes}
+                  reviewRecordCount={collabDesk.reviewRecordCount} activeReviewStageLabel={collabDesk.activeReviewStageLabel} legacyConsultCount={collabDesk.legacyConsultCount}
+                  onBeforeOpen={() => { setOverviewAnchor(null); setHeadMenu(null); }}
+                  onToggleViewMode={collabDesk.toggleViewMode} onQuickSplitPeers={collabDesk.quickSplitPeers} onOpenPrimaryAction={collabDesk.openPrimaryActionModal}
+                  onOpenPresetsLauncher={() => setDeskLauncherOpen(true)} onOpenReviewPanel={collabDesk.openReviewPanel} onOpenConsultHistory={collabDesk.openConsultHistory} onExitDesk={collabDesk.requestExitDesk}
+                />
+              )}
               <OverviewTriggerButton
                 buttonRef={overviewTriggerRef} rightPane={rightPane} drawerOpen={overviewDrawerOpen} popoverOpen={overviewAnchor != null}
                 gitFileCount={count} gitAdd={gitTotals?.add ?? 0} gitDel={gitTotals?.del ?? 0}
                 onToggleDrawer={() => { setHeadMenu(null); setOverviewAnchor(null); setOverviewDrawerOpen((v) => !v); }}
                 onTogglePopover={(anchor) => { setHeadMenu(null); setOverviewAnchor((cur) => (cur ? null : anchor)); }}
               />
-              <CollabMenuButton
-                inCurrentScope={collabDesk.inCurrentScope}
-                listMode={collabDesk.listMode}
-                visiblePaneCount={visiblePaneIds.length}
-                memberCount={collabDesk.memberPaneIds.length}
-                quickSplitPeerCount={collabDesk.quickSplitPeerCount}
-                maxVisiblePanes={
-                  computeSpaceLayout({
-                    viewportWidth: window.innerWidth,
-                    rightPaneOpen: rightOpen,
-                    memberCount: collabDesk.memberPaneIds.length,
-                  }).maxVisiblePanes
-                }
-                reviewRecordCount={collabDesk.reviewRecordCount}
-                activeReviewStageLabel={collabDesk.activeReviewStageLabel}
-                legacyConsultCount={collabDesk.legacyConsultCount}
-                onBeforeOpen={() => {
-                  setOverviewAnchor(null);
-                  setHeadMenu(null);
-                }}
-                onToggleViewMode={collabDesk.toggleViewMode}
-                onQuickSplitPeers={collabDesk.quickSplitPeers}
-                onOpenPrimaryAction={collabDesk.openPrimaryActionModal}
-                onOpenPresetsLauncher={() => setDeskLauncherOpen(true)}
-                onOpenReviewPanel={collabDesk.openReviewPanel}
-                onOpenConsultHistory={collabDesk.openConsultHistory}
-                onExitDesk={collabDesk.requestExitDesk}
-              />
               <button
                 type="button"
-                onClick={() => {
-                  setOverviewAnchor(null);
-                  toggleRightPane();
-                }}
+                onClick={() => { setOverviewAnchor(null); toggleRightPane(); }}
                 aria-pressed={rightOpen}
-                title={
-                  rightOpen
-                    ? "收起右侧工作栏"
-                    : count > 0
-                      ? `展开右侧工作栏（${count} 个文件未提交${hasLines ? ` · +${gitTotals!.add} −${gitTotals!.del}` : ""}）`
-                      : "展开右侧工作栏"
-                }
+                title={rightOpen ? "收起右侧工作栏" : count > 0 ? `展开右侧工作栏（${count} 个文件未提交${hasLines ? ` · +${gitTotals!.add} −${gitTotals!.del}` : ""}）` : "展开右侧工作栏"}
                 aria-label={rightOpen ? "收起右侧工作栏" : "展开右侧工作栏"}
-                className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                  rightOpen ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
-                }`}
+                className={`flex size-7 items-center justify-center rounded-md transition-colors ${rightOpen ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"}`}
               >
                 <PanelRight size={15} strokeWidth={1.5} aria-hidden="true" />
-              </button>
-              <button
-                ref={headMenuButtonRef}
-                type="button"
-                onClick={(e) => {
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setOverviewAnchor(null);
-                  setHeadMenu({ x: r.right, y: Math.max(46, r.bottom + 8) });
-                }}
-                aria-haspopup="menu"
-                aria-expanded={headMenu != null}
-                title="更多对话操作"
-                aria-label="更多操作"
-                className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                  headMenu ? "bg-hover text-l1" : "text-l2 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                <MoreHorizontal size={15} strokeWidth={1.5} aria-hidden="true" />
               </button>
             </span>
           );
@@ -5294,7 +5258,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 <ContextMenu
                   x={headMenu.x}
                   y={headMenu.y}
-                  alignRight
                   onClose={() => setHeadMenu(null)}
                   items={[
                     focusedSurfaceMode === "chat"
