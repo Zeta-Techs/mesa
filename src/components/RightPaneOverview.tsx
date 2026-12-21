@@ -21,6 +21,7 @@ import {
   Loader2,
   MessagesSquare,
   MinusCircle,
+  PanelRightOpen,
   Play,
   Plus,
   RefreshCw,
@@ -99,19 +100,26 @@ function OverviewStatusIcon({ status }: { status: SessionWorkStatus }) {
  */
 export default function RightPaneOverview({
   open,
-  anchorRect,
+  anchorRect = null,
   triggerRef,
+  variant = "popover",
+  hideSchedulesSection = false,
   summary,
   git = null,
   work = null,
   schedules = null,
   onRunScript,
+  onDockToPane,
   onSelect,
   onClose,
 }: {
   open: boolean;
-  anchorRect: { right: number; bottom: number } | null;
+  anchorRect?: { right: number; bottom: number } | null;
   triggerRef?: RefObject<HTMLElement | null>;
+  /** popover = 右栏忙碌时的轻量浮窗；pane = 右侧工作栏空闲时直接内嵌的全宽工作区快捷卡片 */
+  variant?: "popover" | "pane";
+  /** 侧栏已由 ProjectOverviewPane 完整展示定时任务区时，跳过重复的紧凑定时小节 */
+  hideSchedulesSection?: boolean;
   /** 兼容保留字段（不再占顶部标题行） */
   cwdLabel?: string;
   summary: RightPaneLiveSummary;
@@ -120,9 +128,12 @@ export default function RightPaneOverview({
   schedules?: RightPaneOverviewSchedulesContext | null;
   /** 一键在辅助终端执行项目脚本 */
   onRunScript?: (name: string, command: string) => void;
+  /** 浮窗形态下把概览固定展开到右侧工作栏 */
+  onDockToPane?: () => void;
   onSelect: (id: RightPaneModule) => void;
   onClose: () => void;
 }) {
+  const isPane = variant === "pane";
   const ref = useRef<HTMLDivElement>(null);
   const imeRef = useRef(createImeLock());
   const [commitOpen, setCommitOpen] = useState(false);
@@ -225,7 +236,7 @@ export default function RightPaneOverview({
   }, [open]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || isPane) return;
     const onPointerDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (ref.current?.contains(target) || triggerRef?.current?.contains(target)) return;
@@ -261,9 +272,9 @@ export default function RightPaneOverview({
       window.removeEventListener("keydown", onKeyDown, true);
       window.removeEventListener("resize", onResize);
     };
-  }, [open, commitOpen, branchOpen, addingScript, editorMenuOpen, onClose, triggerRef]);
+  }, [open, isPane, commitOpen, branchOpen, addingScript, editorMenuOpen, onClose, triggerRef]);
 
-  if (!open || !anchorRect || typeof document === "undefined") return null;
+  if (!open || (!isPane && (!anchorRect || typeof document === "undefined"))) return null;
 
   const subagents = work?.subagents ?? [];
   const sessionBgTasks = work?.backgroundTasks ?? [];
@@ -272,20 +283,26 @@ export default function RightPaneOverview({
   const projectSchedules = schedules?.items ?? [];
   const bgTotal = summary.bgRunCount + summary.bgPortCount;
   const detailedBgTotal = sessionBgTasks.length + bgRunsList.length + bgPortsList.length;
-  const hasSchedulePreview = !isScratch && projectSchedules.length > 0;
+  const hasSchedulePreview = !hideSchedulesSection && !isScratch && projectSchedules.length > 0;
   const hasWorkPreview = subagents.length > 0 || detailedBgTotal > 0 || hasSchedulePreview;
 
   const MENU_W = commitOpen || branchOpen || addingScript || hasWorkPreview ? 284 : 252;
-  const mainRect = document.querySelector(".ccode-app-main")?.getBoundingClientRect() ?? null;
-  const canvasRight = mainRect && mainRect.width > 0 ? mainRect.right : window.innerWidth;
+  const mainRect =
+    !isPane && typeof document !== "undefined"
+      ? (document.querySelector(".ccode-app-main")?.getBoundingClientRect() ?? null)
+      : null;
+  const canvasRight = mainRect && mainRect.width > 0 ? mainRect.right : (typeof window !== "undefined" ? window.innerWidth : 1200);
   const minTop = mainRect && mainRect.top > 0 ? mainRect.top + 6 : 48;
-  const top = Math.max(minTop, anchorRect.bottom + 6);
-  const maxHeight = Math.max(180, window.innerHeight - top - 12);
+  const top = anchorRect ? Math.max(minTop, anchorRect.bottom + 6) : minTop;
+  const maxHeight = typeof window !== "undefined" ? Math.max(180, window.innerHeight - top - 12) : 480;
   const left = Math.max(
     8,
-    Math.min(canvasRight - MENU_W - 10, window.innerWidth - MENU_W - 10),
+    Math.min(canvasRight - MENU_W - 10, (typeof window !== "undefined" ? window.innerWidth : 1200) - MENU_W - 10),
   );
-  const portalTarget = document.querySelector(".ccode-app-shell") ?? document.body;
+  const portalTarget =
+    !isPane && typeof document !== "undefined"
+      ? (document.querySelector(".ccode-app-shell") ?? document.body)
+      : null;
 
   const gSum = git?.summary ?? null;
   const isGitRepo = Boolean(gSum?.isRepo);
@@ -514,14 +531,37 @@ export default function RightPaneOverview({
     }
   }
 
-  return createPortal(
+  const content = (
     <div
       ref={ref}
-      role="menu"
+      role={isPane ? "region" : "menu"}
+      data-testid={isPane ? "right-pane-overview-tools" : undefined}
       aria-label="工作栏概览"
-      style={{ top, left, width: MENU_W, maxHeight }}
-      className="ccode-float-surface ccode-composer-popover fixed z-40 overflow-y-auto p-1.5"
+      style={isPane ? undefined : { top, left, width: MENU_W, maxHeight }}
+      className={
+        isPane
+          ? "rounded-lg border border-hairline bg-card p-1.5"
+          : "ccode-float-surface ccode-composer-popover fixed z-40 overflow-y-auto p-1.5"
+      }
     >
+      {!isPane && onDockToPane && (
+        <div className="mb-1 flex items-center justify-between gap-2 border-b border-hairline/70 px-2 pb-1.5 pt-0.5">
+          <span className="text-micro font-medium text-l3">工作概览</span>
+          <button
+            type="button"
+            data-testid="overview-dock-to-pane"
+            onClick={() => {
+              onClose();
+              onDockToPane();
+            }}
+            title="在右侧栏以完整页面展开工作概览"
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+          >
+            <PanelRightOpen size={11.5} strokeWidth={1.8} aria-hidden="true" />
+            <span>固定到右栏</span>
+          </button>
+        </div>
+      )}
       {/* 上半区：零废话视图导航（只在有真实数据时呈现紧凑信号） */}
       <button
         type="button"
@@ -630,7 +670,7 @@ export default function RightPaneOverview({
         ) : null}
       </button>
 
-      {!isScratch && hasRealDir && !hasSchedulePreview && (
+      {!hideSchedulesSection && !isScratch && hasRealDir && !hasSchedulePreview && (
         <button
           type="button"
           role="menuitem"
@@ -1378,7 +1418,8 @@ export default function RightPaneOverview({
           </>
         )
       )}
-    </div>,
-    portalTarget,
+    </div>
   );
+
+  return isPane ? content : portalTarget ? createPortal(content, portalTarget) : null;
 }

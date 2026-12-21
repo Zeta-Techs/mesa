@@ -115,7 +115,7 @@ import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
 import RightPaneSchedules, { useProjectSchedulesSummary } from "../components/RightPaneSchedules";
 import { useHasLegacyAssistantHistory } from "../components/ProjectAssistantHost";
 import { openAdvancedProjectFlowSettings } from "../components/ResearchAdvancedFlowGate";
-import ProjectOverviewPane from "../components/ProjectOverviewPane";
+import RightPaneOverviewPane, { OverviewTriggerButton } from "../components/RightPaneOverviewPane";
 import ResearchChecklistButton from "../components/ResearchChecklistButton";
 import { resolveProjectRoot } from "../workspace-flow";
 import WorkspaceFlowStrip from "../components/WorkspaceFlowStrip";
@@ -207,7 +207,6 @@ import {
   FolderPlus,
   GitFork,
   History,
-  LayoutList,
   Maximize2,
   MessagesSquare,
   Minimize2,
@@ -5169,30 +5168,13 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           const actionsNode = (
             <span className={`${portaledHead ? "" : "ml-auto "}flex shrink-0 items-center gap-0.5`}>
               <ResearchChecklistButton cwd={resolvedProjectRoot} active={rightOpen && rightActive === "research"} onOpen={() => openRightModule("research")} />
-              <button
-                ref={overviewTriggerRef}
-                type="button"
-                onClick={(e) => {
-                  const r = e.currentTarget.getBoundingClientRect();
-                  setHeadMenu(null);
-                  setOverviewAnchor((cur) =>
-                    cur ? null : { right: r.right, bottom: r.bottom },
-                  );
-                }}
-                aria-haspopup="menu"
-                aria-expanded={overviewAnchor != null}
-                title={
-                  count > 0
-                    ? `工作概览：${count} 个文件改动${hasLines ? `（+${gitTotals!.add} −${gitTotals!.del}）` : ""}`
-                    : "工作概览：快速查看改动、文件、终端、本地预览与后台任务"
-                }
-                aria-label="工作概览"
-                className={`flex size-7 items-center justify-center rounded-md transition-colors ${
-                  overviewAnchor ? "bg-seg-sel text-l1" : "text-l2 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                <LayoutList size={15} strokeWidth={1.5} aria-hidden="true" />
-              </button>
+              <OverviewTriggerButton
+                buttonRef={overviewTriggerRef} rightPane={rightPane} popoverOpen={overviewAnchor != null}
+                gitFileCount={count} gitAdd={gitTotals?.add ?? 0} gitDel={gitTotals?.del ?? 0}
+                onOpenPane={() => { setHeadMenu(null); setOverviewAnchor(null); openRightModule("overview"); }}
+                onCollapsePane={() => { setHeadMenu(null); setOverviewAnchor(null); setRightPane((prev) => ({ ...prev, open: false })); }}
+                onTogglePopover={(anchor) => { setHeadMenu(null); setOverviewAnchor((cur) => (cur ? null : anchor)); }}
+              />
               <CollabMenuButton
                 inCurrentScope={collabDesk.inCurrentScope}
                 listMode={collabDesk.listMode}
@@ -5297,6 +5279,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 }}
                 schedules={resolvedProjectRoot ? { items: projectSchedules.schedules } : null}
                 onRunScript={(name, command) => runProjectScript(name, command, gitPanelCwd)}
+                onDockToPane={() => openRightModule("overview")}
                 onSelect={(mod) => {
                   setOverviewAnchor(null);
                   openRightModule(mod);
@@ -6707,23 +6690,21 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           )}
         </div>
 
-        {/* 项目概览模块（T18 / R28：目标、阶段、同源资料数、最近决定、需重核成果、定时与人工事项） */}
+        {/* 统一工作概览模块（右栏空闲时由顶栏「工作概览」直接展开，融合工作区快捷工具与项目全貌） */}
         <div hidden={rightActive !== "overview"} className={rightActive === "overview" ? "flex min-h-0 flex-1 flex-col" : undefined}>
-          {resolvedProjectRoot ? (
-            <ProjectOverviewPane
-              key={`overview-${pathKey(resolvedProjectRoot, IS_WINDOWS)}`}
-              projectRoot={resolvedProjectRoot}
-              active={rightOpen && rightActive === "overview" && visible}
-              onOpenFile={({ path: absPath, root, line, fromOverview }) => {
-                if (fromOverview) fileOpenedFromOverviewRef.current = true;
-                openPreview(absPath, basename(absPath), previewRoot(absPath, root, IS_WINDOWS), undefined, line);
-              }}
-              onOpenResearchChecklist={() => openRightModule("research")}
-              onOpenSchedules={() => openRightModule("schedules")}
-            />
-          ) : (
-            <div className="m-auto px-4 text-center text-xs text-l3">打开任一项目后即可在此查看项目概览。</div>
-          )}
+          <RightPaneOverviewPane
+            projectRoot={resolvedProjectRoot}
+            active={rightOpen && rightActive === "overview" && visible}
+            summary={rightPaneSummary}
+            git={{ cwd: gitPanelCwd, isScratch: isScratchCwd(gitPanelCwd), summary: gitTotals, agentBusy: Boolean(focusedId && (statuses[focusedId]?.attention === "working" || statuses[focusedId]?.attention === "confirm" || sessionByTab[focusedId]?.pendingReply)), onRefreshGit: bumpFsChangeTick, onOpenReview: (p) => { setReviewAction(null); setReviewReturn(null); setReviewPath(p); setReviewRunId(null); }, onOpenPr: gitPanelOpenPr }}
+            work={{ subagents: sessionWork.subagents, backgroundTasks: sessionWork.backgroundTasks, runs: bgRuns, ports: sortedBgPorts, onOpenTasks: openTasksPanel }}
+            schedules={resolvedProjectRoot ? { items: projectSchedules.schedules } : null}
+            onRunScript={(name, command) => runProjectScript(name, command, gitPanelCwd)}
+            onSelectModule={openRightModule}
+            onOpenFile={({ path: absPath, root, line, fromOverview }) => { if (fromOverview) fileOpenedFromOverviewRef.current = true; openPreview(absPath, basename(absPath), previewRoot(absPath, root, IS_WINDOWS), undefined, line); }}
+            onOpenResearchChecklist={() => openRightModule("research")}
+            onOpenSchedules={() => openRightModule("schedules")}
+          />
         </div>
 
         {/* 项目定时任务详情模块（直接侧边启停、运行、新建与管理文献雷达） */}

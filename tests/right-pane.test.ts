@@ -10,6 +10,7 @@ import {
   isLoopbackPreviewUrl,
   openRightPaneModule,
   previewUrlForPort,
+  resolveOverviewTriggerAction,
   setTerminalDockMode,
   shouldHideTreeNoise,
   sortPreviewPorts,
@@ -75,6 +76,15 @@ test("收起再开恢复上次激活标签；快捷键翻转当前模块", () =>
   const restored = createInitialRightPaneState({ savedTabs: ["schedules", "overview"], open: true });
   assert.deepEqual(restored.tabs, ["schedules", "overview"]);
   assert.equal(restored.active, "schedules");
+});
+
+test("resolveOverviewTriggerAction：右栏空闲/关闭时侧栏展开、正在看概览则收起、右栏忙碌时转为浮窗", () => {
+  assert.equal(resolveOverviewTriggerAction({ open: false, active: "files" }), "open_pane");
+  assert.equal(resolveOverviewTriggerAction({ open: true, active: "empty" }), "open_pane");
+  assert.equal(resolveOverviewTriggerAction({ open: true, active: "overview" }), "collapse_pane");
+  assert.equal(resolveOverviewTriggerAction({ open: true, active: "files" }), "toggle_popover");
+  assert.equal(resolveOverviewTriggerAction({ open: true, active: "research" }), "toggle_popover");
+  assert.equal(resolveOverviewTriggerAction({ open: true, active: "schedules" }), "toggle_popover");
 });
 
 test("辅助终端支持右栏与底部停靠切换", () => {

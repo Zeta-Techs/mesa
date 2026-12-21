@@ -303,6 +303,75 @@ test("RightPaneOverview 与 RightPaneLauncher：去噪极简列表、随手聊�
     });
     assert.ok(picked.includes("overview:schedules"), "点击概览里的定时任务应直达右栏 schedules 模块");
 
+    // 1c. 浮窗形态下传入 onDockToPane 应提供「固定到右栏」按钮，且 pane 形态直接内嵌无需 portal
+    let docked = 0;
+    await act(async () => {
+      root.render(
+        h(RightPaneOverview, {
+          open: true,
+          anchorRect: { right: 800, bottom: 44 },
+          summary: SAMPLE_SUMMARY,
+          onDockToPane: () => {
+            docked += 1;
+          },
+          onSelect: (id: string) => picked.push(`dock:${id}`),
+          onClose: () => {},
+        }),
+      );
+    });
+    const dockBtn = doc.querySelector('[data-testid="overview-dock-to-pane"]') as HTMLButtonElement | null;
+    assert.ok(dockBtn, "右栏忙碌时的浮窗概览应提供「固定到右栏」入口");
+    await act(async () => {
+      dockBtn.click();
+    });
+    assert.equal(docked, 1);
+
+    await act(async () => {
+      root.render(
+        h(RightPaneOverview, {
+          variant: "pane",
+          open: true,
+          summary: SAMPLE_SUMMARY,
+          onSelect: (id: string) => picked.push(`pane:${id}`),
+          onClose: () => {},
+        }),
+      );
+    });
+    const paneRegion = doc.querySelector('[data-testid="right-pane-overview-tools"]') as HTMLElement | null;
+    assert.ok(paneRegion, "variant=pane 应直接在右栏容器内嵌渲染而无需 anchorRect");
+    assert.equal(paneRegion.closest("#root") !== null, true, "pane 形态应留在右栏容器而非 portal 到 body");
+
+    // 重新挂回 Git 浮层验证轻提交框
+    await act(async () => {
+      root.render(
+        h(RightPaneOverview, {
+          open: true,
+          anchorRect: { right: 800, bottom: 44 },
+          summary: SAMPLE_SUMMARY,
+          git: {
+            cwd: "/repo",
+            isScratch: false,
+            summary: {
+              isRepo: true,
+              branch: "main",
+              ahead: 1,
+              behind: 0,
+              add: 42,
+              del: 7,
+              inWorkspace: false,
+              files: [{ path: "src/a.ts", status: "M", additions: 42, deletions: 7 }],
+            },
+            agentBusy: false,
+            onRefreshGit: () => {
+              refreshed += 1;
+            },
+          },
+          onSelect: (id: string) => picked.push(`overview:${id}`),
+          onClose: () => picked.push("overview:close"),
+        }),
+      );
+    });
+
     // 点击「提交…」展开浮层内轻提交框并执行提交
     const openCommitBtn = Array.from(doc.querySelectorAll("button")).find((el) =>
       el.textContent?.includes("提交…"),

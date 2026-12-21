@@ -9,7 +9,7 @@
  * - 绝不抢占主对话输入框焦点、绝不覆盖用户正在编辑的草稿，不包含全局 Token 用量与活跃度热力图。
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
@@ -117,6 +117,7 @@ export default function ProjectOverviewPane({
   now,
   timeZone = null,
   extraSections,
+  topSlot,
   onOpenFile,
   onOpenResearchChecklist,
   onOpenSchedules,
@@ -126,6 +127,8 @@ export default function ProjectOverviewPane({
   now?: Date;
   timeZone?: string | null;
   extraSections?: readonly ProjectOverviewSection[];
+  /** 可选顶部插槽（在统一侧栏工作概览中内嵌工作区快捷工具、Git 与后台任务区） */
+  topSlot?: ReactNode;
   onOpenFile?: (file: { path: string; root: string; line: number | null; fromOverview?: boolean }) => void;
   onOpenResearchChecklist?: (tab: "tasks" | "signoff") => void;
   onOpenSchedules?: () => void;
@@ -938,6 +941,7 @@ export default function ProjectOverviewPane({
       </div>
 
       <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3">
+        {topSlot}
         {lastOpenedFileBanner && (
           <div
             data-testid="overview-opened-file-banner"
