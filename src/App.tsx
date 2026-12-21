@@ -2713,19 +2713,7 @@ function App() {
               右侧直接涂主画布色与主内容区无缝融合，对话标题与右上操作经 portal 直接落入本栏，彻底告别双层顶栏。 */}
           <header
             data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
-            className={`ccode-titlebar flex h-[42px] shrink-0 items-center ${
-              chromeHidden &&
-              (page === "terminal" ||
-                page === "workspaces" ||
-                page === "workbench" ||
-                page === "sessions" ||
-                page === "profiles" ||
-                page === "skills" ||
-                page === "mcp" ||
-                page === "stats")
-                ? "border-b border-hairline"
-                : ""
-            }`}
+            className="ccode-titlebar flex h-[42px] shrink-0 items-center"
           >
             <div
               data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
