@@ -25,6 +25,29 @@ import { startDeskPetHost } from "../desk-pet-host";
 import { startMobileWorkbenchBridge } from "../mobile-workbench-bridge";
 import type { ProjectConfigReadDto, ProjectDto } from "../types";
 
+/** 探测项目是否存在历史助手问答记录（.ccode/assistant-history），无旧记录的新项目不在 ⋯ 菜单展示只读历史入口。 */
+export function useHasLegacyAssistantHistory(projectRoot: string | null): boolean {
+  const [hasHistory, setHasHistory] = useState(false);
+  useEffect(() => {
+    if (!projectRoot) {
+      setHasHistory(false);
+      return;
+    }
+    let stale = false;
+    void invoke<unknown[] | null>("assistant_log_read", { projectRoot })
+      .then((rows) => {
+        if (!stale) setHasHistory(Array.isArray(rows) && rows.length > 0);
+      })
+      .catch(() => {
+        if (!stale) setHasHistory(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [projectRoot]);
+  return hasHistory;
+}
+
 function savedWidth(): number {
   try {
     const raw = localStorage.getItem(ASSISTANT_WIDTH_KEY);

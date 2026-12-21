@@ -41,7 +41,7 @@ const bundle = await build({
 const sections = [
   "外观",
   "聊天",
-  "宠物与助手",
+  "桌宠与形象",
   "终端",
   "通用",
   "快捷键",
@@ -259,7 +259,7 @@ test("外部跳转优先于更新自动打开，旧 update 深链自动落到更
           : request === "network"
             ? "网络"
             : request === "pet"
-              ? "宠物与助手"
+              ? "桌宠与形象"
               : "更新与关于";
       assert.ok(view.nav().querySelector('[aria-current="page"]')!.textContent!.startsWith(expected));
       assert.match(view.nav().textContent!, /更新与关于可更新/);

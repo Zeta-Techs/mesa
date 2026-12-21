@@ -113,6 +113,7 @@ import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
 import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
 import RightPaneSchedules, { useProjectSchedulesSummary } from "../components/RightPaneSchedules";
+import { useHasLegacyAssistantHistory } from "../components/ProjectAssistantHost";
 import { openAdvancedProjectFlowSettings } from "../components/ResearchAdvancedFlowGate";
 import ProjectOverviewPane from "../components/ProjectOverviewPane";
 import ResearchChecklistButton from "../components/ResearchChecklistButton";
@@ -4813,6 +4814,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const projectPaths = useAppStore((s) => s.projectPaths);
   const resolvedProjectRoot = resolveProjectRoot(activeCwd, projectPaths, workspaceList, IS_WINDOWS);
   const projectSchedules = useProjectSchedulesSummary(resolvedProjectRoot);
+  const hasLegacyAssistantHistory = useHasLegacyAssistantHistory(resolvedProjectRoot);
   const rightPaneSummary: RightPaneLiveSummary = useMemo(
     () => ({
       isGitRepo: Boolean(gitTotals?.isRepo),
@@ -5141,12 +5143,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     title: "打开本项目的档案、AI 规则、任务偏好、定时任务与高级流程",
                     onSelect: () => openAdvancedProjectFlowSettings(resolvedProjectRoot),
                   },
-                  {
-                    label: "历史助手记录与只读诊断",
-                    icon: History,
-                    title: "只读查阅本项目旧助手问答、历史派活方案与诊断摘要",
-                    onSelect: () => useAppStore.getState().openAssistantHistory(resolvedProjectRoot),
-                  },
+                  ...(hasLegacyAssistantHistory
+                    ? [{ label: "历史助手记录与只读诊断", icon: History, title: "只读查阅本项目旧助手问答、历史派活方案与诊断摘要", onSelect: () => useAppStore.getState().openAssistantHistory(resolvedProjectRoot) }]
+                    : []),
                   {
                     label: "后台任务与长作业",
                     icon: TerminalIcon,

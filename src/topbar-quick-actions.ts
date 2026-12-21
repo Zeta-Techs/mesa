@@ -29,8 +29,8 @@ export const TOPBAR_QUICK_ACTIONS: readonly TopbarQuickActionDef[] = [
   },
   {
     id: "assistant",
-    label: "问项目助手",
-    desc: "随时拉出右侧项目助手查进度、排问题或派活",
+    label: "问项目进度",
+    desc: "进入项目主对话，快速询问当前进度、排障或推进下一步",
   },
   {
     id: "palette",
@@ -62,10 +62,9 @@ export const TOPBAR_QUICK_ACTIONS: readonly TopbarQuickActionDef[] = [
 export const TOPBAR_QUICK_ACTION_IDS: readonly TopbarQuickActionId[] =
   TOPBAR_QUICK_ACTIONS.map((a) => a.id);
 
-/** 默认只露 3 个最高频纯图标，保持顶栏留白；其余 3 个可随时打开或全关 */
+/** 默认只露 2 个最高频纯图标，保持顶栏留白；其余可随时打开或全关 */
 export const DEFAULT_TOPBAR_QUICK_ACTIONS: readonly TopbarQuickActionId[] = [
   "phone",
-  "assistant",
   "palette",
 ];
 

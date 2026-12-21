@@ -377,10 +377,10 @@ export default function TopbarQuickActions({
         };
       case "assistant":
         return {
-          label: "问项目助手",
+          label: "问项目进度",
           title: assistantComboLabel
-            ? `问项目助手（${assistantComboLabel}）· 右键自定义顶栏`
-            : "问项目助手 · 右键自定义顶栏",
+            ? `在主对话询问项目进度（${assistantComboLabel}）· 右键自定义顶栏`
+            : "在主对话询问项目进度 · 右键自定义顶栏",
           active: assistantOpen || Boolean(assistantPicker),
         };
       case "palette":
@@ -480,11 +480,11 @@ export default function TopbarQuickActions({
       {assistantPicker && (
         <div
           role="menu"
-          aria-label="选择要问的项目助手"
+          aria-label="选择要进入主对话的项目"
           className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-2.5 w-60 p-1.5 text-sm"
         >
           <div className="px-2.5 pb-1 pt-0.5 text-micro text-l4">
-            问哪个项目的助手
+            在哪个项目的主对话里问
           </div>
           <div className="space-y-0.5">
             {assistantPicker.projects.map((projectPath) => {

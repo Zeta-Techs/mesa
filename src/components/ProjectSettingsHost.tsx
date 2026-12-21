@@ -66,7 +66,7 @@ const BASE_NAV: readonly ProjectNavItem[] = [
   {
     id: "agents",
     label: "任务偏好",
-    description: "项目默认 Agent、项目助手、各任务模型偏好与审稿专家",
+    description: "项目默认 Agent、主对话与各任务模型偏好、审稿专家",
     icon: Bot,
   },
   {

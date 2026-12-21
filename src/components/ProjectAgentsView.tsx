@@ -502,7 +502,7 @@ export default function ProjectAgentsView({
     );
     if (slots.length === 0) return;
     const ok = await confirmDialog(
-      "项目助手和科研步骤上单独指定的连接都会清掉，之后都跟随项目默认。审稿人、专家与定时任务不变。",
+      "主对话与只读诊断、科研步骤上单独指定的连接都会清掉，之后都跟随项目默认。审稿人、专家与定时任务不变。",
       { confirmText: "全部跟随默认" },
     );
     if (!ok) return;
@@ -749,7 +749,7 @@ export default function ProjectAgentsView({
           className={`${ghostActionClass} shrink-0`}
           disabled={saving || !hasExclusiveBinding}
           onClick={() => void clearAllBindings()}
-          title="项目助手和科研步骤上单独指定的连接都清掉，改回跟随项目默认"
+          title="主对话与只读诊断、科研步骤上单独指定的连接都清掉，改回跟随项目默认"
         >
           全部跟随项目默认
         </button>
@@ -950,17 +950,17 @@ export default function ProjectAgentsView({
         <div className="mt-8">
           <div className="mb-3">
             <SectionHeading
-              title="项目助手"
+              title="主对话与只读诊断"
               hint={
                 showStepGroup
-                  ? "主对话与只读诊断默认沿用的连接偏好；留空跟随项目默认。"
-                  : `项目页中间那段对话里答你、起草${workMode === "coding" ? "开工单" : "派活单"}的就是它。留空跟随项目默认。`
+                  ? "主对话、手机/飞书远控与只读诊断默认沿用的连接偏好；留空跟随项目默认。"
+                  : `主对话、手机/飞书远控与只读诊断默认沿用的连接偏好（含起草${workMode === "coding" ? "开工单" : "派活单"}）；留空跟随项目默认。`
               }
             />
           </div>
           <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2">
             <SlotCard
-              label="项目助手"
+              label="主对话与只读诊断"
               tag={assistantBinding ? "已指定" : ""}
               marked={Boolean(assistantBinding)}
               binding={assistantBinding}

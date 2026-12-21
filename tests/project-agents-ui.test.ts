@@ -538,9 +538,9 @@ test("专属绑定筛选面板：按 Agent→连接→模型分层选择，并�
       permissionTier: null,
     });
 
-    // 5. 「项目助手」固定只读核查、不画写权限按钮，且切换思考强度可透传保存
-    await view.click("更换 项目助手 的项目连接");
-    const assistantDialog = view.host.querySelector('[role="dialog"][aria-label="项目助手 的项目连接"]')!;
+    // 5. 「主对话与只读诊断」固定只读核查、不画写权限按钮，且切换思考强度可透传保存
+    await view.click("更换 主对话与只读诊断 的项目连接");
+    const assistantDialog = view.host.querySelector('[role="dialog"][aria-label="主对话与只读诊断 的项目连接"]')!;
     assert.match(assistantDialog.textContent!, /固定只读核查/);
     assert.match(assistantDialog.textContent!, /思考强度预设/);
     assert.ok(!assistantDialog.textContent!.includes("帮我批准"));
@@ -558,9 +558,9 @@ test("专属绑定筛选面板：按 Agent→连接→模型分层选择，并�
         effort: "high",
         permissionTier: null,
       },
-      "项目助手卡切换思考强度必须把 effort 透传保存，不能静默丢掉",
+      "主对话与只读诊断卡切换思考强度必须把 effort 透传保存，不能静默丢掉",
     );
-    const assistantTrigger = view.button("更换 项目助手 的项目连接");
+    const assistantTrigger = view.button("更换 主对话与只读诊断 的项目连接");
     assert.match(assistantTrigger.textContent!, /high/);
   } finally {
     await view.close();
@@ -615,7 +615,7 @@ const sectionOrder = (host: HTMLElement) =>
 test("成员页主次分明：去掉冗余入口卡片，仅在有定时任务时独立显示定时任务栏", async () => {
   const coding = await renderView();
   try {
-    assert.deepEqual(sectionOrder(coding.host), ["本项目用哪家 Agent", "项目助手", "开工", "专家"]);
+    assert.deepEqual(sectionOrder(coding.host), ["本项目用哪家 Agent", "主对话与只读诊断", "开工", "专家"]);
     coding.button("全部跟随项目默认");
     assert.equal(coding.host.querySelector('[aria-label="更多入口模型"]'), null, "不再展示多余的「更多入口模型」区");
     assert.equal(coding.host.querySelector('[aria-label="定时任务模型"]'), null, "无定时任务时不渲染定时任务栏");
@@ -625,7 +625,7 @@ test("成员页主次分明：去掉冗余入口卡片，仅在有定时任务�
 
   const office = await renderView({ project: { workMode: "office" } });
   try {
-    assert.deepEqual(sectionOrder(office.host), ["本项目用哪家 Agent", "项目助手", "工作目标", "专家"]);
+    assert.deepEqual(sectionOrder(office.host), ["本项目用哪家 Agent", "主对话与只读诊断", "工作目标", "专家"]);
   } finally {
     await office.close();
   }
@@ -635,7 +635,7 @@ test("成员页主次分明：去掉冗余入口卡片，仅在有定时任务�
     pipelineSteps: [{ name: "文献检索" }],
   });
   try {
-    assert.deepEqual(sectionOrder(research.host), ["本项目用哪家 Agent", "项目助手", "任务级偏好", "审稿人与额外专家"]);
+    assert.deepEqual(sectionOrder(research.host), ["本项目用哪家 Agent", "主对话与只读诊断", "任务级偏好", "审稿人与额外专家"]);
     const text = research.host.textContent ?? "";
     assert.ok(text.includes("审稿人（只读）"), "审稿人归入「审稿人与额外专家」");
     assert.ok(!text.includes("进程级只读"), "审稿人说明改为大白话，不露内部词");

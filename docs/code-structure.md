@@ -567,7 +567,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
   components/GroupCoordinatorCards.tsx # 项目群统筹协作卡（2026-12-08）：QuestionBubble（用户提问气泡）、AppliedSettingsCard（自动更新项目全局设定明细与一键撤销）、RememberBundleCard（多条长期规矩合并成单张勾选卡 + 一键全部记下/撤销）、GroupLiveActivityStrip（步骤实况与交棒回主流）、MemberVoicesBlock（统筹唤出专家实名冒泡与进工位/直接开工）
   components/ProjectFilePaneHost.tsx # 项目页文件栏宿主（2026-11-11，App 挂一份）：读 store.projectFilePane，与项目助手同用 #ccode-assistant-dock、按 dockFront 轮流（轮到别人只藏不卸载）；
                              # 双行紧凑栏头（文件名 + 来源路径上下叠放）+ 贴边内容区：高频动作只留文件树图标（展开左侧 FileSelectionTree）、↑↓ 翻文件、在新窗口打开、⋯ 更多菜单（问 AI / 沉浸阅读 / 文件版本 / 在文件页签看 / 系统默认打开 / 访达定位 / 复制路径）与 DockSwitch；支持 line/nonce 透传行号定位；版本请求在同一栏 lazy 挂 FileVersionsPanel；预览 lazy 加载（启动包不带 pdfjs）
-  components/ProjectAssistantHost.tsx # 项目助手后台桥接与只读历史宿主（App 挂一份，T19d / A42、A43）：常驻承载飞书 im-bridge、手机工作台 mobile-workbench-bridge、桌宠 desk-pet-host 与派活回音巡检；桌面日常提问统一经 assistant-actions 转入项目主对话，仅在显式查阅旧问答与诊断（openAssistantHistory）时以只读历史模式渲染 ProjectAssistantPanel（零独立付费聊天调用）
+  components/ProjectAssistantHost.tsx # 项目后台桥接与只读历史宿主（App 挂一份，T19d / A42、A43；2026-12-21 导出 `useHasLegacyAssistantHistory` 供运行页 `⋯` 菜单按需仅在存在旧记录时露面）：常驻承载飞书 im-bridge、手机工作台 mobile-workbench-bridge、桌宠 desk-pet-host 与派活回音巡检；桌面日常提问统一经 assistant-actions 转入项目主对话，仅在显式查阅旧问答与诊断（openAssistantHistory）时以只读历史模式渲染 ProjectAssistantPanel（零独立付费聊天调用）
   components/GuideSectionModal.tsx # 在应用里看说明书一节（assistant_guide_section，随版本打包），另给「在浏览器里看最新版」
   components/AssistantDesk.tsx # 项目助手顶上的「等你的事」：就地点选项 / 写一句送过去，等确认的带路回对话；20 秒刷新
   components/RouteCheckCard.tsx # 设置 → 网络「线路体检」（挂在 Row 的 extra 全宽区）：route_check_agents 列有探测点的 Agent，收进无分隔线的 bg-canvas/55 柔和内槽，每行带官方 AgentIcon、清晰字重层级、状态点 + 出口地区、服务确认/住宅/机房/原生 IP 分层微徽标与右对齐等宽用时，探测主机进 HoverTip；出网代理保存后自动重测

@@ -308,7 +308,7 @@ const SETTING_NAV: {
 }[] = [
   { id: "appearance", label: "外观", group: "basic", icon: Palette, description: "主题配色、窗口透明度、界面大小、应用图标与顶栏快捷按钮" },
   { id: "chat", label: "聊天", group: "basic", icon: MessageSquareText, description: "对话字体排版、行内代码配色、默认工作界面与新对话显示" },
-  { id: "pet", label: "宠物与助手", group: "basic", icon: Cat, description: "助手形象、桌面悬浮宠物与聊天输入框栖息宠物" },
+  { id: "pet", label: "桌宠与形象", group: "basic", icon: Cat, description: "桌宠形象、桌面悬浮宠物与聊天输入框栖息宠物" },
   { id: "terminal", label: "终端", group: "basic", icon: SquareTerminal, description: "内置终端显示与字体、外部终端与自定义运行时" },
   { id: "startup", label: "通用", group: "basic", icon: SlidersHorizontal, description: "启动页面、关闭行为、侧栏导航、系统通知与权限" },
   { id: "hotkeys", label: "快捷键", group: "basic", icon: Keyboard, description: "点绑定钮后按下新组合即保存，Esc 取消" },
@@ -1671,11 +1671,11 @@ export default function SettingsPage({
 
       <Section id="pet" active={activeSection}>
         <SubHeading
-          title="助手形象"
-          hint="同步应用到项目助手、顶栏按钮与桌面悬浮宠物"
+          title="桌宠形象"
+          hint="同步应用到聊天输入框栖息宠物与桌面悬浮宠物"
         />
         <Row label="选择形象" align="start">
-          <div className="flex flex-wrap items-center gap-2 text-xs" role="radiogroup" aria-label="助手形象">
+          <div className="flex flex-wrap items-center gap-2 text-xs" role="radiogroup" aria-label="桌宠形象">
             {(
               [
                 { id: "cat" as BuddyStyle, name: "桌角黑猫", note: "极简像素" },
