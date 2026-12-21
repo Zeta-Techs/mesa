@@ -801,10 +801,16 @@ body {
     background-color: rgb(0 0 0 / 0.032);
     box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 0.065);
   }
-  /* 悬浮设置大窗右侧是实色画布（data-surface="canvas"），卡片沿用标准画布底色，不再多叠一层内描边 */
+  /* 悬浮设置大窗右侧采用独立画布表面：深色微抬柔边，浅色纯白卡片 + 轻光学描边，彻底消除灰底叠灰盒闷感 */
   .ccode-settings-modal :where(.ccode-well) {
-    background-color: color-mix(in srgb, var(--ccode-surface-base, var(--color-canvas)) 65%, var(--color-raised));
+    background-color: color-mix(in srgb, var(--color-canvas) 72%, var(--color-raised));
+    border-color: color-mix(in srgb, var(--color-hairline) 65%, transparent);
     box-shadow: none;
+  }
+  [data-theme$="-light"] .ccode-settings-modal :where(.ccode-well) {
+    background-color: #ffffff;
+    border-color: color-mix(in srgb, var(--color-hairline) 50%, transparent);
+    box-shadow: 0 1px 2px rgb(20 18 14 / 0.025);
   }
 
   /* 设置页/用量页分组卡：统一对齐 --ccode-radius-panel（12px）+ 发丝边，与 projectWellClass 同曲率 */
@@ -2496,11 +2502,12 @@ select:focus-visible {
   background-color: color-mix(in srgb, var(--color-caution-text) 10%, transparent);
   box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--color-caution-text) 24%, transparent);
 }
-/* 聊天层悬浮设置大窗（2026-12-04）：浮在当前聊天/项目上方，左右分栏直通全高，Esc 秒回原处 */
+/* 聊天层悬浮设置大窗（2026-12-04；2026-12-21 对齐轻盈悬浮比例 + 左轻灰右纯白清透卡片）：
+   居中悬浮在当前聊天/项目上方，左右留白呼吸感清晰，Esc 秒回原处 */
 .ccode-settings-modal {
-  width: min(1060px, calc(100vw - 44px));
-  height: min(760px, calc(100vh - 52px));
-  max-height: calc(100vh - 40px);
+  width: min(920px, calc(100vw - 88px));
+  height: min(680px, calc(100vh - 96px));
+  max-height: calc(100vh - 64px);
   border-radius: var(--ccode-radius-dialog);
   border: 1px solid color-mix(in oklab, var(--color-raised), var(--color-l1) 9%);
   background: var(--color-canvas);
@@ -2510,12 +2517,82 @@ select:focus-visible {
     inset 0 1px 0 rgb(255 255 255 / 0.06);
 }
 [data-theme$="-light"] .ccode-settings-modal {
-  border-color: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 14%);
-  background: var(--color-canvas);
+  border-color: color-mix(in srgb, var(--color-l1) 9%, transparent);
+  background: color-mix(in oklab, var(--color-canvas) 6%, #ffffff);
   box-shadow:
-    0 24px 60px -12px rgb(20 18 14 / 0.18),
+    0 24px 64px -16px rgb(20 18 14 / 0.20),
     0 4px 16px -4px rgb(20 18 14 / 0.08),
-    inset 0 1px 0 rgb(255 255 255 / 0.95);
+    inset 0 1px 0 rgb(255 255 255 / 0.96);
+}
+.ccode-settings-modal .ccode-settings-rail {
+  background: color-mix(in srgb, var(--color-rail2) 88%, var(--color-canvas));
+  border-color: color-mix(in srgb, var(--color-hairline) 65%, transparent);
+}
+[data-theme$="-light"] .ccode-settings-modal .ccode-settings-rail {
+  background: color-mix(in oklab, var(--color-rail2) 72%, #ffffff);
+  border-color: color-mix(in srgb, var(--color-hairline) 50%, transparent);
+}
+.ccode-settings-modal .ccode-settings-pane {
+  background: var(--color-canvas);
+}
+[data-theme$="-light"] .ccode-settings-modal .ccode-settings-pane {
+  background: color-mix(in oklab, var(--color-canvas) 6%, #ffffff);
+}
+/* 设置大窗左侧搜索框：无硬边框浅灰圆角胶囊，聚焦浮出轻描边 */
+.ccode-settings-modal .ccode-search-shell {
+  border-color: transparent;
+  border-radius: 10px;
+  background-color: color-mix(in srgb, var(--color-l1) 5.5%, transparent);
+}
+.ccode-settings-modal .ccode-search-shell:focus-within {
+  border-color: color-mix(in srgb, var(--color-l1) 18%, transparent);
+  background-color: var(--color-canvas);
+}
+[data-theme$="-light"] .ccode-settings-modal .ccode-search-shell:focus-within {
+  background-color: #ffffff;
+}
+/* 设置大窗内部分隔线与边框柔化 */
+.ccode-settings-modal .divide-hairline > :not(:last-child) {
+  border-color: color-mix(in srgb, var(--color-hairline) 46%, transparent);
+}
+.ccode-settings-modal .border-b.border-hairline {
+  border-bottom-color: color-mix(in srgb, var(--color-hairline) 46%, transparent);
+}
+/* 设置大窗分段切换器：升级为轻盈药丸滑轨 + 纯白微影滑块 */
+.ccode-settings-modal .ccode-seg-boxed {
+  border-radius: 9999px;
+  border-color: transparent;
+  background: color-mix(in srgb, var(--color-l1) 6%, transparent);
+  padding: 2px;
+}
+.ccode-settings-modal .ccode-seg-boxed .ccode-seg-indicator,
+.ccode-settings-modal .ccode-seg-boxed.is-sm .ccode-seg-indicator {
+  top: 2px;
+  bottom: 2px;
+  border-radius: 9999px;
+  border-color: color-mix(in srgb, var(--color-l1) 10%, transparent);
+  background: color-mix(in srgb, var(--color-l1) 14%, var(--color-raised));
+}
+[data-theme$="-light"] .ccode-settings-modal .ccode-seg-boxed .ccode-seg-indicator,
+[data-theme$="-light"] .ccode-settings-modal .ccode-seg-boxed.is-sm .ccode-seg-indicator {
+  background: #ffffff;
+  border-color: color-mix(in srgb, var(--color-l1) 8%, transparent);
+  box-shadow: 0 1px 3px rgb(20 18 14 / 0.08);
+}
+.ccode-settings-modal .ccode-seg-boxed .ccode-seg-boxed-item {
+  border-radius: 9999px;
+  padding-inline: 0.7rem;
+}
+/* 设置大窗浅色开关关闭态与外框控件柔化 */
+[data-theme$="-light"] .ccode-settings-modal .ccode-toggle[aria-checked="false"] {
+  border-color: transparent;
+  background-color: color-mix(in srgb, var(--color-l1) 15%, transparent);
+}
+[data-theme$="-light"] .ccode-settings-modal select,
+[data-theme$="-light"] .ccode-settings-modal .border-field {
+  border-color: color-mix(in srgb, var(--color-hairline) 75%, transparent);
+  background-color: #ffffff;
+  box-shadow: 0 1px 2px rgb(20 18 14 / 0.025);
 }
 /* 输入框里那一排（ChatComposer / TerminalLaunchPanel）：始终保持「+ · 正在写的话 · 发送」左右贴底单排，
    文本折行或换行时在中列自然增高，避免切两层后单行正文下方空出一整排（2026-12-01 用户反馈） */

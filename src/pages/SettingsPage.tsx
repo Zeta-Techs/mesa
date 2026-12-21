@@ -3208,10 +3208,10 @@ export default function SettingsPage({
         onClick={() => setActiveSection(id)}
         className={
           compact
-            ? `relative flex h-8 min-w-0 items-center gap-2.5 rounded-md px-2.5 text-left text-sm transition-colors sm:w-full ${
+            ? `relative flex h-8 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors sm:w-full ${
                 activeSection === id
-                  ? "ccode-popover-row-active font-medium text-l1"
-                  : "text-l2 hover:bg-hover hover:text-l1"
+                  ? "bg-l1/[0.09] font-medium text-l1"
+                  : "text-l2 hover:bg-l1/[0.045] hover:text-l1"
               }`
             : `relative flex h-8.5 min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition-colors @min-[48rem]/pane:w-full ${
                 activeSection === id
@@ -3337,12 +3337,12 @@ export default function SettingsPage({
           const items = SETTING_NAV.filter((nav) => nav.group === group.id);
           if (items.length === 0) return null;
           return (
-            <div key={group.id} className="min-w-0">
+            <div key={group.id} className="group/nav min-w-0">
               <p
                 id={`settings-group-${group.id}`}
                 className={
                   compact
-                    ? "px-2.5 pb-1 pt-2.5 text-micro font-medium tracking-[0.02em] text-l4"
+                    ? "px-2.5 pb-1 pt-3.5 text-micro font-medium tracking-[0.04em] text-l4 group-first/nav:pt-1.5"
                     : "px-2.5 pb-1.5 pt-3 text-micro font-medium text-l4 @min-[48rem]/pane:pt-3.5"
                 }
               >
@@ -3364,9 +3364,9 @@ export default function SettingsPage({
   // 2026-12-04 聊天层悬浮设置大窗：左搜索+分区+底部反馈与版本，右粘性标题说明+×关闭+独立画布滚动区
   if (mode === "modal") {
     return (
-      <div className="flex h-full min-h-0 flex-col overflow-hidden bg-canvas sm:flex-row">
-        <aside className="flex w-full shrink-0 flex-col border-b border-hairline bg-rail2/85 sm:w-[220px] sm:border-b-0 sm:border-r">
-          <div className="shrink-0 px-3 pb-1.5 pt-3">
+      <div className="flex h-full min-h-0 flex-col overflow-hidden sm:flex-row">
+        <aside className="ccode-settings-rail flex w-full shrink-0 flex-col border-b sm:w-[212px] sm:border-b-0 sm:border-r">
+          <div className="shrink-0 px-3 pb-2 pt-3">
             <PaneSearch
               value={sectionQuery}
               onChange={updateSectionQuery}
@@ -3381,17 +3381,17 @@ export default function SettingsPage({
           >
             {renderSectionNavItems(true)}
           </nav>
-          <div className="hidden shrink-0 flex-col gap-1 border-t border-hairline/75 px-2.5 py-2.5 sm:flex">
+          <div className="hidden shrink-0 flex-col gap-1 border-t border-hairline/45 px-2.5 py-2.5 sm:flex">
             <button
               type="button"
               onClick={() => (onOpenFeedback ? onOpenFeedback() : setFeedbackOpen(true))}
-              className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-xs text-l2 transition-colors hover:bg-l1/[0.045] hover:text-l1"
             >
               <MessageSquare size={14} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l3" />
               <span className="truncate">发送反馈</span>
             </button>
             <div className="flex items-center gap-2 px-2 pt-1 text-micro text-l4">
-              <span className="flex size-5 shrink-0 items-center justify-center rounded-sm border border-hairline/80 bg-l1/[0.04]">
+              <span className="flex size-5 shrink-0 items-center justify-center rounded-sm border border-hairline/60 bg-l1/[0.04]">
                 <MesaMark light={isLight} className="h-2.5 w-auto" />
               </span>
               <span className="font-medium text-l3">Mesa</span>
@@ -3434,14 +3434,14 @@ export default function SettingsPage({
             </div>
           </div>
         </aside>
-        <div data-surface="canvas" className="flex min-h-0 min-w-0 flex-1 flex-col bg-canvas">
-          <header className="flex shrink-0 items-start justify-between gap-4 border-b border-hairline/75 px-6 py-4">
+        <div data-surface="canvas" className="ccode-settings-pane flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className="flex shrink-0 items-start justify-between gap-4 px-8 pb-2 pt-6">
             <div className="min-w-0">
-              <h2 className="truncate text-lg font-semibold tracking-[-0.01em] text-l1">
+              <h2 className="truncate text-xl font-semibold tracking-[-0.015em] text-l1">
                 {activeNav?.label ?? "设置"}
               </h2>
               {activeNav?.description && (
-                <p className="mt-0.5 text-xs text-l3">{activeNav.description}</p>
+                <p className="mt-1 text-xs text-l3">{activeNav.description}</p>
               )}
             </div>
             {onClose && (
@@ -3450,7 +3450,7 @@ export default function SettingsPage({
                 onClick={onClose}
                 aria-label="关闭设置"
                 title="关闭设置（Esc）"
-                className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-l1"
+                className="-mr-1.5 -mt-0.5 inline-flex size-7 shrink-0 items-center justify-center rounded-lg text-l3 transition-colors hover:bg-l1/[0.06] hover:text-l1"
               >
                 <X size={16} strokeWidth={1.6} aria-hidden="true" />
               </button>
@@ -3461,7 +3461,7 @@ export default function SettingsPage({
             id="settings-content"
             role="region"
             aria-labelledby={`settings-nav-${activeSection}`}
-            className="@container/settings ccode-rail-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-5"
+            className="@container/settings ccode-rail-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-8 pb-8 pt-3"
           >
             {sectionsBody}
           </div>
