@@ -1365,6 +1365,7 @@ pub fn run() {
             settings::app_storage_usage,
             settings::clear_storage_entry,
             local_speech::local_speech_status,
+            local_speech::local_speech_select,
             local_speech::local_speech_download,
             local_speech::local_speech_cancel,
             local_speech::local_speech_remove,

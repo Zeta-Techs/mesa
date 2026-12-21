@@ -1,6 +1,6 @@
 /**
  * 本地离线语音识别纯逻辑（配 tests/local-speech.test.ts）：
- * - 对接 Rust `local_speech` 命令（按需下载 `sherpa-onnx` + `SenseVoice-Small INT8`）；
+ * - 对接 Rust `local_speech` 命令（按需下载共享 `sherpa-onnx` 运行时 + 三档模型自选）；
  * - 纯 TypeScript 将 `AudioContext` 采样的 Float32 PCM 重采样并编码为 16kHz 单声道 16-bit WAV；
  * - 决定每次点麦克风时走本地模型、macOS 原生 Web Speech，还是引导下载模型。
  */
@@ -11,6 +11,7 @@ export const LOCAL_SPEECH_PROGRESS_EVENT = "local-speech-progress";
 export const LOCAL_SPEECH_MAX_SECONDS = 120;
 
 export interface LocalSpeechProgressDto {
+  modelId: string;
   phase: string;
   message: string;
   downloadedBytes: number;
@@ -18,20 +19,46 @@ export interface LocalSpeechProgressDto {
   percent: number;
 }
 
+export interface LocalSpeechModelDto {
+  id: string;
+  tier: string;
+  label: string;
+  summary: string;
+  bytes: number;
+  needsBytes: number;
+  installed: boolean;
+  installedBytes: number;
+  recommended: boolean;
+}
+
 export interface LocalSpeechStatusDto {
   supported: boolean;
   ready: boolean;
   runtimeReady: boolean;
   modelReady: boolean;
+  activeModelId: string;
+  language: string;
   modelLabel: string;
   runtimeVersion: string;
+  runtimeBytes: number;
   downloadBytes: number;
   installedBytes: number;
   installDir: string;
   downloading: boolean;
+  downloadingModelId: string | null;
   progress: LocalSpeechProgressDto | null;
   lastError: string | null;
+  models: LocalSpeechModelDto[];
 }
+
+export const SPEECH_LANGUAGE_OPTIONS = [
+  { id: "auto", label: "自动检测" },
+  { id: "zh", label: "中文" },
+  { id: "en", label: "English" },
+  { id: "ja", label: "日本語" },
+  { id: "ko", label: "한국어" },
+  { id: "yue", label: "粤语" },
+] as const;
 
 export type VoiceBackendChoice = "local" | "web" | "need-download";
 

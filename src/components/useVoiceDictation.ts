@@ -95,7 +95,6 @@ export function useTeamComposerVoice({
       const wav = encodeWav16kMono(raw, session.sampleRate);
       const text = await invoke<string>("local_speech_transcribe", {
         wavBase64: uint8ToBase64(wav),
-        language: "auto",
       });
       const cleaned = cleanDictatedTranscript(text) || text.trim();
       if (cleaned) {

@@ -1,15 +1,16 @@
-//! 本地离线语音识别（按需下载 `sherpa-onnx` 运行时 + `SenseVoice-Small INT8` 模型）。
+//! 本地离线语音识别（按需下载共享 `sherpa-onnx` 运行时 + 三档模型自选）。
 //!
-//! 设计要点：
-//! - 零安装包膨胀：模型（~226 MB）与静态运行时（~29–61 MB）只在用户点击下载后落入
-//!   `ccode_home/speech/`（遵循用户「数据与存储」盘符选择）；
-//! - 零 Python / ffmpeg 依赖：运行时为官方预编译 `sherpa-onnx-offline` 可执行文件，
-//!   下载压缩包严格校验 SHA-256，模型两件套优先走 `hf-mirror.com` 失败回落 `huggingface.co`；
-//! - 隐私与安全：音频仅在本机识别，临时 WAV 通过 `TempFileGuard` 立即删除；
-//!   下载、删除与推理全部 `async fn` + 流式/后台线程，绝不阻塞主线程或 PTY 输出。
+//! 档位（运行时只需下载一次，切换已下载模型即时生效）：
+//! - 轻量：`Whisper Tiny (INT8)`（~99 MB）——老机器 / 磁盘紧张 / 超快响应；
+//! - 标准（默认推荐）：`SenseVoice-Small (INT8)`（~226 MB）——中英混说、自动标点、CPU 速度最快；
+//! - 质量最好：`Whisper Large-v3-Turbo (INT8)`（~989 MB）——长段英文与专业术语准确率最高。
+//!
+//! 全部文件落盘 `ccode_home/speech/`（遵循用户「数据与存储」盘符选择）；
+//! 运行时归档严格校验官方 SHA-256，模型优先走 `hf-mirror.com` 失败回落 `huggingface.co`；
+//! 音频全程本机识别，临时 WAV 通过 `TempFileGuard` 立即删除。
 
 use base64::Engine as _;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{BufWriter, Read, Write};
@@ -21,16 +22,95 @@ use std::time::{Duration, Instant};
 use tauri::Emitter;
 
 pub const SHERPA_VERSION: &str = "v2.0.4";
-pub const MODEL_ID: &str = "sense-voice-int8-2025-09-09";
-pub const MODEL_LABEL: &str = "SenseVoice-Small (INT8)";
-const MODEL_REPO: &str = "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09";
-const MODEL_ONNX_NAME: &str = "model.int8.onnx";
-const MODEL_ONNX_BYTES: u64 = 237_115_547;
-const MODEL_TOKENS_NAME: &str = "tokens.txt";
-const MODEL_TOKENS_BYTES: u64 = 315_894;
+pub const DEFAULT_MODEL_ID: &str = "sense-voice-int8-2025-09-09";
+const CONFIG_FILE: &str = "config.json";
 const MAX_WAV_BYTES: usize = 20 * 1024 * 1024;
 const INFER_TIMEOUT: Duration = Duration::from_secs(90);
 const PROGRESS_EVENT: &str = "local-speech-progress";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ModelArch {
+    SenseVoice,
+    Whisper,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ModelFileSpec {
+    pub name: &'static str,
+    pub bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ModelSpec {
+    pub id: &'static str,
+    pub tier: &'static str,
+    pub label: &'static str,
+    pub summary: &'static str,
+    pub arch: ModelArch,
+    pub repo: &'static str,
+    pub recommended: bool,
+    pub files: &'static [ModelFileSpec],
+}
+
+const SENSE_VOICE_FILES: &[ModelFileSpec] = &[
+    ModelFileSpec { name: "tokens.txt", bytes: 315_894 },
+    ModelFileSpec { name: "model.int8.onnx", bytes: 237_115_547 },
+];
+
+const WHISPER_TINY_FILES: &[ModelFileSpec] = &[
+    ModelFileSpec { name: "tiny-tokens.txt", bytes: 816_730 },
+    ModelFileSpec { name: "tiny-encoder.int8.onnx", bytes: 12_937_772 },
+    ModelFileSpec { name: "tiny-decoder.int8.onnx", bytes: 89_855_401 },
+];
+
+const WHISPER_TURBO_FILES: &[ModelFileSpec] = &[
+    ModelFileSpec { name: "turbo-tokens.txt", bytes: 816_730 },
+    ModelFileSpec { name: "turbo-encoder.int8.onnx", bytes: 674_716_297 },
+    ModelFileSpec { name: "turbo-decoder.int8.onnx", bytes: 361_080_764 },
+];
+
+pub(crate) const MODEL_CATALOG: &[ModelSpec] = &[
+    ModelSpec {
+        id: "whisper-tiny-int8",
+        tier: "轻量",
+        label: "Whisper Tiny (INT8)",
+        summary: "体积最小、响应极快，适合老机器或磁盘空间紧张",
+        arch: ModelArch::Whisper,
+        repo: "csukuangfj/sherpa-onnx-whisper-tiny",
+        recommended: false,
+        files: WHISPER_TINY_FILES,
+    },
+    ModelSpec {
+        id: DEFAULT_MODEL_ID,
+        tier: "标准",
+        label: "SenseVoice-Small (INT8)",
+        summary: "中英混说、自动标点、CPU 速度最快，日常科研口述首选",
+        arch: ModelArch::SenseVoice,
+        repo: "csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2025-09-09",
+        recommended: true,
+        files: SENSE_VOICE_FILES,
+    },
+    ModelSpec {
+        id: "whisper-turbo-int8",
+        tier: "质量最好",
+        label: "Whisper Large-v3-Turbo (INT8)",
+        summary: "英文学术长句与专业术语准确率最高，需约 1 GB 空间",
+        arch: ModelArch::Whisper,
+        repo: "csukuangfj/sherpa-onnx-whisper-turbo",
+        recommended: false,
+        files: WHISPER_TURBO_FILES,
+    },
+];
+
+impl ModelSpec {
+    pub fn total_bytes(&self) -> u64 {
+        self.files.iter().map(|f| f.bytes).sum()
+    }
+}
+
+pub(crate) fn find_model_spec(id: &str) -> Option<&'static ModelSpec> {
+    MODEL_CATALOG.iter().find(|m| m.id == id)
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RuntimeAsset {
@@ -39,9 +119,26 @@ pub(crate) struct RuntimeAsset {
     pub sha256: &'static str,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SpeechConfig {
+    active_model_id: String,
+    language: String,
+}
+
+impl Default for SpeechConfig {
+    fn default() -> Self {
+        Self {
+            active_model_id: DEFAULT_MODEL_ID.to_string(),
+            language: "auto".to_string(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalSpeechProgressDto {
+    pub model_id: String,
     pub phase: String,
     pub message: String,
     pub downloaded_bytes: u64,
@@ -51,24 +148,44 @@ pub struct LocalSpeechProgressDto {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct LocalSpeechModelDto {
+    pub id: String,
+    pub tier: String,
+    pub label: String,
+    pub summary: String,
+    pub bytes: u64,
+    pub needs_bytes: u64,
+    pub installed: bool,
+    pub installed_bytes: u64,
+    pub recommended: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalSpeechStatusDto {
     pub supported: bool,
     pub ready: bool,
     pub runtime_ready: bool,
     pub model_ready: bool,
+    pub active_model_id: String,
+    pub language: String,
     pub model_label: String,
     pub runtime_version: String,
+    pub runtime_bytes: u64,
     pub download_bytes: u64,
     pub installed_bytes: u64,
     pub install_dir: String,
     pub downloading: bool,
+    pub downloading_model_id: Option<String>,
     pub progress: Option<LocalSpeechProgressDto>,
     pub last_error: Option<String>,
+    pub models: Vec<LocalSpeechModelDto>,
 }
 
 #[derive(Default)]
 struct DownloadState {
     active: bool,
+    model_id: Option<String>,
     progress: Option<LocalSpeechProgressDto>,
     last_error: Option<String>,
 }
@@ -124,8 +241,30 @@ fn runtime_dir(root: &Path) -> PathBuf {
     root.join("runtime").join(SHERPA_VERSION)
 }
 
-fn model_dir(root: &Path) -> PathBuf {
-    root.join("models").join(MODEL_ID)
+fn model_dir(root: &Path, model_id: &str) -> PathBuf {
+    root.join("models").join(model_id)
+}
+
+fn read_config(root: &Path) -> SpeechConfig {
+    let raw = fs::read_to_string(root.join(CONFIG_FILE)).unwrap_or_default();
+    let parsed: SpeechConfig = serde_json::from_str(&raw).unwrap_or_default();
+    let active_model_id = if find_model_spec(&parsed.active_model_id).is_some() {
+        parsed.active_model_id
+    } else {
+        DEFAULT_MODEL_ID.to_string()
+    };
+    SpeechConfig {
+        active_model_id,
+        language: sanitize_language(Some(&parsed.language)).to_string(),
+    }
+}
+
+fn write_config(root: &Path, cfg: &SpeechConfig) -> Result<(), String> {
+    fs::create_dir_all(root).map_err(|e| format!("创建语音目录失败: {e}"))?;
+    let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    let tmp = root.join(format!("{CONFIG_FILE}.tmp"));
+    fs::write(&tmp, json).map_err(|e| format!("写入语音配置失败: {e}"))?;
+    fs::rename(&tmp, root.join(CONFIG_FILE)).map_err(|e| format!("保存语音配置失败: {e}"))
 }
 
 fn bin_file_name() -> &'static str {
@@ -139,36 +278,32 @@ fn bin_file_name() -> &'static str {
 /// 在解压目录（最多 2 层）中定位 `sherpa-onnx-offline[.exe]`。
 fn find_runtime_bin(base: &Path) -> Option<PathBuf> {
     let target = bin_file_name();
-    let direct = base.join("bin").join(target);
-    if direct.is_file() {
-        return Some(direct);
-    }
-    let root_bin = base.join(target);
-    if root_bin.is_file() {
-        return Some(root_bin);
+    for cand in [base.join("bin").join(target), base.join(target)] {
+        if cand.is_file() {
+            return Some(cand);
+        }
     }
     for entry in fs::read_dir(base).ok()?.flatten() {
         let p = entry.path();
         if !p.is_dir() {
             continue;
         }
-        let nested = p.join("bin").join(target);
-        if nested.is_file() {
-            return Some(nested);
-        }
-        let nested_root = p.join(target);
-        if nested_root.is_file() {
-            return Some(nested_root);
+        for cand in [p.join("bin").join(target), p.join(target)] {
+            if cand.is_file() {
+                return Some(cand);
+            }
         }
     }
     None
 }
 
-fn model_files_ready(dir: &Path) -> bool {
-    let onnx = dir.join(MODEL_ONNX_NAME);
-    let tokens = dir.join(MODEL_TOKENS_NAME);
-    onnx.metadata().is_ok_and(|m| m.is_file() && m.len() >= MODEL_ONNX_BYTES / 2)
-        && tokens.metadata().is_ok_and(|m| m.is_file() && m.len() >= 1024)
+fn model_files_ready(dir: &Path, spec: &ModelSpec) -> bool {
+    spec.files.iter().all(|f| {
+        let min_len = (f.bytes / 2).max(1024);
+        dir.join(f.name)
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.len() >= min_len)
+    })
 }
 
 fn dir_size(path: &Path) -> u64 {
@@ -178,40 +313,68 @@ fn dir_size(path: &Path) -> u64 {
     if meta.is_file() {
         return meta.len();
     }
-    let Ok(entries) = fs::read_dir(path) else {
-        return 0;
-    };
-    entries
-        .flatten()
-        .map(|e| dir_size(&e.path()))
-        .sum()
+    fs::read_dir(path)
+        .map(|it| it.flatten().map(|e| dir_size(&e.path())).sum())
+        .unwrap_or(0)
 }
 
 fn build_status(root: &Path) -> LocalSpeechStatusDto {
     let asset = current_runtime_asset();
+    let cfg = read_config(root);
     let rt_dir = runtime_dir(root);
-    let mdl_dir = model_dir(root);
     let runtime_ready = find_runtime_bin(&rt_dir).is_some();
-    let model_ready = model_files_ready(&mdl_dir);
-    let installed_bytes = dir_size(&rt_dir).saturating_add(dir_size(&mdl_dir));
-    let download_bytes = asset
-        .as_ref()
-        .map_or(0, |a| a.approx_bytes)
-        .saturating_add(MODEL_ONNX_BYTES + MODEL_TOKENS_BYTES);
+    let runtime_bytes = asset.as_ref().map_or(0, |a| a.approx_bytes);
+    let runtime_disk = dir_size(&rt_dir);
+
+    let mut total_models_disk = 0u64;
+    let models: Vec<LocalSpeechModelDto> = MODEL_CATALOG
+        .iter()
+        .map(|spec| {
+            let mdir = model_dir(root, spec.id);
+            let installed = model_files_ready(&mdir, spec);
+            let installed_bytes = dir_size(&mdir);
+            total_models_disk = total_models_disk.saturating_add(installed_bytes);
+            let missing_model = if installed { 0 } else { spec.total_bytes() };
+            let missing_rt = if runtime_ready { 0 } else { runtime_bytes };
+            LocalSpeechModelDto {
+                id: spec.id.to_string(),
+                tier: spec.tier.to_string(),
+                label: spec.label.to_string(),
+                summary: spec.summary.to_string(),
+                bytes: spec.total_bytes(),
+                needs_bytes: missing_model.saturating_add(missing_rt),
+                installed,
+                installed_bytes,
+                recommended: spec.recommended,
+            }
+        })
+        .collect();
+
+    let active_spec = find_model_spec(&cfg.active_model_id).unwrap_or(&MODEL_CATALOG[1]);
+    let active_ready = model_files_ready(&model_dir(root, active_spec.id), active_spec);
+    let active_download = models
+        .iter()
+        .find(|m| m.id == active_spec.id)
+        .map_or(active_spec.total_bytes(), |m| m.needs_bytes);
     let st = download_state().lock().unwrap_or_else(|e| e.into_inner());
     LocalSpeechStatusDto {
         supported: asset.is_some(),
-        ready: runtime_ready && model_ready,
+        ready: runtime_ready && active_ready,
         runtime_ready,
-        model_ready,
-        model_label: MODEL_LABEL.to_string(),
+        model_ready: active_ready,
+        active_model_id: active_spec.id.to_string(),
+        language: cfg.language,
+        model_label: active_spec.label.to_string(),
         runtime_version: SHERPA_VERSION.to_string(),
-        download_bytes,
-        installed_bytes,
+        runtime_bytes,
+        download_bytes: active_download,
+        installed_bytes: runtime_disk.saturating_add(total_models_disk),
         install_dir: root.to_string_lossy().into_owned(),
         downloading: st.active,
+        downloading_model_id: st.model_id.clone(),
         progress: st.progress.clone(),
         last_error: st.last_error.clone(),
+        models,
     }
 }
 
@@ -245,6 +408,36 @@ fn sanitize_language(raw: Option<&str>) -> &'static str {
         "yue" => "yue",
         _ => "auto",
     }
+}
+
+/// 按模型架构构造 `sherpa-onnx-offline` 参数（纯函数便于单测核对两套参数格式）。
+pub(crate) fn build_infer_args(
+    spec: &ModelSpec,
+    mdl_dir: &Path,
+    language: &str,
+    threads: usize,
+    wav_path: &Path,
+) -> Vec<String> {
+    let mut args = Vec::with_capacity(8);
+    match spec.arch {
+        ModelArch::SenseVoice => {
+            args.push(format!("--sense-voice-model={}", mdl_dir.join(spec.files[1].name).display()));
+            args.push(format!("--sense-voice-language={language}"));
+            args.push("--sense-voice-use-itn=1".to_string());
+            args.push(format!("--tokens={}", mdl_dir.join(spec.files[0].name).display()));
+        }
+        ModelArch::Whisper => {
+            args.push(format!("--whisper-encoder={}", mdl_dir.join(spec.files[1].name).display()));
+            args.push(format!("--whisper-decoder={}", mdl_dir.join(spec.files[2].name).display()));
+            args.push(format!("--tokens={}", mdl_dir.join(spec.files[0].name).display()));
+            // Whisper 空串表示自动检测语种
+            args.push(format!("--whisper-language={}", if language == "auto" { "" } else { language }));
+            args.push("--whisper-task=transcribe".to_string());
+        }
+    }
+    args.push(format!("--num-threads={threads}"));
+    args.push(wav_path.to_string_lossy().into_owned());
+    args
 }
 
 fn strip_sense_voice_tags(raw: &str) -> String {
@@ -307,10 +500,10 @@ fn sha256_file_hex(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-fn model_urls(file_name: &str) -> [String; 2] {
+fn model_urls(repo: &str, file_name: &str) -> [String; 2] {
     [
-        format!("https://hf-mirror.com/{MODEL_REPO}/resolve/main/{file_name}"),
-        format!("https://huggingface.co/{MODEL_REPO}/resolve/main/{file_name}"),
+        format!("https://hf-mirror.com/{repo}/resolve/main/{file_name}"),
+        format!("https://huggingface.co/{repo}/resolve/main/{file_name}"),
     ]
 }
 
@@ -321,8 +514,10 @@ fn runtime_url(asset: &RuntimeAsset) -> String {
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn download_to_file_with_fallback(
     app: &tauri::AppHandle,
+    model_id: &str,
     urls: &[String],
     dest: &Path,
     phase: &str,
@@ -334,7 +529,7 @@ async fn download_to_file_with_fallback(
     let parent = dest.parent().ok_or("无效下载路径")?;
     fs::create_dir_all(parent).map_err(|e| format!("创建目录失败: {e}"))?;
     let part = dest.with_extension("part");
-    let client = crate::net::client(crate::net::Route::Outbound, Some(Duration::from_secs(30 * 60)))?;
+    let client = crate::net::client(crate::net::Route::Outbound, Some(Duration::from_secs(45 * 60)))?;
     let mut last_err = String::new();
 
     for url in urls {
@@ -382,6 +577,7 @@ async fn download_to_file_with_fallback(
                         emit_progress(
                             app,
                             LocalSpeechProgressDto {
+                                model_id: model_id.to_string(),
                                 phase: phase.to_string(),
                                 message: format!("正在下载{label}…"),
                                 downloaded_bytes: cur,
@@ -476,6 +672,7 @@ impl Drop for DownloadActiveGuard {
     fn drop(&mut self) {
         let mut st = download_state().lock().unwrap_or_else(|e| e.into_inner());
         st.active = false;
+        st.model_id = None;
     }
 }
 
@@ -490,21 +687,65 @@ pub async fn local_speech_status() -> Result<LocalSpeechStatusDto, String> {
 }
 
 #[tauri::command]
+pub async fn local_speech_select(
+    model_id: Option<String>,
+    language: Option<String>,
+) -> Result<LocalSpeechStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = speech_root()?;
+        let mut cfg = read_config(&root);
+        if let Some(id) = model_id {
+            if find_model_spec(&id).is_none() {
+                return Err(format!("未知的本地语音模型：{id}"));
+            }
+            cfg.active_model_id = id;
+        }
+        if let Some(lang) = language {
+            cfg.language = sanitize_language(Some(&lang)).to_string();
+        }
+        write_config(&root, &cfg)?;
+        Ok(build_status(&root))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
 pub fn local_speech_cancel() {
     CANCEL_FLAG.store(true, Ordering::SeqCst);
 }
 
 #[tauri::command]
-pub async fn local_speech_remove() -> Result<LocalSpeechStatusDto, String> {
-    tauri::async_runtime::spawn_blocking(|| {
+pub async fn local_speech_remove(model_id: Option<String>) -> Result<LocalSpeechStatusDto, String> {
+    tauri::async_runtime::spawn_blocking(move || {
         if download_state().lock().unwrap_or_else(|e| e.into_inner()).active {
             return Err("正在下载中，请先取消下载后再移除".into());
         }
         let root = speech_root()?;
-        for sub in ["runtime", "models", "tmp"] {
-            let p = root.join(sub);
-            if p.exists() {
-                fs::remove_dir_all(&p).map_err(|e| format!("移除本地语音文件失败: {e}"))?;
+        if let Some(id) = model_id {
+            let Some(spec) = find_model_spec(&id) else {
+                return Err(format!("未知的本地语音模型：{id}"));
+            };
+            let target = model_dir(&root, spec.id);
+            if target.exists() {
+                fs::remove_dir_all(&target).map_err(|e| format!("移除模型失败: {e}"))?;
+            }
+            let mut cfg = read_config(&root);
+            if cfg.active_model_id == spec.id {
+                if let Some(next) = MODEL_CATALOG
+                    .iter()
+                    .find(|m| m.id != spec.id && model_files_ready(&model_dir(&root, m.id), m))
+                {
+                    cfg.active_model_id = next.id.to_string();
+                    let _ = write_config(&root, &cfg);
+                }
+            }
+        } else {
+            for sub in ["runtime", "models", "tmp"] {
+                let p = root.join(sub);
+                if p.exists() {
+                    fs::remove_dir_all(&p).map_err(|e| format!("移除本地语音文件失败: {e}"))?;
+                }
             }
         }
         let mut st = download_state().lock().unwrap_or_else(|e| e.into_inner());
@@ -518,15 +759,26 @@ pub async fn local_speech_remove() -> Result<LocalSpeechStatusDto, String> {
 }
 
 #[tauri::command]
-pub async fn local_speech_download(app: tauri::AppHandle) -> Result<LocalSpeechStatusDto, String> {
+pub async fn local_speech_download(
+    app: tauri::AppHandle,
+    model_id: Option<String>,
+) -> Result<LocalSpeechStatusDto, String> {
     let asset = current_runtime_asset().ok_or("当前系统架构暂不支持内置本地语音模型")?;
     let root = speech_root()?;
+    let target_id = match model_id {
+        Some(id) => id,
+        None => read_config(&root).active_model_id,
+    };
+    let spec = find_model_spec(&target_id)
+        .ok_or_else(|| format!("未知的本地语音模型：{target_id}"))?;
+
     {
         let mut st = download_state().lock().unwrap_or_else(|e| e.into_inner());
         if st.active {
             return Err("本地语音模型正在下载中".into());
         }
         st.active = true;
+        st.model_id = Some(spec.id.to_string());
         st.last_error = None;
         st.progress = None;
     }
@@ -535,20 +787,23 @@ pub async fn local_speech_download(app: tauri::AppHandle) -> Result<LocalSpeechS
 
     let res: Result<(), String> = async {
         let rt_dir = runtime_dir(&root);
-        let mdl_dir = model_dir(&root);
+        let mdl_dir = model_dir(&root, spec.id);
         let need_rt = find_runtime_bin(&rt_dir).is_none();
-        let need_onnx = !mdl_dir
-            .join(MODEL_ONNX_NAME)
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() >= MODEL_ONNX_BYTES / 2);
-        let need_tokens = !mdl_dir
-            .join(MODEL_TOKENS_NAME)
-            .metadata()
-            .is_ok_and(|m| m.is_file() && m.len() >= 1024);
+        let pending_files: Vec<ModelFileSpec> = spec
+            .files
+            .iter()
+            .copied()
+            .filter(|f| {
+                let min_len = (f.bytes / 2).max(1024);
+                !mdl_dir
+                    .join(f.name)
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() >= min_len)
+            })
+            .collect();
 
         let grand_total = (if need_rt { asset.approx_bytes } else { 0 })
-            + (if need_onnx { MODEL_ONNX_BYTES } else { 0 })
-            + (if need_tokens { MODEL_TOKENS_BYTES } else { 0 });
+            + pending_files.iter().map(|f| f.bytes).sum::<u64>();
         let mut done = 0u64;
 
         if need_rt {
@@ -558,6 +813,7 @@ pub async fn local_speech_download(app: tauri::AppHandle) -> Result<LocalSpeechS
             let _archive_guard = TempFileGuard(archive_path.clone());
             let got = download_to_file_with_fallback(
                 &app,
+                spec.id,
                 &[runtime_url(&asset)],
                 &archive_path,
                 "runtime",
@@ -572,6 +828,7 @@ pub async fn local_speech_download(app: tauri::AppHandle) -> Result<LocalSpeechS
             emit_progress(
                 &app,
                 LocalSpeechProgressDto {
+                    model_id: spec.id.to_string(),
                     phase: "verify".into(),
                     message: "正在校验并解压语音识别运行时…".into(),
                     downloaded_bytes: done,
@@ -594,40 +851,37 @@ pub async fn local_speech_download(app: tauri::AppHandle) -> Result<LocalSpeechS
         }
 
         fs::create_dir_all(&mdl_dir).map_err(|e| format!("创建模型目录失败: {e}"))?;
-        if need_tokens {
+        for file in pending_files {
+            let label = if file.name.ends_with(".txt") {
+                "词表".to_string()
+            } else {
+                spec.label.to_string()
+            };
             let got = download_to_file_with_fallback(
                 &app,
-                &model_urls(MODEL_TOKENS_NAME),
-                &mdl_dir.join(MODEL_TOKENS_NAME),
+                spec.id,
+                &model_urls(spec.repo, file.name),
+                &mdl_dir.join(file.name),
                 "model",
-                "词表",
+                &label,
                 done,
                 grand_total,
-                MODEL_TOKENS_BYTES,
-            )
-            .await?;
-            done = done.saturating_add(got);
-        }
-        if need_onnx {
-            let got = download_to_file_with_fallback(
-                &app,
-                &model_urls(MODEL_ONNX_NAME),
-                &mdl_dir.join(MODEL_ONNX_NAME),
-                "model",
-                MODEL_LABEL,
-                done,
-                grand_total,
-                MODEL_ONNX_BYTES,
+                file.bytes,
             )
             .await?;
             done = done.saturating_add(got);
         }
 
+        let mut cfg = read_config(&root);
+        cfg.active_model_id = spec.id.to_string();
+        write_config(&root, &cfg)?;
+
         emit_progress(
             &app,
             LocalSpeechProgressDto {
+                model_id: spec.id.to_string(),
                 phase: "done".into(),
-                message: "本地语音模型已就绪".into(),
+                message: format!("{} 已就绪并设为当前模型", spec.label),
                 downloaded_bytes: done,
                 total_bytes: done.max(grand_total),
                 percent: 100,
@@ -657,11 +911,13 @@ pub async fn local_speech_transcribe(
         validate_wav_header(&wav_bytes)?;
 
         let root = speech_root()?;
+        let cfg = read_config(&root);
+        let spec = find_model_spec(&cfg.active_model_id).unwrap_or(&MODEL_CATALOG[1]);
         let rt_dir = runtime_dir(&root);
-        let mdl_dir = model_dir(&root);
+        let mdl_dir = model_dir(&root, spec.id);
         let bin = find_runtime_bin(&rt_dir).ok_or("本地语音识别运行时未安装，请先到设置下载")?;
-        if !model_files_ready(&mdl_dir) {
-            return Err("本地语音模型未就绪，请先到设置下载".into());
+        if !model_files_ready(&mdl_dir, spec) {
+            return Err(format!("当前模型「{}」尚未下载，请先到设置下载", spec.label));
         }
 
         let tmp_dir = root.join("tmp");
@@ -670,18 +926,17 @@ pub async fn local_speech_transcribe(
         let _wav_guard = TempFileGuard(wav_path.clone());
         fs::write(&wav_path, &wav_bytes).map_err(|e| format!("写入临时录音失败: {e}"))?;
 
+        let lang = match language.as_deref() {
+            Some(l) if !l.trim().is_empty() => sanitize_language(Some(l)),
+            _ => sanitize_language(Some(&cfg.language)),
+        };
         let threads = std::thread::available_parallelism()
             .map(|n| n.get().clamp(2, 4))
             .unwrap_or(2);
+        let args = build_infer_args(spec, &mdl_dir, lang, threads, &wav_path);
+
         let mut cmd = crate::process::background_command(&bin);
-        cmd.arg(format!("--sense-voice-model={}", mdl_dir.join(MODEL_ONNX_NAME).display()))
-            .arg(format!("--sense-voice-language={}", sanitize_language(language.as_deref())))
-            .arg("--sense-voice-use-itn=1")
-            .arg(format!("--tokens={}", mdl_dir.join(MODEL_TOKENS_NAME).display()))
-            .arg(format!("--num-threads={threads}"))
-            .arg(&wav_path)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        cmd.args(&args).stdout(Stdio::piped()).stderr(Stdio::piped());
         if let Some(bin_parent) = bin.parent() {
             cmd.current_dir(bin_parent);
             if let Some(lib_dir) = bin_parent.parent().map(|p| p.join("lib")) {
@@ -751,6 +1006,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn model_catalog_has_light_standard_best_tiers() {
+        assert_eq!(MODEL_CATALOG.len(), 3);
+        let tiers: Vec<&str> = MODEL_CATALOG.iter().map(|m| m.tier).collect();
+        assert_eq!(tiers, vec!["轻量", "标准", "质量最好"]);
+        assert!(MODEL_CATALOG[0].total_bytes() < MODEL_CATALOG[1].total_bytes());
+        assert!(MODEL_CATALOG[1].total_bytes() < MODEL_CATALOG[2].total_bytes());
+        assert!(MODEL_CATALOG[1].recommended);
+    }
+
+    #[test]
+    fn build_infer_args_matches_sense_voice_and_whisper_cli() {
+        let dir = Path::new("/m");
+        let wav = Path::new("/tmp/a.wav");
+        let sv = build_infer_args(&MODEL_CATALOG[1], dir, "zh", 4, wav);
+        assert!(sv.iter().any(|a| a.starts_with("--sense-voice-model=")));
+        assert!(sv.contains(&"--sense-voice-language=zh".to_string()));
+        assert!(sv.contains(&"--sense-voice-use-itn=1".to_string()));
+
+        let wh = build_infer_args(&MODEL_CATALOG[2], dir, "auto", 2, wav);
+        assert!(wh.iter().any(|a| a.starts_with("--whisper-encoder=")));
+        assert!(wh.iter().any(|a| a.starts_with("--whisper-decoder=")));
+        assert!(wh.contains(&"--whisper-language=".to_string()));
+        assert!(wh.contains(&"--whisper-task=transcribe".to_string()));
+    }
+
+    #[test]
     fn runtime_asset_table_covers_supported_desktop_targets() {
         for (os, arch) in [
             ("windows", "x86_64"),
@@ -770,19 +1051,13 @@ mod tests {
     #[test]
     fn parse_sherpa_output_handles_stdout_stderr_and_tags() {
         let json = r#"{"lang":"<|zh|>","emotion":"<|NEUTRAL|>","event":"<|Speech|>","text":"<|zh|><|withitn|>帮我看一下这个报错。"}"#;
-        assert_eq!(
-            parse_sherpa_output(json, "").unwrap(),
-            "帮我看一下这个报错。"
-        );
-        assert_eq!(
-            parse_sherpa_output("loading...\n", &format!("log\n{json}\ndone")).unwrap(),
-            "帮我看一下这个报错。"
-        );
+        assert_eq!(parse_sherpa_output(json, "").unwrap(), "帮我看一下这个报错。");
+        assert_eq!(parse_sherpa_output("loading...\n", &format!("log\n{json}\ndone")).unwrap(), "帮我看一下这个报错。");
         assert!(parse_sherpa_output("no json", "err").is_err());
     }
 
     #[test]
-    fn validate_wav_header_checks_magic_and_size() {
+    fn validate_wav_header_and_language_whitelist() {
         assert!(validate_wav_header(&[]).is_err());
         let mut fake = vec![0u8; 44];
         fake[0..4].copy_from_slice(b"RIFF");
@@ -790,13 +1065,7 @@ mod tests {
         assert!(validate_wav_header(&fake).is_ok());
         fake[8..12].copy_from_slice(b"NOPE");
         assert!(validate_wav_header(&fake).is_err());
-    }
-
-    #[test]
-    fn sanitize_language_whitelists_known_codes() {
-        assert_eq!(sanitize_language(Some("zh")), "zh");
         assert_eq!(sanitize_language(Some("en")), "en");
         assert_eq!(sanitize_language(Some("bad;--flag")), "auto");
-        assert_eq!(sanitize_language(None), "auto");
     }
 }

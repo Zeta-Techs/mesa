@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   LOCAL_SPEECH_TARGET_RATE,
+  SPEECH_LANGUAGE_OPTIONS,
   chooseVoiceBackend,
   encodeWav16kMono,
   formatBytesMb,
@@ -9,6 +10,11 @@ import {
   resampleTo16k,
   uint8ToBase64,
 } from "../src/local-speech.ts";
+
+test("SPEECH_LANGUAGE_OPTIONS 覆盖默认 auto 与五种常用语言", () => {
+  const ids = SPEECH_LANGUAGE_OPTIONS.map((o) => o.id);
+  assert.deepEqual(ids, ["auto", "zh", "en", "ja", "ko", "yue"]);
+});
 
 test("chooseVoiceBackend：本地模型优先，未下载时 macOS 回落系统听写，Windows/Linux 引导下载", () => {
   assert.equal(chooseVoiceBackend({ ready: true }, true, true), "local");
