@@ -234,16 +234,6 @@ export function isProjectPinned(s: SessionMetaDto, pins: ProjectChatPins, autoPi
   return autoPinSteps && s.stepName ? !pins.dropped.includes(key) : pins.pinned.includes(key);
 }
 
-/** 在项目里置顶 / 取消：流程对话改 dropped，其余改 pinned（新置顶的排在最后） */
-export function toggleProjectChatPin(pins: ProjectChatPins, s: SessionMetaDto, autoPinSteps = true): ProjectChatPins {
-  const key = `${s.agent}\n${s.sessionId}`;
-  const on = isProjectPinned(s, pins, autoPinSteps);
-  const pinned = pins.pinned.filter((k) => k !== key);
-  const dropped = pins.dropped.filter((k) => k !== key);
-  if (autoPinSteps && s.stepName) return { pinned, dropped: on ? [...dropped, key] : dropped };
-  return { pinned: on ? pinned : [...pinned, key], dropped };
-}
-
 /** 一个项目的对话（projectChats 的输出，最近在前）拆成项目内置顶与其余：
  *  置顶里流程对话在前、按开工先后（就是流程顺序），人手置顶的跟在后面、按置顶先后；其余保持原顺序 */
 export function splitProjectPinned(
@@ -393,9 +383,6 @@ export const FORK_FOLDS_KEY = "ccode.sidebarForkFolds";
 /** 随手聊「归档 N 天没动的」默认天数 */
 export const SCRATCH_STALE_DAYS = 7;
 
-/** 项目文件夹「收尾 N 天没动的对话」默认天数 */
-export const PROJECT_STALE_DAYS = 14;
-
 /** 自动收尾旧对话天数偏好（0 = 关闭，默认关闭不擅自隐藏对话） */
 export const AUTO_SETTLE_DAYS_KEY = "ccode.sidebar.autoSettleDays";
 export const AUTO_SETTLE_DAY_OPTIONS = [0, 7, 14, 30] as const;
@@ -426,27 +413,6 @@ export function staleScratchChats(
   return sessions.filter((s) => {
     if (!listable(s) || s.live || openKeys.has(`${s.agent}\n${s.sessionId}`)) return false;
     if (!isScratchCwd(s.projectPath, isWindows) || projects.has(pathKey(s.projectPath, isWindows))) return false;
-    const at = s.updatedAt ? Date.parse(s.updatedAt) : NaN;
-    return Number.isFinite(at) && at < cutoff;
-  });
-}
-
-/** 某个项目（含工作树）里超过 N 天未动的旧对话（受活跃保护：置顶、已打开标签、运行中、未读、外部写入一律跳过） */
-export function staleProjectChats(
-  sessions: readonly SessionMetaDto[],
-  projectRoot: string,
-  worktreeRoots: readonly string[],
-  protectedKeys: ReadonlySet<string>,
-  nowMs: number,
-  days = PROJECT_STALE_DAYS,
-  isWindows = false,
-): SessionMetaDto[] {
-  const roots = [projectRoot, ...worktreeRoots].filter(Boolean);
-  if (roots.length === 0) return [];
-  const cutoff = nowMs - days * 86_400_000;
-  return sessions.filter((s) => {
-    if (!listable(s) || s.live || protectedKeys.has(`${s.agent}\n${s.sessionId}`)) return false;
-    if (!roots.some((r) => pathWithin(s.projectPath, r, isWindows))) return false;
     const at = s.updatedAt ? Date.parse(s.updatedAt) : NaN;
     return Number.isFinite(at) && at < cutoff;
   });

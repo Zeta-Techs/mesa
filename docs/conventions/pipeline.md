@@ -279,12 +279,9 @@
   worktree 禁用 `--force`；`git worktree remove --force` 只允许用于用户明确确认的「删除工作区」。最终合并失败必须自动
   `git merge --abort`，不得把主仓库留在冲突状态。
 - **项目目录彻底删除（delete_project_dir）防护口径**：必须是 Mesa 项目（`.ccode/project.toml`、注册记录、工作区记录
-  三者有其一）才允许删；拒绝 home/document_dir 本身、少于两级的浅层路径与 fs_tree 重要路径黑名单；该 repo 全部工作区
-  逐个走删除实现（允许 force 移除 worktree），任一失败即中止且已删不回滚（错误说明已删哪些），再删目录与注册记录。
-- **清除 Mesa 痕迹（purge_project_traces，v3.65 中间档）**：保留项目文件夹与用户全部文件——全部工作区
-  （worktree + 分支 + 记录，彻底删，同删除项目目录口径）→ `.ccode/` 走系统回收站（可反悔）→ 摘注册记录（未注册容忍）；
-  防护复用 `guard_project_dir`；三者皆无时报「没有 Mesa 痕迹」。**不自动 git rm/提交**：.ccode 若被跟踪过，删除显在
-  改动面板由用户自行提交（摘要与前端确认框均提示）。
+  三者有其一）才允许删；拒绝 home/document_dir 本身、少于两级的浅层路径与 fs_tree 重要路径黑名单；先将主目录移入
+  系统回收站（Windows 上同时检查存活对话/终端标签并释放监听句柄），失败时不提前删工作区。原「清除 Mesa 痕迹」
+  （`purge_project_traces`）已于 2026-12-21 按用户拍板彻底移除。
 
 ## 流水线开步与模板
 

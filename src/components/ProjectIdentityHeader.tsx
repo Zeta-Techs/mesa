@@ -500,7 +500,7 @@ export default function ProjectIdentityHeader({
           icon: FolderMinus,
           label: "从 Mesa 移除",
           title:
-            "只把项目从 Mesa 列表里摘掉，不动磁盘文件；清除痕迹与删除目录在左侧项目栏右键菜单里",
+            "只把项目从 Mesa 列表里摘掉，不动磁盘文件；删除目录在左侧项目栏右键菜单里",
           onSelect: () => void removeRegistration(),
         },
       ]}

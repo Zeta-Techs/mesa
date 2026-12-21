@@ -627,7 +627,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
   const [driftFailed, setDriftFailed] = useState<Record<string, string>>({});
   const [healthFailed, setHealthFailed] = useState<Record<string, string>>({});
   const [error, setError] = useState<string | null>(null);
-  // 一般操作成功提示（清除 Mesa 痕迹等）：10s 自动消退
+  // 一般操作成功提示：10s 自动消退
   const [notice, setNotice] = useState<string | null>(null);
   useEffect(() => {
     if (!notice) return;
@@ -955,7 +955,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
     void refresh();
   }, [inboxLive]);
 
-  // 侧栏项目树的管理动作（重命名/移除/清除痕迹/删除）后自增的代数：重拉本页全部数据。
+  // 侧栏项目树的管理动作（重命名/移除/删除）后自增的代数：重拉本页全部数据。
   // 初值直接记档不触发（挂载时 visible 效应已刷过一次，避免双拉）
   const projectsVersion = useAppStore((s) => s.projectsVersion);
   const lastVersionRef = useRef<number | null>(null);

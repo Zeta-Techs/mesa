@@ -5090,16 +5090,6 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
               : []),
             { label: "独立会审…", icon: Columns3, title: "默认一位主持 + 两位固定只读评审，首轮盲审隔离互不可见", onSelect: () => collabDesk.openPrimaryActionModal("independent-review") },
             { label: collabDesk.inCurrentScope ? "协作预设与常用桌…" : "多栏协作预设…", icon: Columns3, title: "查看预设编队与常用协作桌配置", onSelect: () => setDeskLauncherOpen(true) },
-            ...(collabDesk.inCurrentScope
-              ? [
-                  {
-                    label: "结束协作",
-                    icon: Columns2,
-                    title: "结束本轮协作关系并回到单栏（所有对话保留在侧栏继续运行）",
-                    onSelect: () => collabDesk.requestExitDesk(),
-                  },
-                ]
-              : []),
             ...(focusedSurfaceMode !== "chat" && compactBarHidden
               ? [
                   {

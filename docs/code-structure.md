@@ -1803,7 +1803,7 @@ src-tauri/src/
                              # 验收接受账本（.ccode/acceptance-log.jsonl append-only，按 run_id 去重幂等；
                              #   目标页只读展示最近若干条；task_list 默认不含归档，task_unarchive 恢复）
                              # project-status.json 只是其「最近摘要」投影；目标删除不动账本与摘要）、
-                             # 项目移除三档（移除注册 / purge_project_traces 清除 Mesa 痕迹保留文件夹 / delete_project_dir）；
+                             # 项目移除两档（移除注册 / delete_project_dir；原 purge_project_traces 已彻底移除）；
                              # 2026-10-13 双台账：科研 .gitignore 模板直带积累台账面（reading-list/inbox/watch-seen/
                              # watch-followup/watch-explains/pending-registrations/acceptance-log×2/.ccode/watch/）；
                              # 迁移命令曾实现后按「未发布无用即删」移除（存量已手工迁完，重建序列见 pipeline.md）

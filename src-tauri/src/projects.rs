@@ -1091,60 +1091,6 @@ fn delete_project_dir_impl(conn: &Connection, path: &Path) -> Result<String, Str
     exit_transfer::delete_project_dir_with_trash_fn(conn, path, |dir| trash_delete_retry(dir, ""))
 }
 
-/// 清除 Mesa 痕迹（中间档：保留项目文件夹与用户的全部文件，其余 Mesa 痕迹清掉）：
-/// 全部工作区（worktree + 分支 + 记录，彻底删——同删除项目目录口径）→ `.ccode/` 移入系统
-/// 回收站（可反悔）→ 摘注册记录。**不自动 git rm/提交**：.ccode 若被 git 跟踪过，删除会显在
-/// 改动面板，由用户自行提交（自动提交用户仓库违反既有纪律；摘要文案里提示）。
-/// 目录已不在磁盘上时与删除项目目录同口径降级：只清库。
-fn purge_project_traces_impl(conn: &Connection, path: &Path) -> Result<String, String> {
-    let dir = match fs::canonicalize(path) {
-        Ok(d) => d,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return cleanup_records_for_missing_dir(conn, path);
-        }
-        // 权限不足/IO 错误时磁盘上可能仍有痕迹，按「目录不在」降级会留孤儿数据
-        Err(e) => return Err(format!("无法访问项目目录（未做清理）: {e}")),
-    };
-    if !dir.is_dir() {
-        return Err("目标不是目录，拒绝操作".to_string());
-    }
-    guard_project_dir(&dir)?;
-    let has_ccode = dir.join(".ccode").is_dir();
-    let registered = is_registered_at(conn, &dir);
-    let has_workspaces = !crate::workspaces::workspaces_of_repo(conn, &dir)?.is_empty();
-    if !has_ccode && !registered && !has_workspaces {
-        return Err("该目录没有 Mesa 痕迹（无 .ccode、注册或工作区记录）".to_string());
-    }
-    // 工作区任一删除失败即中止（已删的不回滚），错误信息由 workspaces 层说明已删哪些
-    let deleted = crate::workspaces::delete_workspaces_for_repo(conn, &dir)?;
-    // 卡片 id 在 .ccode 还在时读出来（下面就要把它移进回收站了）
-    let task_ids: Vec<String> = task_cards_at(&dir).into_iter().map(|c| c.id).collect();
-    if has_ccode {
-        trash_delete_retry(&dir.join(".ccode"), "工作区已清理，但 .ccode ")?;
-    }
-    remove_project_at(conn, &dir)?;
-    let (cleaned, warn) = cleanup_project_db_traces(conn, &dir, &task_ids);
-    let mut parts: Vec<String> = Vec::new();
-    if !deleted.is_empty() {
-        parts.push(format!("{} 个工作区", deleted.len()));
-    }
-    if has_ccode {
-        parts.push("档案卡与简报（回收站）".to_string());
-    }
-    if registered {
-        parts.push("注册记录".to_string());
-    }
-    // 只在真清掉行时才提：没勾过任何事项的项目提这句纯属噪音
-    if cleaned > 0 {
-        parts.push("勾选与归卡记录".to_string());
-    }
-    Ok(format!(
-        "已清除：{}{}",
-        parts.join("、"),
-        warn.first().map(|w| format!("；{w}")).unwrap_or_default()
-    ))
-}
-
 // ===== 档案卡 .ccode/project.toml =====
 
 pub(crate) fn config_path(project: &Path) -> PathBuf {
@@ -4114,19 +4060,6 @@ pub async fn delete_project_dir(path: String) -> Result<String, String> {
     })
     .await
     .map_err(|e| format!("删除项目目录失败: {e}"))?
-}
-
-/// 清除 Mesa 痕迹（保留文件夹）：全部工作区 + `.ccode/`（回收站）+ 注册记录。
-/// 返回中文成功摘要（如「已清除：2 个工作区、档案卡与简报（回收站）、注册记录」）。
-#[tauri::command]
-pub async fn purge_project_traces(path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let project = PathBuf::from(crate::sessions::expand_tilde(&path));
-        let conn = db()?;
-        purge_project_traces_impl(&conn, &project)
-    })
-    .await
-    .map_err(|e| format!("清除 Mesa 痕迹失败: {e}"))?
 }
 
 #[tauri::command]

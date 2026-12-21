@@ -15,7 +15,6 @@ import {
   parseChatPins,
   parseProjectChatPins,
   isProjectPinned,
-  toggleProjectChatPin,
   splitProjectPinned,
   nextPicked,
   nudgeAnchor,
@@ -469,23 +468,6 @@ test("项目内置顶：流程对话自动在前按开工先后，人手钉的�
   assert.deepEqual(rest.map((s) => s.sessionId), ["f1"]);
 });
 
-test("项目内置顶：流程对话取消记 dropped、再钉回撤掉；普通对话进出 pinned", () => {
-  const step = session({ sessionId: "s", stepName: "精读" });
-  const free = session({ sessionId: "f" });
-  let pins = parseProjectChatPins(null);
-  assert.equal(isProjectPinned(step, pins), true);
-  assert.equal(isProjectPinned(free, pins), false);
-  pins = toggleProjectChatPin(pins, step);
-  assert.deepEqual(pins, { pinned: [], dropped: ["claude-code\ns"] });
-  assert.equal(isProjectPinned(step, pins), false);
-  pins = toggleProjectChatPin(pins, step);
-  assert.deepEqual(pins.dropped, []);
-  pins = toggleProjectChatPin(pins, free);
-  assert.deepEqual(pins.pinned, ["claude-code\nf"]);
-  pins = toggleProjectChatPin(pins, free);
-  assert.deepEqual(pins.pinned, []);
-});
-
 test("项目内置顶：坏数据当空表", () => {
   assert.deepEqual(parseProjectChatPins("not json"), { pinned: [], dropped: [] });
   assert.deepEqual(parseProjectChatPins('{"pinned":[1,"a\\nb","x"]}'), { pinned: ["a\nb"], dropped: [] });
@@ -632,8 +614,8 @@ test("精读对话开关按课题记、坏值不炸", () => {
   assert.deepEqual(toggleReaderChatsShown(["/a", "/b"], "/a"), ["/b"]);
 });
 
-test("项目旧对话收尾与自动收尾遵守活跃保护（置顶/打开/未读/外部运行不收）", async () => {
-  const { staleProjectChats, staleAutoSettleChats, parseAutoSettleDays, nextAutoSettleDays } = await import(
+test("自动收尾遵守活跃保护（置顶/打开/未读/外部运行不收）", async () => {
+  const { staleAutoSettleChats, parseAutoSettleDays, nextAutoSettleDays } = await import(
     "../src/sidebar-chats.ts"
   );
   const now = Date.parse("2026-12-07T12:00:00Z");
@@ -648,11 +630,6 @@ test("项目旧对话收尾与自动收尾遵守活跃保护（置顶/打开/未
     session({ sessionId: "other-proj", projectPath: "/repo/b", updatedAt: old }),
   ];
   const protectedKeys = new Set(["claude-code\nold-protected"]);
-  const projStale = staleProjectChats(all, "/repo/a", ["/repo/a-wt/s1"], protectedKeys, now, 14, false);
-  assert.deepEqual(
-    projStale.map((s) => s.sessionId),
-    ["old-safe", "old-wt"],
-  );
 
   assert.deepEqual(staleAutoSettleChats(all, protectedKeys, now, 0), []);
   const auto = staleAutoSettleChats(all, protectedKeys, now, 14);

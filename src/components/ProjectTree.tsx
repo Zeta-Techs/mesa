@@ -1,6 +1,5 @@
 import { Fragment, useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
-  AppWindow,
   Archive,
   Replace,
   Check,
@@ -13,7 +12,6 @@ import {
   ListOrdered,
   ListX,
   Copy,
-  Eraser,
   EyeOff,
   Folder,
   FolderMinus,
@@ -28,12 +26,10 @@ import {
   PinOff,
   Plus,
   Square,
-  SquareArrowOutUpRight,
   SquarePen,
   Settings,
   SquareTerminal,
   Trash2,
-  UserPlus,
   Users,
   X,
 } from "lucide-react";
@@ -87,11 +83,10 @@ import RailTitle from "./RailTitle";
 import CoachTip, { showFloatingCoach } from "./CoachTip";
 import { noteMouseCloseChat } from "./shortcut-nudges";
 import { toast } from "../toast";
-import { AGENTS, type ProjectDto, type RunDto, type SessionMetaDto, type TaskDto, type WorkspaceDto } from "../types";
+import { AGENTS, type ProjectDto, type SessionMetaDto, type TaskDto, type WorkspaceDto } from "../types";
 import {
   AUTO_SETTLE_DAYS_KEY,
   CHAT_PINS_KEY,
-  PROJECT_STALE_DAYS,
   chatDot,
   currentFolderKey,
   nextAutoSettleDays,
@@ -112,7 +107,6 @@ import {
   scratchChats,
   scratchDot,
   staleAutoSettleChats,
-  staleProjectChats,
   staleScratchChats,
   type AutoSettleDays,
   SIDEBAR_CHAT_LIMIT,
@@ -127,7 +121,6 @@ import {
   PROJECT_CHAT_PINS_KEY,
   parseProjectChatPins,
   isProjectPinned,
-  toggleProjectChatPin,
   splitProjectPinned,
   READER_CHATS_SHOWN_KEY,
   STEP_CHATS_HIDDEN_KEY,
@@ -151,9 +144,6 @@ import {
 import { tidySessionTitle } from "../session-title";
 import { openConversation, openQuickChat, prefetchConversation, scratchDir } from "../quick-chat-launch";
 import { projectResumeProfileId } from "../project-agents";
-import { pickResumeProfile } from "../resume-profile";
-import { matchProfileResumeModel, resumeModelChoice } from "../terminal-resume";
-import { loadOfficialAliases } from "../store";
 import { startProjectChat } from "./AskAiModal";
 import { imeBlocksEnter } from "../ime-guard";
 import { compactRelTime, relTime } from "../rel-time";
@@ -167,12 +157,6 @@ import {
   requestSessionLifecycleAction,
 } from "../session-tree-queue";
 import { usePolling } from "../polling";
-import { useClientOpen } from "./ClientOpenDialog";
-import {
-  ExternalTerminalDialog,
-  type ExternalTerminalTarget,
-} from "./ExternalTerminalDialog";
-import { openButtonLabel } from "../client-open";
 /** 各文件夹（项目 / 随手聊）对话展开与否：人手开关过的才记，没碰过的只展开正在聊的那个（sidebar-chats.ts folderOpen） */
 const CHAT_OPEN_KEY = "ccode.projectTreeChats";
 const COLLAPSED_SECTIONS_KEY = "ccode.railCollapsedSections";
@@ -195,7 +179,7 @@ type TreeRow = {
 
 /** 项目树（侧栏展开态）：「项目」标签行 + 搜索 + 按工作方式分组的课题列表。
  *  行点击统一只展开/收起对话列表（团项目展开首行常驻「主对话」入口，普通对话文件夹不加）；行右键可进入项目档案与设置，也可重命名、复制路径、从 Mesa 移除或
- *  清除痕迹 / 删除目录，动作自持，完成后 bump projectsVersion 通知本树与项目页重拉。
+ *  删除目录，动作自持，完成后 bump projectsVersion 通知本树与项目页重拉。
  *  选中高亮吃 contextLabel.projectPath（项目页唯一写入方的「当前项目」镜像）。
  *  行首状态点只认「此刻有 Agent 在跑」（绿点）；待处理黄点归顶栏收件箱与工作台，不在此重复计算。 */
 /** 派发切换后还没轮到「正看着的标签」接过高亮时，点下去的高亮最多再留这么久（ms），免得闪回原来那行 */
@@ -264,8 +248,6 @@ function ProjectTreeBody({
   useEffect(() => {
     if (railSearchReq && useAppStore.getState().takeRailSearch()) setSearchOpen(true);
   }, [railSearchReq]);
-  // 对话菜单「在 X 客户端打开」：哪家的会话交给哪家自己的 GUI 客户端（预检与确认层同对话页）
-  const clientOpen = useClientOpen(true);
   const [menu, setMenu] = useState<{
     x: number;
     y: number;
@@ -447,24 +429,13 @@ function ProjectTreeBody({
     });
   }
   // 项目内置顶不占「显示更多」的段数。
-  const [projectPins, setProjectPins] = useState(() => {
+  const [projectPins] = useState(() => {
     try {
       return parseProjectChatPins(localStorage.getItem(PROJECT_CHAT_PINS_KEY));
     } catch {
       return parseProjectChatPins(null);
     }
   });
-  function toggleProjectPinFor(s: SessionMetaDto) {
-    setProjectPins((prev) => {
-      const next = toggleProjectChatPin(prev, s, false);
-      try {
-        localStorage.setItem(PROJECT_CHAT_PINS_KEY, JSON.stringify(next));
-      } catch {
-        /* 存不下只影响下次启动 */
-      }
-      return next;
-    });
-  }
   // 列出精读对话的课题（READER_CHATS_SHOWN_KEY，2026-11-06）：默认都不列，项目菜单「显示精读对话」逐个打开
   const [readerShown, setReaderShown] = useState<string[]>(() => {
     try {
@@ -744,121 +715,6 @@ function ProjectTreeBody({
     if (next === shown || (!next && !s.customTitle)) return;
     void writeChatMeta(s, { customTitle: next || null });
   }
-  const [externalDialogTarget, setExternalDialogTarget] = useState<ExternalTerminalTarget | null>(
-    null,
-  );
-
-  /** 在外部终端继续：连接 / 模型的挑法同对话页与内嵌接回，打开确认弹窗可切换工作文件夹与完全访问权限 */
-  async function resumeExternalChat(
-    s: SessionMetaDto,
-    project: ProjectDto | null,
-    initialFullAccess?: boolean,
-  ) {
-    try {
-      const settings = useAppStore.getState().settings;
-      const hidden = settings?.hiddenProfiles;
-      const [run, config, codexStatus, officialAliases] = await Promise.all([
-        s.profileId
-          ? Promise.resolve(null)
-          : invoke<RunDto | null>("run_find", {
-              reuseKey: null,
-              agent: s.agent,
-              sessionId: s.sessionId,
-            }).catch(() => null),
-        invoke<{
-          model: string | null;
-          effort: string | null;
-          preferOfficial?: boolean;
-          rawModel?: string | null;
-        }>("session_resume_config", {
-          agent: s.agent,
-          sessionId: s.sessionId,
-          filePath: s.filePath,
-        }).catch(() => null),
-        s.agent === "codex"
-          ? invoke<{ connected: boolean }>("official_account_status", { agentId: "codex" }).catch(() => null)
-          : Promise.resolve(null),
-        loadOfficialAliases().catch(() => ({})),
-      ]);
-      const ownId = s.profileId ?? run?.profileId;
-      const own =
-        ownId && !(hidden ?? []).includes(ownId)
-          ? profiles.find((p) => p.id === ownId && p.agent === s.agent)
-          : undefined;
-      let wishedId = project ? projectResumeProfileId(profiles, project, s.agent) : undefined;
-      if (!wishedId) {
-        wishedId =
-          localStorage.getItem(`ccode.lastProfile.${s.agent}`) ??
-          settings?.defaultProfiles?.[s.agent] ??
-          undefined;
-        try {
-          const last = JSON.parse(localStorage.getItem("ccode.lastLaunch") ?? "null") as
-            | { agentId?: string; profileId?: string }
-            | null;
-          if (last?.agentId === s.agent && last.profileId) wishedId = last.profileId;
-        } catch {
-          /* 损坏的本地记忆不阻断恢复 */
-        }
-      }
-      const hasSessionHint = Boolean(config?.model?.trim() || config?.rawModel?.trim());
-      const profile =
-        own ??
-        pickResumeProfile(profiles, s.agent, s.provider, wishedId, hidden, {
-          ...(s.agent === "codex" && codexStatus ? { officialConnected: codexStatus.connected } : {}),
-          preferOfficial: config?.preferOfficial,
-          matchesModel: hasSessionHint
-            ? (p) =>
-                Boolean(
-                  matchProfileResumeModel(
-                    {
-                      agentId: s.agent,
-                      model: config?.model,
-                      rawModel: config?.rawModel,
-                      officialAliases,
-                    },
-                    p,
-                  ),
-                )
-            : undefined,
-        });
-      let fallbackModel: string | undefined;
-      try {
-        const last = JSON.parse(localStorage.getItem("ccode.lastLaunch") ?? "null") as
-          | { agentId?: string; profileId?: string; model?: string }
-          | null;
-        if (last?.agentId === s.agent && (!last.profileId || last.profileId === profile?.id)) {
-          fallbackModel = resumeModelChoice(last.model, profile);
-        }
-      } catch {
-        /* 损坏的本地记忆不阻断恢复 */
-      }
-      const matched = matchProfileResumeModel(
-        {
-          agentId: s.agent,
-          model: config?.model,
-          rawModel: config?.rawModel,
-          officialAliases,
-        },
-        profile,
-      );
-      const model = matched?.model ?? fallbackModel ?? profile?.models?.[0] ?? null;
-      setExternalDialogTarget({
-        kind: "resume",
-        agentId: s.agent,
-        sessionId: s.sessionId,
-        title: tidySessionTitle(s).title,
-        initialCwd: s.cwd ?? s.projectPath,
-        profile: profile ?? null,
-        initialModel: model,
-        initialEffort: matched?.effortEmbedded ? null : (config?.effort ?? null),
-        provider: s.provider ?? null,
-        baseUrl: profile?.baseUrl ?? null,
-        initialFullAccess,
-      });
-    } catch (e) {
-      toast(`打开外部终端失败：${String(e)}`, "error");
-    }
-  }
   function chatMenuItems(s: SessionMetaDto, project: ProjectDto | null): ContextMenuItem[] {
     const holder = useAppStore
       .getState()
@@ -971,24 +827,6 @@ function ProjectTreeBody({
               toggleChatPinFor(chatKey(s));
             },
           },
-      // 项目内置顶（2026-11-05）：只给课题里的、没钉到树最上面「置顶」的
-      ...(!chatPins.includes(chatKey(s)) && inRegisteredProject(s)
-        ? [
-            isProjectPinned(s, projectPins, false)
-              ? {
-                  label: "取消项目内置顶",
-                  icon: PinOff,
-                  title: "放回项目里按最近活动排",
-                  onSelect: () => toggleProjectPinFor(s),
-                }
-              : {
-                  label: "在项目里置顶",
-                  icon: Pin,
-                  title: "留在这个项目的最上面，不被新对话挤进「显示更多」",
-                  onSelect: () => toggleProjectPinFor(s),
-                },
-          ]
-        : []),
       {
         label: "重命名",
         icon: Pencil,
@@ -1024,29 +862,6 @@ function ProjectTreeBody({
         },
       },
       { separator: true },
-      {
-        label: "在对话页查看",
-        icon: MessagesSquare,
-        title: "看完整过程、导出",
-        onSelect: () => {
-          const st = useAppStore.getState();
-          st.setOpenSessionReq({ agent: s.agent, sessionId: s.sessionId });
-          st.setPage("sessions");
-        },
-      },
-      {
-        label: "在外部终端继续",
-        icon: SquareArrowOutUpRight,
-        hint: useAppStore.getState().settings?.externalTerminalFullAccess ? "完全访问" : undefined,
-        title: "选择或确认工作文件夹与完全访问权限，在设置里选的外部终端里接着聊",
-        onSelect: () => void resumeExternalChat(s, project),
-      },
-      ...clientOpen.sessionClients(s.agent).map((c) => ({
-        label: openButtonLabel(c, "session"),
-        icon: AppWindow,
-        title: `交给 ${c.display} 接着聊`,
-        onSelect: () => clientOpen.openSession(s, !!holder?.running, c.clientId),
-      })),
       {
         label: "删除",
         icon: Trash2,
@@ -2292,41 +2107,6 @@ function ProjectTreeBody({
         icon: pinned ? PinOff : Pin,
         onSelect: () => togglePinFor(row),
       },
-      {
-        label: "在对话页看全部对话",
-        icon: MessagesSquare,
-        title: "对话页只列这个课题的对话，能搜、能整理",
-        onSelect: () => {
-          const st = useAppStore.getState();
-          st.setSessionsProjectPathReq(row.repoPath);
-          st.setPage("sessions");
-        },
-      },
-      ...(row.project
-        ? [
-            {
-              label: "请几家研讨…",
-              icon: Users,
-              title: "同一个问题请二到四家不同模型的 AI 只读作答、互相补充，结论由你记；进行中和最近几天的挂在这个项目下面",
-              onSelect: () => useAppStore.getState().openConsult({ projectRoot: row.repoPath }),
-            },
-          ]
-        : []),
-      // 普通对话文件夹：可随时从这里请专家团进来
-      ...(row.project && kindByKey[pathKey(row.repoPath, IS_WINDOWS)] === "chat"
-        ? [
-            {
-              label: "请专家团进来…",
-              icon: UserPlus,
-              title: "到专家团页挑一个团请进这个文件夹",
-              onSelect: () => {
-                const st = useAppStore.getState();
-                st.setTeamTargetProject({ path: row.repoPath, name: row.project!.name });
-                st.setPage("workbench");
-              },
-            },
-          ]
-        : []),
       ...(hasReaderChats(sessions, row.repoPath, IS_WINDOWS, terminalRunInputs)
         ? [
             {
@@ -2362,37 +2142,6 @@ function ProjectTreeBody({
           row.project &&
           setRenameTarget({ path: row.repoPath, name: row.project!.name }),
       },
-      ...(() => {
-        const wtRoots = worktreesOf.get(pathKey(row.repoPath, IS_WINDOWS)) ?? [];
-        const stale = staleProjectChats(
-          unpinnedSessions,
-          row.repoPath,
-          wtRoots,
-          protectedSessionKeys,
-          Date.now(),
-          PROJECT_STALE_DAYS,
-          IS_WINDOWS,
-        );
-        return [
-          {
-            label:
-              stale.length > 0
-                ? `收尾 ${PROJECT_STALE_DAYS} 天没动的对话（${stale.length} 段）`
-                : `收尾 ${PROJECT_STALE_DAYS} 天没动的对话`,
-            icon: Archive,
-            disabled: stale.length === 0,
-            title:
-              stale.length > 0
-                ? "将久未活跃的旧对话归档收起；置顶、开着、运行中、未读对话受保护不动，在对话页「已归档」可随时找回"
-                : `没有超过 ${PROJECT_STALE_DAYS} 天没动的旧对话`,
-            onSelect: () =>
-              void archiveStaleProject(
-                row.project?.name || row.repoPath.split(/[\\/]/).pop() || row.repoPath,
-                stale,
-              ),
-          },
-        ];
-      })(),
       {
         label: revealFolderLabel(IS_MAC, IS_WINDOWS),
         icon: FolderOpen,
@@ -2456,13 +2205,6 @@ function ProjectTreeBody({
         onSelect: () => row.project && void removeRegistration(row),
       },
       {
-        label: "清除 Mesa 痕迹…",
-        icon: Eraser,
-        danger: true,
-        title: "保留文件夹与你的全部文件；清掉工作区、.ccode 与注册记录",
-        onSelect: () => void purgeTraces(row),
-      },
-      {
         label: "删除项目目录…",
         icon: Trash2,
         danger: true,
@@ -2485,27 +2227,6 @@ function ProjectTreeBody({
       reload();
     } catch (reason) {
       toast(`移除失败：${String(reason)}`, "error");
-    }
-  }
-
-  /** 清除 Mesa 痕迹（中间档）：文件夹与用户文件保留；工作区/分支彻底删，.ccode 入回收站，注册摘除 */
-  async function purgeTraces(row: TreeRow) {
-    if (
-      !(await confirmDialog(
-        `清除「${row.name}」的 Mesa 痕迹？\n\n` +
-          `你的文件保留；Mesa 的档案卡移入回收站，工作区与分支彻底删除。先关掉这个项目里正在运行的对话。`,
-        { danger: true },
-      ))
-    )
-      return;
-    try {
-      const msg = await invoke<string>("purge_project_traces", {
-        path: row.repoPath,
-      });
-      toast(msg);
-      reload();
-    } catch (reason) {
-      toast(String(reason), "error");
     }
   }
 
@@ -2794,17 +2515,6 @@ function ProjectTreeBody({
     ];
   }
 
-  async function archiveStaleProject(projectLabel: string, stale: SessionMetaDto[]) {
-    if (
-      !(await confirmDialog(
-        `收尾「${projectLabel}」里 ${stale.length} 段超过 ${PROJECT_STALE_DAYS} 天没动的对话？\n\n` +
-          `记录不删，在对话页「已归档」里随时能找回；置顶、开着、运行中与未读对话不受影响。`,
-      ))
-    )
-      return;
-    await archiveChats(stale, `「${projectLabel}」旧对话`);
-  }
-
   async function archiveStale(stale: SessionMetaDto[]) {
     if (
       !(await confirmDialog(
@@ -3057,11 +2767,6 @@ function ProjectTreeBody({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-rail-search-open={searchOpen || undefined}>
-      {clientOpen.dialog}
-      <ExternalTerminalDialog
-        target={externalDialogTarget}
-        onClose={() => setExternalDialogTarget(null)}
-      />
       {/* 顶边 6px、底边 12px 渐隐：往下滚时上面的行淡出，不在上面的导航下面硬切半行，底下的行也不撞上工具栏分隔线；
           底部留 12px 内边距，滚到底时最后一行落在渐隐区上面。分节标签（置顶 / 其他打开的 / 项目）的左缘对齐上面导航图标的左缘（16px）。
           键盘（2026-10-24）：光标在树里时 ↑↓ / Home / End 走行，回车打开，← → 收起 / 展开课题，在对话上按 ← 回到它的课题 */}

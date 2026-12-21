@@ -162,7 +162,7 @@ fn db_at(path: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
-// 幂等建表：delete_workspaces_for_repo 可能拿到只建过 projects 表的连接（同一 app.db）
+// 幂等建表：调用方可能拿到只建过 projects 表的连接（同一 app.db）
 fn ensure_workspaces_table(conn: &Connection) -> Result<(), String> {
     let has_table: bool = conn
         .query_row(
@@ -1397,29 +1397,6 @@ pub(crate) fn workspaces_of_repo(
         .into_iter()
         .filter(|w| crate::paths::canonical_path_key(&w.repo_path) == repo_key)
         .collect())
-}
-
-/// 删除某仓库的全部工作区，返回已删工作区名清单。
-/// 供 projects::reset_project_mesa_traces 清理项目 Mesa 痕迹用：属删除语义，允许 force 移除
-/// worktree；任一失败即中止（已删的不回滚），错误信息里说明已删哪些。
-pub(crate) fn delete_workspaces_for_repo(
-    conn: &Connection,
-    repo: &Path,
-) -> Result<Vec<String>, String> {
-    let targets = workspaces_of_repo(conn, repo)?;
-    let mut deleted: Vec<String> = Vec::new();
-    for w in &targets {
-        if let Err(e) = delete_impl(conn, &w.id) {
-            let done = if deleted.is_empty() {
-                "尚无工作区被删除".to_string()
-            } else {
-                format!("已删除的工作区：{}", deleted.join("、"))
-            };
-            return Err(format!("删除工作区「{}」失败: {e}；{done}", w.name));
-        }
-        deleted.push(w.name.clone());
-    }
-    Ok(deleted)
 }
 
 /// 项目目录已移入回收站后，仅移除对应工作区数据库记录与交付评审痕迹（绝不执行永久删除）。

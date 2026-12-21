@@ -1141,7 +1141,6 @@ pub fn run() {
             projects::get_project_agent_binding,
             projects::remove_project,
             projects::delete_project_dir,
-            projects::purge_project_traces,
             projects::read_project_config,
             projects::project_set_session_injection,
             projects::read_project_status,

@@ -341,7 +341,7 @@ test("点一段对话交给 openConversation，项目给这家设的连接一并
   }
 });
 
-test("「显示更多」在原地多列、列完了出「收起」；节头 ⋯ 能去对话页看全部；随手聊点开才列，展开记下来", async () => {
+test("「显示更多」在原地多列、列完了出「收起」；随手聊点开才列，展开记下来", async () => {
   const view = await renderTree();
   try {
     await view.act(async () => view.button("显示更多").click());
@@ -351,9 +351,10 @@ test("「显示更多」在原地多列、列完了出「收起」；节头 ⋯ 
     await view.act(async () => view.button("收起").click());
     assert.ok(!view.chatGroup("综述流程测试")!.textContent?.includes("镁硫电池第0篇精读"));
     await view.act(async () => view.button("综述流程测试 的更多操作").click());
-    await view.act(async () => view.button("在对话页看全部对话").click());
-    assert.equal(view.reqs.projectPath, PROJECT.path);
-    assert.ok(view.pages.includes("sessions"));
+    for (const gone of ["在对话页看全部对话", "请几家研讨…", "请专家团进来…", "清除 Mesa 痕迹…"]) {
+      assert.ok(!Array.from(view.host.querySelectorAll("button")).some((b) => b.textContent?.includes(gone)), `菜单不应再出现「${gone}」`);
+    }
+    assert.ok(!Array.from(view.host.querySelectorAll("button")).some((b) => b.textContent?.includes("没动的对话")), "菜单不应再出现「收尾 N 天没动的对话」");
     await view.act(async () => view.button("展开「随手聊」的对话").click());
     const scratch = view.chatGroup("随手聊");
     assert.ok(scratch);
@@ -456,14 +457,14 @@ test("不再按科研 / 编程 / 工作分组：课题平铺成节，没在聊�
   }
 });
 
-test("每段对话行尾有 ⋯：和右键同一份菜单（重命名 / 归档 / 在对话页查看）", async () => {
+test("每段对话行尾有 ⋯：和右键同一份精简菜单（不再重复项目内置顶、对话页、外部终端与客户端入口）", async () => {
   const view = await renderTree();
   try {
     await view.act(async () => view.button("「镁硫电池第3篇精读」的更多操作").click());
-    for (const item of ["重命名", "归档", "在对话页查看"]) view.button(item);
-    await view.act(async () => view.button("在对话页查看").click());
-    assert.deepEqual(view.reqs.openSession, { agent: "claude-code", sessionId: "r3" });
-    assert.ok(view.pages.includes("sessions"));
+    for (const item of ["在右侧分屏打开", "分叉成新对话", "置顶", "重命名", "归档", "删除"]) view.button(item);
+    for (const gone of ["在项目里置顶", "在对话页查看", "在外部终端继续"]) {
+      assert.ok(!Array.from(view.host.querySelectorAll("button")).some((b) => b.textContent?.includes(gone)), `对话菜单不应再出现「${gone}」`);
+    }
   } finally {
     await view.close();
   }
@@ -1354,7 +1355,7 @@ test("分叉标签还没认出新会话时挂在原对话下面，标题去掉�
   }
 });
 
-test("项目内对话平铺，步骤对话可手动置顶", async () => {
+test("项目内对话平铺，不再提供「在项目里置顶」重复入口", async () => {
   const view = await renderTree({
     sessions: [
       ...reviewChats,
@@ -1367,14 +1368,13 @@ test("项目内对话平铺，步骤对话可手动置顶", async () => {
     assert.ok(Array.from(group.querySelectorAll("[data-chat-key]")).some((row) => row.getAttribute("data-chat-key") === "claude-code\nst1"));
     assert.equal(group.querySelector("[data-step-drop]"), null);
     await view.act(async () => view.button("「文献检索」的更多操作").click());
-    await view.act(async () => view.button("在项目里置顶").click());
-    assert.equal(group.querySelector("[data-chat-key]")?.getAttribute("data-chat-key"), "claude-code\nst1");
+    assert.ok(!Array.from(view.host.querySelectorAll("button")).some((b) => b.textContent?.includes("在项目里置顶")));
   } finally {
     await view.close();
   }
 });
 
-test("课题下挂研讨：进行中的在最上面带光标，点了打开研讨页；节头 ⋯ 能「请几家研讨…」", async () => {
+test("课题下挂研讨：进行中的在最上面带光标，点了打开研讨页；节头 ⋯ 不再保留「请几家研讨…」", async () => {
   const now = Date.now();
   const consult = (id: string, title: string, extra: Record<string, unknown> = {}) => ({
     id,
@@ -1418,8 +1418,7 @@ test("课题下挂研讨：进行中的在最上面带光标，点了打开研�
     await view.act(async () => first.click());
     assert.deepEqual(opened, [[PROJECT.path, "c1"]]);
     await view.act(async () => view.button("综述流程测试 的更多操作").click());
-    await view.act(async () => view.button("请几家研讨…").click());
-    assert.deepEqual(asked, [{ projectRoot: PROJECT.path }]);
+    assert.ok(!Array.from(view.host.querySelectorAll("button")).some((b) => b.textContent?.includes("请几家研讨…")));
   } finally {
     await view.close();
   }
