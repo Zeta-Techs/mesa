@@ -9,52 +9,21 @@ import {
 } from "./ComposerPetArt";
 import type { EffortTone } from "../effort-depth";
 import {
-  INITIAL_KEY_BURST,
-  INITIAL_POKE_TRACKER,
-  INITIAL_TAP_BURST,
-  PET_AI_TAP_INTERVAL_MS,
-  PET_COFFEE_BOOST_MS,
-  PET_DONE_REACTION_MS,
-  PET_DRAG_THRESHOLD_PX,
-  PET_KEY_SPARK_MS,
-  PET_KEY_TAP_HOLD_MS,
-  PET_OOPS_REACTION_MS,
-  PET_PEEK_MS,
-  PET_PROP_REACTION_MS,
-  PET_SPROUT_BLOOM_MS,
-  PET_STRETCH_MS,
-  PET_STROLL_LEG_MS,
-  PET_STROLL_PAUSE_MS,
-  PET_SUPER_FOCUS_MS,
-  PET_TAP_BURST_MS,
-  advanceTapBurst,
-  clampPetOffsetX,
-  composerPetLabel,
-  composerPetStyleFor,
-  habitatPropLabel,
-  isPointNearPet,
-  keyboardTapSide,
-  nextAutonomousDelayMs,
-  nextHabitatProp,
-  nextKeyBurstState,
-  nextPokeState,
-  pickAutonomousAction,
-  resetPokeCombo,
-  resolveAutoHabitatProp,
-  resolveComposerPetPose,
-  resolveNativeDoubleClick,
-  resolvePetIdleSleepMs,
-  resolvePropDrop,
-  resolveRunEndOutcome,
-  snapPetOffsetX,
+  INITIAL_KEY_BURST, INITIAL_POKE_TRACKER, INITIAL_TAP_BURST,
+  PET_AI_TAP_INTERVAL_MS, PET_COFFEE_BOOST_MS, PET_DONE_REACTION_MS,
+  PET_DRAG_THRESHOLD_PX, PET_KEY_SPARK_MS, PET_KEY_TAP_HOLD_MS,
+  PET_OOPS_REACTION_MS, PET_PEEK_MS, PET_PROP_REACTION_MS,
+  PET_SPROUT_BLOOM_MS, PET_STRETCH_MS, PET_STROLL_LEG_MS,
+  PET_STROLL_PAUSE_MS, PET_SUPER_FOCUS_MS, PET_TAP_BURST_MS,
+  advanceTapBurst, clampPetOffsetX, composerPetLabel, composerPetStyleFor,
+  computePropRunDurationMs, habitatPropLabel, isPointNearPet, keyboardTapSide,
+  nextAutonomousDelayMs, nextHabitatProp, nextKeyBurstState, nextPokeState,
+  pickAutonomousAction, resetPokeCombo, resolveAutoHabitatProp,
+  resolveComposerPetPose, resolveNativeDoubleClick, resolvePetIdleSleepMs,
+  resolvePropDrop, resolveRunEndOutcome, shouldPetFetchProp, snapPetOffsetX,
   toggleComposerPetStyle,
-  type ComposerPetStyle,
-  type EquippedProp,
-  type HabitatProp,
-  type KeyBurstTracker,
-  type PetOutcomeKind,
-  type PokeTracker,
-  type TapBurstState,
+  type ComposerPetStyle, type EquippedProp, type HabitatProp,
+  type KeyBurstTracker, type PetOutcomeKind, type PokeTracker, type TapBurstState,
 } from "../composer-pet";
 import { useAppStore } from "../store";
 
@@ -142,6 +111,7 @@ export default function ComposerPet({
   const [coffeeBoost, setCoffeeBoost] = useState(false);
   const [sproutBloomed, setSproutBloomed] = useState(false);
   const [propReaction, setPropReaction] = useState<{ prop: HabitatProp; seq: number } | null>(null);
+  const [fetchingProp, setFetchingProp] = useState<{ prop: HabitatProp; durationMs: number } | null>(null);
   const [propDrag, setPropDrag] = useState<{
     prop: HabitatProp;
     clientX: number;
@@ -180,6 +150,7 @@ export default function ComposerPet({
   const coffeeTimerRef = useRef<number | null>(null);
   const bloomTimerRef = useRef<number | null>(null);
   const reactionTimerRef = useRef<number | null>(null);
+  const fetchTimerRef = useRef<number | null>(null);
   const dragRef = useRef<{
     pointerId: number;
     startClientX: number;
@@ -237,15 +208,14 @@ export default function ComposerPet({
     if (returnedToChat || switchedTab) wakeFromUserOpen();
   }, [appPage, activeTabId]);
 
+  function stopPropFetch() {
+    if (fetchTimerRef.current) { window.clearTimeout(fetchTimerRef.current); fetchTimerRef.current = null; }
+    setFetchingProp(null);
+  }
   function stopAutonomousMotion() {
-    if (autonomousTimerRef.current) {
-      window.clearTimeout(autonomousTimerRef.current);
-      autonomousTimerRef.current = null;
-    }
-    if (strollTimersRef.current.length > 0) {
-      strollTimersRef.current.forEach((id) => window.clearTimeout(id));
-      strollTimersRef.current = [];
-    }
+    if (autonomousTimerRef.current) { window.clearTimeout(autonomousTimerRef.current); autonomousTimerRef.current = null; }
+    strollTimersRef.current.forEach((id) => window.clearTimeout(id));
+    strollTimersRef.current = [];
     setStretching(false);
     setAutoWalkDir(null);
     setRoamOffsetX(0);
@@ -273,6 +243,7 @@ export default function ComposerPet({
     propDragRef.current = null;
     setPropDrag(null);
     setMenuOpen(false);
+    stopPropFetch();
     stopAutonomousMotion();
     if (tapBurstRef.current.count >= 2) {
       settleDoubleTap();
@@ -362,7 +333,7 @@ export default function ComposerPet({
     const typingStarted = typing && !prevTypingRef.current;
     prevTypingRef.current = typing;
     const activeEvent =
-      running || awaiting || Boolean(draggingDir) || pokeActive || userKeyActive || typingStarted || Boolean(outcome);
+      running || awaiting || Boolean(draggingDir) || Boolean(fetchingProp) || pokeActive || userKeyActive || typingStarted || Boolean(outcome);
     if (activeEvent) {
       if (idleSleeping || lullaby) {
         setIdleSleeping(false);
@@ -386,6 +357,7 @@ export default function ComposerPet({
     running,
     awaiting,
     draggingDir,
+    fetchingProp,
     pokeActive,
     userKeyActive,
     outcome,
@@ -400,17 +372,8 @@ export default function ComposerPet({
 
   // 极低频自主小动作（清醒空闲每 2–3 分钟偶发伸懒腰或沿框顶溜达几步再回右角；打盹期间安睡、任何真实交互立即让位）
   const autonomousBusy =
-    running ||
-    awaiting ||
-    Boolean(draggingDir) ||
-    pokeActive ||
-    userKeyActive ||
-    yielding ||
-    menuOpen ||
-    Boolean(propDrag) ||
-    superFocus ||
-    Boolean(outcome) ||
-    sleeping;
+    running || awaiting || Boolean(draggingDir) || Boolean(fetchingProp) || pokeActive ||
+    userKeyActive || yielding || menuOpen || Boolean(propDrag) || superFocus || Boolean(outcome) || sleeping;
   useEffect(() => {
     if (autonomousBusy) {
       stopAutonomousMotion();
@@ -499,19 +462,9 @@ export default function ComposerPet({
 
   useEffect(
     () => () => {
-      if (tapTimerRef.current) window.clearTimeout(tapTimerRef.current);
-      if (pokeTimerRef.current) window.clearTimeout(pokeTimerRef.current);
-      if (outcomeTimerRef.current) window.clearTimeout(outcomeTimerRef.current);
-      if (sparkTimerRef.current) window.clearTimeout(sparkTimerRef.current);
-      if (wakeTimerRef.current) window.clearTimeout(wakeTimerRef.current);
-      if (focusTimerRef.current) window.clearTimeout(focusTimerRef.current);
-      if (idleTimerRef.current) window.clearTimeout(idleTimerRef.current);
-      if (autonomousTimerRef.current) window.clearTimeout(autonomousTimerRef.current);
+      [tapTimerRef, pokeTimerRef, outcomeTimerRef, sparkTimerRef, wakeTimerRef, focusTimerRef, idleTimerRef, autonomousTimerRef, keyTapTimerRef, coffeeTimerRef, bloomTimerRef, reactionTimerRef, fetchTimerRef]
+        .forEach((r) => { if (r.current) window.clearTimeout(r.current); });
       strollTimersRef.current.forEach((id) => window.clearTimeout(id));
-      if (keyTapTimerRef.current) window.clearTimeout(keyTapTimerRef.current);
-      if (coffeeTimerRef.current) window.clearTimeout(coffeeTimerRef.current);
-      if (bloomTimerRef.current) window.clearTimeout(bloomTimerRef.current);
-      if (reactionTimerRef.current) window.clearTimeout(reactionTimerRef.current);
     },
     [],
   );
@@ -554,6 +507,28 @@ export default function ComposerPet({
   const prop: HabitatProp = manualProp ?? autoHabitat.prop;
   const lateNightLampActive = manualProp === null && equippedProp === null && autoHabitat.lateNightLamp;
   const nextProp = nextHabitatProp(equippedProp ?? prop);
+
+  function callPetToProp(target: HabitatProp) {
+    stopAutonomousMotion();
+    clearPendingTap();
+    stopPropFetch();
+    setMenuOpen(false);
+    setIdleSleeping(false);
+    setLullaby(false);
+    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      setOffsetX(0);
+      applyPropToPet(target);
+      return;
+    }
+    const durationMs = computePropRunDurationMs(offsetX);
+    setFetchingProp({ prop: target, durationMs });
+    fetchTimerRef.current = window.setTimeout(() => {
+      fetchTimerRef.current = null;
+      setFetchingProp(null);
+      setOffsetX(0);
+      applyPropToPet(target);
+    }, durationMs);
+  }
 
   function cycleProp() {
     const next = nextHabitatProp(equippedProp ?? prop);
@@ -732,6 +707,7 @@ export default function ComposerPet({
   const typingFrame = userKeyActive ? tapStep % 2 : aiTapPhase;
   const pose = resolveComposerPetPose({
     draggingDir,
+    fetchingProp: Boolean(fetchingProp),
     propHovering: Boolean(propDrag?.overPet),
     pokeActive,
     outcomeKind: outcome?.kind ?? null,
@@ -750,7 +726,8 @@ export default function ComposerPet({
   // 平时保持纯像素干净克制，不常驻发光星标；仅 3 连点触发彩蛋时亮起
   const showSparkle = superFocus;
   const crystalColor = effortTone ? BOT_CRYSTAL_BY_TONE[effortTone] : BOT_CRYSTAL_BY_TONE.default;
-  const visualOffsetX = offsetX + roamOffsetX;
+  const visualOffsetX = fetchingProp ? 0 : offsetX + roamOffsetX;
+  const awayFromProp = shouldPetFetchProp(offsetX);
 
   return (
     <div
@@ -775,14 +752,18 @@ export default function ComposerPet({
         e.preventDefault();
         e.stopPropagation();
         clearPendingTap();
+        stopPropFetch();
         stopAutonomousMotion();
         setMenuOpen(true);
       }}
     >
-      {/* 宠物本体单元（随拖拽或空闲偶发溜达水平漫步，携带右键菜单与已装备的小键盘 / 暖灯） */}
+      {/* 宠物本体单元（随拖拽、空闲溜达或点击摆件召回水平移动，携带右键菜单与已装备的小键盘 / 暖灯） */}
       <div
-        className={`ccode-pet-unit ${autoWalkDir ? "is-roaming" : ""}`}
-        style={{ transform: `translate3d(${visualOffsetX}px, 0, 0)` }}
+        className={`ccode-pet-unit ${fetchingProp ? "is-fetching" : autoWalkDir ? "is-roaming" : ""}`}
+        style={{
+          transform: `translate3d(${visualOffsetX}px, 0, 0)`,
+          transitionDuration: fetchingProp ? `${fetchingProp.durationMs}ms` : undefined,
+        }}
       >
         {/* 仅右键呼出的精简操作菜单，平时互动零弹窗不挡对话 */}
         {menuOpen && !yielding && (
@@ -857,6 +838,7 @@ export default function ComposerPet({
                 onClick={(e) => {
                   e.stopPropagation();
                   setMenuOpen(false);
+                  stopPropFetch();
                   setOffsetX(0);
                 }}
                 className="ccode-pet-menu-item"
@@ -918,6 +900,7 @@ export default function ComposerPet({
           }}
           onPointerDown={(e) => {
             if (e.button !== 0 || yielding) return;
+            stopPropFetch();
             stopAutonomousMotion();
             const now = Date.now();
             if (tapTimerRef.current !== null && tapBurstRef.current.count > 0) {
@@ -1093,12 +1076,17 @@ export default function ComposerPet({
           data-pet-prop={prop}
           data-bloomed={prop === "sprout" && sproutBloomed ? "1" : undefined}
           data-late-night-lamp={lateNightLampActive ? "1" : undefined}
+          data-called={fetchingProp?.prop === prop ? "1" : undefined}
           data-dragging={propDrag ? "1" : undefined}
-          aria-label={`桌角摆件：${habitatPropLabel(prop)}，点击切换，按住拖给宠物互动`}
+          aria-label={awayFromProp ? `桌角摆件：${habitatPropLabel(prop)}，点击叫宠物跑过来互动，按住拖给宠物互动` : `桌角摆件：${habitatPropLabel(prop)}，点击切换，按住拖给宠物互动`}
           title={
-            lateNightLampActive
-              ? "深夜陪读暖色台灯 · 点击换摆件 · 按住拖给宠物常驻伴读"
-              : `${habitatPropLabel(prop)} · 点击换摆件 · 按住拖给宠物互动`
+            fetchingProp
+              ? `${habitatPropLabel(prop)} · 正在跑过来…`
+              : awayFromProp
+                ? `${habitatPropLabel(prop)} · 点击叫它跑过来互动 · 按住拖给宠物互动`
+                : lateNightLampActive
+                  ? "深夜陪读暖色台灯 · 点击换摆件 · 按住拖给宠物常驻伴读"
+                  : `${habitatPropLabel(prop)} · 点击换摆件 · 按住拖给宠物互动`
           }
           disabled={yielding}
           onPointerDown={(e) => {
@@ -1153,10 +1141,9 @@ export default function ComposerPet({
           }}
           onClick={(e) => {
             e.stopPropagation();
-            if (suppressPropClickRef.current) {
-              suppressPropClickRef.current = false;
-              return;
-            }
+            if (suppressPropClickRef.current) { suppressPropClickRef.current = false; return; }
+            if (fetchingProp) return;
+            if (awayFromProp) { callPetToProp(prop); return; }
             cycleProp();
           }}
           className="ccode-pet-prop-btn"

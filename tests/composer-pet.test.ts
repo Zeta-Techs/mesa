@@ -16,6 +16,7 @@ import {
   composerPetFailedKey,
   composerPetLabel,
   composerPetStyleFor,
+  computePropRunDurationMs,
   habitatPropLabel,
   isPointNearPet,
   keyboardTapSide,
@@ -32,6 +33,7 @@ import {
   resolvePetIdleSleepMs,
   resolvePropDrop,
   resolveRunEndOutcome,
+  shouldPetFetchProp,
   snapPetOffsetX,
   toggleComposerPetStyle,
 } from "../src/composer-pet.ts";
@@ -290,4 +292,28 @@ test("任务结束情绪判定、极低频自主小动作、高速连敲火星�
   assert.equal(resolvePetIdleSleepMs(2), 120_000);
   assert.equal(resolvePetIdleSleepMs(5), 120_000);
   assert.equal(resolvePetIdleSleepMs(6), 600_000);
+});
+
+test("宠物被拖走后点桌角摆件：判定离角、按距离计算奔跑时长、奔跑姿势优先", () => {
+  assert.equal(shouldPetFetchProp(0), false);
+  assert.equal(shouldPetFetchProp(-PET_HOME_SNAP_PX), false);
+  assert.equal(shouldPetFetchProp(-PET_HOME_SNAP_PX - 1), true);
+  assert.equal(shouldPetFetchProp(Number.NaN), false);
+
+  assert.equal(computePropRunDurationMs(-20), 260);
+  assert.equal(computePropRunDurationMs(-210), 500);
+  assert.equal(computePropRunDurationMs(-800), 900);
+  assert.equal(computePropRunDurationMs(Number.NaN), 260);
+
+  const base = {
+    draggingDir: null as "left" | "right" | null,
+    pokeActive: false,
+    waking: false,
+    awaiting: false,
+    running: false,
+    typing: false,
+    idleSleeping: true,
+  };
+  assert.equal(resolveComposerPetPose({ ...base, fetchingProp: true, pokeActive: true }), "walkRight");
+  assert.equal(resolveComposerPetPose({ ...base, fetchingProp: true, draggingDir: "left" }), "walkLeft");
 });

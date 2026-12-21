@@ -6378,6 +6378,10 @@ select:focus-visible {
 .ccode-pet-unit.is-roaming {
   transition: transform 1.2s linear;
 }
+.ccode-pet-unit.is-fetching {
+  transition-property: transform;
+  transition-timing-function: linear;
+}
 .ccode-pet-actor {
   position: relative;
   display: inline-flex;
@@ -6733,6 +6737,13 @@ select:focus-visible {
 .ccode-pet-prop-btn[data-late-night-lamp="1"] {
   filter: drop-shadow(0 0 5px rgb(245 184 61 / 0.48));
 }
+.ccode-pet-prop-btn[data-called="1"] {
+  animation: ccode-pet-prop-beckon 420ms ease-in-out infinite;
+}
+@keyframes ccode-pet-prop-beckon {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-2.5px) scale(1.1); }
+}
 @keyframes ccode-pet-sprout-sway {
   0%, 100% { transform: rotate(0deg); }
   35% { transform: rotate(-3deg); }
@@ -6836,6 +6847,8 @@ select:focus-visible {
   .ccode-pet-actor.is-peeking,
   .ccode-pet-actor.is-stretching,
   .ccode-pet-unit.is-roaming,
+  .ccode-pet-unit.is-fetching,
+  .ccode-pet-prop-btn[data-called="1"],
   .ccode-pet-outcome-done,
   .ccode-pet-outcome-oops,
   .ccode-pet-menu,

@@ -55,6 +55,10 @@ export const PET_STROLL_LEG_MS = 1_200;
 export const PET_STROLL_PAUSE_MS = 900;
 /** 高速连敲键盘蹦出像素火星的展示时长（毫秒） */
 export const PET_KEY_SPARK_MS = 420;
+/** 把宠物拖走后点击桌角摆件，它跑回来互动的速度与时长上下限 */
+export const PET_FETCH_SPEED_PX_PER_S = 420;
+export const PET_FETCH_MIN_MS = 260;
+export const PET_FETCH_MAX_MS = 900;
 
 const PET_AUTONOMOUS_MIN_MS = 120_000;
 const PET_AUTONOMOUS_MAX_MS = 180_000;
@@ -323,6 +327,19 @@ export function snapPetOffsetX(offsetX: number): number {
   return offsetX;
 }
 
+/** 宠物是否已被拖离右角桌角摆件（点击摆件时应招它跑回来互动而非原地切换） */
+export function shouldPetFetchProp(offsetX: number): boolean {
+  return Number.isFinite(offsetX) && offsetX < -PET_HOME_SNAP_PX;
+}
+
+/** 根据离桌角摆件的水平距离计算奔跑时长（毫秒），兼顾短距轻快与长距不拖沓 */
+export function computePropRunDurationMs(offsetX: number): number {
+  if (!Number.isFinite(offsetX)) return PET_FETCH_MIN_MS;
+  const dist = Math.abs(offsetX);
+  const raw = Math.round((dist / PET_FETCH_SPEED_PX_PER_S) * 1000);
+  return Math.max(PET_FETCH_MIN_MS, Math.min(PET_FETCH_MAX_MS, raw));
+}
+
 export type PetOutcomeKind = "done" | "oops" | "peek";
 
 /** 从聊天通道/启动失败/限流/连接异常拼出稳定的宠物报错标识（无异常时返回 null） */
@@ -410,6 +427,8 @@ export function nextKeyBurstState(
 
 export interface ComposerPetPoseInput {
   draggingDir: "left" | "right" | null;
+  /** 被点击的桌角摆件召回，正在向右跑过来完成互动 */
+  fetchingProp?: boolean;
   /** 玩家正拖着摆件悬停在宠物附近，准备递给它 */
   propHovering?: boolean;
   pokeActive: boolean;
@@ -434,6 +453,7 @@ export interface ComposerPetPoseInput {
 export function resolveComposerPetPose(input: ComposerPetPoseInput): BuddyPose {
   if (input.draggingDir === "left") return "walkLeft";
   if (input.draggingDir === "right") return "walkRight";
+  if (input.fetchingProp) return "walkRight";
   if (input.propHovering) return "wave";
   if (input.pokeActive) return "happy";
   if (input.outcomeKind === "oops") return "oops";
