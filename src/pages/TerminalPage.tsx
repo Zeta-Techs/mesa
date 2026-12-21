@@ -5252,6 +5252,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                 open={overviewAnchor !== null}
                 anchorRect={overviewAnchor}
                 triggerRef={overviewTriggerRef}
+                projectRoot={resolvedProjectRoot}
+                cwdLabel={isScratchCwd(activeCwd) ? "随手聊" : basename(activeCwd) || activeCwd}
                 summary={rightPaneSummary}
                 git={{
                   cwd: gitPanelCwd,
@@ -5279,8 +5281,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   onOpenTasks: openTasksPanel,
                 }}
                 schedules={resolvedProjectRoot ? { items: projectSchedules.schedules } : null}
+                touchedFiles={sessionTouchedFiles}
+                onOpenFile={(absPath, name) => openPreview(absPath, name, previewRoot(absPath, activeCwd, IS_WINDOWS))}
                 onRunScript={(name, command) => runProjectScript(name, command, gitPanelCwd)}
-                onDockToPane={() => openRightModule("overview")}
                 onSelect={(mod) => {
                   setOverviewAnchor(null);
                   openRightModule(mod);
@@ -6691,20 +6694,17 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           )}
         </div>
 
-        {/* 统一工作概览模块（右栏空闲时由顶栏「工作概览」直接展开，融合工作区快捷工具与项目全貌） */}
+        {/* 统一工作概览模块（由 `+ → 概览` 或轻侧栏「完整全貌 ›」进入） */}
         <div hidden={rightActive !== "overview"} className={rightActive === "overview" ? "flex min-h-0 flex-1 flex-col" : undefined}>
           <RightPaneOverviewPane
-            projectRoot={resolvedProjectRoot}
-            active={rightOpen && rightActive === "overview" && visible}
-            summary={rightPaneSummary}
+            projectRoot={resolvedProjectRoot} active={rightOpen && rightActive === "overview" && visible} summary={rightPaneSummary}
             git={{ cwd: gitPanelCwd, isScratch: isScratchCwd(gitPanelCwd), summary: gitTotals, agentBusy: Boolean(focusedId && (statuses[focusedId]?.attention === "working" || statuses[focusedId]?.attention === "confirm" || sessionByTab[focusedId]?.pendingReply)), onRefreshGit: bumpFsChangeTick, onOpenReview: (p) => { setReviewAction(null); setReviewReturn(null); setReviewPath(p); setReviewRunId(null); }, onOpenPr: gitPanelOpenPr }}
             work={{ subagents: sessionWork.subagents, backgroundTasks: sessionWork.backgroundTasks, runs: bgRuns, ports: sortedBgPorts, onOpenTasks: openTasksPanel }}
-            schedules={resolvedProjectRoot ? { items: projectSchedules.schedules } : null}
-            onRunScript={(name, command) => runProjectScript(name, command, gitPanelCwd)}
-            onSelectModule={openRightModule}
-            onOpenFile={({ path: absPath, root, line, fromOverview }) => { if (fromOverview) fileOpenedFromOverviewRef.current = true; openPreview(absPath, basename(absPath), previewRoot(absPath, root, IS_WINDOWS), undefined, line); }}
-            onOpenResearchChecklist={() => openRightModule("research")}
-            onOpenSchedules={() => openRightModule("schedules")}
+            schedules={resolvedProjectRoot ? { items: projectSchedules.schedules } : null} touchedFiles={sessionTouchedFiles}
+            onOpenFile={(absPath, name) => openPreview(absPath, name, previewRoot(absPath, activeCwd, IS_WINDOWS))}
+            onRunScript={(name, command) => runProjectScript(name, command, gitPanelCwd)} onSelectModule={openRightModule}
+            onOpenProjectFile={({ path: absPath, root, line, fromOverview }) => { if (fromOverview) fileOpenedFromOverviewRef.current = true; openPreview(absPath, basename(absPath), previewRoot(absPath, root, IS_WINDOWS), undefined, line); }}
+            onOpenResearchChecklist={() => openRightModule("research")} onOpenSchedules={() => openRightModule("schedules")}
           />
         </div>
 
@@ -6777,16 +6777,14 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           )}
             </div>
             <OverviewInspectorDrawer
-              open={!rightOpen && overviewDrawerOpen}
-              projectRoot={resolvedProjectRoot}
-              cwdLabel={isScratchCwd(activeCwd) ? "随手聊" : basename(activeCwd) || activeCwd}
-              summary={rightPaneSummary}
+              open={!rightOpen && overviewDrawerOpen} projectRoot={resolvedProjectRoot}
+              cwdLabel={isScratchCwd(activeCwd) ? "随手聊" : basename(activeCwd) || activeCwd} summary={rightPaneSummary}
               git={{ cwd: gitPanelCwd, isScratch: isScratchCwd(gitPanelCwd), summary: gitTotals, agentBusy: Boolean(focusedId && (statuses[focusedId]?.attention === "working" || statuses[focusedId]?.attention === "confirm" || sessionByTab[focusedId]?.pendingReply)), onRefreshGit: bumpFsChangeTick, onOpenReview: (p) => { setReviewAction(null); setReviewReturn(null); setReviewPath(p); setReviewRunId(null); }, onOpenPr: gitPanelOpenPr }}
               work={{ subagents: sessionWork.subagents, backgroundTasks: sessionWork.backgroundTasks, runs: bgRuns, ports: sortedBgPorts, onOpenTasks: openTasksPanel }}
-              schedules={resolvedProjectRoot ? { items: projectSchedules.schedules } : null}
+              schedules={resolvedProjectRoot ? { items: projectSchedules.schedules } : null} touchedFiles={sessionTouchedFiles}
+              onOpenFile={(absPath, name) => openPreview(absPath, name, previewRoot(absPath, activeCwd, IS_WINDOWS))}
               onRunScript={(name, command) => runProjectScript(name, command, gitPanelCwd)}
-              onSelectModule={openRightModule}
-              onCloseDrawer={() => setOverviewDrawerOpen(false)}
+              onSelectModule={openRightModule} onCloseDrawer={() => setOverviewDrawerOpen(false)}
             />
           </>
         );

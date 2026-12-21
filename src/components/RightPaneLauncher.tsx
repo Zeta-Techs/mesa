@@ -24,9 +24,9 @@ import type { SearchResultDto } from "./FileTree";
 import type { RightPaneLiveSummary } from "./RightPaneTabBar";
 
 /**
- * 右栏空态启动页（Scheme D · 所有标签关闭或空态首次展开右栏时展示）：
+ * 右栏空态启动页（所有标签关闭或空态首次展开右栏时展示，对齐 Codex 右侧工具箱分工）：
  * - 顶部圆角万能搜索/地址直达框：输入文件名实时搜索当前目录，输入 `:5173` / `localhost:3000` / `http://...` 回车直达本地预览；
- * - 中部 5~6 行安静实况入口（改动增删数、监听端口、快捷键一目了然）；
+ * - 中部「打开」2×3 工具卡片格（改动 / 打开文件 / 终端 / 侧边对话 / 本地预览 / 定时任务）+ 完整项目概览与活跃后台任务行；
  * - 底部在存在本轮修改文件时附一行快捷芯片，点文件名一步预览。
  */
 export default function RightPaneLauncher({
@@ -174,132 +174,128 @@ export default function RightPaneLauncher({
           </div>
         ) : (
           <>
+            <div className="space-y-2">
+              <div className="px-1 text-micro font-medium text-l3">打开</div>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+                <button
+                  type="button"
+                  onClick={() => onOpenModule("git")}
+                  className="flex flex-col items-start gap-1.5 rounded-xl border border-hairline bg-inset/50 p-3 text-left text-xs text-l1 transition-colors hover:border-field hover:bg-hover"
+                >
+                  <FileDiff size={15} strokeWidth={1.7} className="text-l3" aria-hidden="true" />
+                  <span className="font-medium">改动</span>
+                  <span className="w-full truncate font-mono text-micro tabular-nums text-l4">
+                    {summary.isGitRepo ? (
+                      summary.gitAdd > 0 || summary.gitDel > 0 ? (
+                        <>
+                          <span className="text-add">+{summary.gitAdd}</span>{" "}
+                          <span className="text-del">−{summary.gitDel}</span>
+                        </>
+                      ) : (
+                        <span className="font-sans">工作区干净</span>
+                      )
+                    ) : summary.touchedFileCount > 0 ? (
+                      <span className="font-sans">本轮 {summary.touchedFileCount} 文件</span>
+                    ) : (
+                      <span className="font-sans">非 Git 目录</span>
+                    )}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenModule("files")}
+                  className="flex flex-col items-start gap-1.5 rounded-xl border border-hairline bg-inset/50 p-3 text-left text-xs text-l1 transition-colors hover:border-field hover:bg-hover"
+                >
+                  <FolderTree size={15} strokeWidth={1.7} className="text-l3" aria-hidden="true" />
+                  <span className="font-medium">打开文件</span>
+                  <span className="w-full truncate text-micro text-l4">{cwdLabel}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenModule("terminal")}
+                  className="flex flex-col items-start gap-1.5 rounded-xl border border-hairline bg-inset/50 p-3 text-left text-xs text-l1 transition-colors hover:border-field hover:bg-hover"
+                >
+                  <TerminalIcon size={15} strokeWidth={1.7} className="text-l3" aria-hidden="true" />
+                  <span className="font-medium">终端</span>
+                  <span className="w-full truncate font-mono text-micro text-l4">
+                    {IS_MAC ? "⌃`" : "Ctrl+`"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenModule("aside")}
+                  className="flex flex-col items-start gap-1.5 rounded-xl border border-hairline bg-inset/50 p-3 text-left text-xs text-l1 transition-colors hover:border-field hover:bg-hover"
+                >
+                  <MessagesSquare size={15} strokeWidth={1.7} className="text-l3" aria-hidden="true" />
+                  <span className="font-medium">侧边对话</span>
+                  <span className="w-full truncate text-micro text-l4">
+                    {summary.asideCount > 0 ? `已有 ${summary.asideCount} 条` : IS_MAC ? "⌘;" : "Ctrl+;"}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenModule("preview")}
+                  className="flex flex-col items-start gap-1.5 rounded-xl border border-hairline bg-inset/50 p-3 text-left text-xs text-l1 transition-colors hover:border-field hover:bg-hover"
+                >
+                  <Globe size={15} strokeWidth={1.7} className="text-l3" aria-hidden="true" />
+                  <span className="font-medium">本地预览</span>
+                  <span className="inline-flex w-full items-center gap-1 truncate text-micro text-l4">
+                    {summary.previewPort != null ? (
+                      <>
+                        <span className="size-1.5 shrink-0 rounded-full bg-ok-text" aria-hidden="true" />
+                        <span className="font-mono text-ok-text">:{summary.previewPort}</span>
+                      </>
+                    ) : (
+                      <span>本地端口 / HTML</span>
+                    )}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onOpenModule("schedules")}
+                  className="flex flex-col items-start gap-1.5 rounded-xl border border-hairline bg-inset/50 p-3 text-left text-xs text-l1 transition-colors hover:border-field hover:bg-hover"
+                >
+                  <Clock3 size={15} strokeWidth={1.7} className="text-l3" aria-hidden="true" />
+                  <span className="font-medium">定时任务</span>
+                  <span className="inline-flex w-full items-center gap-1 truncate text-micro text-l4">
+                    {(summary.activeScheduleCount ?? 0) > 0 ? (
+                      <>
+                        <span className="size-1.5 shrink-0 rounded-full bg-ok-text" aria-hidden="true" />
+                        <span className="truncate text-ok-text">
+                          {summary.scheduleNextLabel || `${summary.activeScheduleCount} 已开启`}
+                        </span>
+                      </>
+                    ) : (summary.scheduleCount ?? 0) > 0 ? (
+                      <span>共 {summary.scheduleCount} 条</span>
+                    ) : (
+                      <span>项目定时与雷达</span>
+                    )}
+                  </span>
+                </button>
+              </div>
+            </div>
+
             <div className="flex flex-col gap-0.5">
               <button
                 type="button"
                 onClick={() => onOpenModule("overview")}
-                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
               >
                 <LayoutList size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-                <span>概览</span>
-                <span className="ml-auto truncate text-micro text-l4">项目进展、资料与定时</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenModule("git")}
-                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-              >
-                <FileDiff size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-                <span>改动</span>
-                <span className="ml-auto flex shrink-0 items-center gap-1.5 font-mono text-micro tabular-nums text-l4">
-                  {summary.isGitRepo ? (
-                    summary.gitAdd > 0 || summary.gitDel > 0 ? (
-                      <>
-                        <span className="text-add">+{summary.gitAdd}</span>
-                        <span className="text-del">−{summary.gitDel}</span>
-                        {summary.gitFileCount > 0 && (
-                          <span className="font-sans">· {summary.gitFileCount} 文件</span>
-                        )}
-                      </>
-                    ) : (
-                      <span className="font-sans">工作区干净</span>
-                    )
-                  ) : summary.touchedFileCount > 0 ? (
-                    <span className="font-sans">本轮改过 {summary.touchedFileCount} 个文件</span>
-                  ) : (
-                    <span className="font-sans">非 Git 目录</span>
-                  )}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenModule("files")}
-                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-              >
-                <FolderTree size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-                <span>打开文件</span>
-                <span className="ml-auto max-w-[11rem] truncate text-micro text-l4">{cwdLabel}</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenModule("terminal")}
-                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-              >
-                <TerminalIcon size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-                <span>终端</span>
-                <span className="ml-auto flex shrink-0 items-center gap-1.5 text-micro text-l4">
-                  <span>当前目录 Shell</span>
-                  <span className="rounded border border-hairline bg-inset px-1 font-mono">
-                    {IS_MAC ? "⌃`" : "Ctrl+`"}
-                  </span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenModule("preview")}
-                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-              >
-                <Globe size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-                <span>本地预览</span>
-                <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-micro text-l4">
-                  {summary.previewPort != null ? (
-                    <>
-                      <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
-                      <span className="font-mono text-ok-text">:{summary.previewPort}</span>
-                    </>
-                  ) : (
-                    <span>本地端口 / HTML</span>
-                  )}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenModule("aside")}
-                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-              >
-                <MessagesSquare size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-                <span>侧边对话</span>
-                <span className="ml-auto flex shrink-0 items-center gap-1.5 text-micro text-l4">
-                  <span>{summary.asideCount > 0 ? `已有 ${summary.asideCount} 条` : "不打断主对话"}</span>
-                  <span className="rounded border border-hairline bg-inset px-1 font-mono">
-                    {IS_MAC ? "⌘;" : "Ctrl+;"}
-                  </span>
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => onOpenModule("schedules")}
-                className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-              >
-                <Clock3 size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-                <span>定时任务</span>
-                <span className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-micro text-l4">
-                  {(summary.activeScheduleCount ?? 0) > 0 ? (
-                    <>
-                      <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
-                      <span className="text-ok-text">
-                        {summary.scheduleNextLabel || `${summary.activeScheduleCount} 已开启`}
-                      </span>
-                    </>
-                  ) : (summary.scheduleCount ?? 0) > 0 ? (
-                    <span>共 {summary.scheduleCount} 条</span>
-                  ) : (
-                    <span>项目定时与文献雷达</span>
-                  )}
-                </span>
+                <span>完整项目概览</span>
+                <span className="ml-auto truncate text-micro text-l4">进展、决定与人工事项</span>
               </button>
 
               {bgTotal > 0 && (
                 <button
                   type="button"
                   onClick={() => onOpenModule("tasks")}
-                  className="flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                  className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
                 >
                   <Activity size={14} strokeWidth={1.8} className="shrink-0 text-ok-text" aria-hidden="true" />
                   <span>后台任务与端口</span>

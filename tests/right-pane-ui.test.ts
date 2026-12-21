@@ -304,34 +304,63 @@ test("RightPaneOverview 与 RightPaneLauncher：去噪极简列表、随手聊�
     });
     assert.ok(picked.includes("overview:schedules"), "点击概览里的定时任务应直达右栏 schedules 模块");
 
-    // 1c. 浮窗形态下传入 onDockToPane 应提供「固定到右栏」按钮，且 pane 形态直接内嵌无需 portal
-    let docked = 0;
+    // 1c. 浮窗贴齐触发按钮右缘（右栏打开时不飞去盖住右栏）+ 纯实况同源（无静态空白工具钮与「固定到右栏」）+ 本轮改动文件直达
+    const openedFiles: string[] = [];
     await act(async () => {
       root.render(
         h(RightPaneOverview, {
           open: true,
-          anchorRect: { right: 800, bottom: 44 },
-          summary: SAMPLE_SUMMARY,
-          onDockToPane: () => {
-            docked += 1;
+          anchorRect: { right: 560, bottom: 44 },
+          cwdLabel: "随手聊",
+          summary: {
+            ...SAMPLE_SUMMARY,
+            isGitRepo: false,
+            gitFileCount: 0,
+            gitAdd: 0,
+            gitDel: 0,
+            touchedFileCount: 1,
+            openFileDirty: false,
+            previewPort: null,
+            asideCount: 0,
+            asideBusy: false,
+            bgRunCount: 0,
+            bgPortCount: 0,
           },
-          onSelect: (id: string) => picked.push(`dock:${id}`),
+          touchedFiles: [{ path: "/scratch/calc.ts", name: "calc.ts", rel: "calc.ts" }],
+          onOpenFile: (absPath: string) => openedFiles.push(absPath),
+          onSelect: (id: string) => picked.push(`popover:${id}`),
           onClose: () => {},
         }),
       );
     });
-    const dockBtn = doc.querySelector('[data-testid="overview-dock-to-pane"]') as HTMLButtonElement | null;
-    assert.ok(dockBtn, "右栏忙碌时的浮窗概览应提供「固定到右栏」入口");
+    const popoverEl = doc.querySelector('[data-testid="right-pane-overview-popover"]') as HTMLElement | null;
+    assert.ok(popoverEl, "浮窗形态应渲染 right-pane-overview-popover");
+    const popLeft = Number.parseFloat(popoverEl.style.left);
+    assert.ok(
+      Number.isFinite(popLeft) && popLeft >= 240 && popLeft <= 300,
+      `浮窗应贴齐触发按钮 right=560 展开（实际 left=${popoverEl.style.left}），绝不飞到窗口最右侧`,
+    );
+    assert.equal(doc.querySelector('[data-testid="overview-dock-to-pane"]'), null, "不再展示冗余的「固定到右栏」按钮");
+    assert.ok(popoverEl.textContent?.includes("本轮 1 文件") && popoverEl.textContent?.includes("calc.ts"));
+    assert.ok(
+      !popoverEl.textContent?.includes("本地预览") && !popoverEl.textContent?.includes("侧边对话"),
+      "无活跃端口或侧边对话时，概览浮窗不应堆砌静态空白工具入口",
+    );
+    const touchedBtn = Array.from(popoverEl.querySelectorAll('button[role="menuitem"]')).find((el) =>
+      el.textContent?.includes("calc.ts"),
+    ) as HTMLButtonElement | undefined;
+    assert.ok(touchedBtn);
     await act(async () => {
-      dockBtn.click();
+      touchedBtn.click();
     });
-    assert.equal(docked, 1);
+    assert.deepEqual(openedFiles, ["/scratch/calc.ts"]);
 
     await act(async () => {
       root.render(
         h(RightPaneOverview, {
           variant: "pane",
           open: true,
+          cwdLabel: "mesa",
           summary: SAMPLE_SUMMARY,
           onSelect: (id: string) => picked.push(`pane:${id}`),
           onClose: () => {},

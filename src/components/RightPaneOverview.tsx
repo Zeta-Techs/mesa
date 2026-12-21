@@ -5,6 +5,7 @@ import {
   Activity,
   ArrowDown,
   ArrowUp,
+  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -12,8 +13,9 @@ import {
   ClipboardCheck,
   Clock3,
   FileDiff,
+  FileText,
+  Folder,
   FolderGit2,
-  FolderTree,
   GitBranch,
   GitCommitHorizontal,
   GitPullRequest,
@@ -21,10 +23,10 @@ import {
   Loader2,
   MessagesSquare,
   MinusCircle,
-  PanelRightOpen,
   Play,
   Plus,
   RefreshCw,
+  SlidersHorizontal,
   Sparkles,
   Terminal as TerminalIcon,
   X,
@@ -46,12 +48,15 @@ import type {
   RightPaneModule,
   SessionBackgroundTaskItem,
   SessionSubagentItem,
+  SessionTouchedFile,
   SessionWorkStatus,
 } from "../right-pane";
 import { frequencyLabel, nextRunLabel } from "../schedule-tasks";
+import { useAppStore } from "../store";
 import { toast } from "../toast";
 import type { CodingOpDto, GitCommitResultDto, PortInfoDto, RunDto, ScheduleDto } from "../types";
 import ExternalEditorIcon from "./ExternalEditorIcon";
+import { FileTypeGlyph } from "./FileTypeMark";
 import type { GitSummary } from "./GitPanel";
 import type { RightPaneLiveSummary } from "./RightPaneTabBar";
 import type { RightPaneTaskFilter } from "./RightPaneTasks";
@@ -103,33 +108,36 @@ export default function RightPaneOverview({
   anchorRect = null,
   triggerRef,
   variant = "popover",
-  hideSchedulesSection = false,
+  projectRoot = null,
+  cwdLabel,
   summary,
   git = null,
   work = null,
   schedules = null,
+  touchedFiles = [],
+  onOpenFile,
   onRunScript,
-  onDockToPane,
   onSelect,
   onClose,
 }: {
   open: boolean;
   anchorRect?: { right: number; bottom: number } | null;
   triggerRef?: RefObject<HTMLElement | null>;
-  /** popover = 右栏忙碌时的轻量浮窗；pane = 右侧工作栏空闲时直接内嵌的全宽工作区快捷卡片 */
+  /** popover = 右栏忙碌时贴触发按钮下方的轻量浮窗；pane = 右栏关闭时 296px 独立窄概览侧栏（两者 100% 同源） */
   variant?: "popover" | "pane";
-  /** 侧栏已由 ProjectOverviewPane 完整展示定时任务区时，跳过重复的紧凑定时小节 */
-  hideSchedulesSection?: boolean;
-  /** 兼容保留字段（不再占顶部标题行） */
+  /** 当前已登记项目根路径（随手聊为 null） */
+  projectRoot?: string | null;
+  /** 目录短名（如项目名或「随手聊」） */
   cwdLabel?: string;
   summary: RightPaneLiveSummary;
   git?: RightPaneOverviewGitContext | null;
   work?: RightPaneOverviewWorkContext | null;
   schedules?: RightPaneOverviewSchedulesContext | null;
+  /** 本轮对话修改过的文件（非 Git 目录或需要直达查看来源时呈现） */
+  touchedFiles?: readonly SessionTouchedFile[];
+  onOpenFile?: (absPath: string, name: string) => void;
   /** 一键在辅助终端执行项目脚本 */
   onRunScript?: (name: string, command: string) => void;
-  /** 浮窗形态下把概览固定展开到右侧工作栏 */
-  onDockToPane?: () => void;
   onSelect: (id: RightPaneModule) => void;
   onClose: () => void;
 }) {
@@ -283,22 +291,38 @@ export default function RightPaneOverview({
   const projectSchedules = schedules?.items ?? [];
   const bgTotal = summary.bgRunCount + summary.bgPortCount;
   const detailedBgTotal = sessionBgTasks.length + bgRunsList.length + bgPortsList.length;
-  const hasSchedulePreview = !hideSchedulesSection && !isScratch && projectSchedules.length > 0;
-  const hasWorkPreview = subagents.length > 0 || detailedBgTotal > 0 || hasSchedulePreview;
+  const hasSchedulePreview = !isScratch && projectSchedules.length > 0;
+  const hasProjectEnv = Boolean(!isScratch && projectRoot);
+  const effectiveTouchedCount = Math.max(summary.touchedFileCount, touchedFiles.length);
+  const hasTouchedPreview = !summary.isGitRepo && touchedFiles.length > 0;
+  const hasChangesRow =
+    (summary.isGitRepo && (summary.gitAdd > 0 || summary.gitDel > 0 || summary.gitFileCount > 0)) ||
+    (!summary.isGitRepo && effectiveTouchedCount > 0);
+  const hasLiveSignals =
+    summary.previewPort != null ||
+    summary.asideBusy ||
+    summary.asideCount > 0 ||
+    summary.openFileDirty;
+  const hasLiveSection = hasChangesRow || hasLiveSignals;
+  const hasWorkPreview =
+    subagents.length > 0 ||
+    detailedBgTotal > 0 ||
+    hasSchedulePreview ||
+    hasTouchedPreview ||
+    hasProjectEnv;
 
-  const MENU_W = commitOpen || branchOpen || addingScript || hasWorkPreview ? 284 : 252;
+  const MENU_W = commitOpen || branchOpen || addingScript || hasWorkPreview ? 288 : 264;
+  const winW = typeof window !== "undefined" ? window.innerWidth : 1200;
   const mainRect =
     !isPane && typeof document !== "undefined"
       ? (document.querySelector(".ccode-app-main")?.getBoundingClientRect() ?? null)
       : null;
-  const canvasRight = mainRect && mainRect.width > 0 ? mainRect.right : (typeof window !== "undefined" ? window.innerWidth : 1200);
   const minTop = mainRect && mainRect.top > 0 ? mainRect.top + 6 : 48;
   const top = anchorRect ? Math.max(minTop, anchorRect.bottom + 6) : minTop;
   const maxHeight = typeof window !== "undefined" ? Math.max(180, window.innerHeight - top - 12) : 480;
-  const left = Math.max(
-    8,
-    Math.min(canvasRight - MENU_W - 10, (typeof window !== "undefined" ? window.innerWidth : 1200) - MENU_W - 10),
-  );
+  // 贴齐触发按钮右缘向下展开（右栏打开时按钮在中间聊天列右上，绝不飞去盖住右侧任务栏）
+  const rawLeft = anchorRect ? anchorRect.right - MENU_W : winW - MENU_W - 10;
+  const left = Math.max(8, Math.min(rawLeft, winW - MENU_W - 10));
   const portalTarget =
     !isPane && typeof document !== "undefined"
       ? (document.querySelector(".ccode-app-shell") ?? document.body)
@@ -531,165 +555,291 @@ export default function RightPaneOverview({
     }
   }
 
+  const openProjectTab = (tab: "general" | "rules") => {
+    if (!projectRoot) return;
+    onClose();
+    useAppStore.getState().setProjectSettingsReq({ path: projectRoot, tab, nonce: Date.now() });
+  };
+
+  const shortDir = (() => {
+    if (!activeDir || activeDir === "~") return "";
+    if (activeDir.length <= 28) return activeDir;
+    const sep = activeDir.includes("\\") ? "\\" : "/";
+    const parts = activeDir.split(/[\\/]/).filter(Boolean);
+    return parts.length <= 2 ? activeDir : `${parts[0]}${sep}…${sep}${parts[parts.length - 1]}`;
+  })();
+
+  const hasEnvSection = Boolean(cwdLabel || hasProjectEnv);
+  const hasExternalSection = Boolean(hasRealDir && (preferredEditor || (!isScratch && onRunScript)));
+  const showQuietEmptyHint =
+    !hasProjectEnv &&
+    !hasLiveSection &&
+    !showGitSection &&
+    !hasSchedulePreview &&
+    subagents.length === 0 &&
+    detailedBgTotal === 0 &&
+    bgTotal === 0;
+  const hasBeforeExternal = hasEnvSection || hasLiveSection || hasProjectEnv;
+  const hasBeforeGit = hasBeforeExternal || hasExternalSection;
+  const hasBeforeSchedules = hasBeforeGit || showGitSection;
+  const hasBeforeSubagents = hasBeforeSchedules || hasSchedulePreview;
+  const hasBeforeBg = hasBeforeSubagents || (Boolean(work) && subagents.length > 0);
+
   const content = (
     <div
       ref={ref}
       role={isPane ? "region" : "menu"}
-      data-testid={isPane ? "right-pane-overview-tools" : undefined}
+      data-testid={isPane ? "right-pane-overview-tools" : "right-pane-overview-popover"}
       aria-label="工作栏概览"
       style={isPane ? undefined : { top, left, width: MENU_W, maxHeight }}
       className={
         isPane
-          ? "space-y-0.5"
-          : "ccode-float-surface ccode-composer-popover fixed z-40 overflow-y-auto p-1.5"
+          ? "space-y-1"
+          : "ccode-float-surface ccode-composer-popover fixed z-40 overflow-y-auto p-2"
       }
     >
-      {!isPane && onDockToPane && (
-        <div className="mb-1 flex items-center justify-between gap-2 border-b border-hairline/70 px-2 pb-1.5 pt-0.5">
-          <span className="text-micro font-medium text-l3">工作概览</span>
-          <button
-            type="button"
-            data-testid="overview-dock-to-pane"
-            onClick={() => {
-              onClose();
-              onDockToPane();
-            }}
-            title="在右侧栏以完整页面展开工作概览"
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
-          >
-            <PanelRightOpen size={11.5} strokeWidth={1.8} aria-hidden="true" />
-            <span>固定到右栏</span>
-          </button>
+      {/* 1. 环境与项目入口（仅在有目录/项目上下文时呈现，与侧栏 100% 同源，不堆砌静态空白工具按钮） */}
+      {hasEnvSection && (
+        <div className="space-y-0.5 pb-1">
+          <div className="px-2 pb-1 pt-0.5 text-micro font-medium text-l3">环境</div>
+          {cwdLabel && (
+            <button
+              type="button"
+              role="menuitem"
+              title={activeDir || cwdLabel}
+              onClick={() => {
+                onClose();
+                onSelect("files");
+              }}
+              className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+            >
+              <Folder size={14} strokeWidth={1.7} className="shrink-0 text-l3" aria-hidden="true" />
+              <span className="shrink-0 font-medium">{cwdLabel}</span>
+              {shortDir && (
+                <span className="min-w-0 flex-1 truncate text-micro text-l4">{shortDir}</span>
+              )}
+            </button>
+          )}
+          {hasProjectEnv && (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => openProjectTab("rules")}
+                className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+              >
+                <FileText size={14} strokeWidth={1.7} className="shrink-0 text-l3" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">指令与规则</span>
+                <ChevronRight size={12} className="shrink-0 text-l4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => openProjectTab("rules")}
+                className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+              >
+                <Brain size={14} strokeWidth={1.7} className="shrink-0 text-l3" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">项目记忆</span>
+                <ChevronRight size={12} className="shrink-0 text-l4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => openProjectTab("general")}
+                className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+              >
+                <SlidersHorizontal size={14} strokeWidth={1.7} className="shrink-0 text-l3" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">项目设置</span>
+                <ChevronRight size={12} className="shrink-0 text-l4" aria-hidden="true" />
+              </button>
+            </>
+          )}
         </div>
       )}
-      {/* 上半区：零废话视图导航（只在有真实数据时呈现紧凑信号） */}
-      <button
-        type="button"
-        role="menuitem"
-        title={`打开改动面板（${IS_MAC ? "⇧⌘G" : "Ctrl+Shift+G"}）`}
-        onClick={() => {
-          onClose();
-          onSelect("git");
-        }}
-        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
-      >
-        <FileDiff size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-        <span className="shrink-0 whitespace-nowrap">改动</span>
-        {summary.isGitRepo && (summary.gitAdd > 0 || summary.gitDel > 0) ? (
-          <span className="flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-micro tabular-nums">
-            <span className="text-add">+{summary.gitAdd}</span>
-            <span className="text-del">−{summary.gitDel}</span>
-          </span>
-        ) : summary.isGitRepo && summary.gitFileCount > 0 ? (
-          <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
-            {summary.gitFileCount} 文件
-          </span>
-        ) : !summary.isGitRepo && summary.touchedFileCount > 0 ? (
-          <span className="shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
-            本轮 {summary.touchedFileCount}
-          </span>
-        ) : null}
-      </button>
 
-      <button
-        type="button"
-        role="menuitem"
-        title={`打开文件面板（${IS_MAC ? "⇧⌘E" : "Ctrl+Shift+E"}）`}
-        onClick={() => {
-          onClose();
-          onSelect("files");
-        }}
-        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
-      >
-        <FolderTree size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-        <span className="shrink-0 whitespace-nowrap">文件</span>
-        {summary.openFileDirty && (
-          <span
-            className="ml-auto size-1.5 shrink-0 rounded-full bg-warn-text"
-            title="有未保存的文件修改"
-            aria-label="有未保存的文件修改"
-          />
-        )}
-      </button>
+      {/* 2. 实时改动 / 活跃连接状态（仅在有真实数据或活跃运行态时呈现，零空态占位按钮） */}
+      {hasLiveSection && (
+        <>
+          {hasEnvSection && <div className="my-1 h-px bg-hairline" />}
+          <div className="space-y-0.5">
+            {hasChangesRow && (
+              <button
+                type="button"
+                role="menuitem"
+                title={`查看改动详情（${IS_MAC ? "⇧⌘G" : "Ctrl+Shift+G"}）`}
+                onClick={() => {
+                  onClose();
+                  onSelect("git");
+                }}
+                className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+              >
+                <FileDiff size={14} strokeWidth={1.7} className="shrink-0 text-l3" aria-hidden="true" />
+                <span className="shrink-0 whitespace-nowrap">更改</span>
+                {summary.isGitRepo && (summary.gitAdd > 0 || summary.gitDel > 0) ? (
+                  <span className="ml-auto flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-micro tabular-nums">
+                    <span className="text-add">+{summary.gitAdd}</span>
+                    <span className="text-del">−{summary.gitDel}</span>
+                  </span>
+                ) : summary.isGitRepo && summary.gitFileCount > 0 ? (
+                  <span className="ml-auto shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
+                    {summary.gitFileCount} 文件
+                  </span>
+                ) : (
+                  <span className="ml-auto shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
+                    本轮 {effectiveTouchedCount} 文件
+                  </span>
+                )}
+              </button>
+            )}
 
-      <button
-        type="button"
-        role="menuitem"
-        title={`打开辅助终端（${IS_MAC ? "⌃`" : "Ctrl+`"}）`}
-        onClick={() => {
-          onClose();
-          onSelect("terminal");
-        }}
-        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
-      >
-        <TerminalIcon size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-        <span className="shrink-0 whitespace-nowrap">终端</span>
-      </button>
+            {hasTouchedPreview && (
+              <div className="space-y-0.5 pb-0.5 pl-1">
+                {touchedFiles.slice(0, 4).map((f) => (
+                  <button
+                    key={f.path}
+                    type="button"
+                    role="menuitem"
+                    title={f.rel}
+                    onClick={() => {
+                      onClose();
+                      if (onOpenFile) onOpenFile(f.path, f.name);
+                      else onSelect("files");
+                    }}
+                    className="flex h-7 w-full items-center gap-2 rounded-lg px-2 text-left text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                  >
+                    <FileTypeGlyph path={f.path} size={12} />
+                    <span className="min-w-0 flex-1 truncate">{f.name}</span>
+                  </button>
+                ))}
+              </div>
+            )}
 
-      <button
-        type="button"
-        role="menuitem"
-        title={`打开本地预览（${IS_MAC ? "⇧⌘B" : "Ctrl+Shift+B"}）`}
-        onClick={() => {
-          onClose();
-          onSelect("preview");
-        }}
-        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
-      >
-        <Globe size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-        <span className="shrink-0 whitespace-nowrap">本地预览</span>
-        {summary.previewPort != null && (
-          <span className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-micro text-ok-text">
-            <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
-            :{summary.previewPort}
-          </span>
-        )}
-      </button>
+            {summary.openFileDirty && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClose();
+                  onSelect("files");
+                }}
+                className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+              >
+                <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">
+                  未保存：{summary.openFileName ?? "已打开文件"}
+                </span>
+              </button>
+            )}
 
-      <button
-        type="button"
-        role="menuitem"
-        title={`打开侧边对话（${IS_MAC ? "⌘;" : "Ctrl+;"}）`}
-        onClick={() => {
-          onClose();
-          onSelect("aside");
-        }}
-        className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
-      >
-        <MessagesSquare size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-        <span className="shrink-0 whitespace-nowrap">侧边对话</span>
-        {summary.asideBusy ? (
-          <span className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-micro text-cta-pill-text">
-            <span className="size-1.5 animate-pulse rounded-full bg-cta" aria-hidden="true" />
-            思考中
-          </span>
-        ) : summary.asideCount > 0 ? (
-          <span className="ml-auto shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
-            {summary.asideCount}
-          </span>
-        ) : null}
-      </button>
+            {summary.previewPort != null && (
+              <button
+                type="button"
+                role="menuitem"
+                title={`打开本地预览（${IS_MAC ? "⇧⌘B" : "Ctrl+Shift+B"}）`}
+                onClick={() => {
+                  onClose();
+                  onSelect("preview");
+                }}
+                className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+              >
+                <Globe size={14} strokeWidth={1.7} className="shrink-0 text-l3" aria-hidden="true" />
+                <span className="shrink-0 whitespace-nowrap">本地预览</span>
+                <span className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap font-mono text-micro text-ok-text">
+                  <span className="size-1.5 rounded-full bg-ok-text" aria-hidden="true" />
+                  :{summary.previewPort}
+                </span>
+              </button>
+            )}
 
-      {!hideSchedulesSection && !isScratch && hasRealDir && !hasSchedulePreview && (
-        <button
-          type="button"
-          role="menuitem"
-          title="在右栏查看与管理本项目的定时任务"
-          onClick={() => {
-            onClose();
-            onSelect("schedules");
-          }}
-          className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
-        >
-          <Clock3 size={14} strokeWidth={1.8} className="shrink-0 text-l3" aria-hidden="true" />
-          <span className="shrink-0 whitespace-nowrap">定时任务</span>
-        </button>
+            {(summary.asideBusy || summary.asideCount > 0) && (
+              <button
+                type="button"
+                role="menuitem"
+                title={`打开侧边对话（${IS_MAC ? "⌘;" : "Ctrl+;"}）`}
+                onClick={() => {
+                  onClose();
+                  onSelect("aside");
+                }}
+                className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+              >
+                <MessagesSquare size={14} strokeWidth={1.7} className="shrink-0 text-l3" aria-hidden="true" />
+                <span className="shrink-0 whitespace-nowrap">侧边对话</span>
+                {summary.asideBusy ? (
+                  <span className="ml-auto inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-micro text-cta-pill-text">
+                    <span className="size-1.5 animate-pulse rounded-full bg-cta" aria-hidden="true" />
+                    思考中
+                  </span>
+                ) : (
+                  <span className="ml-auto shrink-0 whitespace-nowrap text-micro tabular-nums text-l4">
+                    {summary.asideCount}
+                  </span>
+                )}
+              </button>
+            )}
+          </div>
+        </>
+      )}
+
+      {/* 3. 项目工作流快捷直达（仅已登记项目：任务清单与签字 + 完整项目概览） */}
+      {hasProjectEnv && (
+        <>
+          <div className="my-1 h-px bg-hairline" />
+          <div className="space-y-0.5">
+            <div className="flex items-center justify-between px-2 pb-0.5 pt-0.5">
+              <span className="text-micro font-medium text-l3">项目</span>
+              <button
+                type="button"
+                data-testid="inspector-open-full-overview"
+                onClick={() => {
+                  onClose();
+                  onSelect("overview");
+                }}
+                className="text-micro text-l4 transition-colors hover:text-l1"
+              >
+                完整全貌 ›
+              </button>
+            </div>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                onSelect("research");
+              }}
+              className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+            >
+              <ClipboardCheck size={14} strokeWidth={1.7} className="shrink-0 text-l3" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">任务清单与签字</span>
+              <ChevronRight size={12} className="shrink-0 text-l4" aria-hidden="true" />
+            </button>
+            {!hasSchedulePreview && (
+              <button
+                type="button"
+                role="menuitem"
+                title="在右栏查看与管理本项目的定时任务"
+                onClick={() => {
+                  onClose();
+                  onSelect("schedules");
+                }}
+                className="flex h-8 w-full items-center gap-2.5 rounded-lg px-2 text-left text-xs text-l1 transition-colors hover:bg-hover"
+              >
+                <Clock3 size={14} strokeWidth={1.7} className="shrink-0 text-l3" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate">定时任务</span>
+                <ChevronRight size={12} className="shrink-0 text-l4" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+        </>
+      )}
+
+      {showQuietEmptyHint && (
+        <p className="px-2 py-2.5 text-center text-micro text-l4">当前对话暂无改动或后台活动</p>
       )}
 
       {/* 外部编辑器打开 + 项目脚本（非空有效目录才展示，保持克制零噪音） */}
-      {hasRealDir && (preferredEditor || (!isScratch && onRunScript)) && (
+      {hasExternalSection && (
         <>
-          <div className="my-1.5 h-px bg-hairline" />
+          {(hasBeforeExternal || showQuietEmptyHint) && <div className="my-1.5 h-px bg-hairline" />}
           <div className="space-y-0.5">
             {preferredEditor && (
               <div>
@@ -857,7 +1007,7 @@ export default function RightPaneOverview({
       {/* 中段：情境 Git 轻操作（随手聊非 Git 目录不渲染；真实 Git 仓库按当前状态只露可用操作） */}
       {showGitSection && git && (
         <>
-          <div className="my-1.5 h-px bg-hairline" />
+          {hasBeforeGit && <div className="my-1.5 h-px bg-hairline" />}
           {isGitRepo && gSum ? (
             <div className="space-y-1.5 px-1.5 py-0.5">
               {/* 分支与同步状态行（点击分支名原地切换或新建分支） */}
@@ -1169,7 +1319,7 @@ export default function RightPaneOverview({
       {/* 底部：本项目定时任务（有配置时展示最近 3 条与下次运行，点任一条或「管理」直接在右栏打开） */}
       {hasSchedulePreview && (
         <>
-          <div className="my-1.5 h-px bg-hairline" />
+          {hasBeforeSchedules && <div className="my-1.5 h-px bg-hairline" />}
           <div className="px-1 py-0.5">
             <div className="mb-1 flex items-center gap-1.5 px-1">
               <span className="text-micro font-medium text-l3">定时任务</span>
@@ -1232,7 +1382,7 @@ export default function RightPaneOverview({
       {/* 底部：子 Agent 清单（仅当前对话派出过子 Agent 时展示，最多 3 条） */}
       {work && subagents.length > 0 && (
         <>
-          <div className="my-1.5 h-px bg-hairline" />
+          {hasBeforeSubagents && <div className="my-1.5 h-px bg-hairline" />}
           <div className="px-1 py-0.5">
             <div className="mb-1 flex items-center gap-1.5 px-1">
               <span className="text-micro font-medium text-l3">子 Agent</span>
@@ -1282,7 +1432,7 @@ export default function RightPaneOverview({
       {/* 底部：后台任务与本地端口（优先展示活跃无头运行 / 后台命令 / 本地端口，最多 3 条 + 查看全部；空闲完全隐藏） */}
       {work && detailedBgTotal > 0 ? (
         <>
-          <div className="my-1.5 h-px bg-hairline" />
+          {hasBeforeBg && <div className="my-1.5 h-px bg-hairline" />}
           <div className="px-1 py-0.5">
             <div className="mb-1 flex items-center gap-1.5 px-1">
               <span className="text-micro font-medium text-l3">后台任务</span>
@@ -1398,7 +1548,7 @@ export default function RightPaneOverview({
       ) : (
         bgTotal > 0 && (
           <>
-            <div className="my-1.5 h-px bg-hairline" />
+            {hasBeforeBg && <div className="my-1.5 h-px bg-hairline" />}
             <button
               type="button"
               role="menuitem"
