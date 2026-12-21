@@ -1043,6 +1043,7 @@ pub async fn save_file_preview(
 // ===== 目录监听（P4）：notify 递归监听 + 500ms 防抖，事件 fs-changed-<id> =====
 
 struct WatchEntry {
+    path: PathBuf,
     _watcher: notify::RecommendedWatcher,
 }
 
@@ -1098,9 +1099,10 @@ pub fn watch_dir(app: tauri::AppHandle, path: String) -> Result<String, String> 
         }
     })
     .map_err(|e| format!("创建文件监听失败: {e}"))?;
+    let watch_path = PathBuf::from(expand_tilde(&path));
     notify::Watcher::watch(
         &mut watcher,
-        std::path::Path::new(&expand_tilde(&path)),
+        &watch_path,
         notify::RecursiveMode::Recursive,
     )
     .map_err(|e| format!("监听目录失败: {e}"))?;
@@ -1123,10 +1125,13 @@ pub fn watch_dir(app: tauri::AppHandle, path: String) -> Result<String, String> 
         }
     });
 
-    watchers()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(id.clone(), WatchEntry { _watcher: watcher });
+    watchers().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
+        id.clone(),
+        WatchEntry {
+            path: watch_path,
+            _watcher: watcher,
+        },
+    );
     Ok(id)
 }
 
@@ -1171,11 +1176,36 @@ pub fn watch_file(app: tauri::AppHandle, path: String) -> Result<String, String>
             Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
         }
     });
-    watchers()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .insert(id.clone(), WatchEntry { _watcher: watcher });
+    watchers().lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
+        id.clone(),
+        WatchEntry {
+            path: parent,
+            _watcher: watcher,
+        },
+    );
     Ok(id)
+}
+
+/// 释放落在 `target` 内（含自身及子目录）的文件树/单文件监听句柄。
+/// Windows 上 `ReadDirectoryChangesW` 盯着子目录会阻止父目录重命名、移动或进回收站。
+pub(crate) fn release_watchers_within(target: &std::path::Path) -> bool {
+    let target_s = target.to_string_lossy();
+    let removed: Vec<WatchEntry> = {
+        let mut map = watchers()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let drop_ids: Vec<String> = map
+            .iter()
+            .filter(|(_, entry)| {
+                crate::paths::path_within(&entry.path.to_string_lossy(), &target_s)
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        drop_ids.into_iter().filter_map(|id| map.remove(&id)).collect()
+    };
+    let had = !removed.is_empty();
+    drop(removed);
+    had
 }
 
 #[tauri::command]
@@ -2891,6 +2921,9 @@ fn rename_path_sync(path: &str, new_name: &str, root: &str) -> Result<String, St
         .map(|n| n.to_string_lossy().to_lowercase() == new_name.to_lowercase())
         .unwrap_or(false);
     if case_only {
+        if src.is_dir() {
+            crate::projects::release_watchers_for_path(&src);
+        }
         let tmp = parent.join(format!(".ccode-rename-{}", uuid::Uuid::new_v4()));
         fs::rename(&src, &tmp).map_err(|e| format!("重命名失败: {e}"))?;
         fs::rename(&tmp, &dst).map_err(|e| format!("重命名失败: {e}"))?;
@@ -2898,6 +2931,9 @@ fn rename_path_sync(path: &str, new_name: &str, root: &str) -> Result<String, St
     }
     if fs::symlink_metadata(&dst).is_ok() {
         return Err("已存在同名文件或文件夹".into());
+    }
+    if src.is_dir() {
+        crate::projects::release_watchers_for_path(&src);
     }
     fs::rename(&src, &dst).map_err(|e| format!("重命名失败: {e}"))?;
     Ok(dst.to_string_lossy().into_owned())
@@ -2922,6 +2958,9 @@ fn move_path_sync(path: &str, dest_dir: &str, root: &str) -> Result<String, Stri
     }
     if fs::symlink_metadata(&dst).is_ok() {
         return Err(format!("「{}」里已有同名的「{}」", dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), name.to_string_lossy()));
+    }
+    if src.is_dir() {
+        crate::projects::release_watchers_for_path(&src);
     }
     fs::rename(&src, &dst).map_err(|e| format!("移动失败: {e}"))?;
     Ok(dst.to_string_lossy().into_owned())
@@ -3213,6 +3252,7 @@ pub(crate) fn delete_path_with_trash_fn(
 
 fn delete_path_sync(path: &str, root: &str) -> Result<(), String> {
     delete_path_with_trash_fn(path, root, |target| {
+        crate::projects::release_watchers_for_path(target);
         trash::delete(target).map_err(|e| e.to_string())
     })
 }
@@ -3670,6 +3710,58 @@ mod system_dir_tests {
         let temp = std::env::temp_dir();
         assert!(is_protected_str(&temp.to_string_lossy()));
         assert!(!is_protected_str(&temp.join("ccode-ai-1234").to_string_lossy()));
+    }
+
+    #[test]
+    fn release_watchers_within_drops_nested_entries_and_frees_dir_rename() {
+        let root = std::env::temp_dir().join(format!("mesa-watch-release-{}", uuid::Uuid::new_v4()));
+        let target = root.join("Chat");
+        let sub = target.join(".ccode");
+        let sibling = root.join("Chat2");
+        fs::create_dir_all(&sub).unwrap();
+        fs::create_dir_all(&sibling).unwrap();
+
+        let make_entry = |p: PathBuf| {
+            let mut watcher = notify::recommended_watcher(|_| {}).unwrap();
+            notify::Watcher::watch(&mut watcher, &p, notify::RecursiveMode::NonRecursive)
+                .unwrap();
+            WatchEntry {
+                path: p,
+                _watcher: watcher,
+            }
+        };
+        let id_sub = format!("test-sub-{}", uuid::Uuid::new_v4());
+        let id_sib = format!("test-sib-{}", uuid::Uuid::new_v4());
+        {
+            let mut map = watchers()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            map.insert(id_sub.clone(), make_entry(sub));
+            map.insert(id_sib.clone(), make_entry(sibling));
+        }
+
+        assert!(release_watchers_within(&target));
+        assert!(!release_watchers_within(&target));
+        {
+            let mut map = watchers()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(!map.contains_key(&id_sub));
+            assert!(map.contains_key(&id_sib));
+            map.remove(&id_sib);
+        }
+
+        let moved = root.join("Chat-moved");
+        let mut renamed = false;
+        for _ in 0..20 {
+            if fs::rename(&target, &moved).is_ok() {
+                renamed = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(renamed, "释放子目录监听后应可正常重命名父目录");
+        fs::remove_dir_all(&root).ok();
     }
 }
 

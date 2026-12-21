@@ -921,12 +921,39 @@ pub(crate) fn trash_to_recycle_bin(path: &Path) -> Result<(), trash::Error> {
     }
 }
 
-/// 移入系统回收站（带重试）。macOS 上 trash 走 Finder AppleScript，目录刚经历
-/// 大批文件操作后（如清痕迹先删全部 worktree）、或系统元数据服务尚未放手时，
-/// Finder 会瞬时返回 -47「正在使用中」——实测连单测都会偶发。重试两轮（300ms /
-/// 1s）吃掉瞬态；仍失败则给可执行提示（常见占用方：打开该目录的终端/编辑器/
-/// Finder 窗口、工作目录在其内的运行中 agent）。
+/// 释放本进程落在 `path` 及其子目录内的 OS 文件监听句柄（Windows 上子目录
+/// `ReadDirectoryChangesW` 句柄会直接阻止父目录重命名、移动或进回收站）。
+/// `notify` 在 Windows 上异步关句柄，若确实撤掉过监听则短暂让步再交给系统。
+pub(crate) fn release_watchers_for_path(path: &Path) -> bool {
+    let released_fs = crate::fs_tree::release_watchers_within(path);
+    let released_mail = crate::project_mail::release_watchers_within(path);
+    let released = released_fs || released_mail;
+    #[cfg(all(windows, not(test)))]
+    if released {
+        std::thread::sleep(std::time::Duration::from_millis(80));
+    }
+    released
+}
+
+fn trash_busy_error_message(what: &str, detail: &str, is_macos: bool, is_windows: bool) -> String {
+    let explorer = if is_macos {
+        "Finder"
+    } else if is_windows {
+        "资源管理器"
+    } else {
+        "文件管理器"
+    };
+    format!(
+        "{what}移入回收站失败（目录被占用：常见于打开它的终端 / 编辑器 / {explorer} 窗口，或工作目录在其内的运行中 agent；关掉后重试）: {detail}"
+    )
+}
+
+/// 移入系统回收站（带重试）。先释放本进程落在目标及其子目录内的文件监听句柄
+/// （Windows 上 `ReadDirectoryChangesW` 盯着子目录会让 `IFileOperation` 直接中止）；
+/// macOS 上 trash 走 Finder AppleScript，目录刚经历大批文件操作后也可能瞬时返回 -47。
+/// 重试两轮（300ms / 1s）吃掉瞬态；仍失败则给按平台命名的可执行提示。
 pub(crate) fn trash_delete_retry(path: &Path, what: &str) -> Result<(), String> {
+    release_watchers_for_path(path);
     let mut last = None;
     for attempt in 0..3 {
         match trash_to_recycle_bin(path) {
@@ -941,9 +968,11 @@ pub(crate) fn trash_delete_retry(path: &Path, what: &str) -> Result<(), String> 
             }
         }
     }
-    Err(format!(
-        "{what}移入回收站失败（目录被占用：常见于打开它的终端 / 编辑器 / Finder 窗口，或工作目录在其内的运行中 agent；关掉后重试）: {}",
-        last.map(|e| e.to_string()).unwrap_or_default()
+    Err(trash_busy_error_message(
+        what,
+        &last.map(|e| e.to_string()).unwrap_or_default(),
+        cfg!(target_os = "macos"),
+        cfg!(windows),
     ))
 }
 

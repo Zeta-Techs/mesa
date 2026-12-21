@@ -2149,6 +2149,17 @@ fn delete_project_dir_missing_dir_cleans_registration_and_workspaces() {
 }
 
 #[test]
+fn trash_busy_error_message_uses_platform_file_manager() {
+    let win = trash_busy_error_message("", "Some operations were aborted", false, true);
+    assert!(win.contains("资源管理器") && !win.contains("Finder"), "{win}");
+    assert!(win.contains("Some operations were aborted"), "{win}");
+    let mac = trash_busy_error_message("应用数据目录", "-47", true, false);
+    assert!(mac.starts_with("应用数据目录移入回收站失败") && mac.contains("Finder"), "{mac}");
+    let linux = trash_busy_error_message("", "busy", false, false);
+    assert!(linux.contains("文件管理器") && !linux.contains("Finder"), "{linux}");
+}
+
+#[test]
 fn purge_traces_missing_dir_cleans_registration() {
     let dir = temp_dir("purge-gone");
     let conn = db_at(&dir.join("app.db")).unwrap();

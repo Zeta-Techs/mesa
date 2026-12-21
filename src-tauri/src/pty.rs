@@ -158,12 +158,17 @@ impl PtyManager {
         )
     }
 
-    /// 移除工作树前的占用闸：有阻止项时给出可操作的中文报错（action 如「归档」「删除」）。
-    pub(crate) fn ensure_workspace_free(&self, worktree_path: &str, action: &str) -> Result<(), String> {
-        match workspace_busy_message(&self.active_workspace_tasks(worktree_path), action) {
+    /// 移除目录前的占用闸：有阻止项时给出可操作的中文报错（scope 如「工作区」「项目」，action 如「归档」「删除」）。
+    fn ensure_dir_free(&self, dir_path: &str, scope: &str, action: &str) -> Result<(), String> {
+        match dir_busy_message(scope, &self.active_workspace_tasks(dir_path), action) {
             Some(msg) => Err(msg),
             None => Ok(()),
         }
+    }
+
+    /// 移除工作树前的占用闸：有阻止项时给出可操作的中文报错（action 如「归档」「删除」）。
+    pub(crate) fn ensure_workspace_free(&self, worktree_path: &str, action: &str) -> Result<(), String> {
+        self.ensure_dir_free(worktree_path, "工作区", action)
     }
 }
 
@@ -179,6 +184,18 @@ pub(crate) fn ensure_workspace_free_global(worktree_path: &str, action: &str) ->
     }
     match LIVE_MANAGER.get() {
         Some(m) => m.ensure_workspace_free(worktree_path, action),
+        None => Ok(()),
+    }
+}
+
+/// 删除项目目录前复查主目录内是否仍有存活的对话/终端标签（含无头会话）。
+/// 仅 Windows 有进程工作目录占句柄问题，其它平台恒放行。
+pub(crate) fn ensure_project_dir_free_global(dir_path: &str, action: &str) -> Result<(), String> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    match LIVE_MANAGER.get() {
+        Some(m) => m.ensure_dir_free(dir_path, "项目", action),
         None => Ok(()),
     }
 }
@@ -211,20 +228,25 @@ fn workspace_blockers<'a>(
 }
 
 /// 阻止项 → 报错文案；空 = 放行
-fn workspace_busy_message(kinds: &[&str], action: &str) -> Option<String> {
+fn dir_busy_message(scope: &str, kinds: &[&str], action: &str) -> Option<String> {
     if kinds.is_empty() {
         return None;
     }
     let shells = kinds.iter().filter(|k| **k == "终端").count();
+    let where_hint = if scope == "项目" {
+        "请先关闭在这个项目里打开的对话或终端标签"
+    } else {
+        "请先在终端页关闭在这个工作区里打开的标签（标签目录在该工作区下的那些）"
+    };
     if shells == 0 {
         return Some(format!(
-            "工作区仍有 {} 个 agent/run 脚本在运行，请先停止或关闭对应终端标签再{action}",
+            "{scope}仍有 {} 个 agent/run 脚本在运行，请先停止或关闭对应标签再{action}",
             kinds.len()
         ));
     }
     Some(format!(
-        "工作区目录正被 {} 个终端标签使用（其中 {shells} 个是普通终端）。Windows 不能删除正在使用中的目录，\
-         强行{action}只会删掉一半。请先在终端页关闭在这个工作区里打开的标签（标签目录在该工作区下的那些），再{action}",
+        "{scope}目录正被 {} 个终端标签使用（其中 {shells} 个是普通终端）。Windows 不能删除正在使用中的目录，\
+         强行{action}只会删掉一半。{where_hint}，再{action}",
         kinds.len()
     ))
 }
@@ -4392,13 +4414,15 @@ mod tests {
 
     #[test]
     fn workspace_busy_message_names_action_and_shells() {
-        assert_eq!(workspace_busy_message(&[], "归档"), None);
-        let agent = workspace_busy_message(&["agent"], "归档").unwrap();
+        assert_eq!(dir_busy_message("工作区", &[], "归档"), None);
+        let agent = dir_busy_message("工作区", &["agent"], "归档").unwrap();
         assert!(agent.contains("agent/run 脚本") && agent.ends_with("再归档"), "{agent}");
-        let shell = workspace_busy_message(&["终端", "agent"], "删除").unwrap();
+        let shell = dir_busy_message("工作区", &["终端", "agent"], "删除").unwrap();
         assert!(shell.contains("2 个终端标签"), "{shell}");
         assert!(shell.contains("1 个是普通终端"), "{shell}");
         assert!(shell.contains("关闭") && shell.ends_with("再删除"), "{shell}");
+        let proj = dir_busy_message("项目", &["终端"], "删除").unwrap();
+        assert!(proj.contains("项目目录正被") && proj.contains("对话或终端标签"), "{proj}");
     }
 
     #[test]

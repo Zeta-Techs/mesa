@@ -307,7 +307,7 @@ pub const MAIL_WAKE_EVENT: &str = "project-mail-wake";
 
 struct MailWatchHub {
     app: Option<tauri::AppHandle>,
-    watched_keys: std::collections::HashSet<String>,
+    watched_paths: std::collections::HashMap<String, PathBuf>,
     watchers: Vec<notify::RecommendedWatcher>,
 }
 
@@ -316,7 +316,7 @@ fn mail_watch_hub() -> &'static std::sync::Mutex<MailWatchHub> {
     HUB.get_or_init(|| {
         std::sync::Mutex::new(MailWatchHub {
             app: None,
-            watched_keys: std::collections::HashSet::new(),
+            watched_paths: std::collections::HashMap::new(),
             watchers: Vec::new(),
         })
     })
@@ -586,12 +586,95 @@ pub async fn mail_take(run_id: String) -> Result<Option<TakenMailBatchDto>, Stri
 /// 针对当前打开的项目对话目录，建立零递归的 `.ccode` / `.ccode/local` 轻量文件监听：
 /// 即使 Agent 处于禁网离线沙箱（如 Codex `workspace-write`），写 `.ccode/outbox.jsonl` 或 `peer-claims.json`
 /// 后也能在 ~120ms 内触发 `project-mail-wake`，无需干等 15 秒轮询。
+fn keys_within_target(
+    watched_paths: &std::collections::HashMap<String, PathBuf>,
+    target: &Path,
+) -> Vec<String> {
+    let target_s = target.to_string_lossy();
+    watched_paths
+        .iter()
+        .filter(|(_, p)| crate::paths::path_within(&p.to_string_lossy(), &target_s))
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
+fn spawn_mail_watcher(targets: &[PathBuf]) -> Result<notify::RecommendedWatcher, String> {
+    use notify::{RecursiveMode, Watcher};
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
+        if let Ok(ev) = res {
+            let relevant = ev.paths.iter().any(|p| {
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                matches!(name, "outbox.jsonl" | "peer-claims.json" | ".ccode" | "local")
+                    || p.to_string_lossy().contains("outbox.jsonl")
+                    || p.to_string_lossy().contains("peer-claims.json")
+            });
+            if relevant {
+                let _ = tx.send(());
+            }
+        }
+    })
+    .map_err(|e| format!("建立留话监听失败: {e}"))?;
+
+    for t in targets {
+        let _ = watcher.watch(t, RecursiveMode::NonRecursive);
+    }
+
+    std::thread::Builder::new()
+        .name("mesa-project-mail-watch".into())
+        .spawn(move || loop {
+            match rx.recv() {
+                Ok(_) => {
+                    while rx
+                        .recv_timeout(std::time::Duration::from_millis(120))
+                        .is_ok()
+                    {}
+                    emit_mail_wake();
+                }
+                Err(_) => break,
+            }
+        })
+        .map_err(|e| format!("启动留话防抖线程失败: {e}"))?;
+
+    Ok(watcher)
+}
+
+/// 释放落在 `target` 内（含自身及 `.ccode` / `.ccode/local` 等子目录）的留话监听句柄。
+/// Windows 上 `ReadDirectoryChangesW` 盯着子目录会直接阻止父目录重命名、移动或进回收站。
+pub(crate) fn release_watchers_within(target: &Path) -> bool {
+    let (remaining_keys, remaining_paths) = {
+        let mut hub = mail_watch_hub().lock().unwrap_or_else(|e| e.into_inner());
+        let drop_keys = keys_within_target(&hub.watched_paths, target);
+        if drop_keys.is_empty() {
+            return false;
+        }
+        for k in drop_keys {
+            hub.watched_paths.remove(&k);
+        }
+        hub.watchers.clear();
+        let keys: std::collections::HashSet<String> =
+            hub.watched_paths.keys().cloned().collect();
+        let paths: Vec<PathBuf> = hub.watched_paths.values().cloned().collect();
+        (keys, paths)
+    };
+    if !remaining_paths.is_empty() {
+        if let Ok(watcher) = spawn_mail_watcher(&remaining_paths) {
+            let mut hub = mail_watch_hub().lock().unwrap_or_else(|e| e.into_inner());
+            let current_keys: std::collections::HashSet<String> =
+                hub.watched_paths.keys().cloned().collect();
+            if hub.watchers.is_empty() && current_keys == remaining_keys {
+                hub.watchers.push(watcher);
+            }
+        }
+    }
+    true
+}
+
 #[tauri::command]
 pub async fn mail_watch_dirs(app: tauri::AppHandle, dirs: Vec<String>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        use notify::{RecursiveMode, Watcher};
-        let mut targets: Vec<PathBuf> = Vec::new();
-        let mut next_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut next_paths: std::collections::HashMap<String, PathBuf> =
+            std::collections::HashMap::new();
         for raw in dirs {
             let trimmed = raw.trim();
             if trimmed.is_empty() {
@@ -605,74 +688,38 @@ pub async fn mail_watch_dirs(app: tauri::AppHandle, dirs: Vec<String>) -> Result
             let local_dir = ccode_dir.join("local");
             if ccode_dir.is_dir() {
                 let k1 = crate::paths::path_key(&ccode_dir.to_string_lossy());
-                if next_keys.insert(k1) {
-                    targets.push(ccode_dir);
-                }
+                next_paths.entry(k1).or_insert(ccode_dir);
                 if local_dir.is_dir() {
                     let k2 = crate::paths::path_key(&local_dir.to_string_lossy());
-                    if next_keys.insert(k2) {
-                        targets.push(local_dir);
-                    }
+                    next_paths.entry(k2).or_insert(local_dir);
                 }
             } else {
                 let k0 = crate::paths::path_key(&base.to_string_lossy());
-                if next_keys.insert(k0) {
-                    targets.push(base);
-                }
+                next_paths.entry(k0).or_insert(base);
             }
         }
 
+        let next_keys: std::collections::HashSet<String> = next_paths.keys().cloned().collect();
+        let targets: Vec<PathBuf> = next_paths.values().cloned().collect();
         {
             let mut hub = mail_watch_hub().lock().unwrap_or_else(|e| e.into_inner());
             hub.app = Some(app.clone());
-            if hub.watched_keys == next_keys {
+            let current_keys: std::collections::HashSet<String> =
+                hub.watched_paths.keys().cloned().collect();
+            if current_keys == next_keys && (next_keys.is_empty() || !hub.watchers.is_empty()) {
                 return Ok(());
             }
             hub.watchers.clear();
-            hub.watched_keys.clear();
+            hub.watched_paths.clear();
             if targets.is_empty() {
                 return Ok(());
             }
         }
 
-        let (tx, rx) = std::sync::mpsc::channel::<()>();
-        let mut watcher = notify::recommended_watcher(move |res: notify::Result<notify::Event>| {
-            if let Ok(ev) = res {
-                let relevant = ev.paths.iter().any(|p| {
-                    let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                    matches!(name, "outbox.jsonl" | "peer-claims.json" | ".ccode" | "local")
-                        || p.to_string_lossy().contains("outbox.jsonl")
-                        || p.to_string_lossy().contains("peer-claims.json")
-                });
-                if relevant {
-                    let _ = tx.send(());
-                }
-            }
-        })
-        .map_err(|e| format!("建立留话监听失败: {e}"))?;
-
-        for t in &targets {
-            let _ = watcher.watch(t, RecursiveMode::NonRecursive);
-        }
-
-        std::thread::Builder::new()
-            .name("mesa-project-mail-watch".into())
-            .spawn(move || loop {
-                match rx.recv() {
-                    Ok(_) => {
-                        while rx
-                            .recv_timeout(std::time::Duration::from_millis(120))
-                            .is_ok()
-                        {}
-                        emit_mail_wake();
-                    }
-                    Err(_) => break,
-                }
-            })
-            .map_err(|e| format!("启动留话防抖线程失败: {e}"))?;
+        let watcher = spawn_mail_watcher(&targets)?;
 
         let mut hub = mail_watch_hub().lock().unwrap_or_else(|e| e.into_inner());
-        hub.watched_keys = next_keys;
+        hub.watched_paths = next_paths;
         hub.watchers.push(watcher);
         Ok(())
     })
@@ -877,5 +924,19 @@ mod tests {
         assert!(err.contains("命中疑似密钥"), "Agent 留话夹带密钥必须直接拒收而非打码照发：{err}");
         assert!(!dir.join(OUTBOX_REL).exists(), "拒收后绝不能写入发件箱");
         fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn keys_within_target_matches_nested_and_respects_boundary() {
+        let mut map = std::collections::HashMap::new();
+        map.insert("a".into(), PathBuf::from(r"C:\proj\Chat\.ccode"));
+        map.insert("b".into(), PathBuf::from(r"C:\proj\Chat\.ccode\local"));
+        map.insert("c".into(), PathBuf::from(r"C:\proj\Chat2\.ccode"));
+        #[cfg(windows)]
+        let mut got = keys_within_target(&map, Path::new(r"\\?\c:\proj\chat"));
+        #[cfg(not(windows))]
+        let mut got = keys_within_target(&map, Path::new(r"C:\proj\Chat"));
+        got.sort();
+        assert_eq!(got, vec!["a".to_string(), "b".to_string()]);
     }
 }

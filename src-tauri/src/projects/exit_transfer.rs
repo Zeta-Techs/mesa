@@ -156,6 +156,7 @@ where
             crate::pty::ensure_workspace_free_global(&w.worktree_path, "删除")?;
         }
     }
+    crate::pty::ensure_project_dir_free_global(&dir.to_string_lossy(), "删除")?;
     // 必须先成功将主项目移入回收站；回收站失败时原样保留全部工作区与数据库登记，绝不提前永久删 worktree（V09B）
     trash_fn(&dir)?;
     let mut deleted: Vec<String> = Vec::new();
@@ -802,6 +803,7 @@ where
     let mut verified_files = 0usize;
     let mut verified_bytes = 0u64;
 
+    super::release_watchers_for_path(old_dir);
     if !force_copy_verify && fs::rename(old_dir, new_dir).is_ok() {
         let (fc, fb, _) = scan_project_tree_summary(new_dir);
         verified_files = fc;
