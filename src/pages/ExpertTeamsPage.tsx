@@ -350,17 +350,17 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     <PageFrame width="wide" fill>
       <PageHeader
         title="专家团"
-        meta="研究模板与协作预设：按阶段套用研究流程模板、按岗位选用协作预设，也可另存与运行我的任务包"
+        meta="研究流程模板、岗位协作预设与我的任务包"
       />
 
       {/* §25.4 首次使用引导：只在还没有任何项目时出现 */}
       {projectPaths.length === 0 && (
         <div
           aria-label="首次使用引导"
-          className="ccode-well mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3 rounded-xl border border-cta-bd/30 px-4 py-3 text-xs"
+          className="ccode-well mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-xl border border-cta-bd/30 px-3.5 py-2 text-xs"
         >
           <p className="text-l1">
-            先有一个项目——一个放资料和成果的文件夹。挑下方一套专家团直接建项目，或者建一个空项目。
+            挑下方一套专家团直接建项目，或先建一个空项目。
           </p>
           <button
             type="button"
@@ -374,7 +374,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       )}
 
       {teamTarget && (
-        <NoticeBar className="mb-4 shrink-0" onDismiss={() => setTeamTarget(null)}>
+        <NoticeBar className="mb-3 shrink-0" onDismiss={() => setTeamTarget(null)}>
           正在为「{teamTarget.name}」挑选专家或模板：点左边的团查看职责，在右栏底部分别选择「临时使用」「保存到项目」或「变更研究流程」。关掉本条项目照旧。
         </NoticeBar>
       )}
@@ -382,14 +382,14 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       {/* 顶栏检索与分类筛选：按研究目标、职责与交付物检索，窄屏从详情返回列表完整保留筛选态 */}
       <div
         data-testid="expert-team-search-bar"
-        className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-2.5"
+        className="mb-3 flex shrink-0 flex-wrap items-center justify-between gap-2"
       >
-        <div className="relative min-w-[220px] flex-1 sm:max-w-md">
+        <div className="relative min-w-[180px] flex-1 sm:max-w-md">
           <Search
             size={13}
             strokeWidth={1.8}
             aria-hidden="true"
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-l4"
+            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-l3"
           />
           <input
             type="search"
@@ -401,7 +401,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
             className={`${fieldClass} pl-8`}
           />
         </div>
-        <div className="inline-flex items-center gap-1 rounded-lg bg-inset p-0.5 text-micro">
+        <div className="inline-flex items-center gap-1 rounded-lg bg-inset p-0.5 text-xs">
           {SOURCE_FILTERS.map((f) => (
             <button
               key={f.key}
@@ -409,7 +409,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
               data-testid={`expert-team-filter-${f.key}`}
               aria-pressed={sourceFilter === f.key}
               onClick={() => setSourceFilter(f.key)}
-              className={`h-6 rounded-md px-2.5 transition-colors ${
+              className={`h-7 rounded-md px-2.5 transition-colors ${
                 sourceFilter === f.key
                   ? "bg-seg-sel font-medium text-l1"
                   : "text-l3 hover:text-l1"
@@ -464,9 +464,9 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           {/* 1. 科研专家团（按阶段接力的 6 套研究流程） */}
           {(sourceFilter === "all" || sourceFilter === "builtin" || visibleBuiltinTeams.length > 0) && (
           <section aria-label="科研专家团">
-            <div className="mb-2.5 flex items-baseline justify-between gap-2">
-              <h2 className="text-micro font-medium text-l3">科研专家团</h2>
-              <span className="text-micro text-l4">{visibleBuiltinTeams.length} 套研究流程模板 · 按阶段接力 · 点选查看职责与协作预设</span>
+            <div className="mb-2 flex items-baseline justify-between gap-2">
+              <h2 className="text-xs font-medium text-l2">科研专家团</h2>
+              <span className="text-micro text-l3">{visibleBuiltinTeams.length} 套流程模板 · 按阶段接力</span>
             </div>
             <ul className="ccode-team-grid">
               {visibleBuiltinTeams.map((team) => {
@@ -565,11 +565,9 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           {/* 2. 项目专家团（按岗位并行分工：软件研发 / 项目策划与交付） */}
           {(sourceFilter === "all" || sourceFilter === "builtin" || visibleRoleTeams.length > 0) && (
           <section aria-label="项目专家团">
-            <div className="mb-2.5 flex items-baseline justify-between gap-2">
-              <h2 className="text-micro font-medium text-l3">项目专家团</h2>
-              <span className="text-micro text-l4">
-                {visibleRoleTeams.length} 套并行岗位团 · 按岗位分工同时干活
-              </span>
+            <div className="mb-2 flex items-baseline justify-between gap-2">
+              <h2 className="text-xs font-medium text-l2">项目专家团</h2>
+              <span className="text-micro text-l3">{visibleRoleTeams.length} 套岗位团 · 并行协作</span>
             </div>
             <ul className="ccode-team-grid">
               {visibleRoleTeams.map((team) => {

@@ -2005,14 +2005,16 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
             meta={`${skills.length} 个 · 已启用 ${appliedCount}`}
             actions={
               <>
-                <button
-                  type="button"
-                  onClick={() => setEditor({ mode: "create" })}
-                  className={`${primaryActionClass} gap-1`}
-                >
-                  <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
-                  <span>创建技能</span>
-                </button>
+                {(loading || skills.length > 0) && (
+                  <button
+                    type="button"
+                    onClick={() => setEditor({ mode: "create" })}
+                    className={`${primaryActionClass} gap-1`}
+                  >
+                    <Plus size={13} strokeWidth={2.2} aria-hidden="true" />
+                    <span>创建技能</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   aria-haspopup="menu"

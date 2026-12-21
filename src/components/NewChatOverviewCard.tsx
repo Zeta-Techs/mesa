@@ -71,6 +71,8 @@ export default function NewChatOverviewCard() {
   const [loadingQuota, setLoadingQuota] = useState(false);
   const [hoveredCell, setHoveredCell] = useState<CompactHeatCell | null>(null);
   const [funIdx, setFunIdx] = useState(0);
+  // 首次尚无任何本地会话/用量时默认收成一行轻提示，避免满屏全零卡片与空热力图压迫首屏；用户可随时手动展开
+  const [zeroExpanded, setZeroExpanded] = useState(false);
   // 点击热力图方块查看当日对话（Mesa 独有下钻）：跨会话复用模块缓存，点过一次即秒开
   const [selectedDay, setSelectedDay] = useState<string | null>(null);
   const [dayDetail, setDayDetail] = useState<UsageDayDetailDto | null>(null);
@@ -145,6 +147,13 @@ export default function NewChatOverviewCard() {
   const summary = useMemo(() => summarizeOverview(stats, activity, range), [stats, activity, range]);
   const heatmap = useMemo(() => buildCompactHeatmap(activity, range, 26), [activity, range]);
   const bookEq = useMemo(() => tokenBookEquivalent(summary.totalTokens, funIdx), [summary.totalTokens, funIdx]);
+  const hasNoUsageData =
+    !loadingStats &&
+    stats !== null &&
+    range === "all" &&
+    summary.sessions === 0 &&
+    summary.totalTokens === 0 &&
+    summary.activeDays === 0;
 
   // 切标签或时间窗时自动收起已展开的当日对话抽屉
   useEffect(() => {
@@ -258,6 +267,51 @@ export default function NewChatOverviewCard() {
     return out.slice(0, 4);
   }, [quotas, wallets]);
 
+  if (hasNoUsageData && !zeroExpanded) {
+    return (
+      <section
+        data-new-chat-overview="1"
+        data-overview-empty-strip="1"
+        aria-label="科研用量概览"
+        className="ccode-overview-card mx-auto w-full max-w-[40rem]"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-l3">
+            用量概览 · 开始第一段对话后自动记录会话与活跃度
+          </span>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={() => {
+                setTab("quota");
+                setZeroExpanded(true);
+              }}
+              className="rounded-md px-2 py-1 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              配额
+            </button>
+            <button
+              type="button"
+              onClick={() => setZeroExpanded(true)}
+              className="rounded-md px-2 py-1 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              展开概览
+            </button>
+            <button
+              type="button"
+              onClick={() => setPage("stats")}
+              title="打开完整用量与费用页"
+              className="inline-flex items-center gap-0.5 rounded-md px-2 py-1 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
+            >
+              <span>明细</span>
+              <ArrowUpRight size={12} strokeWidth={1.8} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   return (
     <section
       data-new-chat-overview="1"
@@ -314,10 +368,10 @@ export default function NewChatOverviewCard() {
             type="button"
             onClick={() => setPage("stats")}
             title="打开完整用量与费用页"
-            className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-micro text-l4 transition-colors hover:bg-hover hover:text-l1"
+            className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1"
           >
             <span>明细</span>
-            <ArrowUpRight size={11} strokeWidth={1.8} aria-hidden="true" />
+            <ArrowUpRight size={12} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -471,7 +525,7 @@ export default function NewChatOverviewCard() {
                         type="button"
                         aria-label="收起当日对话"
                         onClick={() => setSelectedDay(null)}
-                        className="inline-flex size-5 cursor-pointer items-center justify-center rounded-sm text-l4 transition-colors hover:bg-hover hover:text-l1"
+                        className="inline-flex size-6 cursor-pointer items-center justify-center rounded-sm text-l3 transition-colors hover:bg-hover hover:text-l1"
                       >
                         <X size={12} strokeWidth={1.9} aria-hidden="true" />
                       </button>
@@ -487,7 +541,7 @@ export default function NewChatOverviewCard() {
                   ) : dayFailed && !dayDetail ? (
                     <p className="py-1 text-micro text-warn-text">当日对话加载失败，请稍后重试。</p>
                   ) : daySessions.length === 0 ? (
-                    <p className="py-1 text-micro text-l4">这天没有可查看的本地对话记录。</p>
+                    <p className="py-1 text-micro text-l3">这天没有可查看的本地对话记录。</p>
                   ) : (
                     <div
                       className={`flex max-h-36 flex-col gap-0.5 overflow-y-auto pr-0.5 transition-opacity duration-150 ${
@@ -541,7 +595,7 @@ export default function NewChatOverviewCard() {
       {tab === "models" && (
         <div className="flex flex-col gap-1.5">
           {summary.topModels.length === 0 ? (
-            <p className="py-4 text-center text-xs text-l4">当前时间范围内还没有模型用量记录</p>
+            <p className="py-4 text-center text-xs text-l3">当前时间范围内还没有模型用量记录</p>
           ) : (
             summary.topModels.map((m) => (
               <div key={m.model} className="ccode-ov-tile gap-1.5">
@@ -567,9 +621,9 @@ export default function NewChatOverviewCard() {
       {tab === "quota" && (
         <div className="flex flex-col gap-2">
           {loadingQuota ? (
-            <p className="py-4 text-center text-xs text-l4">正在读取订阅配额与网关余额…</p>
+            <p className="py-4 text-center text-xs text-l3">正在读取订阅配额与网关余额…</p>
           ) : quotaCards.length === 0 ? (
-            <p className="py-4 text-center text-xs text-l4">
+            <p className="py-4 text-center text-xs text-l3">
               还没有可显示的订阅窗口或预付钱包，可在「连接」与「用量」页配置。
             </p>
           ) : (

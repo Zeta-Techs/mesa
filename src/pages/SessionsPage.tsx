@@ -2554,7 +2554,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                     );
                   })()}
                   {tree.length === 0 && (
-                    <p className="px-3 py-4 text-center text-xs text-l4">还没有对话记录</p>
+                    <p className="px-3 py-4 text-center text-xs text-l3">还没有对话记录</p>
                   )}
                 </div>
               </>
@@ -2954,7 +2954,9 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                     ? "筛选没有命中对话"
                     : showArchived
                       ? "没有已归档的对话"
-                      : "还没有对话（已归档的被隐藏）"
+                      : sessions.some((s) => s.archived)
+                        ? "还没有对话（已归档的被隐藏）"
+                        : "还没有对话记录"
                 }
                 detail={
                   q || filter.kind !== "all"
@@ -3398,8 +3400,20 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
         ) : (
           <div className="flex min-h-0 flex-1 items-center justify-center">
             <EmptyState
-              title="从左侧选择一条对话"
-              detail="回放为只读历史记录；选中后可在回放头部继续、保留、归档或导出。按 ↑ / ↓ 可在列表中快速切换对话。"
+              title={
+                sessionList.length === 0 && visibleConsults.length === 0
+                  ? q || filter.kind !== "all"
+                    ? "当前筛选没有可回放的对话"
+                    : "还没有可回放的历史对话"
+                  : "从左侧选择一条对话"
+              }
+              detail={
+                sessionList.length === 0 && visibleConsults.length === 0
+                  ? q || filter.kind !== "all"
+                    ? "调整左侧搜索词或范围，或清除筛选后即可选中对话回放。"
+                    : "完成一段对话后，这里会展示只读回放，支持继续、保留、归档或导出。"
+                  : "回放为只读历史记录；选中后可在回放头部继续、保留、归档或导出。按 ↑ / ↓ 可在列表中快速切换对话。"
+              }
             />
           </div>
         )}

@@ -144,8 +144,10 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       });
       await flush(act);
 
-      // 首次使用引导仅在 0 项目时出现
+      // 首次使用引导仅在 0 项目时出现，顶栏筛选胶囊使用 28px 舒适命中区
       assert.ok(doc.querySelector('[aria-label="首次使用引导"]'), "0 项目时应展示首次引导");
+      const allFilterBtn = doc.querySelector<HTMLButtonElement>('[data-testid="expert-team-filter-all"]');
+      assert.ok(allFilterBtn && allFilterBtn.className.includes("h-7"), "分类筛选按钮命中区应为 h-7（28px）");
 
       // 展示内置专家团（编程与日常工作不再套假「团」概念，不放在专家团页底下）
       const bodyText = rootEl.textContent ?? "";

@@ -104,6 +104,7 @@ async function mount() {
     pickDirs: [] as unknown[],
     verifiedAdvanced: {} as Record<string, string>,
     settingsPatches: [] as unknown[],
+    emptyOverview: false,
   };
   dom.window.HTMLElement.prototype.scrollIntoView = function () { this.dataset.scrolled = "1"; };
   Object.assign(dom.window, {
@@ -167,12 +168,21 @@ async function mount() {
           return useAppStore.getState().walletBalanceRows;
         }
         if (command === "get_usage_stats") {
+          if (host.emptyOverview) {
+            return {
+              cards: { sessions: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, officialTokens: 0, internalTokens: 0 },
+              byModel: [],
+            };
+          }
           return {
             cards: { sessions: 12, input: 100_000, output: 50_000, cacheRead: 200_000, cacheWrite: 10_000, officialTokens: 0, internalTokens: 0 },
             byModel: [{ model: "claude-opus-4-6", input: 100_000, output: 50_000, internal: false }],
           };
         }
         if (command === "usage_activity") {
+          if (host.emptyOverview) {
+            return { today: "2026-12-06", firstDay: "2026-12-06", days: [] };
+          }
           return {
             today: "2026-12-06",
             firstDay: "2026-12-04",
@@ -3556,6 +3566,29 @@ test("新对话概览卡热力图：点击有记录方块展开当日对话，�
       ui.el.querySelector('button.ccode-ov-cell[data-day="2026-12-05"]'),
       "二次打开新会话首帧即直接渲染完整热力图，不先塌陷再撑开",
     );
+  } finally {
+    await ui.close();
+  }
+});
+
+test("新对话概览卡：无本地用量数据时默认收成单行轻提示，可一键展开或直达配额", async () => {
+  const ui = await mount();
+  try {
+    ui.host.emptyOverview = true;
+    await ui.render(ui.h(ui.OverviewCard, {}));
+    await waitMenuTick(ui);
+
+    const strip = ui.el.querySelector('[data-overview-empty-strip="1"]');
+    assert.ok(strip, "0 会话且 0 用量时默认收成一行轻提示，不铺满全零卡片与空热力图");
+    assert.equal(ui.el.querySelector(".ccode-ov-heatmap"), null, "默认收起态不画空 26 周热力图");
+    assert.match(strip.textContent ?? "", /开始第一段对话后自动记录会话与活跃度/);
+
+    // 点击「展开概览」后展开完整三标签视图，且「明细」按钮使用清晰对比度
+    await ui.click("展开概览");
+    assert.equal(ui.el.querySelector('[data-overview-empty-strip="1"]'), null);
+    assert.ok(ui.el.querySelector('[role="tablist"]'), "展开后应显示三标签栏");
+    const detailBtn = ui.button("明细");
+    assert.ok(!detailBtn.className.includes("text-l4"), "可交互的「明细」按钮不应使用低对比度 text-l4");
   } finally {
     await ui.close();
   }
