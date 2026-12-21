@@ -120,7 +120,7 @@ export default function CollabMenuButton({
           role="menu"
           data-collab-menu="1"
           aria-label="协作菜单"
-          className="ccode-float-surface absolute right-0 top-full z-50 mt-1.5 w-60 rounded-xl border border-field p-1.5 shadow-xl"
+          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-2.5 w-60 p-1.5"
         >
           <div data-collab-primary-actions="1" className="space-y-0.5">
             <button

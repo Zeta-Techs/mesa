@@ -266,11 +266,14 @@ export default function RightPaneOverview({
   const hasWorkPreview = subagents.length > 0 || detailedBgTotal > 0;
 
   const MENU_W = commitOpen || branchOpen || addingScript || hasWorkPreview ? 284 : 252;
-  const top = anchorRect.bottom + 6;
+  const mainRect = document.querySelector(".ccode-app-main")?.getBoundingClientRect() ?? null;
+  const canvasRight = mainRect && mainRect.width > 0 ? mainRect.right : window.innerWidth;
+  const minTop = mainRect && mainRect.top > 0 ? mainRect.top + 6 : 48;
+  const top = Math.max(minTop, anchorRect.bottom + 6);
   const maxHeight = Math.max(180, window.innerHeight - top - 12);
   const left = Math.max(
     8,
-    Math.min(anchorRect.right - MENU_W, window.innerWidth - MENU_W - 8),
+    Math.min(canvasRight - MENU_W - 10, window.innerWidth - MENU_W - 10),
   );
   const portalTarget = document.querySelector(".ccode-app-shell") ?? document.body;
 
@@ -507,7 +510,7 @@ export default function RightPaneOverview({
       role="menu"
       aria-label="工作栏概览"
       style={{ top, left, width: MENU_W, maxHeight }}
-      className="ccode-float-surface ccode-menu-surface fixed z-40 overflow-y-auto rounded-xl border border-field p-1.5"
+      className="ccode-float-surface ccode-composer-popover fixed z-40 overflow-y-auto p-1.5"
     >
       {/* 上半区：零废话视图导航（只在有真实数据时呈现紧凑信号） */}
       <button

@@ -481,7 +481,7 @@ export default function TopbarQuickActions({
         <div
           role="menu"
           aria-label="选择要问的项目助手"
-          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-1.5 w-60 p-1.5 text-sm"
+          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-2.5 w-60 p-1.5 text-sm"
         >
           <div className="px-2.5 pb-1 pt-0.5 text-micro text-l4">
             问哪个项目的助手
@@ -523,7 +523,7 @@ export default function TopbarQuickActions({
         <div
           role="dialog"
           aria-label="切换主题"
-          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-1.5 flex max-h-[min(78vh,32rem)] w-[29.5rem] max-w-[calc(100vw-24px)] flex-col overflow-hidden text-sm"
+          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-2.5 flex max-h-[min(78vh,32rem)] w-[29.5rem] max-w-[calc(100vw-24px)] flex-col overflow-hidden text-sm"
         >
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline/70 px-3.5 py-2.5">
             <div className="flex min-w-0 items-center gap-1.5">
@@ -662,7 +662,7 @@ export default function TopbarQuickActions({
         <div
           role="dialog"
           aria-label="自定义顶栏快捷操作"
-          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-1.5 w-64 p-1.5 text-sm"
+          className="ccode-float-surface ccode-composer-popover absolute right-0 top-full z-50 mt-2.5 w-64 p-1.5 text-sm"
         >
           <div className="flex items-center justify-between gap-2 px-2 pb-1.5 pt-0.5">
             <span className="text-micro font-medium text-l3">顶栏快捷操作</span>

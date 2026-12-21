@@ -164,7 +164,7 @@ export default function InboxPopover({
       role="region"
       aria-label="待处理列表"
       onKeyDown={onKeyDown}
-      className={`ccode-float-surface ccode-composer-popover absolute ${align === "right" ? "right-0" : "left-0"} top-full z-40 mt-1.5 flex max-h-[min(28rem,72vh)] w-[392px] max-w-[90vw] flex-col overflow-hidden focus:outline-none`}
+      className={`ccode-float-surface ccode-composer-popover absolute ${align === "right" ? "right-0" : "left-0"} top-full z-40 mt-2.5 flex max-h-[min(28rem,72vh)] w-[392px] max-w-[90vw] flex-col overflow-hidden focus:outline-none`}
     >
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline/75 px-3 py-2">
         <span className="flex items-center gap-1.5 text-xs font-semibold text-l1">

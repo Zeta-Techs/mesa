@@ -553,7 +553,7 @@ function RailLauncher({
     <div
       ref={rootRef}
       data-rail-bar
-      className="relative shrink-0"
+      className={collapsed ? "relative shrink-0" : "shrink-0"}
     >
       {collapsed ? (
         <RailTooltip
@@ -743,10 +743,8 @@ function RailLauncher({
           onKeyDown={handleMenuArrowKeyDown}
           className={`ccode-float-surface ccode-composer-popover absolute z-50 p-1.5 text-sm ${
             collapsed
-              ? "bottom-0 left-full ml-3 w-60"
-              : compact
-                ? "bottom-full left-0 mb-2 w-[14.5rem]"
-                : "bottom-full left-0 right-0 mb-2 min-w-[14.5rem]"
+              ? "bottom-0 left-full ml-2.5 w-56"
+              : "bottom-full left-2 right-2 mb-1.5 min-w-[12.5rem]"
           }`}
         >
           {view === "root" ? (
@@ -2664,7 +2662,7 @@ function App() {
         ref={dockRef}
         data-rail-dock
         data-rail-dock-merged={railDockMerged ? "1" : undefined}
-        className={`shrink-0 ${
+        className={`relative shrink-0 ${
           isIconOnly
             ? "px-[5px] pb-3 pt-1.5"
             : railDockMerged
