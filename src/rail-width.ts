@@ -9,6 +9,8 @@ export const RAIL_WIDTH_KEY = "ccode.railWidth";
 export const RAIL_DEFAULT_REM = 18;
 export const RAIL_MIN_REM = 14;
 export const RAIL_MAX_REM = 26;
+/** 窄窗自动折起左栏的视口宽度阈值（px）：如 720×480 等窄窗临时收为图标态，不覆盖用户持久化偏好 */
+export const RAIL_AUTO_COLLAPSE_WIDTH = 860;
 
 export function clampRailWidth(px: number, rem: number, windowWidth = Number.POSITIVE_INFINITY): number {
   const min = RAIL_MIN_REM * rem;
@@ -20,4 +22,21 @@ export function clampRailWidth(px: number, rem: number, windowWidth = Number.POS
 export function parseRailWidth(raw: string | null, rem: number): number {
   const v = Number(raw);
   return raw && Number.isFinite(v) && v > 0 ? clampRailWidth(v, rem) : RAIL_DEFAULT_REM * rem;
+}
+
+/**
+ * 计算当前生效的侧栏收起态：
+ * - 宽窗下遵循用户的持久化偏好（userCollapsed）；
+ * - 窄窗（≤ RAIL_AUTO_COLLAPSE_WIDTH）默认临时折为图标态，留足主工作区宽度，
+ *   且允许用户在当次窄窗里点侧栏钮临时覆写（narrowOverride），拉宽后自动复原不写坏 localStorage。
+ */
+export function resolveEffectiveRailCollapsed(opts: {
+  userCollapsed: boolean;
+  windowWidth: number;
+  narrowOverride?: boolean | null;
+}): boolean {
+  if (opts.windowWidth > 0 && opts.windowWidth <= RAIL_AUTO_COLLAPSE_WIDTH) {
+    return opts.narrowOverride ?? true;
+  }
+  return opts.userCollapsed;
 }

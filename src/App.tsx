@@ -52,7 +52,14 @@ import {
   stepNavHistory,
   type NavLocation,
 } from "./nav-history";
-import { clampRailWidth, parseRailWidth, RAIL_DEFAULT_REM, RAIL_WIDTH_KEY } from "./rail-width";
+import {
+  clampRailWidth,
+  parseRailWidth,
+  RAIL_AUTO_COLLAPSE_WIDTH,
+  RAIL_DEFAULT_REM,
+  RAIL_WIDTH_KEY,
+  resolveEffectiveRailCollapsed,
+} from "./rail-width";
 import ProjectAssistantHost from "./components/ProjectAssistantHost";
 import ProjectFilePaneHost from "./components/ProjectFilePaneHost";
 import ConsultHost from "./components/ConsultHost";
@@ -428,9 +435,10 @@ const HELP_MENU: {
 
 /** 「搜索对话和项目」（标题栏放大镜 / 快捷键）：弹层挂在项目树里。侧栏收成图标或隐藏、探出层也没开时树不在，
  *  挂一棵看不见的树托住弹层（不把整栏一起探出来，2026-10-30 用户）；请求留在 store 里，树挂上自己领（一次点击就开） */
-function openRailSearch() {
+function openRailSearch(railCollapsed?: boolean) {
   const st = useAppStore.getState();
-  if ((st.chromeHidden || st.navCollapsed) && !st.railPeekOpen) st.setRailSearchHost(true);
+  const isCollapsed = railCollapsed ?? st.navCollapsed;
+  if ((st.chromeHidden || isCollapsed) && !st.railPeekOpen) st.setRailSearchHost(true);
   st.requestRailSearch();
 }
 
@@ -1211,11 +1219,37 @@ function App() {
   const setPage = useAppStore((s) => s.setPage);
   const settingsOpen = useAppStore((s) => s.settingsOpen);
   const setSettingsOpen = useAppStore((s) => s.setSettingsOpen);
-  const collapsed = useAppStore((s) => s.navCollapsed);
+  const userCollapsed = useAppStore((s) => s.navCollapsed);
   const cycleNavState = useAppStore((s) => s.cycleNavState);
   const chromeHidden = useAppStore((s) => s.chromeHidden);
   const exitChromeHidden = useAppStore((s) => s.exitChromeHidden);
   const toggleChromeHidden = useAppStore((s) => s.toggleChromeHidden);
+  // 窄窗（如 720×480）临时自动折起左栏且不改写 localStorage 偏好；拉宽后自动复位
+  const [winWidth, setWinWidth] = useState(() => window.innerWidth);
+  const isNarrowWindow = winWidth > 0 && winWidth <= RAIL_AUTO_COLLAPSE_WIDTH;
+  const [narrowCollapsedOverride, setNarrowCollapsedOverride] = useState<boolean | null>(null);
+  useEffect(() => {
+    const on = () => setWinWidth(window.innerWidth);
+    window.addEventListener("resize", on);
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  useEffect(() => {
+    if (!isNarrowWindow) setNarrowCollapsedOverride(null);
+  }, [isNarrowWindow]);
+  const collapsed = resolveEffectiveRailCollapsed({
+    userCollapsed,
+    windowWidth: winWidth,
+    narrowOverride: narrowCollapsedOverride,
+  });
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
+  const handleToggleNavRail = () => {
+    if (isNarrowWindow && !chromeHidden) {
+      setNarrowCollapsedOverride(!collapsed);
+      return;
+    }
+    cycleNavState();
+  };
   const [paletteOpen, setPaletteOpen] = useState(false);
   // 侧栏顶部「新项目」的两项菜单（新建 / 已有文件夹，project-add.ts）
   const { fullscreen: macFullscreen, animating: macFullscreenAnimating } =
@@ -1458,12 +1492,6 @@ function App() {
   // 侧栏宽度（rail-width.ts）：拖右边缘改、双击回默认，记本机；窗口变小时实际宽度跟着收（偏好不改）
   const rootRem = () => parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 14;
   const [railPref, setRailPref] = useState(() => parseRailWidth(localStorage.getItem(RAIL_WIDTH_KEY), rootRem()));
-  const [winWidth, setWinWidth] = useState(() => window.innerWidth);
-  useEffect(() => {
-    const on = () => setWinWidth(window.innerWidth);
-    window.addEventListener("resize", on);
-    return () => window.removeEventListener("resize", on);
-  }, []);
   const railWidth = clampRailWidth(railPref, rootRem(), winWidth);
   // 探出整栏（RailPeek）：只在图标态 / 完全隐藏时有意义，展开侧栏时一律不画
   const railRef = useRef<HTMLElement>(null);
@@ -1884,7 +1912,7 @@ function App() {
       if (allowed && eventMatchesCombo(e, railSearchCombo)) {
         e.preventDefault();
         setPaletteOpen(false);
-        openRailSearch();
+        openRailSearch(collapsedRef.current);
         return;
       }
       // 项目助手（默认 ⌘J）：开着就收起，没开就问项目页上次看的那个项目
@@ -1901,7 +1929,7 @@ function App() {
         // 侧栏收成图标 / 完全隐藏时不改形态，把项目树探出来（2026-10-24 用户定 A+D+E）；
         // 请求留在 store 里，探出层的树挂上自己领（同放大镜）
         const st = useAppStore.getState();
-        if (st.chromeHidden || st.navCollapsed) st.setRailPeekOpen(true);
+        if (st.chromeHidden || collapsedRef.current) st.setRailPeekOpen(true);
         st.requestFocusRail();
         return;
       }
@@ -2713,7 +2741,7 @@ function App() {
                 <>
                   <button
                     type="button"
-                    onClick={cycleNavState}
+                    onClick={handleToggleNavRail}
                     title={collapsed ? "展开侧栏" : "收起为图标"}
                     aria-label={collapsed ? "展开侧栏" : "收起为图标"}
                     className="flex size-7 shrink-0 items-center justify-center rounded-md text-l2 transition-colors hover:bg-hover hover:text-l1"
@@ -2722,7 +2750,7 @@ function App() {
                   </button>
                   <button
                     type="button"
-                    onClick={openRailSearch}
+                    onClick={() => openRailSearch(collapsed)}
                     title={`搜索对话和项目${keyHint("rail-search")}`}
                     aria-label="搜索对话和项目"
                     aria-haspopup="dialog"

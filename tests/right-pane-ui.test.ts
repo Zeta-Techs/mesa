@@ -724,9 +724,13 @@ test("RightPaneTabBar 单文件模块标签升格 + RightPaneFileBar 路径面�
     assert.ok(doc.querySelector('button[aria-label="在新窗口打开"]'), "升格文件顶栏保留新窗口打开按钮");
     assert.ok(doc.querySelector('button[aria-label="添加右侧面板"]'), "升格后仍保留 + 添加模块按钮");
 
+    const closeFileBtn = doc.querySelector('button[aria-label="关闭 puppy-fishing.jpg"]') as HTMLButtonElement;
+    assert.ok(closeFileBtn, "激活文件标签应有可点关闭键");
+    assert.ok(closeFileBtn.className.includes("size-6"), "文件标签关闭键命中区应扩至 24px（size-6）");
+    assert.ok(!closeFileBtn.className.includes("text-l4"), "激活关闭键不应退化为低对比度 text-l4");
     await act(async () => {
       (doc.querySelector('button[aria-label="在新窗口打开"]') as HTMLButtonElement).click();
-      (doc.querySelector('button[aria-label="关闭 puppy-fishing.jpg"]') as HTMLButtonElement).click();
+      closeFileBtn.click();
     });
     assert.deepEqual(events, ["popout", "closeFile:/repo/puppy-fishing.jpg"]);
 

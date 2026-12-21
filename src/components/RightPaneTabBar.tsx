@@ -339,7 +339,7 @@ export default function RightPaneTabBar({
                       aria-selected={isActiveFile}
                       className={`group/rtab relative flex h-7 max-w-[11rem] shrink-0 items-center rounded-md border text-xs transition-colors ${
                         isActiveFile
-                          ? "gap-1 border-field bg-canvas pl-2 pr-1 font-medium text-l1"
+                          ? "gap-0.5 border-field bg-canvas pl-2 pr-0.5 font-medium text-l1"
                           : "border-transparent px-2 text-l3 hover:bg-hover hover:text-l1"
                       }`}
                     >
@@ -379,11 +379,11 @@ export default function RightPaneTabBar({
                         title={`关闭 ${item.name}`}
                         className={
                           isActiveFile
-                            ? "flex size-4 shrink-0 items-center justify-center rounded-sm text-l4 opacity-65 transition-opacity hover:bg-hover hover:text-l1 hover:opacity-100"
-                            : "absolute right-0.5 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center rounded-sm bg-strip text-l3 opacity-0 transition-opacity hover:bg-raised hover:text-l1 group-hover/rtab:opacity-100 focus-visible:opacity-100"
+                            ? "flex size-6 shrink-0 items-center justify-center rounded-sm text-l3 transition-colors hover:bg-hover hover:text-l1"
+                            : "absolute right-0.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-sm bg-strip text-l3 opacity-0 transition-opacity hover:bg-raised hover:text-l1 group-hover/rtab:opacity-100 focus-visible:opacity-100"
                         }
                       >
-                        <X size={11} strokeWidth={2} aria-hidden="true" />
+                        <X size={12} strokeWidth={2} aria-hidden="true" />
                       </button>
                     </div>
                   );
@@ -410,7 +410,7 @@ export default function RightPaneTabBar({
                       aria-selected={isActive}
                       className={`group/rtab relative flex h-7 shrink-0 items-center rounded-md border text-xs transition-colors ${
                         isActive
-                          ? "gap-1 border-field bg-inset pl-2 pr-1 font-medium text-l1"
+                          ? "gap-0.5 border-field bg-inset pl-2 pr-0.5 font-medium text-l1"
                           : "border-transparent px-2 text-l3 hover:bg-hover hover:text-l1"
                       }`}
                     >
@@ -452,11 +452,11 @@ export default function RightPaneTabBar({
                         title={`关闭「${label}」`}
                         className={
                           isActive
-                            ? "flex size-4 shrink-0 items-center justify-center rounded-sm text-l4 opacity-60 transition-opacity hover:bg-raised hover:text-l1 hover:opacity-100"
-                            : "absolute right-0.5 top-1/2 flex size-4 -translate-y-1/2 items-center justify-center rounded-sm bg-strip text-l3 opacity-0 shadow-[-8px_0_6px_var(--color-strip)] transition-opacity hover:bg-raised hover:text-l1 group-hover/rtab:opacity-100 focus-visible:opacity-100"
+                            ? "flex size-6 shrink-0 items-center justify-center rounded-sm text-l3 transition-colors hover:bg-raised hover:text-l1"
+                            : "absolute right-0.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-sm bg-strip text-l3 opacity-0 shadow-[-8px_0_6px_var(--color-strip)] transition-opacity hover:bg-raised hover:text-l1 group-hover/rtab:opacity-100 focus-visible:opacity-100"
                         }
                       >
-                        <X size={11} strokeWidth={2} aria-hidden="true" />
+                        <X size={12} strokeWidth={2} aria-hidden="true" />
                       </button>
                     </div>
                   );
