@@ -1024,7 +1024,7 @@ function RailLauncher({
   );
 }
 
-/** 顶栏侧栏三态同框图标：展开（宽左栏实填）/ 图标（窄左栏轻填）/ 完全隐藏（空心线框） */
+/** 顶栏侧栏三态同框图标：展开（宽左栏极淡底洗）/ 图标（窄左栏纯线框）/ 完全隐藏（淡线空框） */
 function SidebarModeIcon({ mode }: { mode: "expanded" | "icons" | "hidden" }) {
   return (
     <svg
@@ -1042,20 +1042,15 @@ function SidebarModeIcon({ mode }: { mode: "expanded" | "icons" | "hidden" }) {
         <path
           d="M5.5 3H9.75V21H5.5A2.5 2.5 0 0 1 3 18.5V5.5A2.5 2.5 0 0 1 5.5 3Z"
           fill="currentColor"
-          fillOpacity="0.78"
-          stroke="none"
-        />
-      )}
-      {mode === "icons" && (
-        <path
-          d="M5.5 3H8V21H5.5A2.5 2.5 0 0 1 3 18.5V5.5A2.5 2.5 0 0 1 5.5 3Z"
-          fill="currentColor"
-          fillOpacity="0.24"
+          fillOpacity="0.16"
           stroke="none"
         />
       )}
       <rect x="3" y="3" width="18" height="18" rx="2.5" />
-      <path d={mode === "expanded" ? "M9.75 3v18" : mode === "icons" ? "M8 3v18" : "M9 3v18"} />
+      <path
+        d={mode === "expanded" ? "M9.75 3v18" : mode === "icons" ? "M7.5 3v18" : "M9 3v18"}
+        strokeOpacity={mode === "hidden" ? 0.32 : 1}
+      />
     </svg>
   );
 }
@@ -2671,7 +2666,7 @@ function App() {
         data-rail-dock-merged={railDockMerged ? "1" : undefined}
         className={`shrink-0 ${
           isIconOnly
-            ? "px-[5px] py-1.5"
+            ? "px-[5px] pb-3 pt-1.5"
             : railDockMerged
               ? "border-t border-hairline/45 px-2.5 py-1.5"
               : "border-t border-hairline/45 px-2 py-2"
