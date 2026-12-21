@@ -1669,7 +1669,7 @@ function CommandRecordRow({
       ref={innerRef}
       data-command-card="1"
       data-search-hit={hit ? "1" : undefined}
-      className={`ccode-well mb-3 overflow-hidden rounded-xl border border-hairline shadow-[inset_0_1px_0_rgb(255_255_255/0.035)] ${
+      className={`ccode-well mb-3 overflow-hidden rounded-xl border border-hairline/60 shadow-[inset_0_1px_0_rgb(255_255_255/0.035)] ${
         hit ? "ring-1 ring-cta-bd" : ""
       }`}
     >
@@ -1712,7 +1712,7 @@ function CommandRecordRow({
         </button>
       </div>
       {expanded && (
-        <pre className="ccode-cmd-pre max-h-72 overflow-auto border-t border-hairline/70 bg-canvas px-3.5 py-2 font-mono text-micro leading-[19px] tabular-nums text-l3 whitespace-pre">
+        <pre className="ccode-cmd-pre max-h-72 overflow-y-auto overflow-x-hidden border-t border-hairline/45 bg-chat-canvas/70 px-3.5 py-2.5 font-mono text-micro leading-[19px] tabular-nums text-l2 whitespace-pre-wrap [overflow-wrap:anywhere]">
           {bodyText}
         </pre>
       )}

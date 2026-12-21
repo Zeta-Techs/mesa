@@ -2413,7 +2413,7 @@ function App() {
 
   /** 侧栏顶部主导航（展开态、图标态与悬停探出完整侧栏共用同一套结构与节奏） */
   const renderPrimaryNav = (isIconOnly: boolean, inPeek = false) => (
-    <div className={`shrink-0 ${isIconOnly ? "px-1.5 pt-2" : "border-b border-hairline/45 px-2.5 pb-2 pt-2"}`}>
+    <div className={`shrink-0 ${isIconOnly ? "px-1.5 pt-2" : "border-b border-hairline/35 px-2.5 pb-2 pt-2"}`}>
       <RailTooltip label="新对话" collapsed={isIconOnly}>
         <button
           type="button"
@@ -2633,12 +2633,12 @@ function App() {
         ref={dockRef}
         data-rail-dock
         data-rail-dock-merged={railDockMerged ? "1" : undefined}
-        className={`shrink-0 border-t border-hairline/75 ${
+        className={`shrink-0 ${
           isIconOnly
             ? "px-1.5 py-2"
             : railDockMerged
-              ? "px-2.5 py-1.5"
-              : "px-2 py-2"
+              ? "border-t border-hairline/45 px-2.5 py-1.5"
+              : "border-t border-hairline/45 px-2 py-2"
         }`}
       >
         {railDockMerged ? (
@@ -2733,7 +2733,7 @@ function App() {
               className={`ccode-titlebar-side relative flex h-full shrink-0 items-center gap-1 ${
                 expandedRail
                   ? // 窗口态左边由红绿灯占着，按钮靠侧栏右缘；全屏时系统收起红绿灯，按钮改靠左，免得左上角空一块
-                    `${IS_MAC && !macFullscreen ? "justify-end" : "justify-start"} border-r border-hairline pr-2.5 ${railDragging ? "" : "ccode-rail-width-transition"}`
+                    `${IS_MAC && !macFullscreen ? "justify-end" : "justify-start"} pr-2.5 ${railDragging ? "" : "ccode-rail-width-transition"}`
                   : "min-w-0 pr-2"
               } ${macOverlayPadClass(IS_MAC, macFullscreen, "pl-3")}`}
             >
@@ -2804,40 +2804,12 @@ function App() {
             </div>
             <div
               data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
-              className={`flex h-full min-w-0 flex-1 items-center ${
-                expandedRail
-                  ? `${
-                      page === "workspaces"
-                        ? "bg-rail2"
-                        : page === "terminal"
-                          ? "bg-chat-canvas"
-                          : "bg-canvas"
-                    } ${
-                      page === "sessions"
-                        ? "border-b border-hairline"
-                        : page === "terminal" ||
-                            page === "workspaces" ||
-                            page === "workbench" ||
-                            page === "profiles" ||
-                            page === "skills" ||
-                            page === "mcp" ||
-                            page === "stats"
-                          ? "border-b border-hairline/40"
-                          : ""
-                    }`
-                  : ""
-              }`}
+              className="flex h-full min-w-0 flex-1 items-center"
             >
               <div
                 data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
                 className={`flex h-full min-w-0 flex-1 items-center gap-2 ${
-                  expandedRail
-                    ? page === "terminal"
-                      ? "pl-4"
-                      : page === "sessions"
-                        ? "pl-3.5"
-                        : "pl-6"
-                    : "pl-1"
+                  expandedRail ? "pl-1.5" : "pl-1"
                 } ${IS_WINDOWS ? "pr-1" : "pr-3"}`}
               >
               <div
@@ -3007,7 +2979,7 @@ function App() {
               <RailPeek
                 closing={peekRender.exiting}
                 left={0}
-                fromWidth={chromeHidden ? 0 : (railRef.current?.offsetWidth ?? 56)}
+                fromWidth={chromeHidden ? 0 : (railRef.current?.offsetWidth ?? 52)}
                 width={railWidth}
                 onClose={() => {
                   setPeekMenuOpen(false);
@@ -3042,7 +3014,7 @@ function App() {
                 ref={railRef}
                 style={collapsed ? undefined : { width: railWidth }}
                 className={`ccode-app-rail relative flex min-h-0 shrink-0 flex-col overflow-visible ${
-                  collapsed ? "w-14" : "border-r border-hairline"
+                  collapsed ? "w-[52px]" : ""
                 } ${railDragging ? "" : "ccode-rail-width-transition"}`}
               >
                 {renderPrimaryNav(collapsed)}

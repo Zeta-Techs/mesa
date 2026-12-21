@@ -87,7 +87,7 @@ Mesa 的第一屏必须让用户在 3 秒内回答四个问题：
 
 ### 3.1 窗口与顶栏
 
-- **单层 42px 一体化顶栏（2026-12-04 方案 C 升级，2026-12-06 推广至全站管理页）**：`--ccode-titlebar-h` 为 `42px`。侧栏展开时，顶栏按侧栏宽度 `railWidth` 左右无缝分色：左半属侧栏玻璃区（带 `border-r border-hairline`，放红绿灯让位 + 侧栏切换 + 搜索放大镜；Mac 窗口态两钮靠侧栏右缘，全屏时系统收起红绿灯、两钮改靠左，左上角不留空），右半铺主画布色（`bg-canvas`，项目页为 `bg-rail2`，运行页为 `bg-chat-canvas`），消除旧版「42px 空白窗口顶栏 + 页内第二层页头」双层堆叠。
+- **单层 42px 一体化顶栏（2026-12-21 统一浮嵌画布升级）**：`--ccode-titlebar-h` 为 `42px`。展开态与图标态下，顶栏与左侧栏共用同一片连续壳面，不再在顶栏画中间竖线或单独涂画布色；右侧主工作区以四周 `12px` 圆角 + 极淡光学描边与 `6px` 右/底壳边浮嵌其中，对话标题与右上操作经 portal 落入顶栏对齐画布左缘；完全隐藏态主画布全宽铺满。
 - 运行页当前对话标题与右上 3 枚工具图标经 `#ccode-titlebar-chat-title`、`#ccode-titlebar-chat-actions` 挂进顶栏；**项目页（展开侧栏时）**以及 **专家团、对话管理、连接、技能、MCP、用量** 全部通过 `TitlebarPageContext` 经 `#ccode-titlebar-chat-title` 与 `#ccode-titlebar-page-actions`（置于全局快捷图标左侧并自动以细竖线分隔、统一 28px/30px 齐高）直接融进同一条 42px 顶栏（含图标态与完全隐藏态）。
 - Windows（2026-10-19 起）与 macOS 同构：Rust setup 里 `set_decorations(false)` 去掉原生标题栏，标题栏 `data-tauri-drag-region` 自绘拖拽，最小化/最大化/关闭（`WindowControls`）紧贴命令面板/待处理右侧、标题栏右内边距为 0；覆盖层 ReaderOverlay 盖住标题栏，自己的顶栏必须再挂一份窗口按钮。新增能盖住标题栏的全屏不透明层同理。Linux 仍用原生标题栏。
 - 顶栏不放假输入框，不重复放一个搜索框。

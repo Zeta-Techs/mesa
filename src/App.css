@@ -389,10 +389,10 @@
   color-scheme: light;
   --color-hover: rgb(0 0 0 / 0.05);
   --color-mesa-amber: #d98e14;
-  --color-chat-canvas: color-mix(in oklab, var(--color-canvas) 35%, #ffffff);
-  --color-chat-bubble: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 5.5%);
+  --color-chat-canvas: color-mix(in oklab, var(--color-canvas) 18%, #ffffff);
+  --color-chat-bubble: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 3.6%);
   --color-composer: #ffffff;
-  --color-composer-edge: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 11%);
+  --color-composer-edge: color-mix(in oklab, var(--color-chat-canvas), var(--color-l1) 9.5%);
   /* diff 增删行：GitHub 式浅底深字（七套浅色共享，截图口径） */
   --color-diff-add-bg: #d9f2e2; --color-diff-add-fg: #177245;
   --color-diff-del-bg: #fbe3e6; --color-diff-del-fg: #b02a42;
@@ -1304,19 +1304,30 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   background: var(--color-canvas);
 }
 
-/* 侧栏收成图标态（2026-12-21 用户拍板）：顶栏与左图标栏融为连续外壳，
-   主画布四周以 12px 四角圆角 + 1px 发丝边完整浮嵌于壳内（右侧与底部各留 8px 壳边）；
-   右侧若停靠项目助手或文件栏，停靠位同步对齐右侧与底部 8px 留边 */
-.ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) .ccode-app-main {
-  margin: 0 8px 8px 0;
+/* 有侧栏形态（展开态与图标态，2026-12-21 用户拍板）：顶栏与左侧栏融为连续壳面，
+   主画布统一以 12px 四角圆角 + 极淡光学描边与轻浮投影嵌于壳内（右侧与底部各留 6px 壳边）；
+   右侧若停靠项目助手或文件栏，停靠位同步对齐 6px 留边与同级柔边 */
+.ccode-app-shell:not([data-nav-hidden="true"]) .ccode-app-main {
+  margin: 0 6px 6px 0;
   border-radius: var(--ccode-radius-panel);
-  border: 1px solid var(--color-hairline);
+  border: 1px solid color-mix(in srgb, var(--color-hairline) 72%, transparent);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.025);
 }
-.ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) #ccode-assistant-dock:has(> .contents .ccode-docked-panel) {
-  padding: 0 8px 8px 0;
+[data-theme$="-light"] .ccode-app-shell:not([data-nav-hidden="true"]) .ccode-app-main {
+  border-color: color-mix(in srgb, var(--color-hairline) 48%, transparent);
+  box-shadow:
+    0 1px 3px rgb(20 18 14 / 0.03),
+    0 0 0 0.5px color-mix(in srgb, var(--color-l1) 3.5%, transparent);
 }
-.ccode-app-shell[data-nav="icons"]:not([data-nav-hidden="true"]) #ccode-assistant-dock .ccode-docked-panel {
-  border: 1px solid var(--color-hairline);
+.ccode-app-shell:not([data-nav-hidden="true"]) #ccode-assistant-dock:has(> .contents .ccode-docked-panel) {
+  padding: 0 6px 6px 0;
+}
+.ccode-app-shell:not([data-nav-hidden="true"]) #ccode-assistant-dock .ccode-docked-panel {
+  border: 1px solid color-mix(in srgb, var(--color-hairline) 72%, transparent);
+}
+[data-theme$="-light"] .ccode-app-shell:not([data-nav-hidden="true"]) #ccode-assistant-dock .ccode-docked-panel {
+  border-color: color-mix(in srgb, var(--color-hairline) 48%, transparent);
+  box-shadow: 0 1px 3px rgb(20 18 14 / 0.03);
 }
 
 /* 在统一工作台内微调所有常用曲率，使按钮、标签、面板共享同一条视觉曲线。 */
@@ -2440,14 +2451,14 @@ select:focus-visible {
 [data-theme$="-light"] .ccode-composer-box {
   background-color: var(--color-composer);
   box-shadow:
-    0 4px 14px rgb(20 18 14 / 0.06),
-    0 1px 2px rgb(20 18 14 / 0.04);
+    0 2px 10px rgb(20 18 14 / 0.045),
+    0 1px 2px rgb(20 18 14 / 0.03);
 }
 [data-theme$="-light"] .ccode-composer-box:focus-within {
-  border-color: color-mix(in oklab, var(--color-composer-edge), var(--color-l1) 26%);
+  border-color: color-mix(in oklab, var(--color-composer-edge), var(--color-l1) 24%);
   box-shadow:
-    0 6px 18px rgb(20 18 14 / 0.09),
-    0 1px 3px rgb(20 18 14 / 0.05);
+    0 4px 14px rgb(20 18 14 / 0.075),
+    0 1px 3px rgb(20 18 14 / 0.04);
 }
 /* 浮层卡片与弹出菜单（用量详情卡 / 模型与思考强度 / 权限 / 顶栏浮层，2026-12-04 同步校准）：
    底色跟随精校后的深邃 raised × canvas（88:12），边框改为相对浮层底色轻提 8% 的柔边并配深影，
@@ -2858,7 +2869,7 @@ select:focus-visible {
   background: color-mix(in srgb, var(--color-l1) 18%, transparent);
 }
 [data-theme$="-light"] .ccode-send-block[data-state="ready"] {
-  box-shadow: none;
+  box-shadow: 0 2px 6px color-mix(in srgb, var(--color-cta) 22%, transparent);
 }
 [data-theme$="-light"] .ccode-send-block[data-state="sending"] {
   background: color-mix(in srgb, var(--color-l1) 7%, transparent);
@@ -3941,6 +3952,12 @@ select:focus-visible {
   font-size: var(--ccode-chat-fs, var(--chat-base));
   font-family: var(--ccode-chat-ff, inherit);
   line-height: 1.6;
+}
+/* 浅色模式用户气泡：更清透的近白轻底 + 极淡光学描边与轻影，贴近悬浮纸片质感 */
+[data-theme$="-light"] .ccode-chat-user.bg-chat-bubble {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--color-l1) 6.5%, transparent),
+    0 1px 2px rgb(20 18 14 / 0.03);
 }
 /* 还没落盘的正文（实时预览）：与落盘后的回答同字号同行高，落盘那一下不跳 */
 .ccode-chat-body {
