@@ -251,7 +251,7 @@ pub async fn summarize_sessions_cost(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usage::{build_stats_filtered, ensure_usage_schema, load_pricing, load_rate, StoredUsageRow};
+    use crate::usage::{build_stats_filtered, ensure_usage_schema, load_pricing, load_rate_with, StoredUsageRow};
 
     #[test]
     fn r15_v15a_v15b_mixed_runs_reconcile_between_stats_and_desk_and_missing_price_never_free() {
@@ -269,7 +269,8 @@ mod tests {
         )
         .unwrap();
         let chain = load_pricing(Some(&pricing_file));
-        let rate = load_rate(Some(&pricing_file));
+        // 不读本机汇率设置：改过汇率的机器上也要得到 pricing.json 里的 7.35
+        let rate = load_rate_with(None, Some(&pricing_file));
         assert!((rate - 7.35).abs() < 1e-9);
 
         // 插入同一组混合运行：
