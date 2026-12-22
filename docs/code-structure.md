@@ -2466,7 +2466,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   research_impact/downstream.rs # 补料采纳后的下游影响清单只读推算（自 research_impact.rs 拆出）：只读定位受影响的精读笔记、notes/index.json、references.bib、大纲与稿件文件行号及缺失/证据不足说明，生成默认仅勾「精读新增」与「补读并复核」的跟进选项
   research_followup.rs       # 科研补料按勾选范围建立跟进链、逐项授权越权拒绝与开工输入快照冻结（T17b）：复用 step_loop 的补料单与补料链（仅纳入已勾选步骤，同版本同范围幂等防重）；Rust 强校验逐项可写白名单与禁止全文改写/禁止外发（「检查大纲」只准产出 outline-check.md）；开工冻结输入快照至 .ccode/local/followup-snapshots/ 与工作区 .ccode/local/frozen-inputs/，执行期上游再变时原快照保留并提供 keep_frozen / restart_with_latest 二选一，候选不自动保存且须前一项正式验收后才解锁下一项
   research_followup/planner.rs # 按用户在补料影响清单勾选的范围匹配项目步骤、拼装逐项授权范围与幂等建立跟进链（自 research_followup.rs 拆出，T17b）
-  research_followup/snapshot.rs # 跟进链步骤开工输入快照冻结（含上游内容哈希、纳入篇数、验收版本锚点与工作区 .ccode/local/frozen-inputs/ 副本）、执行期上游变化只读比对与工作区受保护原稿基线指纹（自 research_followup.rs 拆出，T17b）
+  research_followup/snapshot.rs # 跟进链步骤开工输入快照冻结（含上游内容哈希、纳入篇数、验收版本锚点与工作区 .ccode/local/frozen-inputs/ 副本）、执行期上游变化只读比对与工作区受保护原稿基线指纹（自 research_followup.rs 拆出，T17b）；检查类步骤开工时记检查报告的指纹与修改时间，结案前核对报告存在、非空且是本次开工后写的
   review_records.rs          # 科研工作区结构化行级审阅批注、候选版本序号与发回记录台账（T12）：在 project_config_lock 内经符号链接越界校验与 atomic_write 读改写项目根 .ccode/local/review-records/<工作区 slug>.json（绝不写进 AI 可写工作副本，slug 复用 projects::draft_step_slug），提供 read_review_record、record_review_version、upsert_review_annotation、update_review_annotations_batch、delete_review_annotation、mark_review_annotations_sent 与 save_review_send_draft
   task_review.rs             # 普通目标评审证据（规格 conventions/review-freeze.md）：开工基线哈希、
                              # 收尾冻结 payload 副本（拒绝改写）、采纳三向判定（项目现读 vs 基线 vs 冻结内容，

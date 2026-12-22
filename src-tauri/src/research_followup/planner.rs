@@ -256,6 +256,7 @@ pub(crate) fn create_followup_chain_at(
             keep_frozen_fingerprint: None,
             check_completed_at: None,
             baseline_file_hashes: None,
+            report_baseline: None,
         });
     }
 
@@ -321,6 +322,7 @@ pub(crate) fn create_followup_chain_at(
             keep_frozen_fingerprint: None,
             check_completed_at: None,
             baseline_file_hashes: None,
+            report_baseline: None,
         });
     }
 
@@ -390,6 +392,7 @@ pub(crate) fn create_followup_chain_at(
             keep_frozen_fingerprint: None,
             check_completed_at: None,
             baseline_file_hashes: None,
+            report_baseline: None,
         });
     }
 

@@ -27,9 +27,9 @@ mod snapshot;
 pub(crate) use planner::create_followup_chain_at;
 pub use snapshot::{FollowupUpstreamDriftDto, FrozenStepSnapshotManifestDto};
 use snapshot::{
-    capture_frozen_snapshot_at, compute_upstream_drift, normalize_rel_path,
-    path_allowed_by_prefixes, read_snapshot_manifest_at, redact,
-    snapshot_worktree_protected_hashes,
+    capture_check_report_baseline, capture_frozen_snapshot_at, check_report_problem,
+    compute_upstream_drift, normalize_rel_path, path_allowed_by_prefixes,
+    read_snapshot_manifest_at, redact, snapshot_worktree_protected_hashes, CheckReportBaseline,
 };
 
 fn canonical_project_root(raw: &str) -> Result<PathBuf, String> {
@@ -90,6 +90,9 @@ pub struct FollowupAuthorizedStepPlan {
     pub check_completed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub baseline_file_hashes: Option<std::collections::BTreeMap<String, String>>,
+    /// 检查类步骤开工（或按新版重开）时检查报告的指纹与修改时间，结案时据此认出上一轮残留
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) report_baseline: Option<CheckReportBaseline>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -570,6 +573,18 @@ pub(crate) fn start_followup_step_at(
 
     {
         let step_mut = &mut plan.steps[step_idx];
+        // 同一次尝试重复点开工时保留最初的报告基线，否则已写好的报告会被当成旧报告
+        let same_worktree = wt_buf.as_deref().is_none_or(|wt| {
+            step_mut
+                .bound_worktree_path
+                .as_deref()
+                .is_some_and(|bound| crate::paths::same_path(bound, &wt.to_string_lossy()))
+        });
+        if step_mut.report_baseline.is_none() || !same_worktree {
+            step_mut.report_baseline = wt_buf
+                .as_deref()
+                .and_then(|wt| capture_check_report_baseline(wt, &step_mut.scope_mode));
+        }
         step_mut.current_attempt = next_attempt;
         if step_mut.started_at.is_none() {
             step_mut.pre_start_saved_at = step_saved_map.get(&step_mut.step_name).cloned();
@@ -670,6 +685,8 @@ pub(crate) fn resolve_followup_drift_at(
                 );
                 if wt.is_dir() {
                     step_mut.baseline_file_hashes = Some(snapshot_worktree_protected_hashes(wt));
+                    step_mut.report_baseline =
+                        capture_check_report_baseline(wt, &step_mut.scope_mode);
                 }
             }
             write_plan_at(root, &plan)?;
@@ -725,33 +742,33 @@ pub(crate) fn complete_check_only_step_at(
                 .map(PathBuf::from)
         });
 
-    if let Some(wt) = &effective_wt {
-        if wt.is_dir() {
-            let now_hashes = snapshot_worktree_protected_hashes(wt);
-            let base_hashes = plan.steps[step_idx]
-                .baseline_file_hashes
-                .clone()
-                .unwrap_or_else(|| snapshot_worktree_protected_hashes(root));
-            let mut violated = Vec::new();
-            let all_keys: BTreeSet<String> = base_hashes
-                .keys()
-                .chain(now_hashes.keys())
-                .cloned()
-                .collect();
-            for k in all_keys {
-                if base_hashes.get(&k) != now_hashes.get(&k)
-                    && !path_allowed_by_prefixes(&k, &plan.steps[step_idx].allowed_write_prefixes)
-                {
-                    violated.push(k);
-                }
-            }
-            if !violated.is_empty() {
-                return Err(format!(
-                    "越权拒绝：检查模式禁止改写正文或大纲原稿，检测到未授权文件变动：{}",
-                    redact(&violated.join("、"))
-                ));
-            }
-        }
+    let wt = effective_wt
+        .filter(|p| fs::read_dir(p).is_ok())
+        .filter(|p| !crate::paths::same_path(&p.to_string_lossy(), &root.to_string_lossy()))
+        .ok_or("这一步的工作区找不到或打不开，无法核对检查报告与越界改动，不能结案。请恢复工作区，或按新版重开")?;
+
+    let now_hashes = snapshot_worktree_protected_hashes(&wt);
+    let base_hashes = plan.steps[step_idx]
+        .baseline_file_hashes
+        .clone()
+        .unwrap_or_else(|| snapshot_worktree_protected_hashes(root));
+    let all_keys: BTreeSet<&String> = base_hashes.keys().chain(now_hashes.keys()).collect();
+    let violated: Vec<String> = all_keys
+        .into_iter()
+        .filter(|k| {
+            base_hashes.get(*k) != now_hashes.get(*k)
+                && !path_allowed_by_prefixes(k, &plan.steps[step_idx].allowed_write_prefixes)
+        })
+        .cloned()
+        .collect();
+    if !violated.is_empty() {
+        return Err(format!(
+            "越权拒绝：检查模式禁止改写正文或大纲原稿，检测到未授权文件变动：{}",
+            redact(&violated.join("、"))
+        ));
+    }
+    if let Some(problem) = check_report_problem(&wt, &plan.steps[step_idx]) {
+        return Err(problem);
     }
 
     plan.steps[step_idx].check_completed_at = Some(sessions::now_iso());
@@ -1302,5 +1319,101 @@ mod tests {
             fs::read_to_string(proj.root.join("manuscript/draft.md")).unwrap(),
             "# Draft\n\nBody [@Keep1].\n"
         );
+    }
+
+    /// 只勾选检查类跟进项并开工，返回 (链标识, 步骤名)
+    fn start_check_step(proj: &TempFollowupProj, option: &str, wt: &Path) -> (String, String) {
+        let chain = create_followup_chain_at(&proj.root, vec![option.into()], None).unwrap();
+        let step = chain.steps[0].step_name.clone();
+        start_followup_step_at(&proj.root, &chain.rework_id, &step, Some(&wt.to_string_lossy()))
+            .unwrap();
+        (chain.rework_id, step)
+    }
+
+    fn push_mtime_forward(path: &Path) {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
+        file.set_modified(later).unwrap();
+    }
+
+    #[test]
+    fn check_step_needs_a_fresh_nonempty_report_before_it_can_close() {
+        for (option, report) in [
+            ("check_outline", "outline-check.md"),
+            ("check_draft_citations", "manuscript/citation-check.md"),
+        ] {
+            let proj = TempFollowupProj::new("check-report");
+            let wt = proj.outline_wt.clone();
+            let report_path = wt.join(report);
+            // 上一轮留在工作区里的旧报告
+            fs::write(&report_path, "# 上一轮检查\n- 未发现问题\n").unwrap();
+            let (rework_id, step) = start_check_step(&proj, option, &wt);
+            let close = || {
+                complete_check_only_step_at(&proj.root, &rework_id, &step, Some(&wt.to_string_lossy()))
+            };
+
+            let stale = close().unwrap_err();
+            assert!(stale.contains(report) && stale.contains("上一轮"), "{stale}");
+
+            fs::remove_file(&report_path).unwrap();
+            let missing = close().unwrap_err();
+            assert!(missing.contains("没有找到"), "{missing}");
+
+            fs::write(&report_path, " \n\t\n").unwrap();
+            let empty = close().unwrap_err();
+            assert!(empty.contains("空"), "{empty}");
+            let status = read_followup_status_at(&proj.root, Some(&rework_id)).unwrap().unwrap();
+            assert_eq!(status.steps[0].status, "running", "被拒后仍停在进行中");
+
+            // 内容与上轮一字不差，但确实重新生成过：可以结案
+            fs::write(&report_path, "# 上一轮检查\n- 未发现问题\n").unwrap();
+            push_mtime_forward(&report_path);
+            assert_eq!(close().unwrap().steps[0].status, "done");
+        }
+    }
+
+    #[test]
+    fn check_step_cannot_close_when_its_workspace_is_missing() {
+        let proj = TempFollowupProj::new("check-no-ws");
+        let wt = proj.outline_wt.clone();
+        let (rework_id, step) = start_check_step(&proj, "check_outline", &wt);
+        fs::write(wt.join("outline-check.md"), "# 检查\n- 未发现问题\n").unwrap();
+        fs::rename(&wt, proj.base.join("moved-away")).unwrap();
+        let gone = complete_check_only_step_at(&proj.root, &rework_id, &step, None).unwrap_err();
+        assert!(gone.contains("工作区") && gone.contains("不能结案"), "{gone}");
+        // 项目根不是这一步的工作区，不能拿根目录里的旧报告顶替
+        fs::write(proj.root.join("outline-check.md"), "# 检查\n").unwrap();
+        let root_as_ws = complete_check_only_step_at(
+            &proj.root,
+            &rework_id,
+            &step,
+            Some(&proj.root.to_string_lossy()),
+        )
+        .unwrap_err();
+        assert!(root_as_ws.contains("不能结案"), "{root_as_ws}");
+    }
+
+    #[test]
+    fn restart_requires_a_report_from_the_new_attempt() {
+        let proj = TempFollowupProj::new("check-restart");
+        let wt = proj.outline_wt.clone();
+        let (rework_id, step) = start_check_step(&proj, "check_outline", &wt);
+        fs::write(wt.join("outline-check.md"), "# 第 1 次检查\n- 未发现问题\n").unwrap();
+        // 重复点开工不能把已经写好的报告当成开工前就有的
+        start_followup_step_at(&proj.root, &rework_id, &step, Some(&wt.to_string_lossy())).unwrap();
+        fs::write(proj.root.join("references.bib"), "@article{Keep1,\n  doi={10.1000/p-1}\n}\n\n").unwrap();
+        resolve_followup_drift_at(
+            &proj.root,
+            &rework_id,
+            &step,
+            "restart_with_latest",
+            Some(&wt.to_string_lossy()),
+        )
+        .unwrap();
+        let old = complete_check_only_step_at(&proj.root, &rework_id, &step, None).unwrap_err();
+        assert!(old.contains("上一轮"), "{old}");
+        fs::write(wt.join("outline-check.md"), "# 第 2 次检查\n- 未发现问题\n").unwrap();
+        let done = complete_check_only_step_at(&proj.root, &rework_id, &step, None).unwrap();
+        assert_eq!(done.steps[0].status, "done");
     }
 }

@@ -404,3 +404,70 @@ pub(super) fn snapshot_worktree_protected_hashes(
     }
     map
 }
+
+/// 检查报告在某一刻的状态：文件不存在时两项都为空
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckReportBaseline {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha256: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified_ms: Option<i64>,
+}
+
+/// 检查类步骤唯一的产出文件；其他步骤走正式审阅，没有这份报告
+fn check_report_rel(scope_mode: &str) -> Option<&'static str> {
+    match scope_mode {
+        "outline_check_only" => Some("outline-check.md"),
+        "draft_citation_check_only" => Some("manuscript/citation-check.md"),
+        _ => None,
+    }
+}
+
+fn modified_ms(path: &Path) -> Option<i64> {
+    let modified = fs::metadata(path).ok()?.modified().ok()?;
+    let since = modified.duration_since(std::time::UNIX_EPOCH).ok()?;
+    i64::try_from(since.as_millis()).ok()
+}
+
+pub(super) fn capture_check_report_baseline(
+    wt: &Path,
+    scope_mode: &str,
+) -> Option<CheckReportBaseline> {
+    if !wt.is_dir() {
+        return None;
+    }
+    let path = wt.join(check_report_rel(scope_mode)?);
+    Some(CheckReportBaseline {
+        sha256: fs::read(&path).ok().map(|b| sha256_bytes(&b)),
+        modified_ms: modified_ms(&path),
+    })
+}
+
+/// 检查报告能不能支撑结案：存在、非空，且是本次开工之后写的。返回不能结案的原因
+pub(super) fn check_report_problem(wt: &Path, step: &FollowupAuthorizedStepPlan) -> Option<String> {
+    let rel = check_report_rel(&step.scope_mode)?;
+    let path = wt.join(rel);
+    let Ok(bytes) = fs::read(&path) else {
+        return Some(format!("还没有找到检查报告 {rel}，不能结案。没有发现问题也要写成报告"));
+    };
+    if String::from_utf8_lossy(&bytes).trim_matches(['\u{feff}', ' ', '\t', '\r', '\n']).is_empty() {
+        return Some(format!("检查报告 {rel} 是空的，不能结案。没有发现问题也要写明"));
+    }
+    let now_ms = modified_ms(&path);
+    let fresh = match &step.report_baseline {
+        Some(base) => {
+            base.sha256.as_deref() != Some(sha256_bytes(&bytes).as_str())
+                || now_ms > base.modified_ms
+        }
+        // 升级前开工的步骤没有报告基线，只能看是不是开工之后写的
+        None => step
+            .started_at
+            .as_deref()
+            .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+            .is_some_and(|at| now_ms.is_some_and(|ms| ms >= at.timestamp_millis())),
+    };
+    (!fresh).then(|| {
+        format!("检查报告 {rel} 还是上一轮留下的，本次开工后没有重新生成，不能结案")
+    })
+}
