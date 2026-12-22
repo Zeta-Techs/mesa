@@ -64,7 +64,7 @@ test("变化多时只列最近 4 条并写明还有几条；全部存完时如�
 
 test("界面：离开够久才出现，点「知道了」收起；读记录失败时不出现", async () => {
   const compiled = await build({
-    stdin: { contents: `export {createElement,act} from "react"; export {createRoot} from "react-dom/client"; export {default as Note} from "./src/components/MainChatReturnNote"; export {projectMainReuseKey} from "./src/quick-chat";`, resolveDir: process.cwd(), loader: "tsx" },
+    stdin: { contents: `export {createElement,act} from "react"; export {createRoot} from "react-dom/client"; export {default as Note} from "./src/components/MainChatReturnNote"; export {projectMainReuseKey} from "./src/quick-chat"; export {useAppStore} from "./src/store";`, resolveDir: process.cwd(), loader: "tsx" },
     bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic", logLevel: "silent",
     external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
     loader: { ".css": "empty", ".svg": "dataurl", ".png": "dataurl" }, define: { "import.meta.env": "{}", "import.meta.url": '"file:///x"' },
@@ -85,7 +85,8 @@ test("界面：离开够久才出现，点「知道了」收起；读记录失�
   } } });
   const mod = { exports: {} as Record<string, any> };
   new Function("require", "module", "exports", compiled.outputFiles[0]!.text)(createRequire(import.meta.url), mod, mod.exports);
-  const { createElement: h, act, createRoot, Note, projectMainReuseKey } = mod.exports;
+  const { createElement: h, act, createRoot, Note, projectMainReuseKey, useAppStore } = mod.exports;
+  useAppStore.setState({ page: "terminal" });
   const host = dom.window.document.getElementById("root")!;
   const show = async () => {
     const root = createRoot(host);
@@ -106,6 +107,16 @@ test("界面：离开够久才出现，点「知道了」收起；读记录失�
     assert.match(host.textContent!, /下一步：可以开始「文献检索」/);
     await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent === "知道了")!.click());
     assert.equal(host.textContent, "");
+
+    // 对话页切走后只是隐藏：在 Mesa 里去了别的页面也算离开，回来再判断
+    await act(async () => useAppStore.setState({ page: "library" }));
+    assert.notEqual(dom.window.localStorage.getItem(seen), "2020-01-01T00:00:00Z", "离开时记下时间");
+    dom.window.localStorage.setItem(seen, "2020-01-01T00:00:00Z");
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    assert.equal(host.textContent, "", "人还在别的页面，不出小结");
+    await act(async () => useAppStore.setState({ page: "terminal" }));
+    await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
+    assert.match(host.textContent!, /下一步：可以开始「文献检索」/);
     await act(async () => root.unmount());
 
     broken = true;

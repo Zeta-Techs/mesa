@@ -48,6 +48,8 @@ export default function MainChatReturnNote({ cwd, tabId = null, reuseKey = null,
   const storeReuseKey = useAppStore((s) =>
     tabId ? (s.terminalRunInputs.find((r) => r.tabId === tabId)?.reuseKey ?? null) : null,
   );
+  // 对话页切走后只是隐藏、不卸载，标签仍算激活；在 Mesa 里去了别的页面也是离开
+  const here = useAppStore((s) => s.page === "terminal") && active;
   const key = reuseKey ?? storeReuseKey;
   const isMain = Boolean(cwd && key?.startsWith("project-main:") && isProjectMainKeyFor(key, cwd, IS_WINDOWS));
   const [root, setRoot] = useState<string | null>(null);
@@ -85,9 +87,9 @@ export default function MainChatReturnNote({ cwd, tabId = null, reuseKey = null,
       .catch(() => {});
   }, []);
 
-  // 标签切走、窗口失焦或关闭都算离开；回到前台再判断离开了多久
+  // 标签切走、去了别的页面、窗口失焦或关闭都算离开；回到前台再判断离开了多久
   useEffect(() => {
-    if (!root || !active) return;
+    if (!root || !here) return;
     arrive(root);
     const leave = () => writeMainChatLastSeen(root, IS_WINDOWS, new Date());
     const back = () => arrive(root);
@@ -100,7 +102,7 @@ export default function MainChatReturnNote({ cwd, tabId = null, reuseKey = null,
       window.removeEventListener("beforeunload", leave);
       leave();
     };
-  }, [root, active, arrive]);
+  }, [root, here, arrive]);
 
   useEffect(() => {
     if (generating) setNote(null);
