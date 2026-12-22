@@ -37,6 +37,7 @@ components/ChatSurface.tsx # 聊天层（TerminalView 唯一挂载，约 2790 �
                              # 拖放附件、只读分叉与「先出方案」只读（方案就绪卡已外抽至 NativePlanReadyCard.tsx）、商量任务书对话里的「开始」（discuss-step-start.ts）、打开终端处理与看实时输出
 components/NativePlanReadyCard.tsx # 原生模式（Codex / ACP）先出方案收尾方案卡（自 ChatSurface.tsx 外抽）：展示章节数与无重启切出先出方案开工动作（帮我批准 / 请求批准 / 继续讨论），支持展开章节逐段批注并一键打包发回修改方案
 components/ChatTimeline.tsx # 聊天层消息时间线与滚动区（从 ChatSurface 外抽，2026-12-09）：会话记录渲染（StableConversationView）、科研空项目主对话空态设定卡挂载（ResearchMainStartCard）、主对话后台开工状态卡挂载（ResearchKickoffStatusCards）、主对话实时子任务会话进度条挂载（MainChatSubsessionStrip）、主对话原生回执卡挂载（MainChatReceiptCards）、主对话受控提议原生操作卡挂载（MainChatActionCards）、主对话 S11 下一步研究邀请卡挂载（MainChatAdoptionInviteCard）、主对话 S12 补料版本差异与下游影响清单卡挂载（MainChatImpactCard）与同一时间线就地任务块挂载（InlineTaskBlocksHost，均仅 UI 状态不写 CLI 会话文件）、
+components/ChatTurnOutcome.tsx # 一轮失败 / 中断后的那一行（ChatTimeline 挂）：中文原因、重试上一句、展开原文
                              # 额度续发与决策卡、独立订阅滚动管家的底部双层渐隐与「回到最新」浮钮（ChatScrollChrome），共享活跃回合手动展开 callId 并协调全屏唯一 M▁ 主角，挂载 LiveTurnTimeline、ChatLiveTail 与多人对话槽位
 components/ReviewReplyCard.tsx # 原消息会审回执与单席追问。复用主对话输入框，按项目、会话、会审和席位隔离草稿，核对连接与费用后单席投递。
 components/ResearchMainStartCard.tsx # 科研项目主对话空态设定卡与讨论邀请（ChatTimeline 挂载，T06/T07/T08a/T09）：仅在无步骤、无消息的科研主对话（project-main:）展示「想从哪里开始？」（撰写综述标英文、研究论文、数据分析、处理已有稿件、更多），原地展开主题/用途/写作语言/文献来源与折叠「更多设定」，取消/先不设零落盘，同步锁防连点与防重复套用；应用后按文献来源衔接原地导入，再展示讨论邀请卡（「预览任务书」经 TaskDraftInlineModal 只读渲染不建文件，「一起讨论」先调 seedTaskDraftIfEmpty 再将主对话版 discussOpeningPrompt 填入输入框且失败可原地重试，「直接开始」经 useStepKickoff + KickoffHost 原地展开 S07 选择并后台开工留在主对话；tests/research-main-chat-setup-ui.test.ts、tests/research-main-chat-taskbook-ui.test.ts、tests/research-main-chat-kickoff-ui.test.ts）
@@ -1237,6 +1238,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
                              #   后台复查目标 runningOfficialTargets、收件箱 net: 文案 routeInboxFields、修复选择 pickRouteFix（tests/route-check.test.ts）
   route-watch.ts             # 线路体检副作用层：useRouteWatch（App 挂载，官方会话在跑时 5 分钟复查、写 store.routeAlerts）、findRouteFix / applyRouteFix（换代理或打开代理软件后重测）
   conn-issue.ts              # 认终端画面里的连接错误（额度 / 限流 / 钥匙 / 服务 / 网络不通 / 模型）：七家实录形态的 detectConnIssues、按次数判新错误的 newestConnIssue、给人看的 connIssueText
+  turn-failure.ts            # 一轮失败的中文原因（唯一翻译处）：从网关错误 JSON 取出原句，额度 / 限流 / 密钥 / 模型 / 网络等换成中文与下一步，其余只说出错、原文留给展开看
   terminal-quote.ts          # 终端选中文字交给对话 / 存笔记的排版：quoteForChat（每行「> 」）、askAboutText、clipNoteEntry（notes/clips.md 小节）
   chat-markdown-html.ts      # 聊天正文共享 Marked 实例与安全 HTML 转换（renderChatMarkdownHtml：原始 HTML 转义、http(s) 图片占位防外泄、反引号中文短语去代码框、公式扩展），ChatMarkdown 与 ChatLivePreview 共用
   live-markdown.ts           # 结构化旁路流式 Markdown 纯逻辑（tests/live-markdown.test.ts）：splitStreamingMarkdownBlocks（顶层分块不切围栏/块公式）、completeStreamingMarkdown（末尾未闭合围栏 / 粗体 / 斜体 / 删除线 / 行内代码 / 半截链接图片稳态补全）、unsyncedMarkdownTail

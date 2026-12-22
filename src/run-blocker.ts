@@ -4,7 +4,7 @@
  * 写清卡在什么、手机上能不能回。调度台、收件箱、手机推送只读它；以后新增一种卡法只改这里。纯逻辑，配 tests/run-blocker.test.ts。
  */
 
-export type BlockerKind = "launch_failed" | "trust" | "login" | "conn" | "confirm" | "menu" | "wait" | "stalled" | "idle";
+export type BlockerKind = "launch_failed" | "trust" | "login" | "conn" | "confirm" | "menu" | "wait" | "turn_failed" | "stalled" | "idle";
 
 export interface RunBlocker {
   kind: BlockerKind;
@@ -33,10 +33,12 @@ export interface BlockerInput {
   /** 登录 / 存密钥一类的特殊屏 */
   loginScreen: string | null;
   connIssue: boolean;
+  /** 这一轮失败的中文原因（chat-channel channelTurnBroken）；没失败为 null */
+  turnFailure?: string | null;
   stalled: boolean;
 }
 
-/** 按要紧程度取一个：没起来 > 信任 > 登录 > 连接 > 等确认 / 菜单 > 等待屏 > 十分钟没出字 > 目标说完一轮 */
+/** 按要紧程度取一个：没起来 > 信任 > 登录 > 连接 > 等确认 / 菜单 > 等待屏 > 这一轮失败 > 十分钟没出字 > 目标说完一轮 */
 export function runBlocker(i: BlockerInput): RunBlocker | null {
   if (i.launchFailureCode != null) {
     return { kind: "launch_failed", text: `AI 没起来（退出码 ${i.launchFailureCode}），这件活没在做`, phone: "notify" };
@@ -57,6 +59,9 @@ export function runBlocker(i: BlockerInput): RunBlocker | null {
     return { kind: i.hasMenu ? "menu" : "confirm", text: q ? `AI 停下来等你确认：${q}` : "AI 停下来等你确认一条命令", phone: "notify" };
   }
   if (i.waitTitle?.trim()) return { kind: "wait", text: `终端在等你：${i.waitTitle.trim()}`, phone: "notify" };
+  if (i.turnFailure && i.attention !== "working") {
+    return { kind: "turn_failed", text: `AI 这一轮没有做完：${i.turnFailure}`, phone: "notify" };
+  }
   if (i.stalled) return { kind: "stalled", text: "在跑，但十分钟没有任何输出，可能卡住了；回电脑看看终端", phone: "notify" };
   if (i.isGoal && i.attention === "done") {
     return { kind: "idle", text: "AI 这一轮说完了，在等你看或回话（目标不会自己收尾）", phone: "notify" };
@@ -72,6 +77,7 @@ export function blockerShortLabel(kind: BlockerKind): string {
     case "login": return "停在登录或密钥这一屏";
     case "conn": return "连接出了问题";
     case "wait": return "终端在等你";
+    case "turn_failed": return "本轮未完成";
     case "stalled": return "十分钟没有输出，可能卡住了";
     case "idle": return "本轮已答完";
     default: return "等你确认";

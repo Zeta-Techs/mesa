@@ -17,6 +17,7 @@ struct MirrorContracts {
     reader_reuse_keys: Vec<ReaderReuseKeyCase>,
     image_gen_directives: Vec<ImageGenDirectiveCase>,
     launch_packs: Vec<LaunchPackCase>,
+    peer_notices: Vec<LaunchPackCase>,
     pricing_entries: Vec<PricingEntryCase>,
     probe_ranks: Vec<ProbeRankCase>,
     caps_context: Vec<CapsContextCase>,
@@ -213,7 +214,7 @@ fn shared_mirror_contracts_match_frontend() {
         assert_eq!(crate::sessions::strip_mesa_launch_pack(&full), c.said);
     }
 
-    for c in &doc.launch_packs {
+    for c in doc.launch_packs.iter().chain(&doc.peer_notices) {
         assert_eq!(crate::sessions::strip_mesa_launch_pack(&c.raw), c.said);
     }
 

@@ -367,14 +367,21 @@ export function PaywallListBody({
         <p className="mb-1 shrink-0 text-micro font-medium text-cta-pill-text">{dropNote}</p>
       )}
       {paywallList.error ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-text/30 bg-err/35 px-2.5 py-1.5 text-micro text-err-text">
+        // root 为空 = 清单还没生成，不是读取失败，不用报错色
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-micro ${
+            paywallList.root ? "border-err-text/30 bg-err/35 text-err-text" : "border-hairline bg-strip text-l3"
+          }`}
+        >
           <span className="min-w-0 flex-1 break-words">{paywallList.error}</span>
           <button
             type="button"
             onClick={() => void controller.loadPaywallList()}
-            className="shrink-0 rounded border border-err-text/30 px-1.5 py-0.5 text-micro hover:bg-err/50"
+            className={`shrink-0 rounded border px-1.5 py-0.5 text-micro ${
+              paywallList.root ? "border-err-text/30 hover:bg-err/50" : "border-field hover:bg-hover"
+            }`}
           >
-            重试
+            {paywallList.root ? "重试" : "刷新"}
           </button>
         </div>
       ) : paywallList.text == null ? (

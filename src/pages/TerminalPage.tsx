@@ -53,7 +53,7 @@ import {
 import { fileStamp, stampKey } from "../file-watch";
 import { nativeModeAllowed, nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
 import { AGENTS, type OfficialAccountStatusDto } from "../types";
-import { channelContextUsage, channelTurnOpen, interruptRoute, nativeRuntimeKind, nativeSwitchWarning, type ChannelReplyDecision } from "../chat-channel";
+import { channelContextUsage, channelTurnBroken, channelTurnOpen, interruptRoute, nativeRuntimeKind, nativeSwitchWarning, type ChannelReplyDecision } from "../chat-channel";
 import { normSep, parentDir, pathKey, pathWithin as pathWithinDialect, previewRoot, revealFolderLabel, samePath } from "../path-utils";
 import { cwdIsCodingWorktree } from "../coding-git";
 import { loadCodingOverview } from "../components/CodingProjectView";
@@ -4759,6 +4759,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     const ss = sessionByTab[t.id];
     const p = ss?.trustPrompt;
     const input = tabRunInput(t, st);
+    const broken = channelTurnBroken(ss?.channel);
     return runBlocker({
       running: input.running,
       shell: input.shell,
@@ -4771,11 +4772,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       launchFailureCode: ss?.launchFailure?.code ?? null,
       loginScreen: loginScreenLabel(ss?.specialScreen ?? null, !!ss?.grokLoginStuck),
       connIssue: !!ss?.connIssue,
+      turnFailure: broken?.kind === "failed" ? broken.reason : null,
       stalled: !!ss?.stalled,
     });
   };
   const blockerSig = tabs.map((t) => JSON.stringify(blockerOf(t))).join("\u0002");
-  const queueSig = tabs.map((t) => `${sessionByTab[t.id]?.acpQueue?.items.length ?? 0}:${sessionByTab[t.id]?.acpQueue?.paused ? 1 : 0}:${extraPaneIds.includes(t.id) ? 1 : 0}`).join("\u0002");
+  const queueSig = tabs.map((t) => `${sessionByTab[t.id]?.acpQueue?.items.length ?? 0}:${sessionByTab[t.id]?.acpQueue?.paused ? 1 : 0}:${extraPaneIds.includes(t.id) ? 1 : 0}:${channelTurnBroken(sessionByTab[t.id]?.channel)?.kind ?? ""}`).join("\u0002");
   const runInputs: RunOverviewInput[] = useMemo(
     () =>
       tabs.map((t) => {
@@ -4787,6 +4789,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           ...input,
           ...(blocker ? { blocker } : {}),
           ...(queuedCount > 0 ? { queuedCount, queuePaused: Boolean(q?.paused) } : {}),
+          ...(channelTurnBroken(sessionByTab[t.id]?.channel)?.kind === "cancelled" ? { turnCancelled: true } : {}),
           ...(t.cutOff ? { cutOff: true } : {}),
           ...(extraPaneIds.includes(t.id) ? { inSplitView: true } : {}),
         };

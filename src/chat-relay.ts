@@ -4,6 +4,7 @@
 //! 画成一张「前面由谁做 / 你离开期间谁做了几轮」的卡。两端共读 tests/fixtures/relay-prompts.json。
 
 import { splitLaunchPrompt } from "./project-context.ts";
+import { stripPeerNotice } from "./project-peer-coord.ts";
 import { stripImageGenDirective } from "./chat-image-gen.ts";
 
 export const RELAY_HEAD = "〔Mesa 接力";
@@ -97,9 +98,9 @@ export function splitRelayPrompt(text: string): RelayPrompt | null {
   return { briefName: briefNameIn(head), delta, said, from, fromSession, roundsBy };
 }
 
-/** 一句话里人说的部分：剥掉项目说明、接力抬头、主对话状态增量抬头与出图模式那一行（只有抬头没人话为空） */
+/** 一句话里人说的部分：剥掉同伴提醒、项目说明、接力抬头、主对话状态增量抬头与出图模式那一行（只有抬头没人话为空） */
 export function userSaid(text: string): string {
-  const afterPack = splitLaunchPrompt(text).said;
+  const afterPack = stripPeerNotice(splitLaunchPrompt(stripPeerNotice(text)).said);
   const afterState1 = stripMesaStatePrompt(afterPack);
   const afterRelay = splitRelayPrompt(afterState1)?.said ?? afterState1;
   return stripImageGenDirective(stripMesaStatePrompt(afterRelay));

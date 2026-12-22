@@ -9,7 +9,7 @@ import {
 import type { ImageStageMode } from "../chat-image";
 import { ChatImageCaptionContext, ChatImageEditContext, ChatStepStartContext } from "./ChatMarkdown";
 import { ChatCardReplyContext } from "./ChatCards";
-import { formatLocalClock, formatResumeCountdown, previewPromptSnippet } from "../quota-resume";
+import { formatLocalClock, formatResumeCountdown, previewPromptSnippet, retryableUserPrompt } from "../quota-resume";
 import { splitImageGenDirective } from "../chat-image-gen";
 import { stripMesaStatePrompt } from "../chat-relay";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
@@ -35,6 +35,7 @@ import { ReviewReplyCard, type ReviewFollowupTarget } from "./ReviewReplyCard";
 import { isLightTheme } from "../themes";
 import { MesaMark } from "./MesaMark";
 import ChatLiveTail from "./ChatLiveTail";
+import ChatTurnOutcome from "./ChatTurnOutcome";
 import ChatDecisionCard, { type ChatDecision } from "./ChatDecisionCard";
 import LiveTurnTimeline from "./LiveTurnTimeline";
 import type { ComposerSeed } from "./ChatComposer";
@@ -47,7 +48,6 @@ import type { TrustPrompt } from "../trust-prompt";
 import type { FirstRunNote } from "../terminal-wait";
 import {
   channelLivePlan,
-  channelOutcome,
   channelSourceNote,
   type ChatChannelSnapshot,
 } from "../chat-channel";
@@ -760,23 +760,15 @@ export default function ChatTimeline({
                     <span>{channel.retry}</span>
                   </p>
                 )}
-                {running && !generating && !connIssue && channelOutcome(channel) && (
-                  channel?.turn?.status === "cancelled" ? (
-                    <p role="status" className="mb-2 inline-flex items-center gap-1.5 text-xs text-l3">
-                      <span
-                        className="inline-flex size-3.5 shrink-0 items-center justify-center rounded-full border border-field"
-                        aria-hidden="true"
-                      >
-                        <span className="size-1.5 rounded-xs bg-l3" />
-                      </span>
-                      <span>{channelOutcome(channel)}</span>
-                    </p>
-                  ) : (
-                    <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">
-                      <span className="size-1.5 shrink-0 rounded-full bg-warn-text" aria-hidden="true" />
-                      <span>{channelOutcome(channel)}</span>
-                    </p>
-                  )
+                {running && !generating && !connIssue && (
+                  <ChatTurnOutcome
+                    channel={channel}
+                    onRetry={
+                      readOnly || quotaLimitHint || quotaResume || decision || !retryableUserPrompt(messages)
+                        ? null
+                        : () => onSend(retryableUserPrompt(messages)!)
+                    }
+                  />
                 )}
                 {running && channel?.connection === "disconnected" && (
                   <p role="status" className="mb-2 flex items-center gap-1.5 text-xs text-l2">

@@ -244,7 +244,7 @@ export async function loadPaywallListSnapshot(
   }
   return {
     text: null,
-    error: "还没找到 papers/to-fetch.md——agent 筛完会在步骤工作区生成缺全文清单（评审合并后进项目根）",
+    error: "还没有待获取清单。检索筛选完成后，缺全文的文献会列在这里",
     from: null,
     root: null,
     revision: null,

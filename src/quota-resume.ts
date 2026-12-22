@@ -124,6 +124,18 @@ export function extractLastUserPrompt(messages: readonly ChatMessageDto[]): stri
   return null;
 }
 
+/** 能原样重发的上一句：最后一条人说的话是纯文字才给；带图片或附件的重发会丢内容，不给 */
+export function retryableUserPrompt(messages: readonly ChatMessageDto[]): string | null {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m?.role !== "user") continue;
+    if (!m.blocks.some((b) => b.kind === "text" && userSaid(b.text).trim())) continue;
+    if (m.blocks.some((b) => b.kind !== "text" || /\[Image #\d+\]|\[图片[^\]]*\]/.test(b.text))) return null;
+    return extractLastUserPrompt([m]);
+  }
+  return null;
+}
+
 /** 把剩余时间格式化成易读中文倒计时 */
 export function formatResumeCountdown(targetAtMs: number, nowMs: number): string {
   const sec = Math.max(0, Math.ceil((targetAtMs - nowMs) / 1000));

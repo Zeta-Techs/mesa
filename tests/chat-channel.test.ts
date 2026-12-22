@@ -18,6 +18,7 @@ import {
   channelLivePlan,
   channelSourceNote,
   channelOutcome,
+  channelTurnBroken,
   isQuestionApproval,
   channelCanAnswer,
   channelDeliversLiveText,
@@ -364,7 +365,10 @@ test("原生启动自动回落：单次护栏阻止死循环，区分 auth 与 c
 
 
 test("回合失败与中断如实说明；提问不当作工具批准", () => {
-  assert.match(channelOutcome(snap({ turn: { ...turn("failed"), error: "quota exceeded" } }))!, /未完成：quota exceeded/);
+  assert.match(channelOutcome(snap({ turn: { ...turn("failed"), error: "quota exceeded" } }))!, /未完成：这条连接的额度用完了/);
+  assert.equal(channelTurnBroken(snap({ turn: { ...turn("failed"), error: "quota exceeded" } }))!.kind, "failed");
+  assert.equal(channelTurnBroken(snap({ turn: turn("cancelled") }))!.kind, "cancelled");
+  assert.equal(channelTurnBroken(snap({ turn: turn("completed") })), null);
   assert.match(channelOutcome(snap({ turn: turn("cancelled") }))!, /已中断/);
   assert.equal(channelOutcome(snap({ turn: turn("completed") })), null);
   assert.equal(channelOutcome(snap({ connection: "disconnected", turn: turn("failed") })), null);

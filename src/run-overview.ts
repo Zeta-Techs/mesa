@@ -88,6 +88,8 @@ export interface RunOverviewInput {
   queuedCount?: number;
   /** 待发队列是否因手动停止、失败或恢复待确认而处于暂停态 */
   queuePaused?: boolean;
+  /** 最近一轮被人停下（不是答完） */
+  turnCancelled?: boolean;
   /** 退出或中断时未完待续标记 */
   cutOff?: boolean;
   /** 当前标签是否正作为分屏副栏或当前可见视图展示（用于「关闭视图」与「停止执行」分离） */
@@ -116,7 +118,7 @@ export function runTabState(input: RunOverviewInput): RunTabState {
   }
   if (!runningAgent && input.cutOff) return { kind: "awaiting", label: "上次中断，未完成", detail: null };
   if (runningAgent) {
-    return { kind: "answered", label: input.attention === "done" ? "本轮已答完" : "对话已打开", detail: null };
+    return { kind: "answered", label: input.turnCancelled ? "本轮已中断" : input.attention === "done" ? "本轮已答完" : "对话已打开", detail: null };
   }
   return { kind: "idle", label: "已停止 · 可查看", detail: null };
 }

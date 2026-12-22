@@ -53,6 +53,15 @@ export interface PeerCoordSnapshotDto {
 export const PEER_ARRIVAL_BLOCK_RE =
   /^\[Mesa 同项目并行同伴提醒：[\s\S]*?\[同项目并行同伴提醒结束\]\s*/;
 
+const PEER_ARRIVAL_HEAD = "[Mesa 同项目并行同伴提醒：";
+
+/** 剥掉发言前附带的同伴提醒（后端 `mesa_session_parse` 同口径，共读夹具 peerNotices）；没有结束行 = 原文被截断，整段都是提醒 */
+export function stripPeerNotice(text: string): string {
+  if (!text.trimStart().startsWith(PEER_ARRIVAL_HEAD)) return text;
+  const rest = text.trimStart().replace(PEER_ARRIVAL_BLOCK_RE, "");
+  return rest.startsWith(PEER_ARRIVAL_HEAD) ? "" : rest;
+}
+
 /** 挑出尚未向当前对话通报过的新并行同伴（忽略已通报过的 runId） */
 export function selectUnannouncedPeers(
   peers: readonly PeerWorkerSummaryDto[],

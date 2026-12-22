@@ -103,10 +103,12 @@ async function readFirst(roots: string[], rel: string) {
 
 /**
  * 读主纳入台账 `papers/included.json`（T05，验收 A11）：
- * 明确区分超大截断、无权限/只读报错、JSON 语法解析失败与文件缺失，绝不静默折叠为 0 或空清单。
+ * 明确区分超大截断、无权限/只读报错、JSON 语法解析失败与文件缺失，绝不静默折叠为 0 或空清单；
+ * 文件缺失 = 检索还没产出结果，按「还没有检索结果」说，不算读取失败。
  */
 async function readPrimaryIncludedJson(roots: string[]): Promise<
   | { kind: "ok"; root: string; file: Awaited<ReturnType<typeof readResearchLedger>> }
+  | { kind: "missing" }
   | { kind: "error"; reason: string }
 > {
   for (const root of roots) {
@@ -132,10 +134,7 @@ async function readPrimaryIncludedJson(roots: string[]): Promise<
       }
     }
   }
-  return {
-    kind: "error",
-    reason: "未找到纳入题录文件 papers/included.json（若检索已完成请检查文件是否缺失）",
-  };
+  return { kind: "missing" };
 }
 
 /** 已纳入先列多少篇；只多出几篇时不折（折了反而多点一下） */
@@ -208,6 +207,7 @@ export default forwardRef<PendingConfirmHandle, {
   const roots = [...new Set([worktreePath, projectRoot].filter((p): p is string => Boolean(p)))];
   const [error, setError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [notGenerated, setNotGenerated] = useState(false);
   const [failedCompanions, setFailedCompanions] = useState<FailedCompanionItem[]>([]);
   const [retryingCompanions, setRetryingCompanions] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -286,17 +286,19 @@ export default forwardRef<PendingConfirmHandle, {
     const targetCacheKey = cacheKey;
     setError(null);
     setLoadError(null);
+    setNotGenerated(false);
     setFailedCompanions([]);
     setSettled(new Map());
     setRemovedHere(new Set());
     setRestoredHere(new Set());
     const primary = await readPrimaryIncludedJson(roots);
     if (epoch !== sessionEpochRef.current) return;
-    if (primary.kind === "error") {
+    if (primary.kind !== "ok") {
       pendingConfirmCache.delete(targetCacheKey);
       loadedCacheKeyRef.current = "";
       setRecords(null);
-      setLoadError(primary.reason);
+      if (primary.kind === "missing") setNotGenerated(true);
+      else setLoadError(primary.reason);
       return;
     }
     const json = { root: primary.root, file: primary.file };
@@ -1018,6 +1020,20 @@ export default forwardRef<PendingConfirmHandle, {
           </button>
         </span>
       </InlineNotice>
+    );
+  }
+  if (notGenerated && records == null) {
+    return (
+      <div className="flex flex-wrap items-center gap-2 text-xs text-l3">
+        <span>还没有检索结果。检索完成后，要你确认的文献会列在这里。</span>
+        <button
+          type="button"
+          onClick={() => void load()}
+          className="shrink-0 rounded-md border border-field px-2 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1"
+        >
+          刷新
+        </button>
+      </div>
     );
   }
   if (records == null) return <p className="text-micro text-l4">加载文献清单…</p>;

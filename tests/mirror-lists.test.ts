@@ -16,6 +16,7 @@ import { packStepsForProject } from "../src/pack-add.ts";
 import { parsePricingFile, pricingRowProblem, serializePricingRows } from "../src/pricing-rows.ts";
 import { INSPECT_AGENTS as ASSISTANT_INSPECT } from "../src/project-assistant.ts";
 import { REVIEWER_INSPECT_AGENTS } from "../src/reviewer.ts";
+import { userSaid } from "../src/chat-relay.ts";
 import { splitLaunchPrompt } from "../src/project-context.ts";
 import { assignMemberAvatars, shortStepName } from "../src/project-group.ts";
 import { readerReuseKey, type GlossaryEntry } from "../src/reader.ts";
@@ -131,6 +132,7 @@ test("lit-watch / reader / chat-image-gen / project-context 与后端共读夹�
   for (const c of contracts.launchPacks) {
     assert.equal(splitLaunchPrompt(c.raw).said, c.said);
   }
+  for (const c of contracts.peerNotices) assert.equal(userSaid(c.raw), c.said);
 });
 
 test("pricing-rows / gateway-draft / model-caps-override / screening-review 与后端及脚本契约一致", () => {

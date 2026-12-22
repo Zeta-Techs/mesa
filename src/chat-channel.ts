@@ -6,6 +6,7 @@
  * 优先级：旁路说了算的事，读会话文件 / 读屏的推断只补空缺（旁路没接上的家照旧走原来那套）。
  */
 import { samePath } from "./path-utils.ts";
+import { describeTurnFailure } from "./turn-failure.ts";
 import { lineDiff, parsePatch, unwrapPowerShell, type DiffLine } from "./tool-activity.ts";
 
 /** program-status = CLI 自己写进终端流的程序状态（OSC 7501，program_status.rs）：没有别的旁路时用，2026-10-22 起 Grok */
@@ -709,8 +710,18 @@ export function isQuestionApproval(a: ChannelApproval | null): boolean {
 
 export function channelOutcome(snap: ChatChannelSnapshot | null | undefined): string | null {
   if (snap?.connection === "disconnected") return null;
-  if (snap?.turn?.status === "failed") return `这一轮未完成${snap.turn.error ? `：${snap.turn.error}` : "，可到终端查看原因"}`;
+  if (snap?.turn?.status === "failed") return `这一轮未完成：${describeTurnFailure(snap.turn.error).text}`;
   if (snap?.turn?.status === "cancelled") return "这一轮已中断，可以继续输入。";
+  return null;
+}
+
+/** 这一轮怎么没做完：failed 带中文原因，cancelled 是人停的；正常或通道断开为 null */
+export function channelTurnBroken(
+  snap: ChatChannelSnapshot | null | undefined,
+): { kind: "failed" | "cancelled"; reason: string } | null {
+  if (snap?.connection === "disconnected") return null;
+  if (snap?.turn?.status === "failed") return { kind: "failed", reason: describeTurnFailure(snap.turn.error).text };
+  if (snap?.turn?.status === "cancelled") return { kind: "cancelled", reason: "" };
   return null;
 }
 

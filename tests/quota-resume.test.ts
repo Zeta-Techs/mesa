@@ -7,6 +7,7 @@ import {
   planResetAtForAgent,
   previewPromptSnippet,
   RESUME_SAFETY_BUFFER_MS,
+  retryableUserPrompt,
 } from "../src/quota-resume.ts";
 import type { ChatMessageDto, PlanQuotaDto } from "../src/types.ts";
 
@@ -63,5 +64,20 @@ describe("extractLastUserPrompt & formatting", () => {
     assert.equal(formatResumeCountdown(15 * 60_000, 0), "15 分钟后");
     assert.equal(formatResumeCountdown(95 * 60_000, 0), "1 小时 35 分后");
     assert.equal(previewPromptSnippet("这是一个非常长的提示词用于验证截断", 8), "这是一个非常长的…");
+  });
+});
+
+describe("retryableUserPrompt", () => {
+  const user = (text: string): ChatMessageDto => ({
+    role: "user",
+    blocks: [{ kind: "text", text, toolName: null }],
+    timestamp: null,
+    usage: null,
+  });
+  it("只给最后一句人说的纯文字，剥掉内部提醒；带图片占位的不给", () => {
+    const notice = "[Mesa 同项目并行同伴提醒：当前项目另有 1 个对话正在并行运行。\n[同项目并行同伴提醒结束]\n\n";
+    assert.equal(retryableUserPrompt([user("旧的"), user(`${notice}核对引用`)]), "核对引用");
+    assert.equal(retryableUserPrompt([user("旧的"), user("[Image #1] 看这张图")]), null);
+    assert.equal(retryableUserPrompt([]), null);
   });
 });

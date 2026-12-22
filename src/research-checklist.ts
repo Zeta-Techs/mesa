@@ -215,6 +215,8 @@ export interface ResearchChecklistSnapshot {
   missingFulltextCount: number;
   /** 采纳前候选副本相对项目根正式清单的差异摘要（尚无正式基线或无活跃候选时为 null） */
   candidateDiff: ChecklistCandidateDiffSummary | null;
+  /** 检索步读源里是否已有 `papers/included.json`；没有 = 还没有检索结果，不能说成「已清零」 */
+  hasIncludedFile: boolean;
   /** 是否已存在 `papers/to-fetch.md` */
   hasToFetchFile: boolean;
   /** 检索步 `papers/to-fetch.md` 同源解析列表（停在 `---` 分隔线前，已结合 `papers/` 只读探测结果） */
@@ -246,6 +248,7 @@ export function createLoadingChecklistSnapshot(projectRoot: string): ResearchChe
     pendingConfirmCount: 0,
     missingFulltextCount: 0,
     candidateDiff: null,
+    hasIncludedFile: false,
     hasToFetchFile: false,
     toFetchEntries: [],
     reviewCandidateCount: 0,
@@ -500,6 +503,7 @@ export function deriveResearchChecklist(
     pendingConfirmCount,
     missingFulltextCount,
     candidateDiff,
+    hasIncludedFile: input.includedJsonText != null,
     hasToFetchFile: input.toFetchText != null,
     toFetchEntries,
     reviewCandidateCount,

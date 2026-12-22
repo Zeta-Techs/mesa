@@ -423,6 +423,20 @@ fn strip_before_separator<'a>(text: &'a str, head: &str) -> &'a str {
     ""
 }
 
+const PEER_NOTICE_HEAD: &str = "[Mesa 同项目并行同伴提醒：";
+const PEER_NOTICE_END: &str = "[同项目并行同伴提醒结束]";
+
+/// 剥掉发言前附带的同伴提醒（前端 `project-peer-coord.ts` stripPeerNotice 同口径）；没有结束行 = 原文被截断，整段都是提醒
+fn strip_peer_notice(text: &str) -> &str {
+    if !text.trim_start().starts_with(PEER_NOTICE_HEAD) {
+        return text;
+    }
+    match text.find(PEER_NOTICE_END) {
+        Some(at) => text[at + PEER_NOTICE_END.len()..].trim_start(),
+        None => "",
+    }
+}
+
 pub fn strip_project_pack(text: &str) -> &str {
     strip_before_separator(text, "你正在项目「")
 }
@@ -430,7 +444,8 @@ pub fn strip_project_pack(text: &str) -> &str {
 pub fn strip_mesa_launch_pack(text: &str) -> &str {
     let mut cur = text;
     loop {
-        let next = strip_before_separator(cur, "你正在项目「");
+        let next = strip_peer_notice(cur);
+        let next = strip_before_separator(next, "你正在项目「");
         let next = strip_before_separator(next, RELAY_HEAD);
         let next = strip_before_separator(next, MESA_STATE_HEAD);
         if next.len() == cur.len() {

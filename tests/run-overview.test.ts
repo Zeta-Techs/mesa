@@ -6,6 +6,7 @@ import {
   itemRank,
   projectRailStatus,
   runIdForPath,
+  runTabState,
   stepAttention,
   stepHeldActiveByAgent,
   stepStopTab,
@@ -337,4 +338,13 @@ test("runIdForPath：忽略只读温热历史预览标签（preview），不与�
   const warmPreview = input({ tabId: "t-prev", cwd: dir, running: false, runId: "run-old", preview: true });
   assert.equal(runIdForPath([active, warmPreview], dir), "run-live");
   assert.equal(runIdForPath([warmPreview], dir), null);
+});
+
+test("失败和被停下的一轮不说成「本轮已答完」", () => {
+  const live = { running: true, attention: "done" as const };
+  assert.equal(runTabState(input(live)).label, "本轮已答完");
+  assert.equal(runTabState(input({ ...live, turnCancelled: true })).label, "本轮已中断");
+  const failed = runTabState(input({ ...live, blocker: { kind: "turn_failed", text: "AI 这一轮没有做完：额度用完了", phone: "notify" } }));
+  assert.equal(failed.kind, "awaiting");
+  assert.equal(failed.label, "本轮未完成");
 });

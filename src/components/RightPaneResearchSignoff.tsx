@@ -929,7 +929,7 @@ export default function RightPaneResearchSignoff({
                       待确认文献
                     </span>
                     <span className="tabular-nums text-l3">
-                      {checklist.pendingConfirmCount > 0 ? `${checklist.pendingConfirmCount} 篇` : "已清零"}
+                      {checklist.pendingConfirmCount > 0 ? `${checklist.pendingConfirmCount} 篇` : checklist.hasIncludedFile ? "已清零" : "还没有检索结果"}
                     </span>
                   </button>
                 )}
@@ -947,7 +947,7 @@ export default function RightPaneResearchSignoff({
                     <span className="tabular-nums text-l3">
                       {checklist.missingFulltextCount > 0
                         ? `还缺 ${checklist.missingFulltextCount} 篇${checklist.abstractOnlyCount > 0 ? ` · 仅摘要 ${checklist.abstractOnlyCount}` : ""}`
-                        : `已齐${checklist.abstractOnlyCount > 0 ? ` · 仅摘要 ${checklist.abstractOnlyCount}` : ""}`}
+                        : !checklist.hasToFetchFile ? "还没有清单" : `已齐${checklist.abstractOnlyCount > 0 ? ` · 仅摘要 ${checklist.abstractOnlyCount}` : ""}`}
                     </span>
                   </button>
                 )}
