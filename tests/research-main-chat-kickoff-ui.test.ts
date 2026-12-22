@@ -844,9 +844,11 @@ test("【T09 · A20】门槛不能绕：主对话 S04「直接开始」（含「
     const origInvoke = sbDecision.invoke;
     const origApply = async (cmd: string, args: Record<string, unknown>) => {
       if (cmd === "apply_pipeline_template") {
+        // 只换成硬暂停的内容，步骤名与邀请卡上写的保持一致：名字对不上时按规则报错，不代选
+        const steps = (args.steps as ProjectStepDto[]) ?? [];
         const res = await origInvoke(cmd, {
           ...args,
-          steps: [expRunStep, ...((args.steps as ProjectStepDto[]) ?? []).slice(1)],
+          steps: [{ ...expRunStep, name: steps[0]!.name }, ...steps.slice(1)],
         });
         return res;
       }

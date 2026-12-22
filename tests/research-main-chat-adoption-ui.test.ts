@@ -1542,10 +1542,9 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
 
     await mainMount.unmount();
     mainMount = await mountMainInvite();
-    assert.equal(
+    assert.ok(
       mainMount.container.querySelector('[data-adoption-invite-card="1"]'),
-      null,
-      "点过「确认开工」后重开不得重复弹出旧邀请",
+      "只打开了选择面板、没有真的开工，邀请要留着可以再点",
     );
     await mainMount.unmount();
   } finally {

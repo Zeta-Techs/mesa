@@ -14,8 +14,8 @@ import {
   toggleMesaKickoffStatusCard,
   useMesaKickoffStatusCards,
   type MesaKickoffStatusCardItem,
-  type StepKickoffController,
-} from "../use-step-kickoff";
+} from "../kickoff-status-cards";
+import type { StepKickoffController } from "../use-step-kickoff";
 import KickoffConfirmDialog from "./KickoffConfirmDialog";
 import {
   NoticeBar,

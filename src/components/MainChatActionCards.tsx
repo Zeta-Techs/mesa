@@ -59,6 +59,7 @@ import {
   buildScheduleDraftFromActionCard,
   detectUserScheduleIntent,
 } from "../schedule-draft";
+import { findOriginalConversation } from "../main-chat-subsessions";
 import { requestResearchSignoff } from "../research-signoff-request";
 import { requestResearchPaneTab } from "../use-research-checklist";
 import { useStepKickoff } from "../use-step-kickoff";
@@ -66,7 +67,7 @@ import { resolveProjectEntryRoute } from "../workspace-flow";
 import type { ComposerSeed } from "./ChatComposer";
 import KickoffHost from "./KickoffHost";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
-import { MainChatRevisitChoiceActions } from "./MainChatSubsessionStrip";
+import MainChatRevisitActions from "./MainChatRevisitActions";
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
 import MainChatReviewProposalCard from "./MainChatReviewProposalCard";
 import ProjectAutoCollabPanel, { refreshProjectAutoCollab, useProjectAutoCollab } from "./ProjectAutoCollabPanel";
@@ -514,6 +515,24 @@ export default function MainChatActionCards({
         return null;
       };
 
+      const findOriginal = async (workspaces: WorkspaceDto[]) =>
+        findOriginalConversation({
+          projectRoot: targetRoot,
+          card,
+          steps: (await readCfg()).steps,
+          workspaces,
+          tabs: useAppStore.getState().terminalRunInputs,
+          isWindows: IS_WINDOWS,
+        });
+      // 没有真的打开就抛出：不写回执，卡片留着可以再点
+      const openKickoff = async (stepName: string, fresh = false) => {
+        const opened = await kickoff.openS07Choice({ stepName, fresh });
+        if (!opened.ok) {
+          kickoff.dismissFailure();
+          throw new Error(opened.error);
+        }
+      };
+
       switch (card.kind) {
         case "start": {
           const cfg = await readCfg();
@@ -521,10 +540,7 @@ export default function MainChatActionCards({
           if (!hit) {
             throw new Error(`未在当前项目流程中找到步骤「${card.targetStepName ?? card.targetRef ?? ""}」`);
           }
-          await kickoff.openS07Choice({
-            stepIndex: hit.index,
-            stepName: hit.step.name,
-          });
+          await openKickoff(hit.step.name);
           return `已打开「${hit.step.name}」开工确认面板`;
         }
         case "view": {
@@ -621,10 +637,7 @@ export default function MainChatActionCards({
             const cfg = await readCfg();
             const hit = findTargetStep(cfg);
             if (hit) {
-              await kickoff.openS07Choice({
-                stepIndex: hit.index,
-                stepName: hit.step.name,
-              });
+              await openKickoff(hit.step.name, true);
               return `已为「${hit.step.name}」打开新对话启动确认`;
             }
           }
@@ -639,19 +652,8 @@ export default function MainChatActionCards({
             return `已展开「${hitInline.stepName}」就地任务块`;
           }
           const wsList = (await invoke<WorkspaceDto[] | null>("list_workspaces").catch(() => null)) ?? [];
-          const activeWs = wsList.find(
-            (w) =>
-              samePath(w.repoPath, targetRoot, IS_WINDOWS) &&
-              (w.name === card.targetWorkspaceName || w.name === card.targetStepName) &&
-              w.status === "active" &&
-              !w.mergedAt,
-          );
+          const { workspace: activeWs, tab: liveTab } = await findOriginal(wsList);
           if (activeWs) {
-            const liveTab = useAppStore
-              .getState()
-              .terminalRunInputs.find(
-                (r) => !r.preview && r.cwd && samePath(r.cwd, activeWs.worktreePath, IS_WINDOWS),
-              );
             if (liveTab) {
               useAppStore.getState().setFocusTabReq(liveTab.tabId);
               return `已切到「${card.targetStepName ?? activeWs.name}」原对话标签`;
@@ -664,10 +666,7 @@ export default function MainChatActionCards({
           const cfg = await readCfg();
           const hit = findTargetStep(cfg);
           if (hit) {
-            await kickoff.openS07Choice({
-              stepIndex: hit.index,
-              stepName: hit.step.name,
-            });
+            await openKickoff(hit.step.name);
             return `已打开「${hit.step.name}」任务继续确认面板`;
           }
           requestResearchPaneTab("tasks");
@@ -700,28 +699,14 @@ export default function MainChatActionCards({
             const cfg = await readCfg();
             const hit = findTargetStep(cfg);
             if (hit) {
-              await kickoff.openS07Choice({
-                stepIndex: hit.index,
-                stepName: hit.step.name,
-              });
+              await openKickoff(hit.step.name, true);
               return `已为「${hit.step.name}」打开新对话返工启动确认`;
             }
           }
           if (revisitMode === "continue") {
             const wsList = (await invoke<WorkspaceDto[] | null>("list_workspaces").catch(() => null)) ?? [];
-            const activeWs = wsList.find(
-              (w) =>
-                samePath(w.repoPath, targetRoot, IS_WINDOWS) &&
-                (w.name === card.targetWorkspaceName || w.name === card.targetStepName) &&
-                w.status === "active" &&
-                !w.mergedAt,
-            );
+            const { workspace: activeWs, tab: liveTab } = await findOriginal(wsList);
             if (activeWs) {
-              const liveTab = useAppStore
-                .getState()
-                .terminalRunInputs.find(
-                  (r) => !r.preview && r.cwd && samePath(r.cwd, activeWs.worktreePath, IS_WINDOWS),
-                );
               if (liveTab) {
                 useAppStore.getState().setFocusTabReq(liveTab.tabId);
                 return `已切回「${card.targetStepName ?? activeWs.name}」原对话继续修改`;
@@ -1099,20 +1084,11 @@ export default function MainChatActionCards({
 
                 {(pres.canExecute || pres.canInspectCurrent) && (
                   pres.canExecute && (card.kind === "revisit" || card.kind === "propose_rework") ? (
-                    <MainChatRevisitChoiceActions
+                    <MainChatRevisitActions
                       card={card}
-                      hasActiveConversation={Boolean(
-                        terminalRunInputs.some(
-                          (r) =>
-                            !r.preview &&
-                            r.cwd &&
-                            ((card.targetWorkspaceName && r.cwd.includes(card.targetWorkspaceName)) ||
-                              (card.targetStepName && r.title === card.targetStepName)),
-                        ),
-                      )}
+                      projectRoot={researchRoot}
                       busy={isBusy}
-                      onChooseContinue={() => void handleExecuteCard(card, "continue")}
-                      onChooseFresh={() => void handleExecuteCard(card, "fresh")}
+                      onChoose={(mode) => void handleExecuteCard(card, mode)}
                     />
                   ) : (
                     <div className="mt-2 flex flex-wrap items-center gap-2">

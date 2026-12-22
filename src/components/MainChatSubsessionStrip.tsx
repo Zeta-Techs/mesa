@@ -275,17 +275,20 @@ export default function MainChatSubsessionStrip({
 export function MainChatRevisitChoiceActions({
   card,
   hasActiveConversation,
+  writing = false,
   busy,
   onChooseContinue,
   onChooseFresh,
 }: {
   card: Pick<MainChatActionCardDto, "kind" | "targetStepName" | "targetWorkspaceName" | "requiresConfirmation">;
   hasActiveConversation: boolean;
+  /** 这一步有对话在写：不给「新开」，写明原因 */
+  writing?: boolean;
   busy: boolean;
   onChooseContinue: () => void;
   onChooseFresh: () => void;
 }) {
-  const copy = deriveRevisitChoiceCopy(card, hasActiveConversation);
+  const copy = deriveRevisitChoiceCopy(card, hasActiveConversation, writing);
   const continuePrimary = copy.recommended === "continue";
 
   return (
@@ -301,17 +304,19 @@ export function MainChatRevisitChoiceActions({
         >
           {busy ? "正在核对并执行…" : copy.continueLabel}
         </button>
-        <button
-          type="button"
-          disabled={busy}
-          data-testid="mesa-action-card-fresh"
-          data-revisit-choice="fresh"
-          onClick={onChooseFresh}
-          className={!continuePrimary ? primaryActionClass : secondaryActionClass}
-        >
-          <MessageSquarePlus size={12} className="mr-1 inline" aria-hidden="true" />
-          {busy ? "准备中…" : copy.freshLabel}
-        </button>
+        {copy.freshLabel && (
+          <button
+            type="button"
+            disabled={busy}
+            data-testid="mesa-action-card-fresh"
+            data-revisit-choice="fresh"
+            onClick={onChooseFresh}
+            className={!continuePrimary ? primaryActionClass : secondaryActionClass}
+          >
+            <MessageSquarePlus size={12} className="mr-1 inline" aria-hidden="true" />
+            {busy ? "准备中…" : copy.freshLabel}
+          </button>
+        )}
       </div>
       <p className="text-micro text-l3">{copy.hint}</p>
     </div>

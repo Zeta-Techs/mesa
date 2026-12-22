@@ -7,8 +7,9 @@
  *   不一致时显式提示「保存后清单有变化」而不篡改保存快照数字；
  * - 三个动作：
  *   1. 「讨论下一步任务书」：经 T08a `seedTaskDraftIfEmpty` 原地播种（把正式版本接入 `appendUpstreamAcceptance` 的 `resultVersion` 并写入仅摘要边界），同时将主对话开场白填入输入框；
- *   2. 「确认开工」：经 T09 / T10 `useStepKickoff` + `KickoffHost` 进入 S07，不绕过任何决策/预检/上游门槛；
- *   3. 「稍后」：仅标记已处理并收起，不写任务书或工作区；任一动作点击后均标记为已处理，关窗重开不再弹出。
+ *   2. 「确认开工」：经 T09 / T10 `useStepKickoff` + `KickoffHost` 进入 S07，不绕过任何决策/预检/上游门槛；对话真的开起来才标记已处理，
+ *      读取失败、步骤改名或在开工面板里点「稍后」都保留邀请；
+ *   3. 「稍后」：仅标记已处理并收起，不写任务书或工作区，关窗重开不再弹出。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
@@ -86,31 +87,18 @@ export default function MainChatAdoptionInviteCard({
   const [titlesExpanded, setTitlesExpanded] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [kickoffSessionInviteId, setKickoffSessionInviteId] = useState<string | null>(null);
 
   const currentRootRef = useRef<string | null>(null);
   currentRootRef.current = researchRoot;
   const loadSeqRef = useRef(0);
   const busyRef = useRef(false);
 
+  // 从哪张邀请点进开工的：对话真的开起来后才把它标记为已处理
+  const kickoffInviteRef = useRef<{ root: string; inviteId: string } | null>(null);
   const kickoff = useStepKickoff({
     projectPath: researchRoot ?? cwd ?? "",
+    onKickoffSucceeded: () => void settleKickedOffInvite(),
   });
-
-  const kickoffFlowOpen = Boolean(
-    kickoff.s07State ||
-      kickoff.dialogState ||
-      kickoff.taskWriteFailure ||
-      kickoff.kickoffError ||
-      kickoff.startingIndex !== null,
-  );
-
-  // 当通过「确认开工」进入的 S07 / 确认弹层完全结束或关闭后，释放本挂载内的宿主占位
-  useEffect(() => {
-    if (kickoffSessionInviteId && !kickoffFlowOpen && !actionBusy) {
-      setKickoffSessionInviteId(null);
-    }
-  }, [kickoffSessionInviteId, kickoffFlowOpen, actionBusy]);
 
   // 校验当前主对话属于已登记科研项目
   useEffect(() => {
@@ -119,7 +107,6 @@ export default function MainChatAdoptionInviteCard({
       setResearchRoot(null);
       setInvite(null);
       setFactsDrift({ changed: false, notice: "" });
-      setKickoffSessionInviteId(null);
       return;
     }
     void invoke<ProjectDto[] | null>("list_projects")
@@ -202,7 +189,7 @@ export default function MainChatAdoptionInviteCard({
     };
   }, [researchRoot, reloadActiveInvite]);
 
-  const showCard = Boolean(researchRoot && (invite || (kickoffSessionInviteId && kickoffFlowOpen)));
+  const showCard = Boolean(researchRoot && invite);
 
   useEffect(() => {
     onActiveChange?.(showCard);
@@ -308,28 +295,29 @@ export default function MainChatAdoptionInviteCard({
     busyRef.current = true;
     setActionBusy(true);
     setActionError(null);
-    const targetRoot = researchRoot;
-    const targetInvite = invite;
+    kickoffInviteRef.current = { root: researchRoot, inviteId: invite.inviteId };
     try {
-      setKickoffSessionInviteId(targetInvite.inviteId);
-      await invoke("resolve_adoption_invite", {
-        projectRoot: targetRoot,
-        inviteId: targetInvite.inviteId,
-        action: "kickoff",
-      });
-      await kickoff.openS07Choice({
-        stepName: targetInvite.nextStepName ?? undefined,
-      });
-      if (currentRootRef.current && samePath(currentRootRef.current, targetRoot, IS_WINDOWS)) {
-        setInvite(null);
-      }
-      notifyAdoptionInviteChanged(targetRoot);
-    } catch (reason) {
-      setKickoffSessionInviteId(null);
-      setActionError(`打开开工确认失败：${String(reason)}`);
+      // 没打开时原因由 KickoffHost 显示，邀请留着可以再点
+      await kickoff.openS07Choice({ stepName: invite.nextStepName ?? undefined });
     } finally {
       busyRef.current = false;
       setActionBusy(false);
+    }
+  }
+
+  async function settleKickedOffInvite() {
+    const from = kickoffInviteRef.current;
+    if (!from) return;
+    kickoffInviteRef.current = null;
+    try {
+      await invoke("resolve_adoption_invite", {
+        projectRoot: from.root,
+        inviteId: from.inviteId,
+        action: "kickoff",
+      });
+      notifyAdoptionInviteChanged(from.root);
+    } catch (reason) {
+      setActionError(`下一步已经开工，但这张邀请没能收起：${String(reason)}`);
     }
   }
 
@@ -359,19 +347,6 @@ export default function MainChatAdoptionInviteCard({
   }
 
   if (!showCard) return null;
-
-  if (!invite && kickoffSessionInviteId && kickoffFlowOpen) {
-    return (
-      <div
-        data-adoption-kickoff-host="1"
-        className="relative z-10 shrink-0 px-4 pt-2"
-      >
-        <div className="ccode-chat-column mx-auto w-full">
-          <KickoffHost controller={kickoff} />
-        </div>
-      </div>
-    );
-  }
 
   if (!invite) return null;
 

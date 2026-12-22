@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { FANOUT_STORAGE_PREFIX } from "./fan-out";
 import { IS_WINDOWS } from "./hotkeys";
 import { unsavedUpstreamSteps, type UnsavedUpstream } from "./kickoff-inputs";
+import { clearMesaKickoffStatusCardForStep, recordMesaKickoffStatusCard } from "./kickoff-status-cards";
 import type { KickoffLaunch } from "./kickoff-launch";
 import { pathKey, samePath } from "./path-utils";
 import {
@@ -31,6 +32,7 @@ import type {
   WorkspaceDto,
   WorkspaceHealthDto,
 } from "./types";
+import { LIVE_CONVERSATION_NO_FRESH } from "./main-chat-subsessions";
 import { notifyProjectChecklistChanged } from "./use-research-checklist";
 import {
   pickLiveWorkspaceSession,
@@ -75,17 +77,6 @@ export interface StepKickoffOutcome {
   error?: string;
 }
 
-export interface MesaKickoffStatusCardItem {
-  id: string;
-  projectRoot: string;
-  stepName: string;
-  workspaceName: string;
-  worktreePath: string;
-  reuseKey: string;
-  kind: "started" | "resumed";
-  startedAt: number;
-  collapsed: boolean;
-}
 
 export interface TaskMdWriteFailureState {
   stepIndex: number;
@@ -329,80 +320,6 @@ export function deriveS07KickoffOptions(
   return [...primaryPair, { id: "later", label: "稍后" }];
 }
 
-// ===== 主对话 Mesa 开工状态卡内存状态（绝不写入 CLI 会话文件，不伪装模型回答） =====
-
-const statusCardsByProject = new Map<string, MesaKickoffStatusCardItem[]>();
-const statusCardListeners = new Set<() => void>();
-
-function notifyStatusCardListeners(): void {
-  for (const fn of statusCardListeners) fn();
-}
-
-function recordMesaKickoffStatusCard(
-  item: Omit<MesaKickoffStatusCardItem, "id" | "startedAt" | "collapsed">,
-): void {
-  const key = pathKey(item.projectRoot, IS_WINDOWS);
-  if (!key) return;
-  const prev = statusCardsByProject.get(key) ?? [];
-  const filtered = prev.filter((c) => c.stepName !== item.stepName);
-  const next: MesaKickoffStatusCardItem = {
-    ...item,
-    id: `${item.workspaceName || item.stepName}:${Date.now()}`,
-    startedAt: Date.now(),
-    collapsed: false,
-  };
-  statusCardsByProject.set(key, [...filtered, next]);
-  notifyStatusCardListeners();
-}
-
-export function toggleMesaKickoffStatusCard(projectRoot: string, cardId: string): void {
-  const key = pathKey(projectRoot, IS_WINDOWS);
-  if (!key) return;
-  const cur = statusCardsByProject.get(key);
-  if (!cur) return;
-  statusCardsByProject.set(
-    key,
-    cur.map((c) => (c.id === cardId ? { ...c, collapsed: !c.collapsed } : c)),
-  );
-  notifyStatusCardListeners();
-}
-
-export function dismissMesaKickoffStatusCard(projectRoot: string, cardId: string): void {
-  const key = pathKey(projectRoot, IS_WINDOWS);
-  if (!key) return;
-  const cur = statusCardsByProject.get(key);
-  if (!cur) return;
-  statusCardsByProject.set(
-    key,
-    cur.filter((c) => c.id !== cardId),
-  );
-  notifyStatusCardListeners();
-}
-
-function clearMesaKickoffStatusCardForStep(projectRoot: string, stepName: string): void {
-  const key = pathKey(projectRoot, IS_WINDOWS);
-  if (!key) return;
-  const cur = statusCardsByProject.get(key);
-  if (!cur) return;
-  const next = cur.filter((c) => c.stepName !== stepName);
-  if (next.length === cur.length) return;
-  statusCardsByProject.set(key, next);
-  notifyStatusCardListeners();
-}
-
-export function useMesaKickoffStatusCards(projectRoot: string | null | undefined): readonly MesaKickoffStatusCardItem[] {
-  const key = projectRoot ? pathKey(projectRoot, IS_WINDOWS) : "";
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const listener = () => setTick((t) => t + 1);
-    statusCardListeners.add(listener);
-    return () => {
-      statusCardListeners.delete(listener);
-    };
-  }, []);
-  return key ? (statusCardsByProject.get(key) ?? []) : [];
-}
-
 // ===== 探测辅助 =====
 
 async function loadUpstreamHealthAndDrift(
@@ -439,14 +356,13 @@ async function loadUpstreamHealthAndDrift(
   };
 }
 
-async function probeStepKickoffState(
+export async function probeStepKickoffState(
   projectPath: string,
   step: ProjectStepDto,
   workspacesHint?: readonly WorkspaceDto[] | null,
 ): Promise<{ workspaces: WorkspaceDto[]; probe: StepRecoveryProbe }> {
-  const rawWs =
-    workspacesHint ??
-    (await invoke<WorkspaceDto[] | null>("list_workspaces").catch(() => [] as WorkspaceDto[]));
+  // 工作区或会话列表读不出来就报错：当成「没有对话在写」会放出第二个写者
+  const rawWs = workspacesHint ?? (await invoke<WorkspaceDto[] | null>("list_workspaces"));
   const workspaces = (Array.isArray(rawWs) ? [...rawWs] : []).filter((w) =>
     samePath(w.repoPath, projectPath, IS_WINDOWS),
   );
@@ -472,9 +388,9 @@ async function probeStepKickoffState(
   }).catch(() => null);
   const hasMd = typeof wsMd === "string" && wsMd.trim().length > 0;
   const sessions = hasMd
-    ? await invoke<SessionMetaDto[] | null>("list_sessions")
-        .then((list) => (Array.isArray(list) ? list : []))
-        .catch(() => [] as SessionMetaDto[])
+    ? await invoke<SessionMetaDto[] | null>("list_sessions").then((list) =>
+        Array.isArray(list) ? list : [],
+      )
     : [];
   return {
     workspaces,
@@ -501,6 +417,16 @@ function extractAttachedWorkspace(reason: unknown): WorkspaceDto | null {
     }
   }
   return null;
+}
+
+/** 打开 S07 的真实结果：调用方只有拿到 ok 才能写「已打开」回执 */
+export type S07OpenResult = { ok: true } | { ok: false; error: string };
+
+export interface S07OpenTarget {
+  stepIndex?: number;
+  stepName?: string;
+  /** 用户点的是「新开」：已有对话在写时不打开，直接说明原因 */
+  fresh?: boolean;
 }
 
 // ===== 共用开工控制器 Hook =====
@@ -646,10 +572,15 @@ export function useStepKickoff({
     [projectPath, cfg, workspaces],
   );
 
-  /** 主对话 S04「直接开始」与右栏「开工」：先原地弹出 S07 选项，不跳项目页 */
+  /** 主对话 S04「直接开始」与右栏「开工」：先原地弹出 S07 选项，不跳项目页；认不出步骤时报错，不代选 */
   const openS07Choice = useCallback(
-    async (target?: { stepIndex?: number; stepName?: string }) => {
-      if (!projectPath) return;
+    async (target: S07OpenTarget): Promise<S07OpenResult> => {
+      const superseded: S07OpenResult = { ok: false, error: "已切换项目或重新点开，这一次没有打开" };
+      const fail = (error: string): S07OpenResult => {
+        reportError(error);
+        return { ok: false, error };
+      };
+      if (!projectPath) return { ok: false, error: "当前没有打开项目" };
       const targetProject = projectPath;
       const seq = ++probeSeqRef.current;
       setKickoffError(null);
@@ -665,12 +596,11 @@ export function useStepKickoff({
           seq !== probeSeqRef.current ||
           !samePath(currentProjectRef.current, targetProject, IS_WINDOWS)
         ) {
-          return;
+          return superseded;
         }
         const resolvedCfg = cfgRead?.config ?? cfg;
         if (!resolvedCfg || resolvedCfg.steps.length === 0) {
-          reportError("当前项目尚未配置研究步骤");
-          return;
+          return fail("当前项目尚未配置研究步骤");
         }
         const resolvedProject =
           project ??
@@ -678,22 +608,27 @@ export function useStepKickoff({
             ? (rawProjects.find((p) => samePath(p.path, targetProject, IS_WINDOWS)) ?? null)
             : null);
 
-        let stepIndex = 0;
-        if (target?.stepName) {
-          const found = resolvedCfg.steps.findIndex((s) => s.name === target.stepName);
-          if (found >= 0) stepIndex = found;
-        } else if (target?.stepIndex != null && resolvedCfg.steps[target.stepIndex]) {
-          stepIndex = target.stepIndex;
-        }
+        const stepIndex = target.stepName
+          ? resolvedCfg.steps.findIndex((s) => s.name === target.stepName)
+          : (target.stepIndex ?? -1);
         const step = resolvedCfg.steps[stepIndex];
-        if (!step) return;
+        if (!step) {
+          return fail(
+            target.stepName
+              ? `流程里没有找到步骤「${target.stepName}」，可能已改名或删除，请到右侧任务清单重新选择`
+              : "没有找到要开工的步骤，请到右侧任务清单重新选择",
+          );
+        }
 
         const { probe } = await probeStepKickoffState(targetProject, step);
         if (
           seq !== probeSeqRef.current ||
           !samePath(currentProjectRef.current, targetProject, IS_WINDOWS)
         ) {
-          return;
+          return superseded;
+        }
+        if (target.fresh && probe.liveSession) {
+          return fail(`「${step.name}」${LIVE_CONVERSATION_NO_FRESH}`);
         }
         const options = deriveS07KickoffOptions(step, probe, skillProvides);
         setS07State({
@@ -705,13 +640,15 @@ export function useStepKickoff({
           options,
           loading: false,
         });
+        return { ok: true };
       } catch (reason) {
         if (
           seq === probeSeqRef.current &&
           samePath(currentProjectRef.current, targetProject, IS_WINDOWS)
         ) {
-          reportError(`读取步骤状态失败：${String(reason)}`);
+          return fail(`读取步骤状态失败：${String(reason)}`);
         }
+        return superseded;
       }
     },
     [projectPath, project, cfg, skillProvides, reportError],

@@ -7,7 +7,7 @@ import { pathKey, pathWithin, samePath } from "./path-utils.ts";
 import { isProjectMainKeyFor } from "./quick-chat.ts";
 import type { MainChatActionCardDto } from "./main-chat-actions.ts";
 import { mostPressingTab, runTabState, type RunOverviewInput, type RunTabState } from "./run-overview.ts";
-import type { WorkspaceDto } from "./types.ts";
+import type { ProjectStepDto, WorkspaceDto } from "./types.ts";
 
 /** 与 runTabState 同一套：等你处理 / 进行中 / 本轮答完 / 停着（含没有打开的标签） */
 export type ProjectSubsessionStatus = RunTabState["kind"];
@@ -131,19 +131,66 @@ export function deriveProjectSubsessions(input: {
 export interface RevisitChoiceCopy {
   stepLabel: string;
   continueLabel: string;
-  freshLabel: string;
+  /** null：这一步有对话在写，不提供新开 */
+  freshLabel: string | null;
   recommended: "continue" | "fresh";
   hint: string;
 }
 
-/** 为回访/补充/返工操作卡生成「在原对话继续」与「新开干净对话」二选一文案。 */
+/** 同一工作区不允许两个对话同时写；按钮层与 S07 层共用这句原因 */
+export const LIVE_CONVERSATION_NO_FRESH =
+  "的对话正在进行，同一工作区不能同时有两个对话在写。请在原对话继续，或先停下它再新开";
+
+/** 操作卡说的是哪个工作区、有没有开着的对话：先由步骤定位工作区，再按工作区路径认标签，不看目录名或标题。 */
+export function findOriginalConversation(input: {
+  projectRoot: string;
+  card: Pick<MainChatActionCardDto, "targetStepName" | "targetWorkspaceName" | "targetStepIndex">;
+  steps: readonly ProjectStepDto[];
+  workspaces: readonly WorkspaceDto[];
+  tabs: readonly RunOverviewInput[];
+  isWindows: boolean;
+}): { step: ProjectStepDto | null; workspace: WorkspaceDto | null; tab: RunOverviewInput | null } {
+  const { card, steps, isWindows } = input;
+  const step =
+    (card.targetWorkspaceName ? steps.find((s) => s.workspaceName === card.targetWorkspaceName) : undefined) ??
+    (card.targetStepName ? steps.find((s) => s.name === card.targetStepName) : undefined) ??
+    null;
+  const wsName = step?.workspaceName?.trim() || card.targetWorkspaceName || card.targetStepName;
+  const workspace =
+    input.workspaces.find(
+      (w) =>
+        samePath(w.repoPath, input.projectRoot, isWindows) &&
+        w.name === wsName &&
+        w.status === "active" &&
+        !w.mergedAt,
+    ) ?? null;
+  const tab = workspace
+    ? (input.tabs.find(
+        (t) => isSubsessionTab(t) && t.cwd && pathWithin(t.cwd, workspace.worktreePath, isWindows),
+      ) ?? null)
+    : null;
+  return { step, workspace, tab };
+}
+
+/** 为回访/补充/返工操作卡生成「在原对话继续」与「新开干净对话」二选一文案；`writing` 时只给前者并说明原因。 */
 export function deriveRevisitChoiceCopy(
   card: Pick<MainChatActionCardDto, "kind" | "targetStepName" | "targetWorkspaceName">,
   hasActiveTabOrWorkspace: boolean,
+  writing = false,
 ): RevisitChoiceCopy {
   const rawStep = card.targetStepName?.trim() || card.targetWorkspaceName?.trim() || "";
   const stepLabel = rawStep ? `「${rawStep}」` : "该步骤";
   const isRework = card.kind === "propose_rework";
+
+  if (writing) {
+    return {
+      stepLabel,
+      continueLabel: isRework ? `在原${stepLabel}对话修改` : `在原${stepLabel}对话继续`,
+      freshLabel: null,
+      recommended: "continue",
+      hint: `${stepLabel}${LIVE_CONVERSATION_NO_FRESH}。`,
+    };
+  }
 
   if (isRework) {
     return {
