@@ -20,6 +20,7 @@ import MainChatActionCards from "./MainChatActionCards";
 import MainChatAdoptionInviteCard from "./MainChatAdoptionInviteCard";
 import MainChatImpactCard from "./MainChatImpactCard";
 import MainChatReceiptCards from "./MainChatReceiptCards";
+import MainChatReturnNote from "./MainChatReturnNote";
 import MainChatSubsessionStrip from "./MainChatSubsessionStrip";
 import ResearchMainStartCard from "./ResearchMainStartCard";
 import MesaThinkingDots from "./MesaThinkingDots";
@@ -476,6 +477,7 @@ export default function ChatTimeline({
         reuseKey={reuseKey}
         active={active}
       />
+      <MainChatReturnNote cwd={cwd} tabId={tabId} reuseKey={reuseKey} active={active} generating={generating} />
       <MainChatReceiptCards
         cwd={cwd}
         tabId={tabId}

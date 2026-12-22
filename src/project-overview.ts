@@ -134,7 +134,7 @@ function firstMeaningfulGoalLine(raw: string | null | undefined): string | null 
   return null;
 }
 
-function isStepCompleted(
+export function isStepCompleted(
   stepName: string,
   workspaceName: string,
   workspaces: readonly WorkspaceDto[],
