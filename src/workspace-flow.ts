@@ -136,7 +136,7 @@ export function buildGuidanceCard(project: Pick<ProjectDto, "name" | "workMode">
       {
         id: "open_signoff",
         label: "打开科研签字台",
-        hint: "在右侧栏独立重跑核验、看四段科学差异并决定采纳或返工",
+        hint: "在右栏重新核验、看数值与引用的变动，再决定采纳或返工",
       },
     );
   }

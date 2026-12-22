@@ -32,7 +32,6 @@ import {
   createSignoffTargetLock,
   isStepSavedToRoot,
   releaseResearchPaneMount,
-  stepAdoptionDisplayLabel,
   type CandidateReceiptDto,
   type SignoffTargetLock,
 } from "../research-signoff";
@@ -49,7 +48,7 @@ import { subscribeResearchPaneTab, useResearchChecklist } from "../use-research-
 import { buildGuidanceCard } from "../workspace-flow";
 import { sealWritingDraftGate } from "../writing-draft-gate";
 import type { PartialAdoptionOutcome } from "./AdoptionOutcomeBanners";
-import { RightPaneSignoffTabBody } from "./RightPaneSignoffParts";
+import { ResearchStepList, RightPaneSignoffTabBody } from "./RightPaneSignoffParts";
 import { SignoffTargetMissing, useSignoffRequest } from "./useSignoffRequest";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
 import PaywallModal, { loadPaywallTarget } from "./PaywallModal";
@@ -507,7 +506,7 @@ export default function RightPaneResearchSignoff({
       const ws = workspaces.find((w) => w.id === lock.dataWsId && !lock.saved);
       const health = ws && await invoke<WorkspaceHealthDto>("workspace_health", { id: ws.id });
       if (isStale()) return;
-      if (health?.uncommitted) throw new Error("工作区还有未提交改动。请先提交，再独立重跑核验。");
+      if (health?.uncommitted) throw new Error("工作区还有未提交改动。请先提交，再重新核验。");
       const sha = health?.worktreeHead ?? null;
       if (ws && !/^[0-9a-f]{40}$/i.test(sha ?? "")) throw new Error("无法读取工作区的提交 SHA，请检查 Git 状态。");
       const delivery = ws && await invoke<WorkspaceDeliverableReviewDto>("workspace_review_deliverables", { id: ws.id });
@@ -567,7 +566,7 @@ export default function RightPaneResearchSignoff({
     }
     onInsertReworkToChat?.(order);
     setReworkNote("");
-    toast("已生成批量返工单并填进对话输入框", "success");
+    toast("修改意见已填进对话输入框，确认后发送", "success");
   }
 
   async function signAndAdoptCandidate() {
@@ -813,7 +812,7 @@ export default function RightPaneResearchSignoff({
     return (
       <div className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center text-xs text-l3">
         <ShieldAlert size={18} className="text-warn-text" />
-        <p>当前项目已在另一处挂载科研签字台（{mountBlockedBy}），已自动防重以避开双写冲突。</p>
+        <p>这个项目的科研签字已在另一处打开，请到那边继续，免得两处同时改。</p>
       </div>
     );
   }
@@ -852,7 +851,7 @@ export default function RightPaneResearchSignoff({
           <button
             type="button"
             onClick={() => onOpenWideReview(lock.dataWsPath!)}
-            title="展开宽工作面（多文件差异审阅）"
+            title="放大审阅：逐个文件看改了什么"
             className="inline-flex items-center gap-1 rounded border border-field px-2 py-1 text-micro text-l2 hover:bg-hover hover:text-l1"
           >
             <ExternalLink size={11} />
@@ -863,6 +862,21 @@ export default function RightPaneResearchSignoff({
 
       {innerTab === "tasks" ? (
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+          <ResearchStepList
+            steps={projectCfgRead?.config.steps ?? []}
+            selectedName={lock?.stepName ?? null}
+            partialStepName={partialAdoption?.stepName ?? null}
+            adoptionOf={(step) => {
+              const ws = resolveSearchStepWorkspace(step, projectWorkspaces, projectRoot, IS_WINDOWS);
+              return deriveStepAdoptionDisplay({
+                seedComplete: step.seedComplete,
+                workspaceStatus: ws?.status ?? null,
+                mergedAt: ws?.mergedAt ?? null,
+              });
+            }}
+            onPick={relockToStep}
+          />
+
           {/* 同源待处理清单汇总（T03，与顶栏「清单 n」共享同一份检索步派生结果） */}
           <div className="space-y-1.5 rounded-md border border-hairline bg-inset/40 p-2.5">
             <div className="flex items-center justify-between gap-2">
@@ -899,7 +913,7 @@ export default function RightPaneResearchSignoff({
                 读取失败：{checklist.error}
               </div>
             ) : checklist.status === "loading" ? (
-              <p className="text-micro text-l4">正在按检索步核对纳入台账、PDF 全文与待审成果…</p>
+              <p className="text-micro text-l4">正在核对纳入的文献、全文和待审成果…</p>
             ) : (
               <div className="space-y-1">
                 {checklist.includedCount > 0 && (
@@ -1021,47 +1035,18 @@ export default function RightPaneResearchSignoff({
             </div>
           </div>
 
-          <div>
-            <p className="mb-1.5 text-micro font-medium text-l3">科研步骤（点选以切换签字锁定对象）</p>
-            {projectCfgRead?.config.steps.length ? (
-              <ul className="space-y-1">
-                {projectCfgRead.config.steps.map((step) => {
-                  const ws = resolveSearchStepWorkspace(step, projectWorkspaces, projectRoot, IS_WINDOWS);
-                  const adoption = deriveStepAdoptionDisplay({
-                    seedComplete: step.seedComplete,
-                    workspaceStatus: ws?.status ?? null,
-                    mergedAt: ws?.mergedAt ?? null,
-                  });
-                  const active = step.name === lock?.stepName;
-                  return (
-                    <li key={step.name}>
-                      <button
-                        type="button"
-                        onClick={() => relockToStep(step.name)}
-                        className={`flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left transition-colors ${
-                          active ? "border-cta-bd bg-inset text-l1" : "border-hairline hover:bg-hover text-l2"
-                        }`}
-                      >
-                        <span className="truncate font-medium">{step.name}</span>
-                        <span className="shrink-0 text-micro text-l4">
-                          {partialAdoption?.stepName === step.name
-                            ? "待补记验收"
-                            : stepAdoptionDisplayLabel(adoption)}
-                        </span>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : (
-              <p className="text-micro text-l4">当前目录尚未配置科研流程步骤。</p>
-            )}
-          </div>
-
           <div className="border-t border-hairline pt-2.5">
             <div className="mb-1.5 flex items-center justify-between">
-              <span className="text-micro font-medium text-l3">
-                待获取文献清单（写入根：{samePath(searchWriteRoot, projectRoot, IS_WINDOWS) ? "项目根台账" : "活跃步骤副本"}）
+              <span
+                data-to-fetch-write-root={samePath(searchWriteRoot, projectRoot, IS_WINDOWS) ? "project" : "step"}
+                title={
+                  samePath(searchWriteRoot, projectRoot, IS_WINDOWS)
+                    ? "在这里移出，改的是项目里的清单"
+                    : "检索步还没采纳：在这里移出，先改这一步自己的副本，采纳后才进项目"
+                }
+                className="text-micro font-medium text-l3"
+              >
+                待获取文献清单
               </span>
               <button
                 type="button"

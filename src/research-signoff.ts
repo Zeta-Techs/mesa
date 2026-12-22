@@ -136,7 +136,7 @@ export function stepAdoptionDisplayLabel(state: StepAdoptionDisplayState): strin
     case "adopted":
       return "已采纳";
     case "active_worktree":
-      return "独立副本进行中";
+      return "进行中";
     case "archived_unadopted":
       return "归档未采纳";
     case "not_started":

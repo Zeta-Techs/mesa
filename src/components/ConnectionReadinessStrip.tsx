@@ -15,7 +15,7 @@ function pillToneClass(tone: "ok" | "warn" | "err" | "muted"): string {
 
 /**
  * 连接四态就绪徽标条（R12 · V12A / V12B / M13）：
- * 在上手向导与连接页以统一口径同时呈现「已配置 / 本机可启动 / 最近成功或未知」及模型用途、计费方式，
+ * 在上手向导同时呈现「已配置 / 本机可启动 / 最近成功或未知」及模型用途、计费方式，
  * 避免把「装好 CLI」或「刚保存配置」误示为已收到真实回复。
  */
 export function ConnectionReadinessStrip({

@@ -1,6 +1,7 @@
 /**
  * 右栏签字台子组件（从 `RightPaneResearchSignoff` 外抽）：
- * - `SignoffCandidateReceiptView`：权威核验收据、四段哨兵科学差异与侧聊带回意见列表；
+ * - `SignoffCandidateReceiptView`：核验结果、数值与引用变动、侧聊带回意见列表；
+ * - `ResearchStepList`：「任务与清单」最上面的研究步骤主线；
  * - `RightPaneSignoffTabBody`：签字页主体；
  * - `SignoffNoProject`：随手聊等不属于项目的对话里的空状态。
  */
@@ -14,6 +15,10 @@ import {
 } from "lucide-react";
 import { AdoptionPartialRecoveryBanner, type PartialAdoptionOutcome } from "./AdoptionOutcomeBanners";
 import { checkSourceLabel, isTrustedMachineCheck } from "../research-checks";
+import {
+  stepAdoptionDisplayLabel,
+} from "../research-signoff";
+import type { ProjectStepDto } from "../types";
 import type {
   CandidateReceiptDto,
   SignoffTargetLock,
@@ -30,6 +35,69 @@ export function SignoffNoProject() {
       <ShieldCheck size={20} strokeWidth={1.6} className="mb-2 text-l4" aria-hidden="true" />
       <p>这段对话不属于任何项目。打开一个科研项目的对话后，可在此核对成果并签字。</p>
     </div>
+  );
+}
+
+/** 研究步骤主线：按顺序列出每一步走到哪了；点一步，「审阅与签字」就换成它 */
+export function ResearchStepList({
+  steps,
+  selectedName,
+  partialStepName,
+  adoptionOf,
+  onPick,
+}: {
+  steps: readonly ProjectStepDto[];
+  selectedName: string | null;
+  /** 已采纳但验收记录还没补上的那一步 */
+  partialStepName: string | null;
+  adoptionOf: (step: ProjectStepDto) => StepAdoptionDisplayState;
+  onPick: (stepName: string) => void;
+}) {
+  const states = steps.map(adoptionOf);
+  const adopted = states.filter((s) => s === "adopted").length;
+  return (
+    <section data-testid="research-step-list" aria-label="研究步骤">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <h3 className="text-xs font-medium text-l1">研究步骤</h3>
+        {steps.length > 0 && (
+          <span title={`共 ${steps.length} 步，已采纳 ${adopted} 步`} className="tabular-nums text-micro text-l3">
+            {adopted} / {steps.length} 步
+          </span>
+        )}
+      </div>
+      {steps.length === 0 ? (
+        <p className="text-micro text-l4">这个项目还没有研究步骤。</p>
+      ) : (
+        <ol className="space-y-1">
+          {steps.map((step, i) => {
+            const state = states[i]!;
+            const selected = step.name === selectedName;
+            return (
+              <li key={step.name}>
+                <button
+                  type="button"
+                  aria-pressed={selected}
+                  data-step-status={state}
+                  title={`${step.name}：点一下选中，再到「审阅与签字」核对它`}
+                  onClick={() => onPick(step.name)}
+                  className={`flex w-full items-center gap-2 rounded-md border px-2.5 py-1.5 text-left transition-colors ${
+                    selected ? "border-cta-bd bg-inset text-l1" : "border-hairline text-l2 hover:bg-hover"
+                  }`}
+                >
+                  <span className="flex w-4 shrink-0 justify-center tabular-nums text-micro text-l3" aria-hidden="true">
+                    {state === "adopted" ? <CheckCircle2 size={12} /> : i + 1}
+                  </span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{step.name}</span>
+                  <span className={`shrink-0 text-micro ${state === "active_worktree" ? "text-l1" : "text-l3"}`}>
+                    {partialStepName === step.name ? "待补记验收" : stepAdoptionDisplayLabel(state)}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
   );
 }
 
@@ -63,32 +131,31 @@ export function SignoffCandidateReceiptView({
                 <AlertTriangle size={14} className="text-warn-text" />
               )}
               {receipt.verdict === "all_passed"
-                ? "Mesa 独立核验通过"
+                ? "Mesa 核验通过"
                 : receipt.verdict === "incomplete_coverage"
-                  ? "存在未覆盖大文件（未全量通过）"
+                  ? "有大文件没核对到，不算全部通过"
                   : receipt.verdict === "blocked"
-                    ? "核验发现拦下项"
-                    : "存在待你判断项"}
+                    ? "有问题要先改，暂不能签字"
+                    : "有几处等你判断"}
             </span>
             <span className="text-micro text-l4">
-              {receipt.trustLevel === "mesa_verified" ? "权威收据 · Mesa 核对" : "AI 自查"}
+              {receipt.trustLevel === "mesa_verified" ? "Mesa 核对" : "AI 自查"}
             </span>
           </div>
 
           <p className="text-micro text-l3">
-            发送前快照：{receipt.attribution.snapshotBeforeSend ? "已取得" : "缺失或不适用于当前候选"} ·
-            发送前脏改动：
+            发送前存档：{receipt.attribution.snapshotBeforeSend ? "有" : "没有或不适用"} · 发送前已有改动：
             {receipt.attribution.dirtyBeforeTurn == null
-              ? "未知"
+              ? "不清楚"
               : receipt.attribution.dirtyBeforeTurn
                 ? "有"
-                : "无"}{" "}
-            · 运行期间外部改动：
+                : "没有"}{" "}
+            · 运行期间别处的改动：
             {receipt.attribution.externalEditDuringTurn == null
-              ? "无独立监测证据"
+              ? "没有监测记录"
               : receipt.attribution.externalEditDuringTurn
-                ? "已检测到"
-                : "未检测到"}
+                ? "检测到"
+                : "没检测到"}
           </p>
           {[...receipt.attribution.needsReview, ...receipt.attribution.humanOnlyGray].map((file) => (
             <p key={file.path} className="break-words text-micro text-l3">
@@ -98,7 +165,7 @@ export function SignoffCandidateReceiptView({
 
           {!receipt.coverageComplete && receipt.uncoveredPaths.length > 0 && (
             <div className="rounded-md border border-warn-text/30 bg-warn/30 px-2.5 py-1.5 text-micro text-warn-text">
-              以下 {receipt.uncoveredPaths.length} 个文件超出扫描上限未覆盖（R04）：
+              有 {receipt.uncoveredPaths.length} 个文件太大，没有核对：
               {receipt.uncoveredPaths.slice(0, 5).map((u) => u.path).join("、")}
             </div>
           )}
@@ -116,7 +183,7 @@ export function SignoffCandidateReceiptView({
                       checked={selectedCheckIds.has(item.id)}
                       onChange={() => onToggleCheck(item.id)}
                       className="mt-0.5"
-                      aria-label={`勾选返工：${item.title}`}
+                      aria-label={`勾选要改的：${item.title}`}
                     />
                   )}
                   <div className="min-w-0 flex-1">
@@ -133,7 +200,7 @@ export function SignoffCandidateReceiptView({
 
           {sciDiffs.length > 0 && (
             <div className="space-y-1 border-t border-hairline pt-2">
-              <p className="text-micro font-medium text-l3">科学数值与引用键变动（四段哨兵）</p>
+              <p className="text-micro font-medium text-l3">数值与引用的变动</p>
               {sciDiffs.map((d) => (
                 <div key={d.path} className="rounded border border-hairline px-2 py-1 text-micro">
                   <p className="font-mono text-l2">{d.path}</p>
@@ -167,7 +234,7 @@ export function SignoffCandidateReceiptView({
 
       {mergedAsideNotes.length > 0 && (
         <div className="space-y-1 rounded-md border border-hairline bg-inset/40 p-2">
-          <p className="text-micro font-medium text-l3">侧边对话带回的意见（将并入批量返工单）</p>
+          <p className="text-micro font-medium text-l3">侧边对话带回的意见（会一起写进修改意见）</p>
           {mergedAsideNotes.map((note, idx) => (
             <div key={idx} className="flex items-start justify-between gap-2 text-micro text-l2">
               <span className="min-w-0 flex-1 break-words">{note}</span>
@@ -252,7 +319,7 @@ export function RightPaneSignoffTabBody({
         <div className="flex items-center justify-between gap-2">
           <span className="inline-flex items-center gap-1 font-medium text-l1">
             <Lock size={11} className="text-l3" />
-            锁定签字对象：{lock?.stepName ?? "未选择"}
+            签字对象：{lock?.stepName ?? "未选择"}
           </span>
           <button
             type="button"
@@ -261,21 +328,24 @@ export function RightPaneSignoffTabBody({
             className="inline-flex items-center gap-1 rounded border border-field bg-canvas px-2 py-0.5 text-micro text-l1 hover:bg-hover disabled:opacity-50"
           >
             <RefreshCw size={11} className={verifying ? "animate-spin" : ""} />
-            {verifying ? "Mesa 独立核验中…" : "独立重跑核验"}
+            {verifying ? "核验中…" : "重新核验"}
           </button>
         </div>
-        <p className="mt-1 font-mono text-micro text-l4">
-          候选指纹：{lock?.candidateId ? lock.candidateId.slice(0, 12) : "待核验"} · 目标：
+        <p
+          data-signoff-candidate={lock?.candidateId ?? ""}
+          title={lock?.candidateId ? `核验的版本标识：${lock.candidateId}` : "还没核验过"}
+          className="mt-1 text-micro text-l3"
+        >
           {lockedStepAdoption === "archived_unadopted"
-            ? "归档未采纳候选（只读，未合入项目根）"
+            ? "看的是已归档的旧副本，没有进项目"
             : lock?.dataWsPath
-              ? "隔离副本"
-              : "项目根"}
-          （切换其他对话栏不漂移）
+              ? "看的是这一步自己的副本，签字后才进项目"
+              : "看的是项目里的文件"}
+          。切到别的对话，这里也不会换。
         </p>
         {lockedStepAdoption === "archived_unadopted" && (
           <p className="mt-1 text-micro text-warn-text">
-            该步骤副本已归档但尚未正式采纳，仅支持只读查看，不当作已完成且不会向旧副本写入。
+            这一步归档时没有采纳，只能查看，不算完成。
           </p>
         )}
       </div>
@@ -338,7 +408,7 @@ export function RightPaneSignoffTabBody({
           value={reworkNote}
           onChange={(e) => onChangeReworkNote(e.target.value)}
           rows={2}
-          placeholder="补充返工修改意见（可选）…"
+          placeholder="还要改什么（可选）…"
           className="w-full rounded-md border border-field bg-canvas px-2 py-1.5 text-xs text-l1 placeholder:text-l4 focus:outline-none"
         />
         <div className="flex items-center justify-between gap-2">
@@ -348,7 +418,7 @@ export function RightPaneSignoffTabBody({
             className="inline-flex items-center gap-1 rounded-md border border-field px-2.5 py-1 text-micro text-l2 hover:bg-hover hover:text-l1"
           >
             <Send size={11} />
-            生成批量返工单
+            把修改意见填进对话
           </button>
           {lock?.dataWsId && receipt && lockedStepAdoption !== "archived_unadopted" && (
             <button
@@ -358,7 +428,7 @@ export function RightPaneSignoffTabBody({
               className="inline-flex items-center gap-1 rounded-md bg-cta-pill px-2.5 py-1 text-micro font-medium text-cta-pill-text disabled:opacity-50"
             >
               <CheckCircle2 size={11} />
-              {adopting ? "校验采纳中…" : "签字并保存进项目"}
+              {adopting ? "正在保存…" : "签字并保存进项目"}
             </button>
           )}
         </div>

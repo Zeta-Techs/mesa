@@ -1088,7 +1088,7 @@ test("A29：核验阻断、主仓冲突、登记失败在右栏签字台与宽�
     await flushEffects(act, 4);
 
     const verifyBtn = [...rightZone.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("独立重跑核验"),
+      b.textContent?.includes("重新核验"),
     )!;
     await act(async () => {
       verifyBtn.click();
@@ -1600,7 +1600,7 @@ test("右栏签字台「签字并保存进项目」成功态同源产出邀请�
     await flushEffects(act, 4);
 
     const verifyBtn = [...host.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("独立重跑核验"),
+      b.textContent?.includes("重新核验"),
     )!;
     await act(async () => {
       verifyBtn.click();
@@ -1653,7 +1653,7 @@ test("右栏签字台「签字并保存进项目」成功态同源产出邀请�
     await flushEffects(act, 6);
 
     const verifyBtn2 = [...host.querySelectorAll("button")].find((b) =>
-      b.textContent?.includes("独立重跑核验"),
+      b.textContent?.includes("重新核验"),
     )!;
     await act(async () => {
       verifyBtn2.click();

@@ -144,7 +144,7 @@ test("T05 / A09：步骤采纳展示四态与 R12 写根护栏严格分离（归
   // 3. 活跃未合入 & 未开始
   assert.equal(
     stepAdoptionDisplayLabel(deriveStepAdoptionDisplay({ workspaceStatus: "active", mergedAt: null })),
-    "独立副本进行中",
+    "进行中",
   );
   assert.equal(
     stepAdoptionDisplayLabel(deriveStepAdoptionDisplay({ workspaceStatus: null, mergedAt: null })),

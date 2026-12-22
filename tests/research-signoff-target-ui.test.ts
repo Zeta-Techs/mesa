@@ -129,7 +129,7 @@ async function setup(opts?: { holdConfig?: Promise<void> }) {
     await ui.act(async () => { ui.requestResearchSignoff({ projectRoot: ROOT, ...target }); });
     await flush();
   };
-  const lockedText = () => /锁定签字对象：(\S+)/.exec(host.textContent ?? "")?.[1] ?? null;
+  const lockedText = () => /签字对象：(\S+)/.exec(host.textContent ?? "")?.[1] ?? null;
   const close = async () => {
     await ui.act(async () => root.unmount());
     dom.window.close();

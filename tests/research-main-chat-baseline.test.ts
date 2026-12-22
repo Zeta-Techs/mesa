@@ -459,7 +459,10 @@ test("【T05 · 同源计数与检索步锚定】右栏顶部汇总、底部内�
       (b) => (b.textContent ?? "").trim() === "移出",
     );
     assert.equal(afterSwitchRemoveBtns.length, 8, "选中精读步后底部内联列表仍按检索步读源保持 8 条待获取");
-    assert.match(ui.host.textContent ?? "", /待获取文献清单（写入根：活跃步骤副本）/);
+    assert.equal(ui.host.querySelector("[data-to-fetch-write-root]")?.getAttribute("data-to-fetch-write-root"), "step");
+    assert.doesNotMatch(ui.host.textContent ?? "", /写入根|指纹|哨兵/, "内部用词不上界面");
+    const paneNow = ui.host.textContent ?? "";
+    assert.ok(paneNow.indexOf("研究步骤") >= 0 && paneNow.indexOf("研究步骤") < paneNow.indexOf("等你处理"), "研究步骤排在最前");
 
     // 3. 在选中「文献精读与笔记」的状态下点击「移出」：必须写进检索步副本而非精读副本或项目根，且三处数字同步变为 7
     const notesHasToFetchBefore = stub.calls.filter((c) => c.cmd === "drop_fetch_line").length;
@@ -1138,7 +1141,7 @@ test("【T03 · A05】F1 清单关闭与展开各查看一次：顶栏「清单 
       (b.textContent ?? "").includes("审阅与签字"),
     )!;
     await ui.act(async () => signoffTab.click());
-    assert.match(ui.host.textContent ?? "", /锁定签字对象/);
+    assert.match(ui.host.textContent ?? "", /签字对象：/);
 
     const topBtn = ui.host.querySelector("[data-testid='topbar-btn'] button") as HTMLButtonElement;
     await ui.act(async () => topBtn.click());
@@ -1932,7 +1935,7 @@ test("【T05 · A09】F3 四种工作区状态分别打开与编辑清单：未�
     await ui.act(async () =>
       ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("任务与清单"))!).click(),
     );
-    assert.match(ui.host.textContent ?? "", /独立副本进行中/);
+    assert.ok(ui.host.querySelector("[data-step-status='active_worktree']"));
     await ui.act(async () =>
       ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "移出")!).click(),
     );
