@@ -151,6 +151,7 @@ test("上次停在 A，点 B 的去审阅只打开 B，并展开右栏科研模�
     assert.ok(t.lockedText()?.startsWith("检索"), t.host.textContent ?? "");
     await t.request({ worktreePath: "/wt/draft" });
     assert.ok(t.lockedText()?.startsWith("初稿"), t.host.textContent ?? "");
+    assert.match(t.host.querySelector('[data-signoff-unverified="1"]')?.textContent ?? "", /还没有核验结果.*重新核验/);
     await t.request({ workspaceName: "notes" });
     assert.ok(t.lockedText()?.startsWith("精读"));
     assert.deepEqual([...new Set(modules)], ["research"]);

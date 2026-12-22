@@ -501,6 +501,8 @@ export default function RightPaneResearchSignoff({
     setReviewed(null);
     setVerifying(true);
     setVerifyError(null);
+    // 上一次保存被拦的提示说的是旧候选，重新核验后不能还挂着
+    setAdoptError(null);
     try {
       const candidateDir = lock.dataWsPath ?? lock.projectRoot;
       const ws = workspaces.find((w) => w.id === lock.dataWsId && !lock.saved);

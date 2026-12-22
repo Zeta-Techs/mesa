@@ -1660,6 +1660,22 @@ test("右栏签字台「签字并保存进项目」成功态同源产出邀请�
     });
     await flushEffects(act, 6);
 
+    // 保存被拦后重新核验：旧候选的失败提示不再挂着
+    fx.setMergeBehavior(() => {
+      throw new Error("CANDIDATE_STALE：你看过之后工作区有新提交，请重新核验");
+    });
+    const clickByText = async (label: string) => {
+      const btn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes(label))!;
+      await act(async () => {
+        btn.click();
+      });
+      await flushEffects(act, 10);
+    };
+    await clickByText("签字并保存进项目");
+    assert.match(host.textContent ?? "", /未保存进项目/);
+    await clickByText("重新核验");
+    assert.doesNotMatch(host.textContent ?? "", /未保存进项目/);
+
     fx.setMergeBehavior(() => ({
       merged: true,
       archived: false,

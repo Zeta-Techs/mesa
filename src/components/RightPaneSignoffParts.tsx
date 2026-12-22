@@ -393,6 +393,12 @@ export function RightPaneSignoffTabBody({
         </div>
       )}
 
+      {lock?.dataWsId && !receipt && !verifying && !verifyError && !loadError && (
+        <p data-signoff-unverified="1" className="text-micro leading-4 text-l3">
+          这一版还没有核验结果。点「重新核验」后，在这里看改动和检查结果，再决定签字还是退回。
+        </p>
+      )}
+
       <SignoffCandidateReceiptView
         receipt={receipt}
         selectedCheckIds={selectedCheckIds}
