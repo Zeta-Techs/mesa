@@ -32,6 +32,7 @@ import {
   type TeamSourceFilter,
 } from "../expert-team-actions";
 import { TeamIndependentActionModal } from "../components/TeamActionModals";
+import MemberEffectiveConfig from "../components/MemberEffectiveConfig";
 import {
   buildBuiltinTeams,
   buildPackTeam,
@@ -821,6 +822,12 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                               {m.skills.length > 0 && (
                                 <p className="text-l4">技能：{m.skills.join("、")}</p>
                               )}
+                              <MemberEffectiveConfig
+                                projectPath={teamTarget?.path ?? activeContextProjectPath}
+                                member={selectedTeam.source === "role"
+                                  ? { kind: m.expertRole === "specialist" ? "specialist" : "advisor", id: selectedTeam.roleExperts?.[i]?.id ?? "" }
+                                  : { kind: "step", name: m.name }}
+                              />
                               {selectedTeam.source === "role" ? (
                                 <p className="border-t border-hairline pt-2 text-l3">
                                   边界：{m.neverLine}

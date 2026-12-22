@@ -85,6 +85,8 @@ import {
   type ExpertDto,
 } from "../experts";
 import { ASSISTANT_WORK_SLOT, unattendedComplianceNotice } from "../p5-group";
+import { configExtras, resolveEffectiveConfig, type ConfigMember } from "../effective-config";
+import { useLastRunLines } from "../use-last-run-lines";
 
 const EMPTY_AGENTS: DetectResult[] = [];
 
@@ -543,15 +545,15 @@ export default function ProjectAgentsView({
   // 流程步骤清单（步骤组数据源）：步骤在 project.toml，ProjectDto 不带——挂载读一次，
   // 读不到/无步骤不渲染步骤组（专属绑定区只留固定用途）。步骤组展开态组件内不持久化
   const [pipelineSteps, setPipelineSteps] = useState<
-    { name: string; skills: string[] }[] | null
+    { name: string; skills: string[]; workspaceName: string }[] | null
   >(null);
   useEffect(() => {
     let cancelled = false;
-    invoke<{ config: { steps: { name: string; skills?: string[] }[] } }>("read_project_config", {
+    invoke<{ config: { steps: { name: string; skills?: string[]; workspaceName?: string }[] } }>("read_project_config", {
       path: project.path,
     })
       .then((read) => {
-        if (!cancelled) setPipelineSteps(read.config.steps.map((x) => ({ name: x.name, skills: x.skills ?? [] })));
+        if (!cancelled) setPipelineSteps(read.config.steps.map((x) => ({ name: x.name, skills: x.skills ?? [], workspaceName: x.workspaceName ?? "" })));
       })
       .catch(() => {
         if (!cancelled) setPipelineSteps([]);
@@ -654,6 +656,13 @@ export default function ProjectAgentsView({
     };
   }, [defaultAgent, defaultModels, defaultProfiles, profiles]);
 
+  const lastRuns = useLastRunLines(chatOnly ? null : project.path, profiles);
+  /** 卡片最下面一行：选中的连接之外，实际还会带上什么（思考、权限、技能） */
+  const extrasOf = (member: ConfigMember, skills: readonly string[]) =>
+    configExtras(
+      resolveEffectiveConfig(member, { defaultAgent, defaultProfiles, defaultModels, defaultPresets, taskBindings }, profiles, gateways),
+      { readonly: member.kind === "advisor", skills, tierLabel: (id) => PERMISSION_TIERS.find((t) => t.id === id)?.label },
+    );
   /** 没钉连接的定时任务实际会用什么（与后端 scheduler::pick_project_default 同口径，
    *  2026-10-17）：项目默认那家能无头写盘就跟随项目默认；不能、或项目没设默认，
    *  运行时回落设置页 AI 专用配置 / 最近用过的连接。 */
@@ -1089,7 +1098,7 @@ export default function ProjectAgentsView({
                         unboundProfileId={row.stale ? null : inherited.profileId}
                         unboundLine={row.stale ? "绑定已失效，可清除" : inherited.line}
                         unboundDetail={row.stale ? "" : inherited.detail}
-                        note={headlessWarning}
+                        note={row.stale ? undefined : [extrasOf({ kind: "step", name: row.stepName }, row.skills), lastRuns(row.stepName, pipelineSteps), headlessWarning].filter(Boolean).join("\n")}
                         eligibleProfiles={stepSlotProfiles}
                         agents={agents}
                         defaultProfiles={defaultProfiles}
@@ -1393,8 +1402,8 @@ export default function ProjectAgentsView({
                             }
                             note={
                               exp.id === "figure-advisor"
-                                ? "作图顾问需要直接看图：如指定连接，请选支持多模态看图的模型"
-                                : undefined
+                                ? `作图顾问需要直接看图：如指定连接，请选支持多模态看图的模型\n${extrasOf({ kind: "advisor", id: exp.id }, [])}`
+                                : extrasOf({ kind: "advisor", id: exp.id }, [])
                             }
                             defaultOptionLabel="自动"
                             eligibleProfiles={[
@@ -1428,6 +1437,7 @@ export default function ProjectAgentsView({
                             unboundProfileId={inherited.profileId}
                             unboundLine={inherited.line}
                             unboundDetail={inherited.detail}
+                            note={extrasOf({ kind: "specialist", id: exp.id }, [])}
                             eligibleProfiles={stepSlotProfiles}
                             agents={agents}
                             defaultProfiles={defaultProfiles}
@@ -1847,7 +1857,7 @@ function SlotCard({
           />
         )}
       </div>
-      {note && <p className="mt-1.5 px-2 text-micro leading-4 text-l4">{note}</p>}
+      {note && <p className="mt-1.5 whitespace-pre-line px-2 text-micro leading-4 text-l4">{note}</p>}
     </li>
   );
 }

@@ -615,6 +615,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              #   ④ SettingsRecordsAndManageSection「记录与管理」（只读验收记录 AcceptanceLogList + 研究记录与导出 ResearchRecordPanel + 从 Mesa 移除）（tests/project-settings-drawer-ui.test.ts）
   components/ProjectInjectionPanel.tsx # 项目设置「新对话附带项目背景」面板（2026-11-16 由三态模板编辑器简化为自动开关 + 预览 AI 拿到的全文；R10 补切走前自定义模板自动备份与「恢复上次自定义模板」、锁定规则超预算提示、知识读取失败告警及三类附带边界说明）：保存走 project_set_session_injection 单键原子写 + saveChain 串行化
   components/ProjectMemoryPanel.tsx  # 项目设置「项目长期知识」面板：读写 .ccode/memory.md（project_memory_read/update）与待确认候选（project_memory_resolve_candidate）——按「本次带入 → 待确认（含并排冲突三选一）→ 已确认 / 需复核 → 历史」分层展示来源版本、6000 字截取被省略条目明细及撤回后需人工复核的已验收成果；仅科研项目展示「提升到研究档案」（tests/project-memory-panel.test.ts）
+  components/MemberEffectiveConfig.tsx # 模板库展开成员时的「在某项目里会用」：只读展示，改在项目的成员设置里
   components/OutdatedRuleSaves.tsx # 项目长期知识里的「按旧规则保存的成果」列表：只提示不改成果，没有记录的写「无法判断」（tests/project-memory-panel.test.ts）
   components/ProjectRulesPanel.tsx  # 项目设置「规则」面板：待填设定项拆分为独立输入框、隐藏保留科研工具机器键、检测仓库根 AGENTS.md/CLAUDE.md 并提供一键预览；无流程科研与工作项目提供保护路径勾选与项目技能池（编程与有流程科研不展示技能池）（tests/project-rules-panel.test.ts）
   components/ActivityHeatmap.tsx  # 用量页「活跃度」热力图区块（2026-10-12）：真 table role=grid + CSS 格子（几何全在
@@ -760,6 +761,8 @@ components/TeamActionModals.tsx    # 专家团页「请进已有项目」三项�
 p5-group.ts                # 流程外专家单路任务（拼派活单、进度行）、定时职责归属解析与 §26.6 无人值守合规提示纯逻辑（P5 §17.7–17.8 / §26.4–26.6）（tests/p5-specialist-schedule.test.ts）
                              # 展开路径 persist（默认全收起，跟随上次；tests/folder-groups.test.ts）
 expert-teams.ts            # 模板库纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成模板卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡）（tests/expert-teams.test.ts）
+effective-config.ts        # 成员实际生效的设置写成给人看的几句（复用 project-agents.ts 解析，注明来源）与上次运行用的是谁（tests/effective-config.test.ts）
+use-last-run-lines.ts      # 成员设置用：读运行记录与工作区，给出每一步的上次运行一行
 research-onboarding.ts     # 按项目和流程步骤保存 Zotero 导入与任务书讨论进度，重开时从导入台账和现有步骤恢复邀请。
 review-entry-routing.ts    # 综述主对话、选区与专家团库共用的分流与续接规划，按所选任务、活动任务和已采纳产物判定阶段（tests/review-entry-routing.test.ts）
 review-entry-project.ts    # 主对话与专家团复用的只读项目盘点，从已登记文件、配置步骤、任务、运行与工作区生成材料范围和在途任务候选

@@ -730,3 +730,28 @@ test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依
     },
   );
 });
+
+test("模板库：展开一位成员能看到在当前项目里实际会用哪个 AI；没有项目时说明按项目设置走", async () => {
+  const project = {
+    path: "/p/demo", name: "演示课题", workMode: "research", defaultAgent: "codex",
+    defaultProfiles: { codex: "c1" }, defaultPresets: { codex: { effort: "high", permissionTier: "ask" } },
+  };
+  await withDom(
+    async (cmd) => (cmd === "list_projects" ? [project] : cmd === "list_task_packs" ? [] : null),
+    async ({ doc, rootEl, mod }) => {
+      const { createElement, act, createRoot, ExpertTeamsPage, useAppStore } = mod;
+      useAppStore.setState({ profiles: [{ id: "c1", agent: "codex", name: "甲连接", models: ["m-1"] }], teamTargetProject: null, contextLabel: null });
+      const root = createRoot(rootEl);
+      await act(async () => root.render(createElement(ExpertTeamsPage)));
+      await flush(act);
+      await act(async () => doc.querySelector<HTMLButtonElement>('ol button[aria-expanded="false"]')!.click());
+      assert.match(rootEl.textContent ?? "", /模板不指定，按项目的成员设置走/);
+      await act(async () => useAppStore.setState({ teamTargetProject: { path: "/p/demo", name: "演示课题" } }));
+      await flush(act);
+      const line = doc.querySelector("[data-member-config]")?.textContent ?? "";
+      assert.match(line, /在「演示课题」里会用：.*甲连接 · m-1（跟随项目默认）/);
+      assert.match(line, /思考 high · 权限 请求批准/);
+      await act(async () => root.unmount());
+    },
+  );
+});

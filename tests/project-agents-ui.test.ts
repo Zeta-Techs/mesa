@@ -44,7 +44,9 @@ async function renderView(options: {
   profiles?: ProjectAgentProfile[];
   project?: Partial<ProjectDto>;
   tasks?: ProjectAgentTaskRef[];
-  pipelineSteps?: { name: string; skills?: string[] }[];
+  pipelineSteps?: { name: string; skills?: string[]; workspaceName?: string }[];
+  runs?: Array<Record<string, unknown>>;
+  workspaces?: Array<Record<string, unknown>>;
   schedules?: Array<Record<string, unknown>>;
   combo?: { injectEffortAllowed?: boolean; effortLevels?: string[] };
   experts?: Array<Record<string, unknown>>;
@@ -106,6 +108,8 @@ async function renderView(options: {
           };
         }
         if (command === "delegation_read") return null;
+        if (command === "run_list") return options.runs ?? [];
+        if (command === "list_workspaces") return options.workspaces ?? [];
         // B1 流程步骤组：挂载读一次步骤清单（组件 catch 降级，这里正常回）
         if (command === "read_project_config") {
           return { config: { steps: options.pipelineSteps ?? [] }, warnings: [] };
@@ -871,4 +875,29 @@ test("R23（V23A）：专家编辑器支持输入/停止条件/依赖技能、�
   } finally {
     await view.close();
   }
+});
+
+test("步骤与专家卡写出实际会带上的思考、权限、技能，以及上次运行用的是谁", async () => {
+  const view = await renderView({
+    project: {
+      workMode: "research",
+      defaultPresets: { codex: { effort: "high", permissionTier: "ask" } },
+    },
+    pipelineSteps: [
+      { name: "精读", skills: ["lit-notes"], workspaceName: "notes" },
+      { name: "写作", skills: [], workspaceName: "draft" },
+    ],
+    workspaces: [
+      { name: "notes", repoPath: "/project", worktreePath: "/wt/notes" },
+      { name: "draft", repoPath: "/project", worktreePath: "/wt/draft" },
+    ],
+    runs: [{ agent: "gemini", profileId: "gemini-a", createdAt: "2026-12-05T00:00:00Z", isolationPath: "/wt/notes", internal: false }],
+    experts: [{ id: "stat", name: "统计顾问", role: "advisor", summary: "看统计", boundary: "", deliver: "" }],
+  });
+  const text = view.host.textContent ?? "";
+  assert.match(text, /思考 high · 权限 请求批准 · 技能 lit-notes/);
+  assert.match(text, /上次运行（2026-12-05）：[^上]*Zeta/);
+  assert.match(text, /没有运行记录/, "没跑过的步骤要写没有记录");
+  assert.match(text, /思考 按 CLI 默认 · 权限 只读/);
+  await view.close();
 });
