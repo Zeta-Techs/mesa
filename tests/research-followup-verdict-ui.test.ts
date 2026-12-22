@@ -12,6 +12,7 @@ const compiled = await build({
       export { renderToStaticMarkup } from "react-dom/server";
       export { default as Panel } from "./src/components/FollowupChainStatusPanel";
       export * as lifecycle from "./src/project-memory-lifecycle";
+      export { buildAuthorizedFollowupPrompt } from "./src/research-followup";
     `,
     resolveDir: process.cwd(),
     loader: "ts",
@@ -96,6 +97,34 @@ test("【4.5】「需复核」文件到了上限要注明可能还有未列出�
     const text = mod.lifecycle.affectedArtifactsText;
     assert.equal(text(["a.md", "b.md"]), "a.md、b.md");
     assert.equal(text(["a.md"], true), "a.md（可能还有未列出的）");
+  } finally {
+    done();
+  }
+});
+
+test("只改受影响段落：面板列出选定段落，改到别处时提示；任务说明只放行这几段", () => {
+  const { mod, done } = load();
+  try {
+    const chain = chainWith({ detected: false, resolution: "none", summary: "", changes: [], verdictChanges: [] });
+    const step = {
+      ...chain.steps[0]!, stepName: "综述初稿", workspaceName: "draft", scopeMode: "draft_local_revision",
+      approvedOptionIds: ["revise_affected_passages"], allowedWritePrefixes: ["manuscript/draft.md", "manuscript/numbers.json"],
+      revisionPassages: [{ file: "manuscript/draft.md", line: 12, excerpt: "三项研究报告了提升" }],
+      scopeViolations: ["manuscript/draft.md 第 30 行不在选定段落里"],
+    };
+    const html = mod.renderToStaticMarkup(mod.createElement(mod.Panel, {
+      projectRoot: "/p", chain: { ...chain, steps: [step] }, impact: {}, onChainUpdated() {},
+    })) as string;
+    assert.match(html, /只改下面 1 段/);
+    assert.match(html, /manuscript\/draft\.md 第 12 行起：三项研究报告了提升/);
+    assert.match(html, /改到了选定范围之外/);
+    assert.match(html, /第 30 行不在选定段落里/);
+
+    const prompt = mod.buildAuthorizedFollowupPrompt(chain, step, {}) as string;
+    assert.match(prompt, /只改这几段：\n- manuscript\/draft\.md 第 12 行起：三项研究报告了提升/);
+    assert.match(prompt, /其余段落一个字都不动/);
+    assert.doesNotMatch(prompt, /严禁改写未授权的正文或全文/);
+    assert.doesNotMatch(prompt, /citation-check\.md/, "没有同时批准引用检查就不提这份报告");
   } finally {
     done();
   }

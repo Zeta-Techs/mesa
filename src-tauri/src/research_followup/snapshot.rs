@@ -172,6 +172,15 @@ fn snapshot_attempt_dir(root: &Path, rework_id: &str, workspace_name: &str, atte
         .join(format!("attempt-{attempt}"))
 }
 
+pub(super) fn snapshot_files_dir(
+    root: &Path,
+    rework_id: &str,
+    workspace_name: &str,
+    attempt: u32,
+) -> PathBuf {
+    snapshot_attempt_dir(root, rework_id, workspace_name, attempt).join("files")
+}
+
 pub(super) fn read_snapshot_manifest_at(
     root: &Path,
     rework_id: &str,

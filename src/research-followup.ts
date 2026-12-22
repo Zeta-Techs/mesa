@@ -60,7 +60,7 @@ export interface FollowupUpstreamDriftDto {
 export interface FollowupStepStatusDto {
   stepName: string;
   workspaceName: string;
-  scopeMode: "notes_incremental" | "outline_check_only" | "draft_citation_check_only" | string;
+  scopeMode: "notes_incremental" | "outline_check_only" | "draft_citation_check_only" | "draft_local_revision" | string;
   approvedOptionIds: string[];
   approvedLabels: string[];
   allowedWritePrefixes: string[];
@@ -76,6 +76,10 @@ export interface FollowupStepStatusDto {
   boundWorktreePath?: string | null;
   frozenSnapshot?: FrozenStepSnapshotManifestDto | null;
   upstreamDrift: FollowupUpstreamDriftDto;
+  /** 「只改受影响段落」批准改的段落 */
+  revisionPassages?: { file: string; line: number; excerpt: string }[];
+  /** 进行中改到选定段落之外的地方，每条一句 */
+  scopeViolations?: string[];
 }
 
 export interface FollowupChainStatusDto {
@@ -133,10 +137,11 @@ export function buildAuthorizedFollowupPrompt(
         .join("、")
     : "papers/included.json";
 
+  const localRevision = step.scopeMode === "draft_local_revision";
   const boundaryFooter = [
     "",
     `【本轮冻结输入快照（第 ${Math.max(1, step.currentAttempt)} 次尝试）】已定格于工作区 \`.ccode/local/frozen-inputs/\`（包含：${frozenFilesNote}）。执行期间以本快照为准，若上游变化将由研究者决定继续旧目标或按新版重开。`,
-    `【严格授权边界】本项仅获批准写入：${step.allowedWritePrefixes.join("、")}；严禁改写未授权的正文或全文（如 \`manuscript/draft.md\`）、严禁执行任何外发或对外分享操作；完成后保留在工作区待审阅，系统绝不自动合并保存。`,
+    `【严格授权边界】本项仅获批准写入：${step.allowedWritePrefixes.join("、")}；${localRevision ? "稿件里只准改下面列出的段落，其余段落一个字都不动" : "严禁改写未授权的正文或全文（如 \`manuscript/draft.md\`）"}、严禁执行任何外发或对外分享操作；完成后保留在工作区待审阅，系统绝不自动合并保存。`,
   ].join("\n");
 
   if (step.scopeMode === "notes_incremental") {
@@ -181,6 +186,22 @@ export function buildAuthorizedFollowupPrompt(
       files: ["papers/included.json", "notes/index.json", "references.bib"],
       clause:
         "【仅大纲检查模式（check_only）】本轮只核对冻结大纲（.ccode/local/frozen-inputs/outline.md）中的引用键有效性、已删除文献残留引用及各章节证据覆盖，只输出检查结果报告 `outline-check.md`；严禁直接修改 `outline.md` 原文，严禁修改 `manuscript/` 下的任何稿件正文。",
+    });
+    return `${basePrompt}${boundaryFooter}`;
+  }
+
+  if (localRevision) {
+    const passages = (step.revisionPassages ?? [])
+      .map((p) => `- ${p.file} 第 ${p.line} 行起：${p.excerpt}`)
+      .join("\n");
+    const check = step.approvedOptionIds.includes("check_draft_citations")
+      ? "另外核对全稿的引用键，写成 `manuscript/citation-check.md`；清单之外的问题只写进这份报告，不改正文。"
+      : "发现清单之外的问题，写在回复里，不改正文。";
+    const basePrompt = followupPrompt({
+      upstream: chain.sourceStepName,
+      notesIds: null,
+      files: ["papers/included.json", "notes/index.json", "references.bib"],
+      clause: `【只改受影响段落】直接在工作区的稿件里改，只改这几段：\n${passages}\n按最新的文献清单和笔记改：文献已移出的，换成仍在清单里的依据，没有就删掉这个说法或标 [待核实]；数字对不上的，以来源文件为准，同时更新 \`manuscript/numbers.json\`。不新增段落以外的内容，不统一全文措辞。${check}`,
     });
     return `${basePrompt}${boundaryFooter}`;
   }

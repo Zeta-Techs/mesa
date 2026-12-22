@@ -109,7 +109,8 @@ export type ImpactFollowupOptionId =
   | "read_added"
   | "reread_completed"
   | "check_outline"
-  | "check_draft_citations";
+  | "check_draft_citations"
+  | "revise_affected_passages";
 
 export interface ImpactFollowupOptionDto {
   id: ImpactFollowupOptionId | string;

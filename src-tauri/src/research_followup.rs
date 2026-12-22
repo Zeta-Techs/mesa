@@ -16,11 +16,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::projects::{AcceptanceLogEntry, StepDto};
+use crate::research_impact::AffectedPassageDto;
 use crate::sessions;
 use crate::step_loop::{
     claim_chain_at, list_reworks_at, release_chain_at, stop_chain_at, ReworkDto,
 };
 
+mod local_revision;
 mod planner;
 mod snapshot;
 mod verdicts;
@@ -64,7 +66,7 @@ fn valid_chain_id(id: &str) -> bool {
 pub struct FollowupAuthorizedStepPlan {
     pub step_name: String,
     pub workspace_name: String,
-    /// `notes_incremental` | `outline_check_only` | `draft_citation_check_only`
+    /// `notes_incremental` | `outline_check_only` | `draft_citation_check_only` | `draft_local_revision`
     pub scope_mode: String,
     pub approved_option_ids: Vec<String>,
     pub approved_labels: Vec<String>,
@@ -98,6 +100,9 @@ pub struct FollowupAuthorizedStepPlan {
     /// 检查类步骤开工（或按新版重开）时检查报告的指纹与修改时间，结案时据此认出上一轮残留
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) report_baseline: Option<CheckReportBaseline>,
+    /// 「只改受影响段落」批准改的段落，建链时定下
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revision_passages: Vec<AffectedPassageDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -140,6 +145,11 @@ pub struct FollowupStepStatusDto {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frozen_snapshot: Option<FrozenStepSnapshotManifestDto>,
     pub upstream_drift: FollowupUpstreamDriftDto,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub revision_passages: Vec<AffectedPassageDto>,
+    /// 进行中改到选定段落之外的地方，每条一句
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scope_violations: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -389,6 +399,12 @@ pub(super) fn assemble_chain_status(
             bound_worktree_path: st.bound_worktree_path.clone(),
             frozen_snapshot: manifest,
             upstream_drift: drift,
+            revision_passages: st.revision_passages.clone(),
+            scope_violations: if status == "running" {
+                local_revision::scope_violations(root, &plan.rework_id, st)
+            } else {
+                Vec::new()
+            },
         });
 
         prev_accepted = accepted_at.is_some();
@@ -495,6 +511,7 @@ pub(crate) fn validate_followup_action_at(
         let scope_desc = match step_plan.scope_mode.as_str() {
             "outline_check_only" => "「检查大纲」仅授权产出检查结果（outline-check.md），不得改写大纲正文或初稿全文",
             "draft_citation_check_only" => "「检查初稿引用」仅授权产出引用检查报告（manuscript/citation-check.md），不得改写初稿正文",
+            local_revision::SCOPE => "「只改受影响段落」仅授权改写清单列出的段落所在稿件，不得改写其他文件",
             _ => "超出本项已批准的可写产物范围，不得跨步骤改写大纲或初稿正文",
         };
         return Ok(FollowupScopeValidationDto {
@@ -577,6 +594,13 @@ pub(crate) fn start_followup_step_at(
         if crate::paths::same_path(&wt.to_string_lossy(), &root.to_string_lossy()) {
             return Err("正式跟进任务必须在隔离工作区运行，不得直接在项目根目录可写启动".into());
         }
+    }
+
+    let fresh = plan.steps[step_idx].started_at.is_none();
+    if let Some(problem) =
+        local_revision::start_problem(root, &plan.steps[step_idx], wt_buf.as_deref(), fresh)
+    {
+        return Err(problem);
     }
 
     let target_step_name = plan.steps[step_idx].step_name.clone();
@@ -713,6 +737,14 @@ pub(crate) fn resolve_followup_drift_at(
                         .as_deref()
                         .map(PathBuf::from)
                 });
+            if let Some(problem) = local_revision::start_problem(
+                root,
+                &plan.steps[step_idx],
+                effective_wt.as_deref(),
+                false,
+            ) {
+                return Err(problem);
+            }
             let logs = crate::projects::read_acceptance_log_at(root);
             // 原 attempt-N 快照原封不动保留在 followup-snapshots/.../attempt-N/ 中，新建 attempt-(N+1)
             capture_frozen_snapshot_at(
@@ -1755,5 +1787,82 @@ mod tests {
         assert!(!drift.detected);
         assert_eq!(drift.verdict_note.as_deref(), Some("开工时未记录裁决，无法比较"));
         let _ = fs::remove_dir_all(cfg);
+    }
+
+    /// 给项目加一段引用了已移出文献的正文，并让清单把它列为受影响
+    fn with_removed_citation(proj: &TempFollowupProj) -> PathBuf {
+        let draft = "# Draft\n\nBody [@Keep1].\n\nOld claim [@Abs2].\n\nEnd.\n";
+        fs::write(proj.root.join("manuscript/draft.md"), draft).unwrap();
+        let kept = r#"[{"id":"p-1","title":"Keep 1","doi":"10.1000/p-1","bibKey":"Keep1","decision":"included","pdf":"papers/p-1.pdf"}]"#;
+        fs::write(proj.root.join("papers/included.json"), kept).unwrap();
+        let wt = proj.base.join("wt-draft");
+        fs::create_dir_all(wt.join("manuscript")).unwrap();
+        fs::write(wt.join("manuscript/draft.md"), draft.replace('\n', "\r\n")).unwrap();
+        wt
+    }
+
+    #[test]
+    fn local_revision_is_limited_to_the_listed_passages() {
+        let proj = TempFollowupProj::new("local-revision");
+        let wt = with_removed_citation(&proj);
+        let picks = vec![local_revision::OPTION.to_string(), "check_draft_citations".to_string()];
+        let chain = create_followup_chain_at(&proj.root, picks, None).unwrap();
+        assert_eq!(chain.steps.len(), 1, "同一步的检查与局部修改并成一项");
+        let step = &chain.steps[0];
+        assert_eq!(step.scope_mode, "draft_local_revision");
+        assert!(!step.allow_full_manuscript_rewrite);
+        let lines: Vec<usize> = step.revision_passages.iter().map(|p| p.line).collect();
+        assert_eq!(lines, [5]);
+
+        let start = |wt: &Path| {
+            start_followup_step_at(&proj.root, &chain.rework_id, "综述初稿", Some(&wt.to_string_lossy()))
+        };
+        let draft = wt.join("manuscript/draft.md");
+        let original = fs::read_to_string(&draft).unwrap();
+        fs::write(&draft, "# Draft\n\nolder version\n").unwrap();
+        assert!(start(&wt).unwrap_err().contains("不是同一版"));
+        fs::write(&draft, &original).unwrap();
+        assert!(start(&wt).unwrap().steps[0].scope_violations.is_empty());
+
+        let violations = || {
+            let chain = read_followup_status_at(&proj.root, Some(&chain.rework_id)).unwrap().unwrap();
+            chain.steps[0].scope_violations.clone()
+        };
+        fs::write(&draft, original.replace("Old claim [@Abs2].", "Revised claim [@Keep1].")).unwrap();
+        assert!(violations().is_empty(), "只改选定段落不算越界");
+        assert_eq!(start(&wt).unwrap().steps[0].status, "running", "改了一半再点开工不该被拦");
+        fs::write(&draft, original.replace("End.", "Ending.")).unwrap();
+        fs::write(wt.join("outline.md"), "changed").unwrap();
+        let found = violations();
+        assert!(found[0].contains("第 7 行"), "{found:?}");
+        assert!(found[1].starts_with("outline.md"), "{found:?}");
+
+        let err = complete_check_only_step_at(
+            &proj.root,
+            &chain.rework_id,
+            "综述初稿",
+            Some(&wt.to_string_lossy()),
+        )
+        .unwrap_err();
+        assert!(err.contains("正式审阅"), "局部修改只能走审阅，不能当检查项结案");
+    }
+
+    #[test]
+    fn local_revision_stops_when_the_listed_passage_already_changed() {
+        let proj = TempFollowupProj::new("local-revision-stale");
+        let wt = with_removed_citation(&proj);
+        let chain =
+            create_followup_chain_at(&proj.root, vec![local_revision::OPTION.into()], None).unwrap();
+        let moved = "# Draft\n\nBody [@Keep1].\n\nRewritten elsewhere.\n";
+        fs::write(proj.root.join("manuscript/draft.md"), moved).unwrap();
+        fs::write(wt.join("manuscript/draft.md"), moved).unwrap();
+        let err = start_followup_step_at(
+            &proj.root,
+            &chain.rework_id,
+            "综述初稿",
+            Some(&wt.to_string_lossy()),
+        )
+        .unwrap_err();
+        assert!(err.contains("已经变了"), "{err}");
     }
 }

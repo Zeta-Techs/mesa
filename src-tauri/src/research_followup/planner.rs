@@ -5,12 +5,13 @@ use std::fs;
 use std::path::Path;
 
 use crate::projects::StepDto;
-use crate::research_impact::compute_downstream_impact_at;
+use crate::research_impact::{affected_passages, compute_downstream_impact_at};
 use crate::step_loop::{create_rework_at, list_reworks_at, ReworkDraft};
 
 use super::snapshot::{is_valid_safe_rel_path, normalize_rel_path, redact};
 use super::{
-    assemble_chain_status, chains_dir, collect_step_saved_map, list_plans_at, write_plan_at,
+    assemble_chain_status, chains_dir, collect_step_saved_map, list_plans_at, local_revision,
+    write_plan_at,
     FollowupAuthorizedStepPlan, FollowupChainPlan, FollowupChainStatusDto,
 };
 
@@ -58,6 +59,7 @@ pub(crate) fn create_followup_chain_at(
         "reread_completed",
         "check_outline",
         "check_draft_citations",
+        local_revision::OPTION,
     ];
     let mut normalized_selected = Vec::new();
     for raw in &selected_option_ids {
@@ -258,6 +260,7 @@ pub(crate) fn create_followup_chain_at(
             check_completed_at: None,
             baseline_file_hashes: None,
             report_baseline: None,
+            revision_passages: Vec::new(),
         });
     }
 
@@ -325,16 +328,27 @@ pub(crate) fn create_followup_chain_at(
             check_completed_at: None,
             baseline_file_hashes: None,
             report_baseline: None,
+            revision_passages: Vec::new(),
         });
     }
 
-    // 3) 检查初稿引用步（check_draft_citations）：仅当用户显式勾选时加入跟进链，且只产出引用检查报告，不重写全文
-    if normalized_selected
-        .iter()
-        .any(|x| x == "check_draft_citations")
-    {
-        let opt_draft = find_opt("check_draft_citations");
+    // 3) 初稿步：检查引用只出报告；「只改受影响段落」只能改清单列出的段落。
+    // 链上按步骤名认领，同一步只能有一项，两样都勾时并成一项
+    let want_check = normalized_selected.iter().any(|x| x == "check_draft_citations");
+    let want_revise = normalized_selected.iter().any(|x| x == local_revision::OPTION);
+    if want_check || want_revise {
+        let passages = if want_revise {
+            affected_passages(root, &impact.groups)
+        } else {
+            Vec::new()
+        };
+        if want_revise && passages.is_empty() {
+            return Err("影响清单里现在没有能定位到段落的稿件位置，不能只改受影响段落".into());
+        }
+        let opt_draft = find_opt("check_draft_citations").filter(|_| want_check);
+        let opt_revise = find_opt(local_revision::OPTION).filter(|_| want_revise);
         let step_name = opt_draft
+            .or(opt_revise)
             .and_then(|o| o.target_step_name.clone())
             .or_else(|| {
                 cfg.steps
@@ -355,28 +369,47 @@ pub(crate) fn create_followup_chain_at(
             .map(|s| s.workspace_name.clone())
             .filter(|w| !w.is_empty())
             .unwrap_or_else(|| "draft".into());
-        let lbl = opt_draft
-            .map(|o| o.label.clone())
-            .unwrap_or_else(|| "检查初稿引用".into());
-        all_topic_labels.push(lbl.clone());
+        let mut opt_ids = Vec::new();
+        let mut labels = Vec::new();
+        if want_check {
+            opt_ids.push("check_draft_citations".to_string());
+            labels.push(opt_draft.map_or_else(|| "检查初稿引用".into(), |o| o.label.clone()));
+        }
+        if want_revise {
+            opt_ids.push(local_revision::OPTION.to_string());
+            labels.push(format!("只改受影响的 {} 段", passages.len()));
+        }
+        all_topic_labels.extend(labels.iter().cloned());
+        let mut watched = vec![
+            "papers/included.json",
+            "notes/index.json",
+            "references.bib",
+            "outline.md",
+            "manuscript/draft.md",
+        ];
+        for p in &passages {
+            if !watched.contains(&p.file.as_str()) {
+                watched.push(&p.file);
+            }
+        }
 
         authorized_steps.push(FollowupAuthorizedStepPlan {
             step_name,
             workspace_name: ws_name,
-            scope_mode: "draft_citation_check_only".into(),
-            approved_option_ids: vec!["check_draft_citations".into()],
-            approved_labels: vec![lbl],
-            allowed_write_prefixes: vec!["manuscript/citation-check.md".into(), "TASK.md".into()],
-            watched_input_paths: build_watched_inputs_for_step(
-                &[
-                    "papers/included.json",
-                    "notes/index.json",
-                    "references.bib",
-                    "outline.md",
-                    "manuscript/draft.md",
-                ],
-                step_dto,
-            ),
+            scope_mode: if want_revise {
+                local_revision::SCOPE
+            } else {
+                "draft_citation_check_only"
+            }
+            .into(),
+            approved_option_ids: opt_ids,
+            approved_labels: labels,
+            allowed_write_prefixes: if want_revise {
+                local_revision::write_prefixes(&passages, want_check)
+            } else {
+                vec!["manuscript/citation-check.md".into(), "TASK.md".into()]
+            },
+            watched_input_paths: build_watched_inputs_for_step(&watched, step_dto),
             allow_full_manuscript_rewrite: false,
             allow_outbound: false,
             added_record_keys: Vec::new(),
@@ -396,6 +429,7 @@ pub(crate) fn create_followup_chain_at(
             check_completed_at: None,
             baseline_file_hashes: None,
             report_baseline: None,
+            revision_passages: passages,
         });
     }
 

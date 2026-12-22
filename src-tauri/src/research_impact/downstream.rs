@@ -1067,6 +1067,17 @@ pub(crate) fn compute_downstream_impact_at(
             target_step_name: draft_step_name.clone(),
         });
     }
+    let passages = super::affected_passages(root, &groups);
+    if !passages.is_empty() {
+        followup_options.push(ImpactFollowupOptionDto {
+            id: "revise_affected_passages".into(),
+            label: format!("只改受影响的 {} 段", passages.len()),
+            description: "在单独的工作区里只改清单列出的段落，改到别处会标出来；改完由你审阅，不会自动保存"
+                .into(),
+            default_checked: false,
+            target_step_name: draft_step_name,
+        });
+    }
 
     let state_delta_summary = redact(&format!(
         "{}{}",

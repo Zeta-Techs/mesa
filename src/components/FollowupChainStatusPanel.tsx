@@ -48,6 +48,8 @@ function scopeDescriptionText(step: FollowupStepStatusDto): string {
       return "仅授权产出大纲检查结果（outline-check.md），禁止改写 outline.md 原文或初稿全文，禁止外发";
     case "draft_citation_check_only":
       return "仅授权产出引用检查报告（manuscript/citation-check.md），禁止改写初稿正文，禁止外发";
+    case "draft_local_revision":
+      return `只改下面 ${step.revisionPassages?.length ?? 0} 段，改到别处会标出来；改完由你审阅，不自动保存，禁止外发`;
     default:
       return `仅授权写入 ${step.allowedWritePrefixes.join("、")}，禁止改写大纲或初稿正文，禁止外发`;
   }
@@ -59,6 +61,8 @@ function defaultTargetPathsForScope(step: FollowupStepStatusDto): string[] {
       return ["outline-check.md"];
     case "draft_citation_check_only":
       return ["manuscript/citation-check.md"];
+    case "draft_local_revision":
+      return [...new Set((step.revisionPassages ?? []).map((p) => p.file))];
     default:
       return ["notes/index.json", "references.bib"];
   }
@@ -346,6 +350,33 @@ export default function FollowupChainStatusPanel({
                 <Lock size={10} className="mr-1 inline text-l3" aria-hidden="true" />
                 {scopeDescriptionText(step)}
               </p>
+
+              {(step.revisionPassages?.length ?? 0) > 0 && (
+                <ul data-followup-passages={step.stepName} className="space-y-0.5 pl-3.5 text-micro text-l3">
+                  {step.revisionPassages!.map((p) => (
+                    <li key={`${p.file}:${p.line}`}>
+                      {p.file} 第 {p.line} 行起：{p.excerpt}
+                    </li>
+                  ))}
+                </ul>
+              )}
+
+              {(step.scopeViolations?.length ?? 0) > 0 && (
+                <div
+                  data-followup-scope-violations={step.stepName}
+                  className="rounded-md border border-warn-text/30 bg-warn/30 px-2.5 py-1.5 text-micro text-warn-text"
+                >
+                  <p className="flex items-start gap-1.5 font-medium">
+                    <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+                    <span>改到了选定范围之外，审阅时请重点看</span>
+                  </p>
+                  <ul className="pl-4">
+                    {step.scopeViolations!.map((text) => (
+                      <li key={text}>{text}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
 
               {snap && (
                 <div

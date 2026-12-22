@@ -11,6 +11,7 @@
 
 mod downstream;
 mod figures;
+mod passages;
 mod version_diff;
 
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,9 @@ use std::collections::HashMap;
 use crate::sessions;
 
 pub(crate) use downstream::compute_downstream_impact_at;
+pub(crate) use passages::{
+    affected_passages, first_out_of_scope_change, missing_passages, AffectedPassageDto,
+};
 pub(crate) use version_diff::compute_version_diff_at;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -131,7 +135,7 @@ pub struct ImpactGroupDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ImpactFollowupOptionDto {
-    /// `read_added` | `reread_completed` | `check_outline` | `check_draft_citations`
+    /// `read_added` | `reread_completed` | `check_outline` | `check_draft_citations` | `revise_affected_passages`
     pub id: String,
     pub label: String,
     pub description: String,
