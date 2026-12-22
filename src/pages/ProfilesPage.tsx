@@ -8,7 +8,6 @@ import {
   firstChatModelIndex,
   isProfileAutoDefaultEligible,
 } from "../chat-model-eligibility";
-import { ConnectionReadinessStrip } from "../components/ConnectionReadinessStrip";
 import { AgentInstructionEditorPanel } from "../components/AgentInstructionEditorPanel";
 import ImageGenPanel, { setImageGenModel } from "../components/ImageGenPanel";
 import { invoke } from "@tauri-apps/api/core";
@@ -112,6 +111,7 @@ import {
   suggestConnectionName,
   type ProfileStatus,
   type ProfileStatusTone,
+  rowLaunchException,
 } from "../profile-connection-ui";
 import { addConnectionDefaults, endpointHost, gatewayHostLine, gatewayPickerRows } from "../gateway-option";
 import ContextMenu from "../components/ContextMenu";
@@ -5800,6 +5800,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                               hidden,
                             },
                           );
+                          const launchIssue = rowLaunchException(rowReadiness);
                           const imageGenPick = imageOnly ? (profile.models.find(isImageGenModel) ?? null) : null;
                           // 已经是出图模型了：不再给按钮，状态改说「已作出图模型」
                           const imageGenDone =
@@ -6010,10 +6011,16 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                     )}
                                   </span>
                               </span>
-                              {/* 第三行：四态就绪摘要（已配置 · 本机可启动 · 最近成功/未知） */}
-                              <span className="col-start-2 row-start-3 mt-1 min-w-0 @min-[60rem]/rows:col-span-2">
-                                <ConnectionReadinessStrip readiness={rowReadiness} compact />
-                              </span>
+                              {/* 第三行：只在启动不了、状态列又没写时出现；四态全文在名称悬停里 */}
+                              {launchIssue && (
+                                <span
+                                  data-row-launch-issue="1"
+                                  title={launchIssue.tip}
+                                  className="col-start-2 row-start-3 mt-1 min-w-0 truncate text-micro text-warn-text @min-[60rem]/rows:col-span-2"
+                                >
+                                  {launchIssue.text}
+                                </span>
+                              )}
                             {/* 状态列：只说要人处理的例外（2026-10-31）。测试通过 / 未测试不写字，悬停出「测试」，点了就地测，
                                 通过亮 3 秒收起、失败留着，点一下重测 */}
                             <span className="col-start-3 row-span-3 row-start-1 flex min-w-0 items-center self-center text-xs @min-[60rem]/rows:col-start-4">

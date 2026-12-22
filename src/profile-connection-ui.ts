@@ -267,3 +267,17 @@ export function codexContinuityHelperBlocked(c: {
     (c.missingProviderThreads > 0 || c.plaintextBlocks > 0)
   );
 }
+
+/**
+ * 连接行第三行：正常就不出现（2026-12-22 走查：每行都挂「已配置 · 本机可启动 · 最近成功」，真问题反而不显眼）。
+ * 只报别处没写的两种启动不了：本机没装 CLI、官方账号没登录；缺端点 / 缺密钥 / 测试失败等由状态列说，停用由名称旁胶囊说。
+ * 完整四态留在名称悬停里。
+ */
+export function rowLaunchException(readiness: {
+  launchableLabel: string;
+  blockingReason: string | null;
+  repairAction: string | null;
+}): { text: string; tip: string } | null {
+  if (readiness.repairAction !== "install_cli" && readiness.repairAction !== "login_official") return null;
+  return { text: readiness.launchableLabel, tip: readiness.blockingReason ?? readiness.launchableLabel };
+}

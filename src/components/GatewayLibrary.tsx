@@ -1483,16 +1483,14 @@ export default function GatewayLibrary({
   );
 
   const listHealthStats = useMemo(() => {
-    let ok = 0;
     let issue = 0;
     let unbound = 0;
     for (const g of gateways) {
       const h = gatewayHealth(g);
-      if (h.tone === "ok") ok += 1;
       if (h.tone === "err" || h.tone === "warn") issue += 1;
       if (!profiles.some((p) => p.gatewayId === g.id)) unbound += 1;
     }
-    return { ok, issue, unbound };
+    return { issue, unbound };
   }, [gateways, profiles]);
 
   const quickPresets = useMemo(
@@ -1530,7 +1528,6 @@ export default function GatewayLibrary({
             {gateways.length > 0 && (
               <span>
                 共 {gateways.length} 个网关
-                {listHealthStats.ok > 0 && <span className="text-ok-text"> · {listHealthStats.ok} 正常</span>}
                 {listHealthStats.issue > 0 && <span className="text-err-text"> · {listHealthStats.issue} 待处理</span>}
                 {listHealthStats.unbound > 0 && <span> · {listHealthStats.unbound} 未绑 CLI</span>}
               </span>
@@ -2619,6 +2616,7 @@ export default function GatewayLibrary({
                               <span className="flex min-w-0 items-center gap-2">
                                 <button
                                   type="button"
+                                  title={[health.label, health.detail].filter(Boolean).join("；")}
                                   className="truncate text-sm font-medium text-l1"
                                   onClick={(e) => {
                                     e.stopPropagation();
@@ -2627,21 +2625,20 @@ export default function GatewayLibrary({
                                 >
                                   {row.name}
                                 </button>
-                                <span
+                                {/* 通过与未测不挂标签（悬停名字能看到），只标有问题的 */}
+                                {(busy || needsKeyFix) && <span
                                   className={`inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-micro ${
-                                    health.tone === "ok"
-                                      ? "bg-ok text-ok-text"
+                                    busy
+                                      ? "bg-inset text-l3"
                                       : health.tone === "err"
                                         ? "bg-err text-err-text"
-                                        : health.tone === "warn"
-                                          ? "bg-warn text-warn-text"
-                                          : "bg-inset text-l3"
+                                        : "bg-warn text-warn-text"
                                   }`}
                                   title={[health.label, health.detail].filter(Boolean).join("；")}
                                 >
-                                  <span aria-hidden="true" className={`size-1.5 rounded-full ${healthDot[health.tone]}`} />
-                                  <span>{busy ? "处理中…" : health.tone === "ok" ? "正常" : health.label}</span>
-                                </span>
+                                  <span aria-hidden="true" className={`size-1.5 rounded-full ${busy ? "bg-l4" : healthDot[health.tone]}`} />
+                                  <span>{busy ? "处理中…" : health.label}</span>
+                                </span>}
                               </span>
                               <span className="mt-0.5 flex min-w-0 items-center font-mono text-micro text-l3" title={row.detail}>
                                 <span className="truncate">{hostText}</span>

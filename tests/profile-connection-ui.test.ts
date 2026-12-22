@@ -5,6 +5,7 @@ import {
   canProbeProfile,
   duplicateNameIds,
   profileStatusCell,
+  rowLaunchException,
   showCatalogSyncAction,
   unsyncedModels,
 } from "../src/profile-connection-ui.ts";
@@ -285,4 +286,15 @@ test("codexContinuityHelperBlocked：仅补模型目录时不因缺 mesa_helper 
     }),
     false,
   );
+});
+
+test("连接行第三行：正常不出现，只报没装 CLI 与官方账号没登录，不重复状态列", () => {
+  const at = (repairAction: string | null, launchableLabel = "x") =>
+    rowLaunchException({ repairAction, launchableLabel, blockingReason: "原因" });
+  assert.equal(at(null, "本机可启动"), null);
+  for (const covered of ["enable_or_edit", "edit_models", "edit_connection", "retest_or_edit"]) {
+    assert.equal(at(covered), null, covered);
+  }
+  assert.deepEqual(at("install_cli", "缺少本机 CLI"), { text: "缺少本机 CLI", tip: "原因" });
+  assert.deepEqual(at("login_official", "账号未登录"), { text: "账号未登录", tip: "原因" });
 });
