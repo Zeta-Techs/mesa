@@ -8,6 +8,7 @@ import { isProjectMainKeyFor } from "./quick-chat.ts";
 import type { MainChatActionCardDto } from "./main-chat-actions.ts";
 import { mostPressingTab, runTabState, type RunOverviewInput, type RunTabState } from "./run-overview.ts";
 import type { ProjectStepDto, WorkspaceDto } from "./types.ts";
+import { resolveProjectRoot } from "./workspace-flow.ts";
 
 /** 与 runTabState 同一套：等你处理 / 进行中 / 本轮答完 / 停着（含没有打开的标签） */
 export type ProjectSubsessionStatus = RunTabState["kind"];
@@ -51,6 +52,8 @@ export function deriveProjectSubsessions(input: {
   mainTabId?: string | null;
   liveTabs: readonly RunOverviewInput[];
   workspaces: readonly WorkspaceDto[];
+  /** 已登记的项目：父子项目分别登记时按最具体的一层归属 */
+  projectPaths?: readonly string[];
   isWindows?: boolean;
 }): ProjectSubsessionItem[] {
   const isWindows = input.isWindows ?? false;
@@ -107,7 +110,13 @@ export function deriveProjectSubsessions(input: {
     if (tab.reuseKey && isProjectMainKeyFor(tab.reuseKey, projectRoot, isWindows)) {
       continue;
     }
-    if (!pathWithin(tab.cwd, projectRoot, isWindows)) continue;
+    const owner = resolveProjectRoot(
+      tab.cwd,
+      [projectRoot, ...(input.projectPaths ?? [])],
+      input.workspaces,
+      isWindows,
+    );
+    if (!owner || !samePath(owner, projectRoot, isWindows)) continue;
 
     const state = runTabState(tab);
     items.push({

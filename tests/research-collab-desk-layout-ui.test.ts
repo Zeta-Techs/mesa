@@ -226,6 +226,7 @@ const compiledBundle = await build({
             setLauncherOpen,
             adjudicatePaneTierChange: collabDesk.adjudicatePaneTierChange,
             removeMember: collabDesk.removeMember,
+            joinSplitTabs: collabDesk.joinSplitTabs,
             requestExitDesk: collabDesk.requestExitDesk,
             closeTabPermanently: (id) => {
               onTrackEvent?.("closeTab", { tabId: id });
@@ -1586,6 +1587,64 @@ test("【T15 · 窄窗与单栏停任务】宽度仅够 2 栏时显示 2 栏与�
     await ui.act(async () => joinCurrentBtn.click());
     await ui.flush();
     assert.deepEqual(benchRef.current.memberPaneIds, ["t-1", "t-3", "t-2"], "点击加入协作后才显式入桌");
+  } finally {
+    await ui.cleanup();
+    f4.cleanup();
+  }
+});
+
+test("【4.9】分屏的两段对话归属不同时只并排：不进协作组、给一句提示；同项目（含工作副本）照常入组", async () => {
+  const f4 = createF4FixtureDirs();
+  const nested = join(f4.projectARoot, "nested");
+  const worktree = join(f4.baseDir, "wt", "notes");
+  const tracked: Array<{ kind: string; payload: any }> = [];
+  const ui = mountUiHarness(async (cmd) =>
+    cmd === "list_workspaces"
+      ? [{ id: "w1", name: "notes", repoPath: f4.projectARoot, worktreePath: worktree, branch: "b", baseBranch: "main", status: "active", mergedAt: null }]
+      : undefined, 1650);
+  try {
+    ui.useAppStore.setState({ projectPaths: [f4.projectARoot, nested] });
+    const cwds: Record<string, string> = { "t-main": f4.projectARoot, "t-nested": nested, "t-ws": worktree, "t-other": f4.projectARoot };
+    const ref: { current: any } = { current: null };
+    await ui.act(async () => {
+      ui.root.render(ui.createElement(ui.CollabDeskTestBench, {
+        initialTabs: Object.entries(cwds).map(([id, cwd]) => ({ id, initialCwd: cwd, initialAgentId: "claude-code", initialTitle: id })),
+        initialActiveId: "t-main",
+        statuses: Object.fromEntries(Object.entries(cwds).map(([id, cwd]) => [id, { running: true, agentId: "claude-code", cwd, attention: null }])),
+        sessionByTab: {},
+        onTrackEvent: (kind: string, payload: any) => tracked.push({ kind, payload }),
+        exposeRef: ref,
+      }));
+    });
+    await ui.flush();
+    const split = async (a: string, b: string) => { await ui.act(async () => { await ref.current.joinSplitTabs(a, b); }); await ui.flush(); };
+
+    await split("t-main", "t-nested");
+    assert.deepEqual(ref.current.visiblePaneIds, ["t-main", "t-nested"], "照样并排");
+    assert.deepEqual(ref.current.memberPaneIds, [], "不同项目不进协作组");
+    assert.equal(ref.current.inCurrentScope, false);
+    assert.ok(tracked.some((e) => e.kind === "toast" && /不同项目/.test(e.payload.msg)));
+
+    // 收起一栏回到单栏
+    await ui.act(async () => ref.current.removeMember("t-nested"));
+    await ui.flush();
+    assert.deepEqual(ref.current.visiblePaneIds, ["t-main"]);
+
+    // 工作副本属于同一项目：照常入组
+    await split("t-main", "t-ws");
+    assert.deepEqual(ref.current.memberPaneIds, ["t-main", "t-ws"]);
+    assert.deepEqual(ref.current.visiblePaneIds, ["t-main", "t-ws"]);
+
+    // 已有协作组时再和别的项目并排：成员名单不变，切走再回来协作组还在
+    await split("t-main", "t-nested");
+    assert.deepEqual(ref.current.memberPaneIds, ["t-main", "t-ws"]);
+    assert.deepEqual(ref.current.visiblePaneIds, ["t-main", "t-nested"]);
+    await ui.act(async () => ref.current.activateTab("t-other"));
+    await ui.flush();
+    assert.deepEqual(ref.current.visiblePaneIds, ["t-other"]);
+    await ui.act(async () => ref.current.activateTab("t-main"));
+    await ui.flush();
+    assert.deepEqual(ref.current.memberPaneIds, ["t-main", "t-ws"]);
   } finally {
     await ui.cleanup();
     f4.cleanup();

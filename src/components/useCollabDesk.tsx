@@ -22,6 +22,7 @@ import { CollabDeskModalsHost } from "./CollabMenuButton";
 import { UndeliveredMessagesBanner } from "./IndependentReviewPanel";
 import { useCollabDeskGrid } from "./useCollabDeskGrid";
 import { useCollabDeskLayout } from "./useCollabDeskLayout";
+import PlainSplitPaneHead from "./PlainSplitPaneHead";
 import {
   useCollabDeskBrokerSync,
   useCollabDeskMessaging,
@@ -205,7 +206,7 @@ export function useCollabDesk({
     handleSwapPanes,
     handleRevealHiddenMember,
     sameScopePeerCount,
-    quickSplitPeers,
+    quickSplitPeers, plainSplitActive,
   } = useCollabDeskLayout({
     activeId,
     focusedId,
@@ -900,7 +901,7 @@ export function useCollabDesk({
     renderDividers,
     layoutKeyToken,
   } = useCollabDeskGrid({
-    deskActive: deskActive && inCurrentScope,
+    deskActive: (deskActive && inCurrentScope) || plainSplitActive,
     visiblePaneIds,
     paneWeights,
     setPaneWeights,
@@ -1088,6 +1089,7 @@ export function useCollabDesk({
   );
 
   const renderPaneHead = (tabId: string, paneIdx: number, focused: boolean) => {
+    if (plainSplitActive) return <PlainSplitPaneHead title={statuses[tabId]?.title || `栏 ${paneIdx + 1}`} cwd={statuses[tabId]?.cwd ?? null} onClose={() => removeMember(tabId)} />;
     const snap = paneSnapshots.find((p) => p.tabId === tabId);
     const wd = getPaneWatchdog(tabId, Boolean(snap?.busy), Boolean(snap?.awaitingConfirm));
     const swapTarget =

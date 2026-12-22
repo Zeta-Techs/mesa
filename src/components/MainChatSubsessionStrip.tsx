@@ -40,6 +40,7 @@ export default function MainChatSubsessionStrip({
 }) {
   const terminalRunInputs = useAppStore((s) => s.terminalRunInputs);
   const projectsVersion = useAppStore((s) => s.projectsVersion);
+  const projectPaths = useAppStore((s) => s.projectPaths);
   const storeReuseKey = useMemo(
     () => (tabId ? (terminalRunInputs.find((r) => r.tabId === tabId)?.reuseKey ?? null) : null),
     [tabId, terminalRunInputs],
@@ -99,10 +100,11 @@ export default function MainChatSubsessionStrip({
             mainTabId: tabId,
             liveTabs: terminalRunInputs,
             workspaces,
+            projectPaths,
             isWindows: IS_WINDOWS,
           })
         : [],
-    [isMainChat, cwd, tabId, terminalRunInputs, workspaces],
+    [isMainChat, cwd, tabId, terminalRunInputs, workspaces, projectPaths],
   );
 
   const handleOpenItem = useCallback(

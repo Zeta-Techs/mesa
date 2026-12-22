@@ -186,18 +186,23 @@ export function useCollabDeskLayout({
     [activeId, scopeForTabId],
   );
 
-  const projection: DeskLayoutProjection = useMemo(
-    () =>
-      deriveDeskLayoutProjection({
-        state: deskState,
-        activeTabId: activeId,
-        activeTabScopeKey: activeScopeKey,
-        viewportWidth,
-        rightPaneOpen,
-        rightPaneWidth,
-      }),
-    [deskState, activeId, activeScopeKey, viewportWidth, rightPaneOpen, rightPaneWidth],
-  );
+  // 归属不同的两段对话只并排看：不进成员名单，协作栏、广播与共享材料都不包含它们
+  const [plainSplit, setPlainSplit] = useState<readonly [string, string] | null>(null);
+  const plainSplitActive = plainSplit !== null && plainSplit[0] === activeId;
+
+  const projection: DeskLayoutProjection = useMemo(() => {
+    const derived = deriveDeskLayoutProjection({
+      state: deskState,
+      activeTabId: activeId,
+      activeTabScopeKey: activeScopeKey,
+      viewportWidth,
+      rightPaneOpen,
+      rightPaneWidth,
+    });
+    return plainSplitActive
+      ? { ...derived, inCurrentScope: false, visibleMemberIds: [], hiddenMemberIds: derived.orderedMemberIds }
+      : derived;
+  }, [deskState, activeId, activeScopeKey, viewportWidth, rightPaneOpen, rightPaneWidth, plainSplitActive]);
 
   const prevActiveIdRef = useRef(activeId);
   const prevInScopeRef = useRef(projection.inCurrentScope);
@@ -208,6 +213,17 @@ export function useCollabDeskLayout({
     const scopeRestored = !prevInScopeRef.current && projection.inCurrentScope;
     prevActiveIdRef.current = activeId;
     prevInScopeRef.current = projection.inCurrentScope;
+
+    if (plainSplit) {
+      if (plainSplitActive && visiblePaneIds.includes(plainSplit[1])) return;
+      // 切到别的对话或其中一段已关闭：收起并排，下一轮再按协作组正常排布（当成刚从左栏那段切走）
+      prevActiveIdRef.current = plainSplit[0];
+      prevInScopeRef.current = true;
+      setPlainSplit(null);
+      setExtraPaneIds([]);
+      setFocusedPaneId(null);
+      return;
+    }
 
     if (!projection.deskExists) return;
 
@@ -265,6 +281,8 @@ export function useCollabDeskLayout({
     focusedId,
     deskState.memberPaneIds,
     projection,
+    plainSplit,
+    plainSplitActive,
     visiblePaneIds,
     setActiveId,
     setExtraPaneIds,
@@ -326,6 +344,7 @@ export function useCollabDeskLayout({
         ownerScopeKey,
         viewMode: "auto",
       });
+      setPlainSplit(null);
       setDeskState(next);
       const proj = deriveDeskLayoutProjection({
         state: next,
@@ -364,6 +383,7 @@ export function useCollabDeskLayout({
       const ownerScopeKey =
         deskState.ownerScopeKey ??
         (cwdHint ? scopeForCwd(cwdHint) : activeScopeKey);
+      setPlainSplit(null);
       setDeskState((prev) =>
         joinMemberToDesk(prev, tabId, {
           visibleCount: projection.space.visibleCount,
@@ -381,17 +401,49 @@ export function useCollabDeskLayout({
     ],
   );
 
+  const latestRef = useRef({ tabs, statuses, codingOverviews, workspaces });
+  latestRef.current = { tabs, statuses, codingOverviews, workspaces };
   const joinSplitTabs = useCallback(
-    (leftTabId: string, rightTabId: string) => {
-      const ownerScopeKey = scopeForTabId(leftTabId);
-      setDeskState((prev) => joinSplitTabsToDesk(prev, leftTabId, rightTabId, ownerScopeKey));
+    async (leftTabId: string, rightTabId: string) => {
+      // 先读到最新工作副本再判断归属：副本目录在项目外，认不出会把同项目误当成两个项目
+      const rows = await invoke<WorkspaceDto[] | null>("list_workspaces").catch(() => null);
+      if (Array.isArray(rows)) setWorkspaces(rows);
+      const now = latestRef.current;
+      const scopeOf = (tabId: string) => {
+        const tab = now.tabs.find((t) => t.id === tabId);
+        return resolveScopeKeyForTab({
+          cwd: now.statuses[tabId]?.cwd ?? tab?.initialCwd ?? "",
+          reuseKey: tab?.reuseKey ?? null,
+          projectPaths: useAppStore.getState().projectPaths,
+          workspaces: Array.isArray(rows) ? rows : now.workspaces,
+          codingOverviews: now.codingOverviews,
+          isWindows: IS_WINDOWS,
+        });
+      };
+      const ownerScopeKey = scopeOf(leftTabId);
+      if (leftTabId !== rightTabId && scopeOf(rightTabId) !== ownerScopeKey) {
+        setPlainSplit([leftTabId, rightTabId]);
+        setActiveId(leftTabId);
+        setExtraPaneIds([rightTabId]);
+        toast("这两段对话属于不同项目，只并排查看，不共享材料，也不加入同一协作组", "info");
+      } else {
+        setPlainSplit(null);
+        setDeskState((prev) => joinSplitTabsToDesk(prev, leftTabId, rightTabId, ownerScopeKey));
+      }
       setFocusedPaneId(rightTabId);
     },
-    [scopeForTabId, setFocusedPaneId],
+    [setActiveId, setExtraPaneIds, setFocusedPaneId, toast],
   );
 
   const removeMember = useCallback(
     (tabId: string) => {
+      if (plainSplit && plainSplitActive) {
+        setPlainSplit(null);
+        setExtraPaneIds([]);
+        setFocusedPaneId(null);
+        setActiveId(plainSplit[0] === tabId ? plainSplit[1] : plainSplit[0]);
+        return;
+      }
       const next = removeMemberFromDesk(deskState, tabId);
       setDeskState(next);
       if (next.memberPaneIds.length < 2) {
@@ -406,7 +458,7 @@ export function useCollabDeskLayout({
       }
       toast("已从协作桌移出该对话（会话仍在侧栏继续运行）", "info");
     },
-    [activeId, deskState, onExitDesk, setActiveId, toast],
+    [activeId, deskState, onExitDesk, plainSplit, plainSplitActive, setActiveId, setExtraPaneIds, setFocusedPaneId, toast],
   );
 
   const exitDeskHard = useCallback(() => {
@@ -521,7 +573,7 @@ export function useCollabDeskLayout({
   useEffect(
     () =>
       subscribeSplitWithSubsession(({ anchorTabId, targetTabId }) => {
-        joinSplitTabs(anchorTabId, targetTabId);
+        void joinSplitTabs(anchorTabId, targetTabId);
       }),
     [joinSplitTabs],
   );
@@ -564,5 +616,6 @@ export function useCollabDeskLayout({
     handleRevealHiddenMember,
     sameScopePeerCount: sameScopePeerTabIds.length,
     quickSplitPeers,
+    plainSplitActive,
   };
 }

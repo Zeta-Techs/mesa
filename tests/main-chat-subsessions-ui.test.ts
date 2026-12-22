@@ -119,6 +119,20 @@ test("子任务状态：没做完、没起来、停着的都不写成完成；�
   assert.deepEqual(one({ running: false }, { attention: "working" }), ["working", "进行中", "t1"]);
 });
 
+test("父子项目分别登记时，父项目不列子项目的对话", () => {
+  const tab = (tabId: string, cwd: string, reuseKey: string | null = null) =>
+    ({ tabId, title: tabId, agentId: "", model: "", cwd, running: true, shell: false, attention: "working", reuseKey }) as RunOverviewInput;
+  const liveTabs = [
+    tab("parent-chat", "/p/sub"),
+    tab("nested-main", "/p/nested", "project-main:/p/nested"),
+    tab("nested-chat", "/p/nested/src"),
+  ];
+  const names = (projectRoot: string) =>
+    deriveProjectSubsessions({ projectRoot, liveTabs, workspaces: [], projectPaths: ["/p", "/p/nested"] }).map((i) => i.tabId);
+  assert.deepEqual(names("/p"), ["parent-chat"]);
+  assert.deepEqual(names("/p/nested"), ["nested-chat"]);
+});
+
 test("deriveRevisitChoiceCopy：区分回访补充与返工，生成原对话继续与新开干净对话二选一文案", () => {
   const revisitActive = deriveRevisitChoiceCopy(
     { kind: "revisit", targetStepName: "文献检索", targetWorkspaceName: "lit-search" },
