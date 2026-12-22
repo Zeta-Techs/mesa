@@ -84,7 +84,13 @@ export interface MemoryCandidateDto {
   status: "pending" | "confirmed_memory" | "promoted_rule" | "turn_only" | "dismissed";
   conflict?: MemoryConflictPreviewDto | null;
   affectedArtifacts?: string[];
+  affectedArtifactsTruncated?: boolean;
   resolvedReason?: string | null;
+}
+
+/** 「需复核」文件只扫最近几次验收、最多列几个；到了上限要说明可能还有 */
+export function affectedArtifactsText(paths: readonly string[], truncated?: boolean): string {
+  return `${paths.join("、")}${truncated ? "（可能还有未列出的）" : ""}`;
 }
 
 export interface MemoryLifecycleEntryLike {
@@ -110,6 +116,7 @@ export interface MemoryLifecycleDocLike {
   candidates?: MemoryCandidateDto[];
   historyBackupsCount?: number;
   affectedArtifacts?: string[];
+  affectedArtifactsTruncated?: boolean;
 }
 
 export interface MemoryCandidateResolutionResultDto {
@@ -118,6 +125,7 @@ export interface MemoryCandidateResolutionResultDto {
   turnOnlyText: string | null;
   updatedRules: string[] | null;
   affectedArtifacts: string[];
+  affectedArtifactsTruncated?: boolean;
 }
 
 export const FIVE_CONTEXT_INFO_KINDS = [

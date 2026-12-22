@@ -23,6 +23,7 @@ use crate::step_loop::{
 
 mod planner;
 mod snapshot;
+mod verdicts;
 
 pub(crate) use planner::create_followup_chain_at;
 pub use snapshot::{FollowupUpstreamDriftDto, FrozenStepSnapshotManifestDto};
@@ -30,6 +31,7 @@ use snapshot::{
     capture_check_report_baseline, capture_frozen_snapshot_at, check_report_problem,
     compute_upstream_drift, normalize_rel_path, path_allowed_by_prefixes,
     read_snapshot_manifest_at, redact, snapshot_worktree_protected_hashes, CheckReportBaseline,
+    DriftPhase,
 };
 
 fn canonical_project_root(raw: &str) -> Result<PathBuf, String> {
@@ -86,6 +88,9 @@ pub struct FollowupAuthorizedStepPlan {
     pub bound_worktree_path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_frozen_fingerprint: Option<String>,
+    /// 选过「继续旧目标」的那一组上游改判，同一组不重复提示
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keep_verdict_fingerprint: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check_completed_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -323,7 +328,7 @@ pub(super) fn assemble_chain_status(
     let mut next_ready_step: Option<String> = None;
     let mut step_dtos = Vec::with_capacity(plan.steps.len());
 
-    for st in &plan.steps {
+    for (idx, st) in plan.steps.iter().enumerate() {
         let accepted_at = step_accepted_timestamp(st, &step_saved_map);
         let chain_started = rework
             .chain_state
@@ -353,7 +358,17 @@ pub(super) fn assemble_chain_status(
             &st.workspace_name,
             st.current_attempt,
         );
-        let (drift, _) = compute_upstream_drift(root, st, manifest.as_ref(), status == "running");
+        let next_waiting = !stopped
+            && plan.steps.get(idx + 1).is_some_and(|next| {
+                next.started_at.is_none()
+                    && !rework.chain_state.started.iter().any(|s| s.step == next.step_name)
+            });
+        let phase = match accepted_at.as_deref() {
+            _ if status == "running" => DriftPhase::Running,
+            Some(at) if next_waiting => DriftPhase::BeforeNext(at),
+            _ => DriftPhase::Idle,
+        };
+        let drift = compute_upstream_drift(root, st, manifest.as_ref(), phase).0;
 
         step_dtos.push(FollowupStepStatusDto {
             step_name: st.step_name.clone(),
@@ -539,11 +554,18 @@ pub(crate) fn start_followup_step_at(
 
     if step_idx > 0 {
         let prev = &plan.steps[step_idx - 1];
-        if step_accepted_timestamp(prev, &step_saved_map).is_none() {
+        let Some(prev_accepted_at) = step_accepted_timestamp(prev, &step_saved_map) else {
             return Err(format!(
                 "前一项「{}」尚未完成审阅与验收保存，不能提前启动「{}」",
                 prev.step_name, plan.steps[step_idx].step_name
             ));
+        };
+        let prev_manifest =
+            read_snapshot_manifest_at(root, rework_id, &prev.workspace_name, prev.current_attempt);
+        let phase = DriftPhase::BeforeNext(&prev_accepted_at);
+        let (drift, _) = compute_upstream_drift(root, prev, prev_manifest.as_ref(), phase);
+        if plan.steps[step_idx].started_at.is_none() && drift.resolution == "pending_decision" {
+            return Err(verdict_decision_needed(&prev.step_name, &drift));
         }
     }
 
@@ -620,6 +642,7 @@ pub(crate) fn start_followup_step_at(
             step_mut.baseline_file_hashes = baseline_hashes;
         }
         step_mut.keep_frozen_fingerprint = None;
+        step_mut.keep_verdict_fingerprint = None;
     }
     write_plan_at(root, &plan)?;
 
@@ -658,14 +681,24 @@ pub(crate) fn resolve_followup_drift_at(
         &plan.steps[step_idx].workspace_name,
         plan.steps[step_idx].current_attempt,
     );
-    let (drift, fp) = compute_upstream_drift(root, &plan.steps[step_idx], manifest.as_ref(), true);
+    let saved_map = collect_step_saved_map(
+        root,
+        &crate::projects::read_config_at(root).config.steps,
+        &crate::projects::read_acceptance_log_at(root),
+        &plan.steps,
+    );
+    let accepted_at = step_accepted_timestamp(&plan.steps[step_idx], &saved_map);
+    let phase = accepted_at.as_deref().map_or(DriftPhase::Running, DriftPhase::BeforeNext);
+    let (drift, kept) =
+        compute_upstream_drift(root, &plan.steps[step_idx], manifest.as_ref(), phase);
 
     match decision.trim() {
         "keep_frozen" => {
             if !drift.detected {
                 return Err("当前未检测到上游输入变化，无需确认".into());
             }
-            plan.steps[step_idx].keep_frozen_fingerprint = fp;
+            plan.steps[step_idx].keep_frozen_fingerprint = kept.files;
+            plan.steps[step_idx].keep_verdict_fingerprint = kept.verdicts;
             write_plan_at(root, &plan)?;
         }
         "restart_with_latest" => {
@@ -697,6 +730,8 @@ pub(crate) fn resolve_followup_drift_at(
             step_mut.pre_start_saved_at = step_saved_map.get(&step_mut.step_name).cloned();
             step_mut.started_at = Some(sessions::now_iso());
             step_mut.keep_frozen_fingerprint = None;
+            step_mut.keep_verdict_fingerprint = None;
+            step_mut.check_completed_at = None;
             if let Some(wt) = &effective_wt {
                 step_mut.bound_worktree_path = Some(
                     crate::paths::strip_verbatim(wt.clone())
@@ -723,6 +758,13 @@ pub(crate) fn resolve_followup_drift_at(
         .find(|r| r.id == rework_id)
         .ok_or_else(|| format!("未找到补料单：{rework_id}"))?;
     Ok(assemble_chain_status(root, &plan, rw))
+}
+
+fn verdict_decision_needed(step_name: &str, drift: &FollowupUpstreamDriftDto) -> String {
+    format!(
+        "「{step_name}」开工后上游裁决有变化：{}。请先选择「继续旧目标」或「按新版重开」",
+        drift.verdict_changes.join("；")
+    )
 }
 
 pub(crate) fn complete_check_only_step_at(
@@ -789,6 +831,13 @@ pub(crate) fn complete_check_only_step_at(
     }
     if let Some(problem) = check_report_problem(&wt, &plan.steps[step_idx]) {
         return Err(problem);
+    }
+    let step = &plan.steps[step_idx];
+    let manifest =
+        read_snapshot_manifest_at(root, rework_id, &step.workspace_name, step.current_attempt);
+    let (drift, now) = compute_upstream_drift(root, step, manifest.as_ref(), DriftPhase::Running);
+    if now.verdicts.is_some() && now.verdicts != step.keep_verdict_fingerprint {
+        return Err(verdict_decision_needed(&step.step_name, &drift));
     }
 
     plan.steps[step_idx].check_completed_at = Some(sessions::now_iso());
@@ -1559,6 +1608,152 @@ mod tests {
         let rework_id = start_notes_chain(&proj);
         append_merge(&proj.root, None, "旧记录", &["notes/index.json"], "2099-01-01T00:00:00Z");
         assert_eq!(step_statuses(&proj.root, &rework_id), ["done", "ready"]);
+        let _ = fs::remove_dir_all(cfg);
+    }
+
+    /// 写检索步的裁决；evidence = 当时登记的清单内容（None = 没登记证据文件）
+    fn write_verdicts(root: &Path, rows: &[(&str, &str, &str, Option<&str>)]) {
+        let rows: Vec<_> = rows
+            .iter()
+            .map(|(verdict, scope, at, evidence)| {
+                let files: Vec<_> = evidence
+                    .iter()
+                    .map(|t| serde_json::json!({
+                        "path":"papers/included.json",
+                        "revision": snapshot::sha256_bytes(t.as_bytes()),
+                    }))
+                    .collect();
+                serde_json::json!({"verdict":verdict,"stepName":"文献检索与筛选","workspaceId":"w",
+                    "files":files,"conclusionScope":scope,"openBlockers":[],"runId":null,"createdAt":at})
+            })
+            .collect();
+        fs::write(root.join(".ccode/research-acceptance.json"), serde_json::to_vec(&rows).unwrap()).unwrap();
+    }
+
+    fn drift_of(root: &Path, rework_id: &str, idx: usize) -> FollowupUpstreamDriftDto {
+        read_followup_status_at(root, Some(rework_id)).unwrap().unwrap().steps[idx].upstream_drift.clone()
+    }
+
+    #[test]
+    fn upstream_verdict_change_prompts_review_even_when_files_are_unchanged() {
+        let cfg = std::env::temp_dir().join(format!("mesa-followup-cfg-{}", uuid::Uuid::new_v4()));
+        let _guard = crate::storage::redirect_config_root(&cfg);
+        let proj = TempFollowupProj::new("verdict");
+        let root = &proj.root;
+        let formal = fs::read_to_string(root.join("papers/included.json")).unwrap();
+        let formal = Some(formal.as_str());
+        let accepted = ("accept", "可用于精读", "2026-12-16T11:00:00Z", formal);
+        write_verdicts(root, &[accepted]);
+        let id = start_notes_chain(&proj);
+        assert!(!drift_of(root, &id, 0).detected);
+
+        // 只退回新一轮候选，正式版没变：不提示
+        let head = crate::git_exec::run_output(root, &["rev-parse", "HEAD"]).unwrap();
+        crate::main_chat_receipts::record_adoption_invite_at(
+            root,
+            crate::main_chat_receipts::AdoptionInviteInputDto {
+                invite_id: "inv".into(),
+                version_id: String::from_utf8_lossy(&head.stdout).trim().into(),
+                version_number: Some(2),
+                saved_at: Some("2026-12-16T10:00:00Z".into()),
+                saved_step_name: "文献检索与筛选".into(),
+                saved_workspace_name: None,
+                next_step_name: None,
+                next_workspace_name: None,
+                facts: crate::main_chat_receipts::AdoptionSavedFactsDto {
+                    kind: "artifacts".into(),
+                    ..Default::default()
+                },
+            },
+        )
+        .unwrap();
+        write_verdicts(root, &[accepted, ("return", "候选漏检", "2026-12-17T00:00:00Z", Some("另一版清单"))]);
+        assert!(!drift_of(root, &id, 0).detected);
+
+        // 文件没动，作者把正式版改成退回：提示复核
+        write_verdicts(root, &[("return", "检索式有误", "2026-12-17T00:00:00Z", formal)]);
+        let drift = drift_of(root, &id, 0);
+        assert_eq!(drift.resolution, "pending_decision");
+        assert!(drift.changes.is_empty());
+        assert!(drift.verdict_changes[0].contains("正式版已退回（检索式有误）"), "{drift:?}");
+
+        // 继续旧目标后，同一次改判不再提示；理由又变了才再提示
+        let wt = proj.notes_wt.to_string_lossy();
+        let step = "文献精读与笔记";
+        resolve_followup_drift_at(root, &id, step, "keep_frozen", Some(&wt)).unwrap();
+        assert_eq!(drift_of(root, &id, 0).resolution, "keep_frozen");
+        // 之后只有文件又变：只提示文件，不把选过的那次改判再算一遍
+        let included = root.join("papers/included.json");
+        fs::write(&included, format!("{}\n\n", formal.unwrap())).unwrap();
+        let mixed = drift_of(root, &id, 0);
+        assert_eq!(mixed.resolution, "pending_decision");
+        assert!(!mixed.summary.contains("上游裁决"), "{}", mixed.summary);
+        fs::write(&included, formal.unwrap()).unwrap();
+        write_verdicts(root, &[("return", "纳入标准也有误", "2026-12-18T00:00:00Z", formal)]);
+        assert_eq!(drift_of(root, &id, 0).resolution, "pending_decision");
+        resolve_followup_drift_at(root, &id, step, "keep_frozen", Some(&wt)).unwrap();
+
+        // 本步验收后、下一步开工前又改判：先选再开工
+        append_merge(root, Some("ws-notes"), "lit-notes / x", &["notes/index.json"], "2099-01-01T00:00:00Z");
+        assert_eq!(step_statuses(root, &id), ["done", "ready"]);
+        assert_eq!(drift_of(root, &id, 0).resolution, "keep_frozen");
+        write_verdicts(root, &[("accept_with_conditions", "只限碱性体系", "2026-12-19T00:00:00Z", formal)]);
+        let outline = proj.outline_wt.to_string_lossy();
+        let blocked = start_followup_step_at(root, &id, "综述大纲", Some(&outline)).unwrap_err();
+        assert!(blocked.contains("上游裁决有变化") && blocked.contains("只限碱性体系"), "{blocked}");
+        resolve_followup_drift_at(root, &id, step, "keep_frozen", None).unwrap();
+        start_followup_step_at(root, &id, "综述大纲", Some(&outline)).unwrap();
+
+        // 检查步骤交付时同样要先处理改判
+        fs::write(proj.outline_wt.join("outline-check.md"), "未发现问题\n").unwrap();
+        write_verdicts(root, &[("return", "退回重做", "2026-12-20T00:00:00Z", formal)]);
+        let blocked = complete_check_only_step_at(root, &id, "综述大纲", Some(&outline)).unwrap_err();
+        assert!(blocked.contains("退回重做"), "{blocked}");
+        resolve_followup_drift_at(root, &id, "综述大纲", "keep_frozen", None).unwrap();
+        complete_check_only_step_at(root, &id, "综述大纲", Some(&outline)).unwrap();
+        let _ = fs::remove_dir_all(cfg);
+    }
+
+    #[test]
+    fn restart_after_acceptance_reopens_the_step_and_own_return_is_noticed() {
+        let cfg = std::env::temp_dir().join(format!("mesa-followup-cfg-{}", uuid::Uuid::new_v4()));
+        let _guard = crate::storage::redirect_config_root(&cfg);
+        let proj = TempFollowupProj::new("verdict-own");
+        let root = &proj.root;
+        let id = start_notes_chain(&proj);
+        append_merge(root, Some("ws-notes"), "lit-notes / x", &["notes/index.json"], "2090-01-01T00:00:00Z");
+        assert!(!drift_of(root, &id, 0).detected);
+        let evidence = snapshot::sha256_bytes(&fs::read(root.join("notes/index.json")).unwrap());
+        let row = serde_json::json!([{"verdict":"return","stepName":"文献精读与笔记","workspaceId":"w",
+            "files":[{"path":"notes/index.json","revision":evidence}],"conclusionScope":"笔记缺页码",
+            "openBlockers":[],"runId":null,"createdAt":"2090-01-02T00:00:00Z"}]);
+        fs::write(root.join(".ccode/research-acceptance.json"), row.to_string()).unwrap();
+        let drift = drift_of(root, &id, 0);
+        assert_eq!(drift.resolution, "pending_decision");
+        assert!(drift.verdict_changes[0].contains("验收后正式版已退回（笔记缺页码）"));
+
+        let wt = proj.notes_wt.to_string_lossy();
+        resolve_followup_drift_at(root, &id, "文献精读与笔记", "restart_with_latest", Some(&wt)).unwrap();
+        assert_eq!(step_statuses(root, &id), ["running", "waiting_prev"]);
+        let _ = fs::remove_dir_all(cfg);
+    }
+
+    #[test]
+    fn snapshot_without_verdicts_says_it_cannot_compare() {
+        let cfg = std::env::temp_dir().join(format!("mesa-followup-cfg-{}", uuid::Uuid::new_v4()));
+        let _guard = crate::storage::redirect_config_root(&cfg);
+        let proj = TempFollowupProj::new("verdict-old");
+        let root = &proj.root;
+        let id = start_notes_chain(&proj);
+        let manifest = root.join(format!(".ccode/local/followup-snapshots/{id}/lit-notes/attempt-1/manifest.json"));
+        let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        assert!(old.as_object_mut().unwrap().remove("upstreamVerdicts").is_some());
+        fs::write(&manifest, old.to_string()).unwrap();
+        let formal = fs::read_to_string(root.join("papers/included.json")).unwrap();
+        write_verdicts(root, &[("return", "检索式有误", "2026-12-17T00:00:00Z", Some(&formal))]);
+        let drift = drift_of(root, &id, 0);
+        assert!(!drift.detected);
+        assert_eq!(drift.verdict_note.as_deref(), Some("开工时未记录裁决，无法比较"));
         let _ = fs::remove_dir_all(cfg);
     }
 }

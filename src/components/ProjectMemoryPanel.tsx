@@ -7,6 +7,7 @@ import { pathWithin, samePath } from "../path-utils";
 import { isProjectMainKeyFor, projectMainReuseKey } from "../quick-chat";
 import { useAppStore } from "../store";
 import {
+  affectedArtifactsText,
   FIVE_CONTEXT_INFO_KINDS,
   formatOmittedEntriesDetail,
   MEMORY_AI_CHAR_CAP,
@@ -50,6 +51,7 @@ type Document = {
   candidates?: MemoryCandidateDto[];
   historyBackupsCount?: number;
   affectedArtifacts?: string[];
+  affectedArtifactsTruncated?: boolean;
 };
 
 /** 与后端 research_profile::CATEGORIES 同序（提升时选分类用） */
@@ -164,7 +166,7 @@ export default function ProjectMemoryPanel({
       setEditing(null);
       if (action === "revoke" && (updated.affectedArtifacts?.length ?? 0) > 0) {
         setNotice(
-          `已作废并从后续新一轮自动附带中移除；以下已验收成果未自动改写，请按需人工复核：${updated.affectedArtifacts!.join("、")}`,
+          `已作废并从后续新一轮自动附带中移除；以下已验收成果未自动改写，请按需人工复核：${affectedArtifactsText(updated.affectedArtifacts!, updated.affectedArtifactsTruncated)}`,
         );
       }
       onChanged?.();
@@ -249,7 +251,7 @@ export default function ProjectMemoryPanel({
       } else if (resolution === "replace_next_turn") {
         setNotice(
           res.affectedArtifacts.length > 0
-            ? `已从下一轮起替换为新决定（运行中已冻结任务不受影响）；建议复核已验收成果：${res.affectedArtifacts.join("、")}`
+            ? `已从下一轮起替换为新决定（运行中已冻结任务不受影响）；建议复核已验收成果：${affectedArtifactsText(res.affectedArtifacts, res.affectedArtifactsTruncated)}`
             : `已从下一轮起替换为新决定；运行中已冻结任务继续使用原快照。`,
         );
       } else if (resolution === "keep_existing") {
@@ -443,7 +445,7 @@ export default function ProjectMemoryPanel({
 
                     {(cand.affectedArtifacts?.length ?? 0) > 0 && (
                       <p className="mt-1.5 text-micro text-l3">
-                        影响提示：旧稿或成果 {cand.affectedArtifacts!.join("、")} 可能需人工复核（确认后不会自动改写原文件）。
+                        影响提示：旧稿或成果 {affectedArtifactsText(cand.affectedArtifacts!, cand.affectedArtifactsTruncated)} 可能需人工复核（确认后不会自动改写原文件）。
                       </p>
                     )}
 

@@ -387,6 +387,11 @@ export default function FollowupChainStatusPanel({
                         {ch.diffSummary}
                       </li>
                     ))}
+                    {(drift.verdictChanges ?? []).map((text) => (
+                      <li key={text} data-followup-verdict-change="1">
+                        {text}
+                      </li>
+                    ))}
                   </ul>
                   <div className="flex flex-wrap items-center gap-2 pt-0.5">
                     <button
@@ -410,6 +415,12 @@ export default function FollowupChainStatusPanel({
                     </button>
                   </div>
                 </div>
+              )}
+
+              {drift.verdictNote && (
+                <p data-followup-verdict-note={step.stepName} className="text-micro text-l3">
+                  上游裁决：{drift.verdictNote}
+                </p>
               )}
 
               {dispatchedPrompt && (

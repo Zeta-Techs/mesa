@@ -83,6 +83,9 @@ pub struct FrozenStepSnapshotManifestDto {
     pub latest_acceptance_version_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree_frozen_dir: Option<String>,
+    /// 开工时上游各步的裁决；旧快照没有这一项
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_verdicts: Option<Vec<super::verdicts::FrozenVerdictDto>>,
     pub files: Vec<FrozenInputFileDto>,
 }
 
@@ -104,6 +107,27 @@ pub struct FollowupUpstreamDriftDto {
     pub resolution: String,
     pub summary: String,
     pub changes: Vec<FollowupInputDriftItemDto>,
+    /// 上游改判，每条一句
+    #[serde(default)]
+    pub verdict_changes: Vec<String>,
+    /// 裁决没法比较时的说明
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verdict_note: Option<String>,
+}
+
+/// 什么时候比：进行中比文件与裁决；已验收、下一步还没开工时只比裁决（带验收时间）
+#[derive(Clone, Copy)]
+pub(super) enum DriftPhase<'a> {
+    Idle,
+    Running,
+    BeforeNext(&'a str),
+}
+
+/// 当前这组变化的指纹，选「继续旧目标」时记下
+#[derive(Default)]
+pub(super) struct DriftFingerprints {
+    pub files: Option<String>,
+    pub verdicts: Option<String>,
 }
 
 pub(super) fn normalize_rel_path(raw: &str) -> String {
@@ -262,6 +286,7 @@ pub(super) fn capture_frozen_snapshot_at(
         worktree_frozen_dir: wt_frozen_dir
             .as_ref()
             .map(|p| redact(&crate::paths::strip_verbatim(p.clone()).to_string_lossy())),
+        upstream_verdicts: super::verdicts::capture(root, &step_plan.step_name),
         files: frozen_files,
     };
 
@@ -277,24 +302,31 @@ pub(super) fn compute_upstream_drift(
     root: &Path,
     step_plan: &FollowupAuthorizedStepPlan,
     manifest: Option<&FrozenStepSnapshotManifestDto>,
-    is_running_step: bool,
-) -> (FollowupUpstreamDriftDto, Option<String>) {
-    let empty = FollowupUpstreamDriftDto {
+    phase: DriftPhase,
+) -> (FollowupUpstreamDriftDto, DriftFingerprints) {
+    let mut dto = FollowupUpstreamDriftDto {
         detected: false,
         resolution: "none".into(),
         summary: String::new(),
         changes: Vec::new(),
+        verdict_changes: Vec::new(),
+        verdict_note: None,
     };
-    if !is_running_step {
-        return (empty, None);
-    }
+    let accepted_at = match phase {
+        DriftPhase::Idle => return (dto, DriftFingerprints::default()),
+        DriftPhase::Running => None,
+        DriftPhase::BeforeNext(at) => Some(at),
+    };
     let Some(manifest) = manifest else {
-        return (empty, None);
+        return (dto, DriftFingerprints::default());
     };
+    let verdicts = super::verdicts::compare(root, &step_plan.step_name, manifest, accepted_at);
+    let watched: &[FrozenInputFileDto] =
+        if accepted_at.is_none() { &manifest.files } else { &[] };
 
     let mut changes = Vec::new();
     let mut fp_parts = Vec::new();
-    for f in &manifest.files {
+    for f in watched {
         let live_path = root.join(&f.path);
         let live_bytes = fs::read(&live_path).ok();
         let live_exists = live_bytes.is_some();
@@ -346,39 +378,54 @@ pub(super) fn compute_upstream_drift(
         });
     }
 
-    if changes.is_empty() {
-        return (empty, None);
+    let now = DriftFingerprints {
+        files: (!fp_parts.is_empty()).then(|| sha256_bytes(fp_parts.join("|").as_bytes())),
+        verdicts: verdicts.fingerprint,
+    };
+    dto.verdict_note = verdicts.note;
+    if now.files.is_none() && now.verdicts.is_none() {
+        return (dto, now);
     }
 
-    let aggregate_fp = sha256_bytes(fp_parts.join("|").as_bytes());
-    let kept = step_plan.keep_frozen_fingerprint.as_deref() == Some(aggregate_fp.as_str());
-    let resolution = if kept {
-        "keep_frozen"
+    let files_pending = now.files.is_some() && now.files != step_plan.keep_frozen_fingerprint;
+    let verdicts_pending =
+        now.verdicts.is_some() && now.verdicts != step_plan.keep_verdict_fingerprint;
+    let summary = if files_pending || verdicts_pending {
+        let mut what = Vec::new();
+        if files_pending {
+            what.push(format!("执行期间上游输入已更新（{} 项变化）", changes.len()));
+        }
+        if verdicts_pending {
+            what.push(format!("上游裁决有变化（{} 项）", verdicts.changes.len()));
+        }
+        let kept_note = if files_pending {
+            "原输入快照已完整保留且未替换当前任务文件"
+        } else {
+            "任务没有停，稿件也没有改"
+        };
+        format!("{}。{kept_note}，请选择「继续旧目标」或「按新版重开」", what.join("，"))
     } else {
-        "pending_decision"
-    };
-    let summary = if kept {
+        let mut what = Vec::new();
+        if now.files.is_some() {
+            what.push(format!("执行期间上游输入有 {} 处更新", changes.len()));
+        }
+        if now.verdicts.is_some() {
+            what.push(format!("上游裁决有 {} 项变化", verdicts.changes.len()));
+        }
         format!(
-            "执行期间上游输入有 {} 处更新；已按你的选择保留原冻结快照（第 {} 次尝试）继续旧目标，未替换正在执行的输入",
-            changes.len(),
+            "{}；已按你的选择保留原冻结快照（第 {} 次尝试）继续旧目标，未替换正在执行的输入",
+            what.join("，"),
             manifest.attempt
-        )
-    } else {
-        format!(
-            "执行期间上游输入已更新（{} 项变化）。原输入快照已完整保留且未替换当前任务文件，请选择「继续旧目标」或「按新版重开」",
-            changes.len()
         )
     };
 
-    (
-        FollowupUpstreamDriftDto {
-            detected: true,
-            resolution: resolution.into(),
-            summary: redact(&summary),
-            changes,
-        },
-        Some(aggregate_fp),
-    )
+    dto.detected = true;
+    dto.resolution =
+        if files_pending || verdicts_pending { "pending_decision" } else { "keep_frozen" }.into();
+    dto.summary = redact(&summary);
+    dto.changes = changes;
+    dto.verdict_changes = verdicts.changes;
+    (dto, now)
 }
 
 pub(super) fn snapshot_worktree_protected_hashes(

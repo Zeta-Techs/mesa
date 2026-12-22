@@ -51,6 +51,10 @@ export interface FollowupUpstreamDriftDto {
   resolution: "none" | "pending_decision" | "keep_frozen" | string;
   summary: string;
   changes: FollowupInputDriftItemDto[];
+  /** 上游改判，每条一句 */
+  verdictChanges?: string[];
+  /** 裁决没法比较时的说明（旧快照没有记录） */
+  verdictNote?: string | null;
 }
 
 export interface FollowupStepStatusDto {

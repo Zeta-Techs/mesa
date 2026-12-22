@@ -1101,10 +1101,12 @@ export interface ProjectMemoryDocumentDto {
       existingSource: string;
     } | null;
     affectedArtifacts?: string[];
+    affectedArtifactsTruncated?: boolean;
     resolvedReason?: string | null;
   }[];
   historyBackupsCount?: number;
   affectedArtifacts?: string[];
+  affectedArtifactsTruncated?: boolean;
 }
 
 /** 项目知识交给 AI 的那一份（project_memory_for_ai；任务书、开对话、项目助手、设置里的预览同一份） */

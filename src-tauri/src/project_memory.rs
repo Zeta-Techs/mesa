@@ -47,6 +47,8 @@ pub struct MemoryDocument {
     pub history_backups_count: usize,
     #[serde(default)]
     pub affected_artifacts: Vec<String>,
+    #[serde(default)]
+    pub affected_artifacts_truncated: bool,
 }
 
 pub(crate) fn revision(text: &str) -> String {

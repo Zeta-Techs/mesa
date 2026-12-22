@@ -8,9 +8,10 @@ import {
   secondaryActionClass,
 } from "./PageFrame";
 import type { ProjectMemoryDocumentDto } from "../types";
-import type {
-  MemoryCandidateDto,
-  MemoryCandidateResolutionResultDto,
+import {
+  affectedArtifactsText,
+  type MemoryCandidateDto,
+  type MemoryCandidateResolutionResultDto,
 } from "../project-memory-lifecycle";
 import { addProjectKnowledge } from "../assistant-desk";
 
@@ -253,7 +254,7 @@ export default function RememberCard({
 
       {(pendingCandidate?.affectedArtifacts?.length ?? 0) > 0 && state !== "done" && (
         <p className="mt-1.5 text-micro text-l3">
-          影响：旧稿 {pendingCandidate!.affectedArtifacts!.join("、")} 需人工复核（不会自动改写）
+          影响：旧稿 {affectedArtifactsText(pendingCandidate!.affectedArtifacts!, pendingCandidate!.affectedArtifactsTruncated)} 需人工复核（不会自动改写）
         </p>
       )}
 

@@ -46,6 +46,9 @@ pub struct MemoryCandidate {
     pub conflict: Option<MemoryConflictPreview>,
     #[serde(default)]
     pub affected_artifacts: Vec<String>,
+    /// 扫描到了上限，可能还有未列出的
+    #[serde(default)]
+    pub affected_artifacts_truncated: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved_reason: Option<String>,
 }
@@ -90,6 +93,9 @@ pub struct MemoryCandidateResolutionResult {
     pub turn_only_text: Option<String>,
     pub updated_rules: Option<Vec<String>>,
     pub affected_artifacts: Vec<String>,
+    /// 扫描到了上限，可能还有未列出的
+    #[serde(default)]
+    pub affected_artifacts_truncated: bool,
 }
 
 /// 从 git worktree 的 `.git` 文件（`gitdir: <main>/.git/worktrees/<name>`）反查主仓目录。
@@ -475,8 +481,15 @@ pub(crate) fn detect_conflict_at(
     None
 }
 
+const AFFECTED_LOG_CAP: usize = 12;
+const AFFECTED_LIST_CAP: usize = 8;
+
 /// 只读扫描当前项目内已存在的正式成果或验收记录路径，用于提示决定变更/撤回后哪些成果需人工复核（绝不自动改写）。
-pub(crate) fn scan_affected_accepted_artifacts(root: &Path, decision_text: &str) -> Vec<String> {
+/// 只看最近 12 次验收、最多列 8 个；第二项为 true 表示到了上限，可能还有没列出来的。
+pub(crate) fn scan_affected_accepted_artifacts(
+    root: &Path,
+    decision_text: &str,
+) -> (Vec<String>, bool) {
     let mut found = Vec::<String>::new();
     let mut push_unique = |rel: String| {
         let norm = rel.replace('\\', "/");
@@ -485,11 +498,9 @@ pub(crate) fn scan_affected_accepted_artifacts(root: &Path, decision_text: &str)
         }
     };
 
-    for entry in crate::projects::read_acceptance_log_at(root)
-        .into_iter()
-        .rev()
-        .take(12)
-    {
+    let logs = crate::projects::read_acceptance_log_at(root);
+    let logs_capped = logs.len() > AFFECTED_LOG_CAP;
+    for entry in logs.into_iter().rev().take(AFFECTED_LOG_CAP) {
         for fp in entry.content_fingerprints {
             if root.join(&fp.path).is_file() {
                 push_unique(fp.path);
@@ -522,8 +533,9 @@ pub(crate) fn scan_affected_accepted_artifacts(root: &Path, decision_text: &str)
             push_unique(rel.to_string());
         }
     }
-    found.truncate(8);
-    found
+    let truncated = logs_capped || found.len() > AFFECTED_LIST_CAP;
+    found.truncate(AFFECTED_LIST_CAP);
+    (found, truncated)
 }
 
 pub(crate) fn list_pending_candidates_for_doc(root: &Path, doc: &MemoryDocument) -> Vec<MemoryCandidate> {
@@ -533,7 +545,8 @@ pub(crate) fn list_pending_candidates_for_doc(root: &Path, doc: &MemoryDocument)
         .map(|mut c| {
             c.conflict = detect_conflict_at(root, doc, &c.text, &c.goal_name, None)
                 .or(c.conflict);
-            c.affected_artifacts = scan_affected_accepted_artifacts(root, &c.text);
+            (c.affected_artifacts, c.affected_artifacts_truncated) =
+                scan_affected_accepted_artifacts(root, &c.text);
             c
         })
         .collect()
@@ -585,7 +598,8 @@ pub(crate) fn propose_candidate_at(
         &goal_name,
         input.conflicts_with_id.as_deref(),
     );
-    let affected_artifacts = scan_affected_accepted_artifacts(root, &clean_text);
+    let (affected_artifacts, affected_artifacts_truncated) =
+        scan_affected_accepted_artifacts(root, &clean_text);
     let mut all = load_all_candidates_at(root);
     let now = crate::sessions::now_iso();
 
@@ -601,6 +615,7 @@ pub(crate) fn propose_candidate_at(
         }
         existing.conflict = conflict;
         existing.affected_artifacts = affected_artifacts;
+        existing.affected_artifacts_truncated = affected_artifacts_truncated;
         let out = existing.clone();
         save_all_candidates_at(root, &all)?;
         return Ok(out);
@@ -619,6 +634,7 @@ pub(crate) fn propose_candidate_at(
         status: "pending".into(),
         conflict,
         affected_artifacts,
+        affected_artifacts_truncated,
         resolved_reason: None,
     };
     all.push(candidate.clone());
@@ -703,7 +719,8 @@ pub(crate) fn resolve_candidate_at(
         Some(s) if !s.is_empty() => validate_text(s)?.to_string(),
         _ => validate_text(&all[idx].text)?.to_string(),
     };
-    let affected_artifacts = scan_affected_accepted_artifacts(root, &final_text);
+    let (affected_artifacts, affected_artifacts_truncated) =
+        scan_affected_accepted_artifacts(root, &final_text);
     let now = crate::sessions::now_iso();
     let default_reason = format!("从{}人工确认", all[idx].source_label);
     let effective_reason = input
@@ -806,6 +823,7 @@ pub(crate) fn resolve_candidate_at(
                             turn_only_text: None,
                             updated_rules,
                             affected_artifacts,
+                            affected_artifacts_truncated,
                         });
                     }
                     if let Some(tid) = conf.target_id.as_deref() {
@@ -879,6 +897,7 @@ pub(crate) fn resolve_candidate_at(
         turn_only_text,
         updated_rules,
         affected_artifacts,
+        affected_artifacts_truncated,
     })
 }
 
@@ -898,11 +917,10 @@ pub(crate) fn populate_doc_lifecycle_fields(root: &Path, doc: &mut MemoryDocumen
         .take(3)
         .map(|e| e.text.as_str())
         .collect();
-    doc.affected_artifacts = if let Some(latest) = revoked_or_replaced.first() {
-        scan_affected_accepted_artifacts(root, latest)
-    } else {
-        Vec::new()
-    };
+    (doc.affected_artifacts, doc.affected_artifacts_truncated) = revoked_or_replaced
+        .first()
+        .map(|latest| scan_affected_accepted_artifacts(root, latest))
+        .unwrap_or_default();
 }
 
 #[tauri::command]
@@ -1289,5 +1307,34 @@ mod tests {
 
         let _ = fs::remove_dir_all(base_a);
         let _ = fs::remove_dir_all(base_b);
+    }
+
+    #[test]
+    fn affected_scan_reports_when_it_hits_its_limits() {
+        let dir = std::env::temp_dir().join(format!("mesa-affected-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(dir.join(".ccode")).unwrap();
+        let write_logs = |n: usize, files_each: usize| {
+            let mut raw = String::new();
+            for i in 0..n {
+                let fps: Vec<_> = (0..files_each)
+                    .map(|k| {
+                        fs::write(dir.join(format!("out-{i}-{k}.md")), "x").unwrap();
+                        serde_json::json!({"path":format!("out-{i}-{k}.md"),"size":1,"sha256":null})
+                    })
+                    .collect();
+                let line = serde_json::json!({"goalId":"g","goalName":"g","runId":"r","paths":[],"note":"",
+                    "frozen":false,"decidedAt":"2026-12-16T00:00:00Z","contentFingerprints":fps});
+                raw.push_str(&format!("{line}\n"));
+            }
+            fs::write(dir.join(".ccode/acceptance-log.jsonl"), raw).unwrap();
+        };
+        write_logs(2, 1);
+        assert_eq!(scan_affected_accepted_artifacts(&dir, "规则").1, false);
+        write_logs(1, 9);
+        let (found, truncated) = scan_affected_accepted_artifacts(&dir, "规则");
+        assert_eq!((found.len(), truncated), (8, true));
+        write_logs(13, 0);
+        assert!(scan_affected_accepted_artifacts(&dir, "规则").1);
+        fs::remove_dir_all(dir).unwrap();
     }
 }
