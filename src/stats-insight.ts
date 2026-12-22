@@ -99,3 +99,20 @@ export function fmtCost(
     ? `${prefix}¥${groupedMoney(c * rate)}`
     : `${prefix}$${groupedMoney(c)}`;
 }
+
+/** 花费构成按 Agent 合并：后端把官方订阅与 API 用量分成两行，图例里会出现两个同名同色的 Agent */
+export function mergeAgentCosts(
+  rows: readonly { agent: string; costUsd: number | null; official: boolean }[],
+): { agent: string; costUsd: number; officialUsd: number; apiUsd: number }[] {
+  const byAgent = new Map<string, { agent: string; costUsd: number; officialUsd: number; apiUsd: number }>();
+  for (const row of rows) {
+    const cost = row.costUsd ?? 0;
+    if (cost <= 0) continue;
+    const cur = byAgent.get(row.agent) ?? { agent: row.agent, costUsd: 0, officialUsd: 0, apiUsd: 0 };
+    cur.costUsd += cost;
+    if (row.official) cur.officialUsd += cost;
+    else cur.apiUsd += cost;
+    byAgent.set(row.agent, cur);
+  }
+  return [...byAgent.values()].sort((a, b) => b.costUsd - a.costUsd);
+}

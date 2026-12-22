@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   compact,
   fmtCost,
+  mergeAgentCosts,
   sessionDisplayTitle,
   shortSessionId,
   weekOverWeek,
@@ -105,4 +106,17 @@ test("fmtCost：~ 无价格、≥ 含未计价、$/¥ 换算", () => {
   // 金额带千分位（同页次数写 28,000，金额也得读得出位数）
   assert.equal(fmtCost(5420.5, "¥", 7.2, true), "≥¥39,027.60");
   assert.equal(fmtCost(13520.25, "$", 7.2, false), "$13,520.25");
+});
+
+test("花费图例：同一家的官方订阅与 API 用量合成一项，不出现两个同名图例", () => {
+  const rows = mergeAgentCosts([
+    { agent: "agy", costUsd: 55, official: true },
+    { agent: "codex", costUsd: 25, official: false },
+    { agent: "agy", costUsd: 20, official: false },
+    { agent: "kimi", costUsd: null, official: false },
+  ]);
+  assert.deepEqual(rows, [
+    { agent: "agy", costUsd: 75, officialUsd: 55, apiUsd: 20 },
+    { agent: "codex", costUsd: 25, officialUsd: 0, apiUsd: 25 },
+  ]);
 });

@@ -23,6 +23,7 @@ import {
   fmtCost,
   sessionDisplayTitle,
   weekOverWeek,
+  mergeAgentCosts,
 } from "../stats-insight";
 import ActivityHeatmap from "../components/ActivityHeatmap";
 import {
@@ -3256,10 +3257,15 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                 })()}
               </dl>
               {(() => {
-                const costAgents = stats.byAgent
-                  .filter((a) => (a.costUsd ?? 0) > 0)
-                  .sort((a, b) => (b.costUsd ?? 0) - (a.costUsd ?? 0));
-                const costTotal = costAgents.reduce((sum, a) => sum + (a.costUsd ?? 0), 0);
+                const costAgents = mergeAgentCosts(stats.byAgent);
+                const costTotal = costAgents.reduce((sum, a) => sum + a.costUsd, 0);
+                const costTip = (a: (typeof costAgents)[number]) => {
+                  const usd = (v: number) => fmtCost(v, currency, rate, false);
+                  const split = a.officialUsd > 0 && a.apiUsd > 0
+                    ? `\n官方订阅折算 ${usd(a.officialUsd)} · API ${usd(a.apiUsd)}`
+                    : "";
+                  return `${agentLabel(a.agent)}：${usd(a.costUsd)}（${((a.costUsd / costTotal) * 100).toFixed(1)}%）${split}`;
+                };
                 if (costTotal <= 0) return null;
                 return (
                   <div className="mt-auto space-y-1.5 pt-3">
@@ -3268,7 +3274,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                       aria-label="按 Agent 统计的花费构成"
                     >
                       {costAgents.map((a) => {
-                        const pct = ((a.costUsd ?? 0) / costTotal) * 100;
+                        const pct = (a.costUsd / costTotal) * 100;
                         return (
                           <span
                             key={a.agent}
@@ -3277,16 +3283,16 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                               backgroundColor: agentBrand(a.agent),
                             }}
                             className="transition-[width]"
-                            title={`${agentLabel(a.agent)}：${fmtCost(a.costUsd ?? 0, currency, rate, false)}（${pct.toFixed(1)}%）`}
+                            title={costTip(a)}
                           />
                         );
                       })}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-l4">
                       {costAgents.slice(0, 4).map((a) => {
-                        const pct = ((a.costUsd ?? 0) / costTotal) * 100;
+                        const pct = (a.costUsd / costTotal) * 100;
                         return (
-                          <span key={a.agent} className="inline-flex items-center gap-1 tabular-nums">
+                          <span key={a.agent} title={costTip(a)} className="inline-flex items-center gap-1 tabular-nums">
                             <span
                               aria-hidden="true"
                               className="size-1.5 rounded-full"
