@@ -105,6 +105,7 @@ export default function ResearchChecklistButton({
       }}
       aria-pressed={active}
       title={title}
+      aria-label={label}
       className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-micro transition-colors ${
         isError
           ? "bg-err/50 text-err-text hover:bg-err/80"
@@ -120,7 +121,7 @@ export default function ResearchChecklistButton({
       ) : (
         <ListChecks size={13.5} strokeWidth={1.6} aria-hidden="true" />
       )}
-      <span>{label}</span>
+      <span className={isError ? undefined : "ccode-fit-checklist"}>{label}</span>
       {candDiff && (
         <span data-checklist-btn-diff="1" className="tabular-nums opacity-85">
           · 正式 {snapshot.includedCount}

@@ -67,6 +67,7 @@ import OverviewQuickModalHost from "./components/OverviewQuickModals";
 import { toggleProjectAssistant } from "./assistant-actions";
 import { navigateToProjectDestination } from "./project-route";
 import type { HelpDialogKind } from "./components/HelpDialogs";
+import TitlebarFit from "./components/TitlebarFit";
 import TopbarQuickActions from "./components/TopbarQuickActions";
 import RailQuotaStrip, { useRailQuotaItems } from "./components/RailQuotaStrip";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
@@ -2749,6 +2750,7 @@ function App() {
             data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
             className="ccode-titlebar flex h-[42px] shrink-0 items-center"
           >
+            <TitlebarFit railExpanded={expandedRail} />
             <div
               data-tauri-drag-region={IS_MAC || IS_WINDOWS ? true : undefined}
               style={expandedRail ? { width: railWidth } : undefined}
@@ -2931,7 +2933,7 @@ function App() {
                           aria-hidden="true"
                         />
                       )}
-                      <span className="hidden sm:inline">待处理</span>
+                      <span className="ccode-fit-inbox hidden sm:inline">待处理</span>
                       <span className="font-medium tabular-nums">{inboxCount}</span>
                     </button>
                     {titleInboxOpen && (

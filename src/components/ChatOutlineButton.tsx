@@ -502,7 +502,7 @@ export default function ChatOutlineButton({
         isScrubbing ? "select-none" : ""
       }`}
     >
-      {/* 左缘圆点刻度轨：视觉底衬位于 x=7..32px，每格按钮经 ::before 把隐形响应热区无缝贴齐到 x=0；
+      {/* 左缘圆点刻度轨：视觉底衬位于 x=7..32px（栏窄、正文贴边时整条左移，见 App.css .ccode-outline-rail），每格按钮经 ::before 把隐形响应热区无缝贴齐到 x=0；
           圆点 5px 与胶囊 3px 居中在 25px 宽轨内，所有边缘落在整像素上；胶囊间、胶囊到圆点与圆点间净空一致为 6px */}
       <div
         ref={railRef}
@@ -515,7 +515,7 @@ export default function ChatOutlineButton({
             lastPointerRef.current = { x: e.clientX, y: e.clientY };
           }
         }}
-        className={`group/rail ml-[7px] flex w-[25px] flex-col items-center justify-center rounded-lg py-2 ring-1 transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none ${
+        className={`ccode-outline-rail group/rail flex w-[25px] flex-col items-center justify-center rounded-lg py-2 ring-1 transition-[background-color,box-shadow] duration-150 motion-reduce:transition-none ${
           isScrubbing
             ? "cursor-grabbing bg-hover/55 ring-hairline/75 backdrop-blur-sm"
             : railEngaged

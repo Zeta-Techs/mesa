@@ -319,7 +319,7 @@ export default function NewChatOverviewCard() {
       className="ccode-overview-card mx-auto w-full max-w-[40rem]"
     >
       {/* 卡头：左三标签，右时间窗 + 完整用量入口 */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 whitespace-nowrap">
         <div className="inline-flex items-center gap-0.5 rounded-lg border border-hairline bg-l1/[0.03] p-0.5" role="tablist">
           {(
             [
@@ -379,7 +379,7 @@ export default function NewChatOverviewCard() {
       {/* 标签 1：概览（6 格 KPI + 26 周紧凑热力图 + 趣味换算） */}
       {tab === "overview" && (
         <div className="flex flex-col gap-2.5">
-          <div className="grid grid-cols-3 gap-2 max-sm:grid-cols-2">
+          <div className="ccode-ov-grid grid grid-cols-3 gap-2">
             <div className="ccode-ov-tile">
               <span className="text-micro text-l3">会话数</span>
               <span className="text-base font-semibold tabular-nums text-l1">
@@ -391,7 +391,7 @@ export default function NewChatOverviewCard() {
               <span className="text-base font-semibold tabular-nums text-l1">
                 {summary.activeDays}
                 {summary.currentStreak >= 2 && (
-                  <span className="ml-1.5 text-micro font-normal text-l4">连签 {summary.currentStreak} 天</span>
+                  <span className="ml-1.5 whitespace-nowrap text-micro font-normal text-l4">连签 {summary.currentStreak} 天</span>
                 )}
               </span>
             </div>
@@ -407,7 +407,7 @@ export default function NewChatOverviewCard() {
                 {summary.cacheHitPct !== null ? `${summary.cacheHitPct}%` : "—"}
               </span>
             </div>
-            <div className="ccode-ov-tile col-span-2 max-sm:col-span-2">
+            <div className="ccode-ov-tile col-span-2">
               <span className="text-micro text-l3">最常用模型</span>
               <span className="truncate text-sm font-medium text-l1" title={summary.favoriteModel ?? undefined}>
                 {summary.favoriteModel ?? "开始第一段对话后统计"}

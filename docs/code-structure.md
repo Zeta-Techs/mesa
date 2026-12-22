@@ -1446,6 +1446,8 @@ kickoff-launch.ts          # 开工启动挑选纯逻辑：pickKickoffLaunch（�
   lit-list.ts                # 无流程科研文献/笔记列表：展示名、编号、状态与过滤纯逻辑；pdfLitState + LIT_STATE_LABELS（文件页 PDF 行与资源列表同一套状态词）
   model-switch.ts            # 各 CLI 多模型注入能力表 + 启动栏提示纯逻辑（对应 agent_specs.model_switch）；
                              # runtimeModelSwitch 按连接收窄运行中切模型（Kimi 接口连接只带一个模型，/model 别名换不了）
+  titlebar-fit.ts            # 顶栏收纳档位纯逻辑：按整条、右栏、侧栏宽算剩余空间，分 0–3 档
+  components/TitlebarFit.tsx # 量顶栏宽度并写 .ccode-titlebar[data-fit]（App 挂），App.css 按档逐级收起文字；不看被收起的内容，避免来回跳
   topbar-quick-actions.ts    # 顶栏右上角可自定义快捷操作纯逻辑与本地同步快照（2026-12-04）：7 项（从手机添加 / 问项目助手 / 命令面板 / 深浅外观 / 切换主题 / 常用提示词 / 隐藏侧栏），默认露出前 3 项，支持开关、排序、全关极简、一键深浅切换目标计算与跨组件 useSyncExternalStore 订阅（tests/topbar-quick-actions.test.ts）
   components/TopbarQuickActions.tsx # 顶栏右上角纯图标快捷操作栏（App 挂，紧邻 #ccode-titlebar-chat-actions 前）：统一 size-7 纯图标钮、手机接收绿点、「问项目助手」多团项目直弹小选单、「切换主题」七列迷你窗口色卡浮层（内置 7 深 7 浅成对对齐 + 跟随系统 + 我的配色，卡下置名无截断无遮挡 tooltip，点击连续试色不弹通知）、任意图标右键就地勾选与排序；与「设置 → 外观 → 顶栏快捷操作」共享快照实时同步
   components/RailPeek.tsx    # 探出完整侧栏（2026-12-21 对齐 Claude 客户端）：图标态 / 完全隐藏时，悬停顶栏左上侧栏图标（140ms）、图标栏项目与对话区（120ms）、隐藏态窗口左边缘（280ms）或按 ⌘0，完整侧栏（主入口 + ProjectTree + 底坞）从窗口最左沿（left=0、顶栏下沿到底边、无空隙）无缝滑出盖在画布之上（App 挂、store.railPeekOpen）；

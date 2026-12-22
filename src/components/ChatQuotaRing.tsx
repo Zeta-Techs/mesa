@@ -588,12 +588,12 @@ export default function ChatQuotaRing({
         )}
         {/* 用量数字前写最紧窗口（5h / 7d），与左边不带标签的上下文圆环区分；钱包隐藏金额时写淡色「余额」前缀 */}
         {view.kind === "plan" && shortWindowTag(view.primary.window) && (
-          <span className="text-micro font-normal tabular-nums opacity-60">{shortWindowTag(view.primary.window)}</span>
+          <span className="ccode-meta-num text-micro font-normal tabular-nums opacity-60">{shortWindowTag(view.primary.window)}</span>
         )}
         {view.kind === "wallet" && walletIconOnly && !view.row.unlimited && (
-          <span className="text-micro font-normal opacity-60">余额</span>
+          <span className="ccode-meta-num text-micro font-normal opacity-60">余额</span>
         )}
-        <span className="text-micro font-normal tabular-nums">
+        <span className="ccode-meta-num text-micro font-normal tabular-nums">
           {view.kind === "plan"
             ? `${view.remainPct}%`
             : walletIconOnly

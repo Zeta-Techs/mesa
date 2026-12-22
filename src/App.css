@@ -1999,6 +1999,12 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
 .ccode-app-shell[data-window-inactive="true"] .ccode-titlebar .ccode-titlebar-side {
   opacity: 0.56;
 }
+/* 顶栏放不下时逐级收起文字（档位见 titlebar-fit.ts），标题与按钮不许叠在一起 */
+.ccode-titlebar:is([data-fit="1"], [data-fit="2"], [data-fit="3"]) .ccode-fit-run,
+.ccode-titlebar:is([data-fit="2"], [data-fit="3"]) :is(.ccode-fit-inbox, .ccode-fit-checklist),
+.ccode-titlebar[data-fit="3"] :is([data-topbar-quick-actions], .ccode-titlebar-page-sep, .ccode-titlebar-chat-sep) {
+  display: none;
+}
 /* 顶栏右侧管理页主操作与全局快捷项、以及全局快捷项与当前对话操作之间的细竖线：
    两侧任一为空时自动隐藏，避免悬空竖线；挂进 42px 顶栏的管理页控件统一收齐为 28px（h-7）。 */
 #ccode-titlebar-page-actions:empty + .ccode-titlebar-page-sep,
@@ -2674,6 +2680,12 @@ select:focus-visible {
     #000 calc(100% - var(--fade-bottom)),
     transparent 100%
   );
+}
+/* 还没输入时提示语只占一行，窄栏里省略号收尾，不折出半行被切掉 */
+.ccode-composer-text:placeholder-shown {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .ccode-composer-text[data-fade-top] {
   --fade-top: 1.5rem;
@@ -4111,7 +4123,34 @@ select:focus-visible {
 /* 聊天列宿主容器：让 .ccode-chat-column 的 cqi 按当前对话区自身宽度算
    （分屏、右栏展开、项目群、负责人私聊、研讨与对话回放各自独立测量，不误拿整窗宽） */
 .ccode-chat-host {
-  container-type: inline-size;
+  container: chat-host / inline-size;
+}
+/* 输入框底栏（权限 · 项目 | 上下文 · 额度 · 模型）按对话栏自己的宽度逐级收起文字，图标与悬停说明都留着：
+   并排、沉浸阅读的窄栏里放不下时先收目录与改动行数，再收分支名和圆环旁的数字，最后收权限名——
+   不允许左右两组叠在一起（2026-12-22）。模型名的上限 = 栏宽减去这一档里其余各项占的宽，再长也只在自己那格里省略 */
+[data-composer-footer] .ccode-model-trigger-chip {
+  max-width: clamp(3.5rem, calc(100cqi - var(--composer-meta-rest, 32rem)), 20rem);
+}
+@container chat-host (max-width: 680px) {
+  [data-composer-footer] { --composer-meta-rest: 27rem; }
+  [data-composer-footer] .ccode-meta-cwd { display: none; }
+}
+@container chat-host (max-width: 540px) {
+  [data-composer-footer] { --composer-meta-rest: 18rem; }
+  [data-composer-footer] .ccode-meta-num { display: none; }
+}
+@container chat-host (max-width: 420px) {
+  [data-composer-footer] { --composer-meta-rest: 12rem; gap: 4px; }
+  [data-composer-footer] .ccode-meta-perm { display: none; }
+}
+/* 左缘问答刻度轨：栏宽够时圆点落在正文左侧留白里（起点 7px）；正文贴边时整条左移，圆点改走 16px 内边距，不压正文首字。
+   算式里的栏宽与下方 .ccode-chat-column 的基准档一致 */
+.ccode-outline-rail {
+  margin-left: clamp(
+    -5px,
+    calc((100cqi - var(--ccode-chat-fs, var(--chat-base)) * 52 - 1rem) / 2 - 26px),
+    7px
+  );
 }
 /* 栏宽按字数并随宽屏温和舒展（2026-10-21 起按字数，2026-12-08 用户拍板宽屏 / 全屏自动放宽）：
    常规窗口、分屏或开侧栏时守住字号 × 52 + 1rem（Mac 默认 768px、约 52 汉字）；
@@ -5921,6 +5960,10 @@ select:focus-visible {
   border-radius: 10px;
   border: 1px solid var(--color-hairline);
   background-color: color-mix(in srgb, var(--color-l1) 2.5%, transparent);
+}
+/* 概览卡也会出现在沉浸阅读、并排的窄栏里：按对话栏宽度改成两列，不按窗口宽度判 */
+@container chat-host (max-width: 420px) {
+  .ccode-ov-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .ccode-ov-heatmap {
   display: grid;

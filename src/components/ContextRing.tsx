@@ -489,7 +489,7 @@ export default function ContextRing({
         {hasWindow ? (
           <>
             <MicroRing ratio={visRatio} trackColor={warn ? undefined : trackColor} />
-            {showPercent && <span className="text-micro font-normal tabular-nums">{pct}%</span>}
+            {showPercent && <span className="ccode-meta-num text-micro font-normal tabular-nums">{pct}%</span>}
           </>
         ) : (
           <span className="text-micro font-normal tabular-nums text-l3">

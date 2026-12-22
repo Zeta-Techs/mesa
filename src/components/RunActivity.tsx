@@ -80,7 +80,7 @@ export function RunActivityButton({
           const r = e.currentTarget.getBoundingClientRect();
           setAnchor({ left: r.left, top: r.bottom + 6 });
         }}
-        className={`flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro transition-colors hover:bg-hover hover:text-l1 ${
+        className={`ccode-fit-run flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2 text-micro transition-colors hover:bg-hover hover:text-l1 ${
           summary.tone === "confirm" ? "text-warn-text" : "text-l3"
         }`}
       >

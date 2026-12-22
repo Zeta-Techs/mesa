@@ -2032,14 +2032,14 @@ export default function ChatSurface({
         ]
           .filter(Boolean)
           .join("\n")}
-        className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+        className="flex min-w-0 cursor-pointer items-center gap-1.5 overflow-hidden rounded-md px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
       >
         <span className="flex min-w-0 items-center gap-1 text-l2">
           <GitBranch size={11} strokeWidth={1.6} aria-hidden="true" className="shrink-0" />
-          <span className="min-w-0 max-w-[10rem] truncate">{git.branch || "HEAD"}</span>
+          <span className="ccode-meta-num min-w-0 max-w-[10rem] truncate">{git.branch || "HEAD"}</span>
         </span>
         {git.files.length > 0 && (
-          <span className="flex shrink-0 items-center gap-1 font-mono tabular-nums">
+          <span className="ccode-meta-cwd flex shrink-0 items-center gap-1 font-mono tabular-nums">
             <span className="text-add">+{git.add}</span>
             <span className="text-del">−{git.del}</span>
           </span>
@@ -2098,7 +2098,7 @@ export default function ChatSurface({
       ) : (
         <>
           {cwd && (
-            <span className="flex min-w-0 items-center gap-1 px-1 text-micro text-l3" title={cwd}>
+            <span className="ccode-meta-cwd flex min-w-0 items-center gap-1 px-1 text-micro text-l3" title={cwd}>
               <Folder size={11} strokeWidth={1.6} aria-hidden="true" className="shrink-0 text-l4" />
               <span className="min-w-0 max-w-[10rem] truncate">{cwdLabel}</span>
             </span>
@@ -2297,7 +2297,7 @@ export default function ChatSurface({
   const metaRight = (
     <>
       {launchPick?.autoNote && (
-        <span className="shrink-0 animate-pulse-brief text-micro text-l4">{launchPick.autoNote}</span>
+        <span className="ccode-meta-cwd shrink-0 animate-pulse-brief text-micro text-l4">{launchPick.autoNote}</span>
       )}
       {showStatusMeta ? inlineContextRing : null}
       {showStatusMeta ? quotaRing : null}

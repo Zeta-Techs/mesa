@@ -260,7 +260,7 @@ export default function ChatPermissionBadge({
         title={live?.busy ? `${explain}\n正在生成，等这一轮结束再换权限` : explain}
       >
         <PermissionGlyph tier={current} />
-        {label}
+        <span className="ccode-meta-perm">{label}</span>
       </span>
     );
   }
@@ -271,6 +271,7 @@ export default function ChatPermissionBadge({
         type="button"
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-label={`权限：${label}`}
         onClick={() => setOpen((v) => !v)}
         title={
           inSession
@@ -282,7 +283,7 @@ export default function ChatPermissionBadge({
         className={`${chip} hover:bg-hover hover:text-l1 ${open ? "bg-hover" : ""}`}
       >
         <PermissionGlyph tier={current} />
-        {label}
+        <span className="ccode-meta-perm">{label}</span>
       </button>
       {open && (
         <div
