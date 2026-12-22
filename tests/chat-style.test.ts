@@ -120,7 +120,11 @@ test("CSS：聊天字号阶梯都从 --ccode-chat-fs 取比例，Windows 不被 
   const win = css.slice(css.indexOf('[data-platform="windows"] .md-chat {'));
   assert.match(win.slice(0, win.indexOf("}")), /font-family: var\(--ccode-chat-ff/);
   // 栏宽按字数并随宽屏容器温和舒展（常规窗口守 52 字，宽屏 / 全屏按 48cqi 舒展到约 68 字）
-  assert.match(css, /\.ccode-chat-host \{\s*container-type: inline-size;\s*\}/);
+  assert.match(css, /\.ccode-chat-host \{\s*container: chat-host \/ inline-size;\s*\}/);
+  // 输入框底栏按对话栏宽度逐级收起，不按窗口宽度判
+  for (const cls of ["cwd", "num", "perm"]) {
+    assert.match(css, new RegExp(`@container chat-host \\(max-width: \\d+px\\) \\{[^@]*\\.ccode-meta-${cls} \\{ display: none; \\}`));
+  }
   assert.match(
     css,
     /\.ccode-chat-column \{\s*max-width: clamp\(\s*calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* 52 \+ 1rem\),\s*48cqi,\s*calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* 68 \+ 1rem\)\s*\);/,
