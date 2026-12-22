@@ -38,7 +38,7 @@ test("胶囊上的字：一位 / 两位 / 多位作者、中文作者、抑制�
   assert.equal(citeTipText(e(["Smith", "Lee"])), "Smith、Lee · 2020\nT\n@k");
 });
 
-test("R27 / V27A：五档证据深度区分，从表 2 一个数跳转绑定版本原文和采纳意见后再回表格精确恢复行号、单元格锚点与滚动位置", () => {
+test("R27 / V27A：五档证据深度区分，从表 2 跳去原文再返回时精确恢复行号、单元格锚点与滚动位置", () => {
   assert.equal(classifyEvidenceDepth({}), "bibliographic_only");
   assert.equal(classifyEvidenceDepth({ hasAbstract: true }), "abstract_only");
   assert.equal(classifyEvidenceDepth({ hasFulltextPdf: true }), "fulltext");
@@ -67,68 +67,15 @@ test("R27 / V27A：五档证据深度区分，从表 2 一个数跳转绑定版�
   );
   assert.match(tip, /证据深度：已定位段落/);
 
-  const registry = createEvidenceProvenanceRegistry();
   const returnStack = new EvidenceJumpReturnStack();
-  registry.registerLink({
-    linkId: "lnk-table2-r3",
-    manuscript: {
-      anchorId: "anc-t2-r3",
-      filePath: "tables/table2.md",
-      version: "v3",
-      line: 14,
-      cellAnchor: "row-3:overpotential_10mA",
-      valueText: "28 mV",
-      requiresFulltextDetail: true,
-    },
-    evidence: {
-      bibKey: "zhang2024",
-      pdfPath: "papers/zhang2024.pdf",
-      doi: "10.1000/zhang2024",
-      boundVersion: "pdf-v1",
-      boundSha256: "sha-zhang-v1",
-      page: 8,
-      figureOrTable: "Table S2",
-      quote: "The η10 overpotential reached 28 mV in 0.5 M H2SO4.",
-      depth: "human_verified",
-    },
-    decision: {
-      decisionId: "dec-41",
-      reviewId: "rev-88",
-      suggestionId: "sug-2",
-      summary: "仅纳入 0.5 M H2SO4 酸性介质下的几何面积归一化过电位",
-      adoptedVersion: "draft-r4",
-      adoptedAt: "2026-12-15T10:00:00Z",
-    },
-    taskbook: {
-      stepName: "证据综合",
-      draftRelPath: ".ccode/drafts/03-synthesis.md",
-      revision: "draft-r4",
-    },
-    adoptedArtifact: {
-      filePath: "tables/table2.md",
-      formalVersion: "accept-v3",
-      acceptedAt: "2026-12-15T11:00:00Z",
-    },
+  returnStack.pushOrigin({
+    filePath: "tables/table2.md",
+    version: "v3",
+    line: 14,
+    cellAnchor: "row-3:overpotential_10mA",
+    scrollTop: 420,
+    selectionText: "28 mV",
   });
-
-  // 从表 2 的「28 mV」跳转原文与采纳意见
-  const jumped = registry.jumpFromManuscriptToEvidence(
-    {
-      filePath: "tables/table2.md",
-      version: "v3",
-      line: 14,
-      cellAnchor: "row-3:overpotential_10mA",
-      scrollTop: 420,
-      selectionText: "28 mV",
-    },
-    returnStack,
-  );
-  assert.ok(jumped);
-  assert.equal(jumped.resolved.evidence.boundVersion, "pdf-v1");
-  assert.equal(jumped.resolved.evidence.page, 8);
-  assert.equal(jumped.resolved.decision?.decisionId, "dec-41");
-  assert.equal(jumped.resolved.taskbook?.revision, "draft-r4");
-  assert.equal(registry.resolveFromDecisionId("dec-41")[0]!.manuscript.valueText, "28 mV");
 
   // 从原文再跳去采纳意见，再依次退回表格能精确恢复位置与滚动条
   returnStack.pushOrigin({

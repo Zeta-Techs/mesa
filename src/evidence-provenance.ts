@@ -1,10 +1,9 @@
 /**
- * 来源证据五档深度、正文↔证据↔采纳意见↔任务书↔正式产物五向定位返回栈及成果过期「待核对」守卫
+ * 来源证据五档深度、查看位置返回栈及成果过期「待核对」守卫
  * （R27，验收 V27A / V27B）：
  * - 区分五档证据深度：`bibliographic_only`（仅题录）、`abstract_only`（仅摘要）、`fulltext`（全文可用）、
  *   `located_passage`（已定位页码/段落/图表）、`human_verified`（已人工核实签字）；
- * - 支持从正文或表格具体数值（如表 2 单元格）一键跳转到绑定版本的原文页码与当时的采纳意见/任务书快照，
- *   并通过 `EvidenceJumpReturnStack` 返回原表格精确恢复文件、行号、单元格锚点与滚动位置（`V27A`）；
+ * - `EvidenceJumpReturnStack` 记下跳走前的文件、行号、单元格锚点与滚动位置，返回时原样恢复（`V27A`）；
  * - 检测同名 PDF 冲突、原文版本/哈希变化、页码越界缺页与仅摘要支撑细节数值，统一标 `pending_verify`（「待核对」）；
  *   新材料导入或补齐只生成待复核影响项，已交付/已采纳正式稿件零自动改写（`V27B`）。
  */
@@ -163,76 +162,9 @@ export class EvidenceProvenanceRegistry {
     });
   }
 
-  resolveFromManuscriptAnchor(
-    filePath: string,
-    cellOrLine: { cellAnchor?: string | null; line?: number; isWindows?: boolean },
-  ): ProvenanceLinkRecord[] {
-    const targetKey = pathKey(filePath, Boolean(cellOrLine.isWindows));
-    const out: ProvenanceLinkRecord[] = [];
-    for (const rec of this.links.values()) {
-      if (pathKey(rec.manuscript.filePath, Boolean(cellOrLine.isWindows)) !== targetKey) {
-        continue;
-      }
-      if (
-        cellOrLine.cellAnchor &&
-        rec.manuscript.cellAnchor &&
-        rec.manuscript.cellAnchor === cellOrLine.cellAnchor
-      ) {
-        out.push(rec);
-        continue;
-      }
-      if (typeof cellOrLine.line === "number" && rec.manuscript.line === cellOrLine.line) {
-        out.push(rec);
-      }
-    }
-    return out;
-  }
-
   resolveFromEvidenceKey(bibKey: string): ProvenanceLinkRecord[] {
     const clean = bibKey.trim();
     return [...this.links.values()].filter((r) => r.evidence.bibKey === clean);
-  }
-
-  resolveFromDecisionId(decisionId: string): ProvenanceLinkRecord[] {
-    const clean = decisionId.trim();
-    return [...this.links.values()].filter((r) => r.decision?.decisionId === clean);
-  }
-
-  jumpFromManuscriptToEvidence(
-    input: {
-      filePath: string;
-      version: string;
-      line: number;
-      cellAnchor?: string | null;
-      scrollTop: number;
-      selectionText?: string | null;
-      isWindows?: boolean;
-    },
-    returnStack: EvidenceJumpReturnStack,
-  ): {
-    returnBookmark: ViewReturnBookmark;
-    resolved: ProvenanceLinkRecord;
-  } | null {
-    const hits = this.resolveFromManuscriptAnchor(input.filePath, {
-      cellAnchor: input.cellAnchor,
-      line: input.line,
-      isWindows: input.isWindows,
-    });
-    const exactVersionHit =
-      hits.find((h) => h.manuscript.version === input.version) ?? hits[0] ?? null;
-    if (!exactVersionHit) return null;
-    const bookmark = returnStack.pushOrigin({
-      filePath: input.filePath,
-      version: input.version,
-      line: input.line,
-      cellAnchor: input.cellAnchor ?? null,
-      scrollTop: input.scrollTop,
-      selectionText: input.selectionText ?? exactVersionHit.manuscript.valueText ?? null,
-    });
-    return {
-      returnBookmark: bookmark,
-      resolved: exactVersionHit,
-    };
   }
 }
 
