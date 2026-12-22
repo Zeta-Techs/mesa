@@ -1656,7 +1656,7 @@ export const useAppStore = create<AppState>((set, get) => {
       return;
     }
     if (get().projectKinds[pathKey(path, IS_WINDOWS)] === "chat") {
-      toast("这个文件夹只装对话，没有项目助手；请一个专家团进来才有");
+      toast("这个文件夹只装对话，没有项目助手；在模板库给它选一套模板后就有");
       return;
     }
     safeLocalSet(LAST_ASSISTANT_PROJECT_KEY, path);

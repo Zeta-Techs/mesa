@@ -358,7 +358,7 @@ const CANONICAL_BUILTIN_TOOLS: &[CanonicalToolMeta] = &[
         category: "proposal",
         permission_key: "allow_collab_proposals",
         requires_approval: true,
-        manual_entry: "侧栏「专家团」或项目「岗位」面板",
+        manual_entry: "侧栏「模板库」或项目「岗位」面板",
         short_desc: "起草项目顾问或专家卡片，须经用户确认才写入 .ccode/experts/",
         assistant_only: false,
         main_chat_only: false,

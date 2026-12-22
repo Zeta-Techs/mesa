@@ -292,7 +292,7 @@ export function resolveCurrentAssistantTarget(): AssistantTargetResolution {
 export function toastNoAssistantProject(reason: "no-project" | "no-team"): void {
   toast(
     reason === "no-team"
-      ? "还没有请专家团的项目：打开项目后点「请专家团进来」，就能用项目助手"
+      ? "还没有套用模板的项目：先在模板库给项目选一套模板，就能用项目助手"
       : "还没有项目：先添加一个项目，项目助手才有东西可看",
     "info",
   );

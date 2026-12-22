@@ -36,12 +36,12 @@ export function projectKindWithoutGoals(input: {
   return null;
 }
 
-/** 新建项目与项目设置里的「项目类型」选项（work_mode 原值；2026-12-06 默认普通项目、按需请专家团，不再主动推编程/工作模式） */
+/** 新建项目与项目设置里的「项目类型」选项（work_mode 原值；2026-12-06 默认普通项目、按需套模板，不再主动推编程/工作模式） */
 export type TeamChoice = "chat" | "research" | "coding" | "office";
 
 export const TEAM_CHOICE_LABEL: Record<TeamChoice, string> = {
   chat: "普通项目",
-  research: "专家团",
+  research: "科研项目",
   coding: "代码项目",
   office: "日常工作",
 };

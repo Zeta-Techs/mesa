@@ -38,11 +38,12 @@ import {
   buildRoleTeams,
   MEMBER_BOUNDARY_NEVER_LINE,
   ROLE_TEAM_BOUNDARY_LINE,
+  teamStatLine,
   teamTagline,
   type ExpertTeamViewModel,
 } from "../expert-teams";
 
-/** 团卡图标：内置几套各一枚，岗位团用研发/交付图标，我的团用成员图标 */
+/** 模板卡图标：内置几套各一枚，岗位协作用研发/交付图标，我的任务用成员图标 */
 const TEAM_ICON: Record<string, typeof Users> = {
   review: BookOpen,
   "research-paper": FlaskConical,
@@ -58,6 +59,74 @@ const MAX_TEAM_CHIPS = 5;
 function teamIconOf(team: ExpertTeamViewModel): typeof Users {
   if (team.source === "role") return TEAM_ICON[team.id] ?? Users;
   return (team.builtin && TEAM_ICON[team.builtin.id]) || Users;
+}
+
+/** 左栏模板卡：名字、一句用途、步骤（或岗位）链。人数、要你动手几件等只在右侧详情写一次 */
+function TeamCard({
+  team,
+  selected,
+  badge,
+  matchedDeliverables,
+  onSelect,
+}: {
+  team: ExpertTeamViewModel;
+  selected: boolean;
+  badge?: string | null;
+  matchedDeliverables: readonly string[];
+  onSelect: () => void;
+}) {
+  const TeamIcon = teamIconOf(team);
+  const isRole = team.source === "role";
+  const shown = isRole ? team.members : team.members.slice(0, MAX_TEAM_CHIPS);
+  return (
+    <li className="min-w-0">
+      <button
+        type="button"
+        data-team-card={team.id}
+        aria-pressed={selected}
+        onClick={onSelect}
+        className={`ccode-well flex h-full w-full cursor-pointer flex-col rounded-xl border border-hairline p-3.5 text-left text-xs transition-colors ${
+          selected ? "ccode-team-card-sel" : "hover:bg-hover/40"
+        }`}
+      >
+        <div className="flex items-start gap-2.5">
+          <span className="ccode-team-tile flex size-9 shrink-0 items-center justify-center rounded-xl">
+            <TeamIcon size={17} strokeWidth={1.7} aria-hidden="true" />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-center justify-between gap-2">
+              <h3 className="truncate text-sm font-semibold text-l1">{team.name}</h3>
+              {badge && <span className="shrink-0 text-micro text-l3">{badge}</span>}
+            </div>
+            <p className="mt-0.5 truncate text-xs text-l3" title={team.deliverableSummary}>
+              {teamTagline(team)}
+            </p>
+            {matchedDeliverables.length > 0 && (
+              <p className="mt-1 truncate text-micro text-ok-text">
+                交付：{matchedDeliverables.slice(0, 2).join("、")}
+              </p>
+            )}
+          </div>
+        </div>
+        <div
+          className="mt-2.5 flex flex-wrap items-center text-micro leading-5 text-l3"
+          title={team.members.map((m) => m.name).join(isRole ? " · " : " → ")}
+        >
+          {shown.map((m, idx) => (
+            <span key={`${team.id}:${m.stepIndex}`} className="inline-flex items-center">
+              <span>{m.shortName}</span>
+              {idx < shown.length - 1 && (
+                <span className="mx-1 text-l4" aria-hidden="true">{isRole ? "·" : "→"}</span>
+              )}
+            </span>
+          ))}
+          {team.members.length > shown.length && (
+            <span className="ml-1.5 text-l4">… 共 {team.members.length} 步</span>
+          )}
+        </div>
+      </button>
+    </li>
+  );
 }
 
 /** 「审稿人（只读）· 说明」拆成两行：名字一行、说明一行 */
@@ -105,16 +174,16 @@ const SOURCE_FILTERS: readonly { key: TeamSourceFilter; label: string }[] = [
 ];
 
 /**
- * 专家团页（P1w，docs/design-expert-roster.md §25，取代旧工作台页；2026-12-04 方向 A 改版）：
+ * 模板库页（P1w，docs/design-expert-roster.md §25，取代旧工作台页；2026-12-04 方向 A 改版，2026-12-22 统一叫「模板」并精简）：
  * - 顶部：PageHeader + 无项目时的首次使用引导条；
- * - 主体左列：双列紧凑内置 6 团（无重复按钮、以轻箭头接力链呈现）+ 我的团（复用 MyPacksSection）+ 不套研究流程三张小卡；
- * - 主体右栏：常驻「团档案」，按视口自然延展不提前截断，含三项概览、投稿/返修开关、带一句职责的成员接力线、只读审稿人、
- *   纯文字点分隔的全程设定、可展开的成员边界与默认可办事项，以及底部固定主操作栏（用这个团开项目 / 请进已有项目）。
+ * - 主体左列：研究流程（按步骤接力）+ 岗位协作（并行）+ 我的任务（复用 MyPacksSection），卡上只留名字、用途和步骤链；
+ * - 主体右栏：常驻「模板详情」，内部独立滚动，含一行概况、投稿/返修开关、步骤分工、只读审稿人、
+ *   贯穿全程要你定的设定、可展开的边界与默认可办事项，底部固定主操作（用这个模板开项目 / 用到已有项目）。
  */
 export default function ExpertTeamsPage({ visible = true }: { visible?: boolean }) {
   const projectPaths = useAppStore((s) => s.projectPaths);
   const setPage = useAppStore((s) => s.setPage);
-  // 从侧栏对话文件夹点「请专家团进来…」过来：右栏底栏三项独立动作预选这个文件夹
+  // 从只装对话的文件夹点「选模板…」过来：右栏底栏三项独立动作预选这个文件夹
   const teamTarget = useAppStore((s) => s.teamTargetProject);
   const setTeamTarget = useAppStore((s) => s.setTeamTargetProject);
   const activeContextProjectPath = useAppStore((s) => s.contextLabel?.projectPath ?? null);
@@ -135,7 +204,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     action: TeamIndependentActionKind;
     team: ExpertTeamViewModel;
   } | null>(null);
-  /** 右栏展开看细节的那位负责人（换团就收起） */
+  /** 右栏展开看细节的那位负责人（换模板就收起） */
   const [openMember, setOpenMember] = useState<number | null>(null);
   /** 右栏底部两项通用治理说明默认折叠为一行，避免挤占成员与全程设定版面 */
   const [boundaryOpen, setBoundaryOpen] = useState(false);
@@ -274,7 +343,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       });
       await reloadPacks();
       if (saved?.id) setSelectedId(`pack:${saved.id}`);
-      setNotice(`已另存为我的团「${name}」，后续改流程后可再同名保存覆盖。`);
+      setNotice(`已另存为我的任务「${name}」，后续改流程后可再同名保存覆盖。`);
     } catch (reason) {
       setError(String(reason));
     }
@@ -301,6 +370,10 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
       stale = true;
     };
   }, [visible]);
+
+  function matchedDeliverablesOf(id: string): readonly string[] {
+    return searchQuery.trim() ? (matchById.get(id)?.matchedDeliverables ?? []) : [];
+  }
 
   function selectTeam(id: string) {
     setSelectedId(id);
@@ -331,7 +404,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     setPage(preferMcp ? "mcp" : "skills");
   }
 
-  /** 「用这个团开项目」：打开同一个新建项目弹框，预选对应类型与这一套团 */
+  /** 「用这个模板开项目」：打开同一个新建项目弹框，预选对应类型与这一套模板 */
   function openTeamNewProject(team: ExpertTeamViewModel) {
     if (team.deskPaneCount && team.pack) {
       void openPackDesk(team.pack, useAppStore.getState().contextLabel?.projectPath ?? undefined)
@@ -350,7 +423,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
     <PageFrame width="wide" fill>
       <PageHeader
         title="模板库"
-        meta="研究流程模板、岗位协作预设与我的任务包"
+        meta="挑一套模板开项目，或用到已有项目"
       />
 
       {/* §25.4 首次使用引导：只在还没有任何项目时出现 */}
@@ -375,7 +448,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
 
       {teamTarget && (
         <NoticeBar className="mb-3 shrink-0" onDismiss={() => setTeamTarget(null)}>
-          正在为「{teamTarget.name}」挑选专家或模板：点左边的团查看职责，在右栏底部分别选择「临时使用」「保存到项目」或「变更研究流程」。关掉本条项目照旧。
+          正在为「{teamTarget.name}」挑模板：点左边的模板看分工，再在右侧底部选「临时使用」「保存到项目」或「变更研究流程」。关掉这条提示，项目不会有任何改动。
         </NoticeBar>
       )}
 
@@ -394,10 +467,10 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           <input
             type="search"
             data-testid="expert-team-search-input"
-            aria-label="搜索专家、职责、交付物"
+            aria-label="搜索模板、职责或交付物"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="搜索专家、研究目标、职责或交付物…"
+            placeholder="搜索模板、研究目标、职责或交付物…"
             className={`${fieldClass} pl-8`}
           />
         </div>
@@ -436,18 +509,18 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
         data-narrow-pane={narrowPane}
         className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pb-5 lg:flex-row lg:overflow-hidden lg:pb-0"
       >
-        {/* 左列：独立滚动的双列内置团（3×2）+ 我的团；窄屏切详情时隐藏但保留状态 */}
+        {/* 左列：独立滚动的双列模板卡 + 我的任务；窄屏切详情时隐藏但保留状态 */}
         <div
           className={`ccode-team-list-col min-w-0 flex-1 space-y-6 px-0.5 pt-0.5 lg:block lg:min-h-0 lg:overflow-y-auto lg:pb-6 lg:pr-1 ${
             narrowPane === "detail" ? "hidden" : "block"
           }`}
         >
-          {searchMatches.length === 0 && (
+          {searchMatches.length === 0 && (searchQuery.trim() || sourceFilter === "recent") && (
             <div
               data-testid="expert-team-empty-search"
               className="rounded-xl border border-hairline bg-inset/40 px-4 py-6 text-center text-xs text-l3"
             >
-              没有匹配当前筛选与交付物关键词的专家团。
+              {searchQuery.trim() ? "没有找到匹配的模板。" : "还没有最近用过的模板。"}
               <button
                 type="button"
                 onClick={() => {
@@ -461,191 +534,64 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
             </div>
           )}
 
-          {/* 1. 科研专家团（按阶段接力的 6 套研究流程） */}
-          {(sourceFilter === "all" || sourceFilter === "builtin" || visibleBuiltinTeams.length > 0) && (
-          <section aria-label="科研专家团">
+          {/* 1. 研究流程（按步骤接力的 6 套） */}
+          {visibleBuiltinTeams.length > 0 && (
+          <section aria-label="研究流程">
             <div className="mb-2 flex items-baseline justify-between gap-2">
-              <h2 className="text-xs font-medium text-l2">科研专家团</h2>
-              <span className="text-micro text-l3">{visibleBuiltinTeams.length} 套流程模板 · 按阶段接力</span>
+              <h2 className="text-xs font-medium text-l2">研究流程</h2>
+              <span className="text-micro text-l3" title={UNTESTED_TEMPLATE_HINT}>
+                一步接一步做 · 只有标「已实测」的在真实课题上走完过
+              </span>
             </div>
             <ul className="ccode-team-grid">
-              {visibleBuiltinTeams.map((team) => {
-                const selected = team.id === selectedTeam?.id;
-                const isSub = team.builtin?.id === "submission-rebuttal";
-                const TeamIcon = teamIconOf(team);
-                const shownMembers = team.members.slice(0, MAX_TEAM_CHIPS);
-                const extraCount = team.members.length - shownMembers.length;
-                const hit = matchById.get(team.id);
-                return (
-                  <li key={team.id} className="min-w-0">
-                    <button
-                      type="button"
-                      data-team-card={team.id}
-                      aria-pressed={selected}
-                      onClick={() => selectTeam(team.id)}
-                      className={`ccode-well flex h-full w-full cursor-pointer flex-col rounded-xl border border-hairline p-3.5 text-left text-xs transition-all ${
-                        selected ? "ccode-team-card-sel" : "hover:bg-hover/40"
-                      }`}
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <span
-                          data-selected={selected ? "true" : undefined}
-                          className="ccode-team-tile flex size-9 shrink-0 items-center justify-center rounded-xl transition-colors"
-                        >
-                          <TeamIcon size={17} strokeWidth={1.7} aria-hidden="true" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <h3 className="truncate text-sm font-semibold text-l1">{team.name}</h3>
-                            {!team.fieldTested && (
-                              <span
-                                title={UNTESTED_TEMPLATE_HINT}
-                                className="shrink-0 text-micro text-l4"
-                              >
-                                {UNTESTED_TEMPLATE_BADGE}
-                              </span>
-                            )}
-                          </div>
-                          <p className="mt-0.5 truncate text-xs text-l3" title={team.deliverableSummary}>
-                            {teamTagline(team)}
-                          </p>
-                          {searchQuery.trim() && (hit?.matchedDeliverables.length ?? 0) > 0 && (
-                            <p className="mt-1 truncate text-micro text-ok-text">
-                              交付：{hit!.matchedDeliverables.slice(0, 2).join("、")}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* 轻箭头接力链：替代满屏同款灰底小标签，直观传达团队分工顺序 */}
-                      <div
-                        className="mt-3 flex flex-wrap items-center border-t border-hairline/70 pt-2.5 text-micro leading-5 text-l2"
-                        title={team.members.map((m) => m.name).join(" → ")}
-                      >
-                        {shownMembers.map((m, idx) => (
-                          <span key={`${team.id}:${m.stepIndex}`} className="inline-flex items-center">
-                            <span>{m.shortName}</span>
-                            {idx < shownMembers.length - 1 && (
-                              <span className="mx-1 text-l4/75" aria-hidden="true">→</span>
-                            )}
-                          </span>
-                        ))}
-                        {extraCount > 0 && (
-                          <span className="ml-1.5 text-l4">… 共 {team.members.length} 步</span>
-                        )}
-                      </div>
-
-                      <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-micro text-l4">
-                        <span
-                          className="inline-flex min-w-0 items-center gap-1"
-                          title={team.reviewerLine}
-                        >
-                          <Users size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-                          <span className="truncate">
-                            {team.members.length} 位负责人 + 审稿人
-                            {team.humanTaskTotal > 0 ? ` · 要你动手 ${team.humanTaskTotal} 件` : ""}
-                          </span>
-                        </span>
-                        {isSub ? (
-                          <span className="shrink-0 text-micro text-l3">
-                            {submissionMode === "initial" ? "首投" : `返修第${submissionRound}轮`}
-                          </span>
-                        ) : selected ? (
-                          <Check size={13} strokeWidth={2.2} className="shrink-0 text-cta-bd" aria-hidden="true" />
-                        ) : null}
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
+              {visibleBuiltinTeams.map((team) => (
+                <TeamCard
+                  key={team.id}
+                  team={team}
+                  selected={team.id === selectedTeam?.id}
+                  badge={
+                    team.builtin?.id === "submission-rebuttal"
+                      ? submissionMode === "initial"
+                        ? "首投"
+                        : `返修第${submissionRound}轮`
+                      : team.fieldTested
+                        ? "已实测"
+                        : null
+                  }
+                  matchedDeliverables={matchedDeliverablesOf(team.id)}
+                  onSelect={() => selectTeam(team.id)}
+                />
+              ))}
             </ul>
           </section>
           )}
 
-          {/* 2. 项目专家团（按岗位并行分工：软件研发 / 项目策划与交付） */}
-          {(sourceFilter === "all" || sourceFilter === "builtin" || visibleRoleTeams.length > 0) && (
-          <section aria-label="项目专家团">
+          {/* 2. 岗位协作（并行分工：软件研发 / 项目策划与交付） */}
+          {visibleRoleTeams.length > 0 && (
+          <section aria-label="岗位协作">
             <div className="mb-2 flex items-baseline justify-between gap-2">
-              <h2 className="text-xs font-medium text-l2">项目专家团</h2>
-              <span className="text-micro text-l3">{visibleRoleTeams.length} 套岗位团 · 并行协作</span>
+              <h2 className="text-xs font-medium text-l2">岗位协作</h2>
+              <span className="text-micro text-l3">几个岗位同时做</span>
             </div>
             <ul className="ccode-team-grid">
-              {visibleRoleTeams.map((team) => {
-                const selected = team.id === selectedTeam?.id;
-                const TeamIcon = teamIconOf(team);
-                const workCount = team.members.filter((m) => m.expertRole === "specialist").length;
-                const advCount = team.members.length - workCount;
-                const hit = matchById.get(team.id);
-                return (
-                  <li key={team.id} className="min-w-0">
-                    <button
-                      type="button"
-                      data-team-card={team.id}
-                      aria-pressed={selected}
-                      onClick={() => selectTeam(team.id)}
-                      className={`ccode-well flex h-full w-full cursor-pointer flex-col rounded-xl border border-hairline p-3.5 text-left text-xs transition-all ${
-                        selected ? "ccode-team-card-sel" : "hover:bg-hover/40"
-                      }`}
-                    >
-                      <div className="flex items-start gap-2.5">
-                        <span
-                          data-selected={selected ? "true" : undefined}
-                          className="ccode-team-tile flex size-9 shrink-0 items-center justify-center rounded-xl transition-colors"
-                        >
-                          <TeamIcon size={17} strokeWidth={1.7} aria-hidden="true" />
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <h3 className="truncate text-sm font-semibold text-l1">{team.name}</h3>
-                            <span className="shrink-0 text-micro text-l4">
-                              {team.workMode === "coding" ? "Git 分支并行" : "隔离目录并行"}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 truncate text-xs text-l3" title={team.description}>
-                            {teamTagline(team)}
-                          </p>
-                          {searchQuery.trim() && (hit?.matchedDeliverables.length ?? 0) > 0 && (
-                            <p className="mt-1 truncate text-micro text-ok-text">
-                              交付：{hit!.matchedDeliverables.slice(0, 2).join("、")}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                      <div className="mt-3 flex flex-wrap items-center border-t border-hairline/70 pt-2.5 text-micro leading-5 text-l2">
-                        {team.members.map((m, idx) => (
-                          <span key={`${team.id}:${m.stepIndex}`} className="inline-flex items-center">
-                            <span>{m.shortName}</span>
-                            {idx < team.members.length - 1 && (
-                              <span className="mx-1 text-l4/75" aria-hidden="true">·</span>
-                            )}
-                          </span>
-                        ))}
-                      </div>
-                      <div className="mt-auto flex items-center justify-between gap-2 pt-2.5 text-micro text-l4">
-                        <span className="inline-flex min-w-0 items-center gap-1">
-                          <Users size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
-                          <span className="truncate">
-                            {workCount} 位动手专家 + {advCount} 位只读顾问
-                          </span>
-                        </span>
-                        {selected && (
-                          <Check size={13} strokeWidth={2.2} className="shrink-0 text-cta-bd" aria-hidden="true" />
-                        )}
-                      </div>
-                    </button>
-                  </li>
-                );
-              })}
+              {visibleRoleTeams.map((team) => (
+                <TeamCard
+                  key={team.id}
+                  team={team}
+                  selected={team.id === selectedTeam?.id}
+                  matchedDeliverables={matchedDeliverablesOf(team.id)}
+                  onSelect={() => selectTeam(team.id)}
+                />
+              ))}
             </ul>
           </section>
           )}
 
-          {/* 3. 我的团（复用 MyPacksSection，点卡片即可切到右栏预览团档案） */}
-          {(sourceFilter === "all" || sourceFilter === "mine" || visiblePacks.length > 0) && (
-          <section aria-label="我的团">
+          {/* 3. 我的任务（复用 MyPacksSection，点卡片即可切到右栏看详情） */}
+          {(visiblePacks.length > 0 || (!searchQuery.trim() && (sourceFilter === "all" || sourceFilter === "mine"))) && (
+          <section aria-label="我的任务">
             <MyPacksSection
-              title="我的团"
-              emptyText="还没有。选一套科研团在右栏点「另存为我的版本」；别人导出的团点右边「导入…」。"
+              emptyText="还没有。选一套研究流程，在右侧点「另存为我的版本」；别人导出的 zip 点「导入…」。"
               className=""
               packs={visiblePacks}
               currents={currents}
@@ -665,41 +611,29 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           )}
         </div>
 
-        {/* 右栏：常驻团档案，宽屏自然填满页头以下视口高度、内部独立滚动，主操作始终稳贴底边 */}
+        {/* 右栏：常驻模板详情，宽屏自然填满页头以下视口高度、内部独立滚动，主操作始终稳贴底边 */}
         {selectedTeam && (
           <div
             className={`w-full shrink-0 flex-col pt-0.5 lg:flex lg:h-full lg:min-h-0 lg:w-[360px] lg:pb-5 xl:w-[404px] ${
               narrowPane === "list" ? "hidden lg:flex" : "flex"
             }`}
           >
-            <div className="mb-2.5 flex shrink-0 items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                {narrowPane === "detail" && (
-                  <button
-                    type="button"
-                    data-testid="expert-team-back-to-list"
-                    onClick={() => setNarrowPane("list")}
-                    className={`${rowActionClass} gap-1 lg:hidden`}
-                  >
-                    <ArrowLeft size={12} strokeWidth={1.8} aria-hidden="true" />
-                    返回列表
-                  </button>
-                )}
-                <h2 className="text-micro font-medium text-l3">团档案</h2>
-              </div>
-              <span className="text-micro text-l4">
-                {selectedTeam.source === "pack"
-                  ? "我的团"
-                  : selectedTeam.source === "role"
-                    ? "项目专家团"
-                    : "科研专家团"}
-              </span>
-            </div>
+            {narrowPane === "detail" && (
+              <button
+                type="button"
+                data-testid="expert-team-back-to-list"
+                onClick={() => setNarrowPane("list")}
+                className={`${rowActionClass} mb-2.5 shrink-0 gap-1 self-start lg:hidden`}
+              >
+                <ArrowLeft size={12} strokeWidth={1.8} aria-hidden="true" />
+                返回列表
+              </button>
+            )}
             <aside
-              aria-label={`${selectedTeam.name} 团档案`}
+              aria-label={`${selectedTeam.name} 模板详情`}
               className="ccode-well flex flex-col overflow-hidden rounded-xl border border-hairline text-xs lg:min-h-0 lg:flex-1"
             >
-              {/* 档案头部：简洁不重复左卡，放另存为、三栏概览与投稿/返修开关 */}
+              {/* 详情头部：另存为、一行概况与投稿/返修开关 */}
               <div className="shrink-0 border-b border-hairline p-4 pb-3.5">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0 flex-1">
@@ -736,50 +670,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                   )}
                 </div>
 
-                {/* 三栏概览数字 */}
-                {selectedTeam.source === "role" ? (
-                  <div className="mt-3 grid grid-cols-3 divide-x divide-hairline rounded-lg border border-hairline bg-canvas/65 py-2 text-center">
-                    <div className="px-1">
-                      <div className="text-sm font-semibold tabular-nums text-l1">
-                        {selectedTeam.members.filter((m) => m.expertRole === "specialist").length} 位
-                      </div>
-                      <div className="text-micro text-l4">动手专家</div>
-                    </div>
-                    <div className="px-1">
-                      <div className="text-sm font-semibold tabular-nums text-l1">
-                        {selectedTeam.members.filter((m) => m.expertRole !== "specialist").length} 位
-                      </div>
-                      <div className="text-micro text-l4">只读顾问</div>
-                    </div>
-                    <div className="px-1">
-                      <div className="text-sm font-semibold text-l1">
-                        {selectedTeam.workMode === "coding" ? "分支" : "目录"}
-                      </div>
-                      <div className="text-micro text-l4">隔离并行</div>
-                    </div>
-                  </div>
-                ) : (
-                  selectedTeam.deskPaneCount ? (
-                    <p className="mt-3 text-xs font-medium text-l2">协作桌 · {selectedTeam.deskPaneCount} 栏</p>
-                  ) : <div className="mt-3 grid grid-cols-3 divide-x divide-hairline rounded-lg border border-hairline bg-canvas/65 py-2 text-center">
-                    <div className="px-1">
-                      <div className="text-sm font-semibold tabular-nums text-l1">
-                        {selectedTeam.members.length} 位
-                      </div>
-                      <div className="text-micro text-l4">步骤负责人</div>
-                    </div>
-                    <div className="px-1">
-                      <div className="text-sm font-semibold tabular-nums text-l1">1 位</div>
-                      <div className="text-micro text-l4">只读审稿人</div>
-                    </div>
-                    <div className="px-1">
-                      <div className="text-sm font-semibold tabular-nums text-l1">
-                        {selectedTeam.humanTaskTotal} 件
-                      </div>
-                      <div className="text-micro text-l4">要你动手</div>
-                    </div>
-                  </div>
-                )}
+                <p className="mt-2 text-xs text-l2">{teamStatLine(selectedTeam)}</p>
 
                 {/* 投稿与返修专属阶段切换：只在此处出现，不和左卡只读步骤混淆 */}
                 {selectedTeam.builtin?.id === "submission-rebuttal" && (
@@ -836,17 +727,12 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                 )}
               </div>
 
-              {/* 档案主体：成员接力分工线 + 只读审稿人 + 贯穿全程要你定 + 可折叠治理说明 */}
+              {/* 详情主体：步骤分工线 + 只读审稿人 + 贯穿全程要你定 + 可折叠治理说明 */}
               <div className="ccode-rail-scroll min-h-0 flex-1 space-y-5 overflow-auto p-4">
                 <section>
-                  <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                    <h4 className="text-micro font-medium text-l3">
-                      {selectedTeam.source === "role" ? "岗位分工（并行协作）" : "成员与接力分工"}
-                    </h4>
-                    <span className="text-micro text-l4">
-                      {selectedTeam.source === "role" ? "点任意岗位看边界与交付" : "点任意成员看交付与待办"}
-                    </span>
-                  </div>
+                  <h4 className="mb-2.5 text-micro font-medium text-l3">
+                    {selectedTeam.source === "role" ? "岗位分工" : "步骤分工"}
+                  </h4>
                   <ol className="relative space-y-1">
                     {selectedTeam.members.map((m, i) => {
                       const open = openMember === m.stepIndex;
@@ -963,7 +849,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                     })}
                   </ol>
 
-                  {/* 科研团显示独立只读审稿人；项目岗位团显示协作方式说明 */}
+                  {/* 研究流程显示独立只读审稿人；岗位协作显示协作方式说明 */}
                   <div className="mt-2.5 flex items-start gap-2.5 rounded-lg border border-dashed border-hairline bg-inset/40 px-2.5 py-2">
                     <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-hairline bg-canvas text-l3">
                       <Eye size={12} strokeWidth={1.8} aria-hidden="true" />
@@ -1004,7 +890,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                   </section>
                 )}
 
-                {/* 成员共同边界 & 默认能自己办的事：岗位团仅展示并行边界，不串科研补检规则 */}
+                {/* 成员共同边界 & 默认能自己办的事：岗位协作仅展示并行边界，不串科研补检规则 */}
                 <section className="space-y-1.5 border-t border-hairline pt-3">
                   <div>
                     <button
@@ -1108,23 +994,19 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                 )}
               </div>
 
-              {/* 底部固定操作栏：新开项目与「请进已有项目」三项互不越界独立动作分开 */}
+              {/* 底部固定操作栏：新开项目与「用到已有项目」的三项独立动作分开（各做什么写在悬停里） */}
               <div className="shrink-0 space-y-2 border-t border-hairline bg-strip/70 px-4 py-3">
                 <button
                   type="button"
                   onClick={() => openTeamNewProject(selectedTeam)}
                   className={`${primaryActionClass} w-full`}
                 >
-                  {selectedTeam.deskPaneCount ? "开启协作桌" : "用这个团开项目"}
+                  {selectedTeam.deskPaneCount ? "开启协作桌" : "用这个模板开项目"}
                 </button>
                 <div className="space-y-1.5">
-                  <div className="flex items-center justify-between text-micro text-l4">
-                    <span>
-                      请进已有项目
-                      {teamTarget ? `（目标：${teamTarget.name}）` : ""}
-                    </span>
-                    <span>三个动作互不越界</span>
-                  </div>
+                  <p className="truncate text-micro text-l3">
+                    {teamTarget ? `用到「${teamTarget.name}」` : "用到已有项目"}
+                  </p>
                   <div className="grid grid-cols-3 gap-1.5">
                     <button
                       type="button"
@@ -1132,7 +1014,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                       onClick={() =>
                         setActiveActionModal({ action: "temporary_use", team: selectedTeam })
                       }
-                      title="仅借用所选职责生成主对话一次性核查确认草稿，不改岗位、流程、计划与项目类型"
+                      title="借用这几个岗位在主对话里看一次，发出前先给你确认；不改项目的岗位和流程"
                       className={`${secondaryActionClass} justify-center px-2 text-micro`}
                     >
                       临时使用
@@ -1146,7 +1028,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                           team: selectedTeam,
                         })
                       }
-                      title="仅把勾选岗位保存到项目专家名册，不改流程、不自动启动对话"
+                      title="把勾选的岗位存进项目，以后随时能用；不改流程，也不会自动开工"
                       className={`${secondaryActionClass} justify-center px-2 text-micro`}
                     >
                       保存到项目
@@ -1160,7 +1042,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                           team: selectedTeam,
                         })
                       }
-                      title="独立并排比较旧新流程步骤与交付物，确认后才替换研究流程"
+                      title="先并排比较新旧流程的步骤与交付物，你确认后才替换"
                       className={`${secondaryActionClass} justify-center px-2 text-micro`}
                     >
                       变更研究流程

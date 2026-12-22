@@ -486,8 +486,8 @@ test("常规刷新跳过其他老项目已保存的工作区，切到该项目�
   }
 });
 
-// 2026-12-06 用户拍板：新建项目默认建普通项目工作区，下方折叠可选「同时请入专家团」，不再主动露出代码项目/日常工作；
-// 专家团页「用这个团开项目」也开这一个弹框（请求带 teamId，自动展开并预选）
+// 2026-12-06 用户拍板：新建项目默认建普通项目工作区，下方折叠可选「同时套用模板」，不再主动露出代码项目/日常工作；
+// 专家团页「用这个模板开项目」也开这一个弹框（请求带 teamId，自动展开并预选）
 test("新建项目弹框：默认普通项目轻折叠专家团，从专家团页进来自动展开并直接套上所选流程", async () => {
   const ui = await harness();
   const calls: Array<{ cmd: string; args: any }> = [];
@@ -532,15 +532,15 @@ test("新建项目弹框：默认普通项目轻折叠专家团，从专家团�
       ui.root.render(ui.createElement(ui.WorkspacesPage, { visible: true }));
     });
 
-    // 专家团页「用这个团开项目」带着那一套过来：自动展开并预选，不露出代码项目/日常工作
+    // 专家团页「用这个模板开项目」带着那一套过来：自动展开并预选，不露出代码项目/日常工作
     await ui.act(async () => {
       ui.useAppStore.getState().setNewProjectOpenReq({ token: 1, workMode: "research", teamId: "builtin:research-paper" });
     });
     await flush();
-    assert.ok(doc.querySelector('[aria-label="专家团选择"]'), "带团进来默认展开专家团选择");
+    assert.ok(doc.querySelector('[aria-label="模板选择"]'), "带团进来默认展开专家团选择");
     assert.ok(!text().includes("代码项目"), "新建弹窗不再主动露出代码项目");
     assert.ok(!text().includes("日常工作"), "新建弹窗不再主动露出日常工作");
-    assert.ok(doc.querySelector('[aria-label="选择专家团"]'), "专家团展开后可见选专家团");
+    assert.ok(doc.querySelector('[aria-label="选择模板"]'), "专家团展开后可见选专家团");
     assert.match(text(), /\d+ 位负责人：.+ → .+；建好后进入主对话。/);
     await typeName("电催化论文");
     await ui.act(async () => button("创建").click());
@@ -563,18 +563,18 @@ test("新建项目弹框：默认普通项目轻折叠专家团，从专家团�
       ui.useAppStore.getState().setNewProjectOpenReq({ token: 2 });
     });
     await flush();
-    assert.ok(!doc.querySelector('[aria-label="专家团选择"]'), "默认收起专家团选择");
+    assert.ok(!doc.querySelector('[aria-label="模板选择"]'), "默认收起专家团选择");
     assert.ok(!doc.querySelector('[aria-label="哪一套研究流程"]'));
-    assert.ok(text().includes("同时请入专家团"), "保留轻量折叠入口");
+    assert.ok(text().includes("同时套用模板"), "保留轻量折叠入口");
     assert.ok(!text().includes("代码项目") && !text().includes("日常工作"));
 
     const expandBtn = Array.from(doc.querySelectorAll("button")).find((b) =>
-      b.textContent?.includes("同时请入专家团"),
+      b.textContent?.includes("同时套用模板"),
     ) as HTMLButtonElement;
     await ui.act(async () => expandBtn.click());
-    assert.ok(doc.querySelector('[aria-label="专家团选择"]'), "点击后展开选专家团");
+    assert.ok(doc.querySelector('[aria-label="模板选择"]'), "点击后展开选专家团");
     await ui.act(async () => button("先不用").click());
-    assert.ok(!doc.querySelector('[aria-label="专家团选择"]'), "点先不用退回普通项目");
+    assert.ok(!doc.querySelector('[aria-label="模板选择"]'), "点先不用退回普通项目");
 
     await typeName("随便聊聊");
     await ui.act(async () => button("创建").click());

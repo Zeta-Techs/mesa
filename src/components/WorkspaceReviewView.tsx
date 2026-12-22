@@ -2947,8 +2947,8 @@ function LiveWorkspaceReviewView({
                 title="另存为我的版本"
                 onClose={() => setSavePackSteps(null)}
                 steps={savePackSteps}
-                initialName={`${activeContext.step.name} · 我的团`}
-                intro="保存后即可在「记住你的口径」里勾选「也记进我的团」，把本步长期要求带到以后新开的课题。"
+                initialName={`${activeContext.step.name}（我的版本）`}
+                intro="保存后即可在「记住你的口径」里勾选「也记进我的任务」，把本步长期要求带到以后新开的课题。"
               />
             )}
           </div>

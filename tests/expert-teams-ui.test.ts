@@ -7,7 +7,7 @@ import { JSDOM } from "jsdom";
 // P1w 核心 UI 组件 JSDOM 行为测试：
 // 1. ExpertTeamsPage：6 套内置专家团、首次使用引导仅在 0 项目时出现、
 //    点击卡片切右栏详情（成员边界「不做什么」+ 审稿人只读行，且不提前写 P2「默认能自己办的事」）、
-//    「不套研究流程」三张小卡、一键「用这个团开项目」落盘调用链。
+//    「不套研究流程」三张小卡、一键「用这个模板开项目」落盘调用链。
 // 2. InboxPopover（P1w 升级）：按项目分组、行内「允许一次 / 拒绝」、键盘 J/K/A/R/E/Escape 操作。
 const bundle = await build({
   stdin: {
@@ -50,7 +50,7 @@ const bundle = await build({
           namespace: "stub",
         }));
         b.onLoad({ filter: /^my-packs-stub$/, namespace: "stub" }, () => ({
-          contents: `import { createElement } from 'react'; export default function MyPacksSection() { return createElement('div', { 'data-testid': 'my-packs-stub' }, '我的团占位'); }`,
+          contents: `import { createElement } from 'react'; export default function MyPacksSection() { return createElement('div', { 'data-testid': 'my-packs-stub' }, '我的任务占位'); }`,
           loader: "js",
         }));
       },
@@ -157,32 +157,36 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       assert.ok(!bodyText.includes("办公团"), "专家团页不再展示假「办公团」卡");
       assert.equal(doc.querySelector('section[aria-label="不套研究流程"]'), null);
 
-      // 右栏「团档案」含三栏统计、成员接力线（带职责概括）、只读审稿人、边界说明与底部主操作栏
-      const detail = doc.querySelector('aside[aria-label*="团档案"]');
-      assert.ok(detail, "应展示右栏专家团档案");
+      // 右栏「模板详情」含三栏统计、成员接力线（带职责概括）、只读审稿人、边界说明与底部主操作栏
+      const detail = doc.querySelector('aside[aria-label*="模板详情"]');
+      assert.ok(detail, "应展示右栏专家模板详情");
       const detailText = detail!.textContent ?? "";
       assert.match(detailText, /英文综述/);
       assert.match(detailText, /不做什么：/);
       assert.match(detailText, /审稿人（只读）/);
       assert.match(detailText, /默认能自己办的事/);
-      assert.match(detailText, /用这个团开项目/);
-      assert.match(detailText, /请进已有项目/);
+      assert.match(detailText, /用这个模板开项目/);
+      assert.match(detailText, /用到已有项目/);
       assert.match(detailText, /另存为我的版本/);
       assert.equal(detail!.querySelector('button[aria-label*="收起"]'), null, "右栏常驻不放收起关闭钮");
       // 2026-12-04 方向 A：左栏双列紧凑团卡去掉重复按钮，用轻箭头接力链展示分工；主操作统一收口在右栏底部
       const cards = Array.from(doc.querySelectorAll("[data-team-card]"));
       assert.ok(cards.length >= 6);
-      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("用这个团开项目")), "左栏团卡不重复堆叠开项目按钮");
-      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("请进已有项目")), "左栏团卡不重复堆叠请进按钮");
+      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("用这个模板开项目")), "左栏团卡不重复堆叠开项目按钮");
+      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("用到已有项目")), "左栏团卡不重复堆叠请进按钮");
       assert.match(cards[0].textContent ?? "", /从检索到定稿，交一篇英文综述/);
       assert.match(cards[0].textContent ?? "", /检索→精读→大纲→初稿→定稿/);
-      assert.match(cards[0].textContent ?? "", /5 位负责人 \+ 审稿人 · 要你动手 \d+ 件/);
+      assert.ok(!(cards[0].textContent ?? "").includes("要你动手"), "人数与要你动手几件只在详情写一次");
+      assert.match(cards[0].textContent ?? "", /已实测/);
+      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("未实测")), "卡片只标已实测的那一套");
+      assert.match(detailText, /5 步，每步一位负责人 · 要你动手 \d+ 件/);
+      assert.ok(!/互不越界|专家团|这个团|我的团/.test(bodyText), "页面统一叫模板");
       assert.equal(detailText.split("不做什么").length - 1, 1, "「不做什么」只写一次");
       assert.match(detailText, /制定检索与纳排标准/, "成员接力行默认露出简明职责");
       assert.ok(!detailText.includes("技能：lit-search"), "成员细节默认收着");
       const firstMember = detail!.querySelector<HTMLButtonElement>('ol button[aria-expanded="false"]');
       await act(async () => firstMember!.click());
-      assert.match(doc.querySelector('aside[aria-label*="团档案"]')!.textContent ?? "", /技能：lit-search/);
+      assert.match(doc.querySelector('aside[aria-label*="模板详情"]')!.textContent ?? "", /技能：lit-search/);
 
       // 点击「科研论文」卡片，右栏档案应切换
       const researchCard = doc.querySelector<HTMLElement>('[data-team-card="builtin:research-paper"]');
@@ -191,14 +195,14 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
         researchCard!.click();
       });
       await flush(act);
-      const researchDetail = doc.querySelector('aside[aria-label*="团档案"]');
+      const researchDetail = doc.querySelector('aside[aria-label*="模板详情"]');
       assert.match(researchDetail?.getAttribute("aria-label") ?? "", /科研论文/);
 
-      // 在右栏底部点「用这个团开项目」：打开同一个新建项目弹框，预选研究流程团与当前选中这一套
+      // 在右栏底部点「用这个模板开项目」：打开同一个新建项目弹框，预选研究流程团与当前选中这一套
       const openBtn = Array.from(researchDetail!.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("用这个团开项目"),
+        b.textContent?.includes("用这个模板开项目"),
       );
-      assert.ok(openBtn, "右栏底栏应有「用这个团开项目」按钮");
+      assert.ok(openBtn, "右栏底栏应有「用这个模板开项目」按钮");
       await act(async () => {
         openBtn!.click();
       });
@@ -215,7 +219,7 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
         subCard!.click();
       });
       await flush(act);
-      const subDetail = doc.querySelector('aside[aria-label*="团档案"]')!;
+      const subDetail = doc.querySelector('aside[aria-label*="模板详情"]')!;
       const revBtn = Array.from(subDetail.querySelectorAll("button")).find(
         (b) => b.textContent?.trim() === "返修",
       );
@@ -224,34 +228,34 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
         revBtn!.click();
       });
       await flush(act);
-      const incBtn = doc.querySelector<HTMLButtonElement>('aside[aria-label*="团档案"] button[aria-label="增加轮次"]');
+      const incBtn = doc.querySelector<HTMLButtonElement>('aside[aria-label*="模板详情"] button[aria-label="增加轮次"]');
       assert.ok(incBtn, "切到返修后应露出轮次步进按钮");
       await act(async () => {
         incBtn!.click();
       });
       await flush(act);
-      assert.match(doc.querySelector('aside[aria-label*="团档案"]')!.textContent ?? "", /审稿意见回复（第2轮）/);
+      assert.match(doc.querySelector('aside[aria-label*="模板详情"]')!.textContent ?? "", /审稿意见回复（第2轮）/);
 
-      // 选中项目专家团「软件研发专家团」，右栏展示并行岗位分工（无串行科研规则串戏）并可预选 coding + role:software-dev 开项目
-      assert.ok(doc.querySelector('section[aria-label="科研专家团"]'), "分组标题应对齐为科研专家团");
-      assert.ok(doc.querySelector('section[aria-label="项目专家团"]'), "分组标题应对齐为项目专家团");
+      // 选中岗位协作「软件研发」，右栏展示并行岗位分工（无串行科研规则串戏）并可预选 coding + role:software-dev 开项目
+      assert.ok(doc.querySelector('section[aria-label="研究流程"]'), "分组标题应对齐为研究流程");
+      assert.ok(doc.querySelector('section[aria-label="岗位协作"]'), "分组标题应对齐为岗位协作");
       const devCard = doc.querySelector<HTMLElement>('[data-team-card="role:software-dev"]');
-      assert.ok(devCard, "应展示软件研发专家团卡片");
+      assert.ok(devCard, "应展示软件研发卡片");
       await act(async () => {
         devCard!.click();
       });
       await flush(act);
-      const devDetail = doc.querySelector('aside[aria-label*="软件研发专家团"]')!;
-      assert.ok(devDetail, "右栏应切换到软件研发专家团档案");
-      assert.match(devDetail.textContent ?? "", /岗位分工（并行协作）/);
+      const devDetail = doc.querySelector('aside[aria-label*="软件研发"]')!;
+      assert.ok(devDetail, "右栏应切换到软件研发档案");
+      assert.match(devDetail.textContent ?? "", /岗位分工/);
       assert.match(devDetail.textContent ?? "", /协作方式/);
       assert.match(devDetail.textContent ?? "", /团队共同边界/);
-      assert.ok(!(devDetail.textContent ?? "").includes("补检、跟进与交前自查"), "项目专家团不串出科研补检规则");
+      assert.ok(!(devDetail.textContent ?? "").includes("补检、跟进与交前自查"), "岗位协作不串出科研补检规则");
       assert.match(devDetail.textContent ?? "", /全栈开发/);
       assert.match(devDetail.textContent ?? "", /动手/);
       assert.match(devDetail.textContent ?? "", /只读/);
       const devOpenBtn = Array.from(devDetail.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("用这个团开项目"),
+        b.textContent?.includes("用这个模板开项目"),
       )!;
       await act(async () => {
         devOpenBtn.click();
@@ -473,7 +477,7 @@ test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依
         ];
         return [];
       }
-      if (cmd === "task_list") return [{ id: "review-01", kind: "free_research", name: "项目策划与交付团", status: "running" }];
+      if (cmd === "task_list") return [{ id: "review-01", kind: "free_research", name: "项目策划与交付", status: "running" }];
       if (cmd === "session_file_signature") return null;
       if (cmd === "list_task_packs") return [];
       if (cmd === "list_skills") return [{ id: "lit-search", name: "文献检索" }];
@@ -546,7 +550,7 @@ test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依
       await flush(act);
 
       const visibleCards = Array.from(doc.querySelectorAll<HTMLButtonElement>("[data-team-card]"));
-      assert.equal(visibleCards.length, 1, "按交付物「对比表」检索应精准命中项目策划与交付团");
+      assert.equal(visibleCards.length, 1, "按交付物「对比表」检索应精准命中项目策划与交付");
       assert.equal(visibleCards[0].getAttribute("data-team-card"), "role:project-delivery");
       await act(async () => {
         visibleCards[0].click();
@@ -601,7 +605,7 @@ test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依
       }
       assert.equal(consumeMainChatPrefill("/Users/tester/HER"), null, "独立会审的草稿只发往会审确认卡");
       const reviewSeed = consumeIndependentReviewSeed("/Users/tester/HER");
-      assert.ok(reviewSeed && reviewSeed.question.includes("项目策划与交付团"));
+      assert.ok(reviewSeed && reviewSeed.question.includes("项目策划与交付"));
       assert.deepEqual(reviewSeed.sharedFiles, ["outline.md", "notes/index.json"]);
       useAppStore.getState().setPage("teams");
       await flush(act);

@@ -493,7 +493,7 @@ export default function ProjectSettingsHost() {
                           <div className="min-w-0 flex-1">
                             <div className="text-sm font-medium text-l1">套用或追加流程模板</div>
                             <p className="mt-0.5 text-xs text-l3">
-                              从内置研究流程或我的任务包一键追加标准步骤与全局设定
+                              从内置研究流程或我的任务一键追加标准步骤与全局设定
                             </p>
                           </div>
                           <button

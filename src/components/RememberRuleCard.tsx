@@ -7,9 +7,9 @@ import { toast } from "../toast";
 import { compactPrimaryActionClass, fieldClass, ghostActionClass } from "./PageFrame";
 
 /**
- * §7.7「记住你的口径」长期要求沉淀卡（含拍板第 63 条「也记进我的团」）：
+ * §7.7「记住你的口径」长期要求沉淀卡（含拍板第 63 条「也记进我的任务」）：
  * - 用户点击才写回 `.ccode/project.toml` 对应步骤简报的「本步补充要求」；
- * - 勾「也记进我的团」（默认不勾）同步写入用户已有自定义团对应步骤简报；
+ * - 勾「也记进我的任务」（默认不勾）同步写入用户已有自定义团对应步骤简报；
  * - 项目尚未保存为自定义团时，勾选区提示「先另存一份我的版本」，调用 `onRequestSavePack` 走现有 SavePackModal。
  */
 export default function RememberRuleCard({
@@ -65,7 +65,7 @@ export default function RememberRuleCard({
       });
       setRuleText("");
       const msg = res.updatedPackName
-        ? `已记进「${res.stepName}」并同步写进我的团「${res.updatedPackName}」`
+        ? `已记进「${res.stepName}」并同步写进我的任务「${res.updatedPackName}」`
         : `已记进「${res.stepName}」的长期要求`;
       setSavedTip(msg);
       toast(msg, "success");
@@ -122,11 +122,11 @@ export default function RememberRuleCard({
                 onChange={(e) => setAlsoPack(e.target.checked)}
                 className="accent-cta"
               />
-              <span>也记进我的团</span>
+              <span>也记进我的任务</span>
             </label>
             {alsoPack && (
               <select
-                aria-label="选择要同步写入的我的团"
+                aria-label="选择要同步写入的我的任务"
                 value={selectedPackId}
                 onChange={(e) => setSelectedPackId(e.target.value)}
                 className="h-6 rounded border border-field bg-canvas px-1.5 text-micro text-l1"
@@ -151,7 +151,7 @@ export default function RememberRuleCard({
                 先另存一份我的版本
               </button>
             ) : (
-              <span className="text-l4">可在专家团页点「另存为我的版本」后再勾选同步</span>
+              <span className="text-l4">可在模板库点「另存为我的版本」后再勾选同步</span>
             )}
           </div>
         )}

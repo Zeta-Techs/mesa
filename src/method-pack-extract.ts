@@ -70,7 +70,7 @@ export function recommendMethodSaveTarget(
       return {
         intent,
         target: "expert_team",
-        label: "我的专家团",
+        label: "我的任务（岗位分工）",
         nextUseSummary: "临时调用或保存到新项目，在本机重新核对实际连接与模型权限",
       };
     case "repeatable_step_or_check":

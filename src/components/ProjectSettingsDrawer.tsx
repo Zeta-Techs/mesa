@@ -32,7 +32,7 @@ import type { AcceptanceLogEntryDto, ProjectConfigReadDto } from "../types";
 
 /**
  * 「项目类型」一行（2026-12-06 用户拍板）：
- * 默认只露出「普通项目 / 专家团」两项，不再主动推编程与日常工作模式；
+ * 默认只露出「普通项目 / 科研项目」两项，不再主动推编程与日常工作模式；
  * 已是代码项目或日常工作的老项目保留自身选项在末尾，方便识别与随时切回普通项目。
  */
 function teamItemsFor(current: TeamChoice): readonly { id: TeamChoice; label: string }[] {
@@ -423,7 +423,7 @@ export function SettingsBasicSection({
       if (
         next === "chat" &&
         !(await confirmDialog(
-          "改成「普通项目」后这个项目不再有项目页，侧栏只列对话；步骤、目标和文件都原样保留，以后随时可再请专家团。继续？",
+          "改成「普通项目」后这个项目不再有项目页，侧栏只列对话；步骤、目标和文件都原样保留，以后随时可以再套模板。继续？",
           { confirmText: "改成普通项目" },
         ))
       ) {

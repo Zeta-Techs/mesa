@@ -1479,7 +1479,7 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   background: var(--color-raised);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.05);
 }
-/* 专家团卡的图标块（2026-12-04）：强调色淡淡铺一层，跟着主题走，不用图片；选中卡实心强调色一眼锚定 */
+/* 模板卡的图标块（2026-12-04）：强调色淡淡铺一层，跟着主题走，不用图片；选中只由卡片描边表示，图标块不变 */
 .ccode-team-tile {
   background: linear-gradient(
     145deg,
@@ -1489,12 +1489,7 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   border: 1px solid color-mix(in oklab, var(--color-cta) 22%, var(--color-hairline));
   color: color-mix(in oklab, var(--color-cta) 60%, var(--color-l1));
 }
-.ccode-team-tile[data-selected="true"] {
-  background: var(--color-cta);
-  border-color: var(--color-cta-bd);
-  color: var(--color-cta-text);
-}
-/* 专家团页左栏容器与双列团卡：宽屏封顶两列（3×2），避免 3 列挤压截断团名、接力链与底部计数；容器不足 500px 平滑回落单列 */
+/* 模板库左栏容器与双列卡片：宽屏封顶两列（3×2），避免 3 列挤压截断名字与步骤链；容器不足 500px 平滑回落单列 */
 .ccode-team-list-col {
   container-type: inline-size;
 }
@@ -1510,7 +1505,6 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
 }
 .ccode-team-card-sel {
   border-color: var(--color-cta-bd);
-  box-shadow: 0 0 0 1px var(--color-cta-bd);
   background: color-mix(in oklab, var(--color-cta) 5%, var(--color-raised));
 }
 [data-theme$="-light"] .ccode-team-card-sel {

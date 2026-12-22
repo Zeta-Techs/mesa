@@ -73,7 +73,7 @@ export async function applyTeamToProject(
       const isRepo = await invoke<boolean>("git_is_repo", { path: p.path }).catch(() => false);
       if (!isRepo) {
         const ok = await confirmDialog(
-          `把「${p.name}」初始化为 Git 仓库？\n\n软件研发专家团要靠 Git 为每位开发/测试专家拉出独立分支并行工作。`,
+          `把「${p.name}」初始化为 Git 仓库？\n\n「软件研发」模板要靠 Git 给每位开发和测试专家各开一个独立分支。`,
           { confirmText: "初始化 git 并请入" },
         );
         if (!ok) return false;

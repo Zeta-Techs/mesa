@@ -93,7 +93,7 @@ export function shouldAutoRunReviewer(input: {
 
 export function formatRuleTargetLine(stepName: string, packName?: string | null): string {
   return packName
-    ? `将同时写入本项目「${stepName}」简报与我的团「${packName} · ${stepName}」（已有其他项目不受影响）`
+    ? `将同时写入本项目「${stepName}」简报与我的任务「${packName} · ${stepName}」（已有其他项目不受影响）`
     : `将写入本项目「${stepName}」简报的「本步补充要求」（以后新开对话也会带着）`;
 }
 

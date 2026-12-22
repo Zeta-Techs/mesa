@@ -147,13 +147,13 @@ test("ReviewerGroupPanel auto-runs once on writing step, renders K12 permits, an
     assert.match(text, /转载许可提前提醒 · 发现 1 处直接引原图/);
     assert.match(text, /审稿人看过 1 处（待你判断）/);
     assert.match(text, /缺少原图授权声明/);
-    assert.match(text, /也记进我的团/);
+    assert.match(text, /也记进我的任务/);
 
-    // 勾选「也记进我的团」并保存口径
+    // 勾选「也记进我的任务」并保存口径
     const packCheckbox = Array.from(container.querySelectorAll<HTMLInputElement>("input[type=checkbox]")).find(
-      (el) => el.parentElement?.textContent?.includes("也记进我的团"),
+      (el) => el.parentElement?.textContent?.includes("也记进我的任务"),
     );
-    assert.ok(packCheckbox && !packCheckbox.checked, "也记进我的团默认不勾");
+    assert.ok(packCheckbox && !packCheckbox.checked, "也记进我的任务默认不勾");
     await act(async () => {
       packCheckbox!.click();
     });
@@ -169,7 +169,7 @@ test("ReviewerGroupPanel auto-runs once on writing step, renders K12 permits, an
     });
     assert.ok(
       calls.some((c) => c.cmd === "reviewer_remember_rule" && c.args.alsoPackId === "pack-1"),
-      "勾选也记进我的团后应传 alsoPackId",
+      "勾选也记进我的任务后应传 alsoPackId",
     );
 
     await act(async () => {

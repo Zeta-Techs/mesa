@@ -93,7 +93,7 @@ export const NO_PIPELINE_CARDS: readonly NoPipelineCardDef[] = [
     id: "chat",
     workMode: "chat",
     title: "普通项目",
-    hint: "普通项目工作区，只放文件夹与对话；有需要随时可以请专家团",
+    hint: "普通项目工作区，只放文件夹与对话；需要流程或分工时随时可以套模板",
   },
 ];
 
@@ -246,7 +246,7 @@ export function buildPackTeam(pack: TaskPackDto): ExpertTeamViewModel {
     source: "pack",
     workMode: "research",
     name: pack.name,
-    description: pack.description || "你保存或导入的自定义专家团",
+    description: pack.description || "你保存或导入的任务",
     fieldTested: true,
     deliverableSummary: buildDeliverableSummary(pack.description, pack.steps),
     members,
@@ -275,8 +275,8 @@ const ROLE_TEAM_PRESETS: readonly RoleTeamPreset[] = [
   {
     id: "software-dev",
     workMode: "coding",
-    name: "软件研发专家团",
-    tagline: "架构、开发、审查与测试并行分工，独立分支开发",
+    name: "软件研发",
+    tagline: "架构、开发、审查与测试同时做，各用独立分支",
     description: "面向软件研发与工程项目：在项目群里按岗位点名商讨或派活，动手专家各自拉出独立 Git 分支并行干活，合并与推送始终由你把关。",
     reviewerLine: "只读架构师与代码审查负责把关方案与改动；开发与测试各自独立分支并行施工，绝不擅自合并主分支。",
     experts: [
@@ -337,8 +337,8 @@ const ROLE_TEAM_PRESETS: readonly RoleTeamPreset[] = [
   {
     id: "project-delivery",
     workMode: "office",
-    name: "项目策划与交付团",
-    tagline: "调研、文稿、图表与把关并行分工，隔离目录验收写回",
+    name: "项目策划与交付",
+    tagline: "调研、文稿、图表与把关同时做，你验收后才写回项目",
     description: "面向方案策划、行业调研、汇报材料与通用交付项目：群里点名即可多岗位并行产出，做完进待验收核对后再写回项目目录。",
     reviewerLine: "每位动手专家在各自隔离目录独立产出、验收后写回；质量把关顾问全程只读核查逻辑与口径。",
     experts: [
@@ -455,5 +455,19 @@ export function teamTagline(
   const line = team.builtin ? BUILTIN_TEAM_TAGLINE[team.builtin.id] : undefined;
   if (line) return line;
   const first = team.description.split(/[。\n]/)[0]?.trim() ?? "";
-  return first || "你保存或导入的自定义专家团";
+  return first || "你保存或导入的任务";
+}
+
+/** 模板详情顶上的一行概况：几步、谁动手、要你做几件 */
+export function teamStatLine(
+  team: Pick<ExpertTeamViewModel, "source" | "members" | "humanTaskTotal" | "deskPaneCount" | "workMode">,
+): string {
+  if (team.deskPaneCount) return `协作桌 · ${team.deskPaneCount} 栏`;
+  if (team.source === "role") {
+    const work = team.members.filter((m) => m.expertRole === "specialist").length;
+    const place = team.workMode === "coding" ? "各自在独立分支里做" : "各自在单独的文件夹里做";
+    return `${work} 位动手专家 · ${team.members.length - work} 位只读顾问 · ${place}`;
+  }
+  const human = team.humanTaskTotal > 0 ? ` · 要你动手 ${team.humanTaskTotal} 件` : "";
+  return `${team.members.length} 步，每步一位负责人${human}`;
 }

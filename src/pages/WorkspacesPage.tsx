@@ -2048,7 +2048,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
       {groups.length === 0 ? (
         <EmptyState
           title="从一个项目文件夹开始"
-          detail="选一个文件夹添加进来装对话；想要项目页，再请一个专家团进来。"
+          detail="选一个文件夹添加进来装对话；想要项目页，再给它选一套模板。"
           action={
             <div className="flex items-center justify-center gap-2">
               <button
@@ -2083,7 +2083,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             selectedGroup.project && selectedIsChatFolder ? (
             <EmptyState
               title={`「${selectedGroup.project.name}」只装对话`}
-              detail="从左侧栏进入主对话。要添加工作流程或成员，可以请一个专家团进来。"
+              detail="从左侧栏进入主对话。要加上流程或分工，可以选一套模板。"
               action={
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   <button
@@ -2106,7 +2106,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
                     }}
                     className={secondaryActionClass}
                   >
-                    请专家团进来…
+                    选模板…
                   </button>
                   <button
                     type="button"
@@ -2825,7 +2825,7 @@ export default function WorkspacesPage({ visible }: { visible: boolean }) {
             // 新建科研项目不报「已添加」：下面目标空态就在问「这次想完成什么」、给了套流程入口，再说一遍是重复（2026-11-16 用户）；
             // 添加已有文件夹扫到文献 / 数据时才报扫描结果
             const notice = appliedTeam
-              ? `已请「${appliedTeam}」进「${project.name}」${tail}`
+              ? `已给「${project.name}」套用「${appliedTeam}」${tail}`
               : skipTemplate
                 ? `已更新「${project.name}」${tail}`
                 : mode === "research"
