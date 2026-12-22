@@ -177,7 +177,7 @@ function deleteProjectSessionsPrompt(
   return `将删除 ${agentLabel(agent)} 下 ${basename(path)} 的 ${count} 个对话文件（源文件进回收站，可找回）。${extraHint}继续？`;
 }
 
-/** 常驻行内的快筛（其余收进「更多 ▾」，激活的会提到行内常显） */
+/** 常驻行内的快筛；其余收进「更多 ▾」，勾上后按钮直接写它的名字，不往行里加格子（会把「更多」挤到下一行） */
 const PRIMARY_QUICK: ReadonlySet<string> = new Set(["pinned", "live", "today"]);
 
 type Filter =
@@ -1909,6 +1909,8 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
       f.kind === "projectPath" &&
       samePath(filter.path, f.path, IS_WINDOWS)) ||
     (filter.kind === "scratch" && f.kind === "scratch");
+  const moreFilters = QUICK_FILTERS.filter((f) => !PRIMARY_QUICK.has(f.id) && f.id !== "internal");
+  const activeMore = moreFilters.filter((f) => quick.has(f.id));
   const filterChipLabel =
     filter.kind === "internal"
       ? "Mesa 内部 AI"
@@ -2238,7 +2240,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                 onClick={() => setTreeOpen((v) => !v)}
                 aria-expanded={treeOpen}
                 title="按项目 / Agent 筛选范围"
-                className={`inline-flex h-7 max-w-[11.5rem] min-w-0 items-center gap-1 rounded-lg border border-field px-2 text-xs transition-colors ${
+                className={`inline-flex h-7 min-w-[5.5rem] flex-[1_1_5.5rem] items-center gap-1 rounded-lg border border-field px-2 text-xs transition-colors ${
                   filterChipLabel || treeOpen
                     ? "bg-seg-sel font-medium text-l1"
                     : "bg-strip/60 text-l2 hover:bg-hover hover:text-l1"
@@ -2270,11 +2272,10 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
               </button>
 
               {!selecting && (
-                <>
-                  <span className="ccode-seg-boxed is-sm inline-flex flex-wrap items-center">
-                    {QUICK_FILTERS.filter(
-                      (f) => PRIMARY_QUICK.has(f.id) || quick.has(f.id),
-                    ).map((f) => {
+                // 快筛与「更多」绑成一组整体换行：放不下时范围独占一行，「更多」不会单独掉下去
+                <span data-testid="session-quick-filters" className="inline-flex shrink-0 items-center gap-1">
+                  <span className="ccode-seg-boxed is-sm inline-flex items-center">
+                    {QUICK_FILTERS.filter((f) => PRIMARY_QUICK.has(f.id)).map((f) => {
                       const on = quick.has(f.id);
                       return (
                         <button
@@ -2291,15 +2292,19 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                       );
                     })}
                   </span>
-                  <span className="relative ml-auto">
+                  <span className="relative">
                     <button
                       type="button"
                       onClick={() => setMoreFiltersOpen((v) => !v)}
                       aria-expanded={moreFiltersOpen}
                       title="更多快筛（近 7 天 / 已归档）"
-                      className="inline-flex h-7 items-center gap-0.5 rounded-md px-1.5 text-xs text-l3 hover:bg-hover hover:text-l1"
+                      className={`inline-flex h-7 items-center gap-0.5 whitespace-nowrap rounded-md px-1.5 text-xs hover:bg-hover hover:text-l1 ${
+                        activeMore.length > 0 ? "bg-seg-sel text-l1" : "text-l3"
+                      }`}
                     >
-                      更多
+                      {activeMore.length === 0
+                        ? "更多"
+                        : `${activeMore[0].label}${activeMore.length > 1 ? ` +${activeMore.length - 1}` : ""}`}
                       <ChevronDown size={11} strokeWidth={1.8} aria-hidden="true" />
                     </button>
                     {moreFiltersOpen && (
@@ -2309,9 +2314,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                           onClick={() => setMoreFiltersOpen(false)}
                         />
                         <div className="ccode-float-surface absolute right-0 top-full z-50 mt-1 w-36 rounded-lg border border-field p-1">
-                          {QUICK_FILTERS.filter(
-                            (f) => !PRIMARY_QUICK.has(f.id) && f.id !== "internal",
-                          ).map((f) => {
+                          {moreFilters.map((f) => {
                             const on = quick.has(f.id);
                             return (
                               <button
@@ -2340,7 +2343,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                       </>
                     )}
                   </span>
-                </>
+                </span>
               )}
             </div>
 
