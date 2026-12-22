@@ -88,7 +88,7 @@ export interface ImpactLocationDto {
 
 export interface ImpactItemDto {
   id: string;
-  category: "notes" | "outline" | "manuscript" | string;
+  category: "notes" | "outline" | "manuscript" | "figures" | string;
   changeKind: string;
   recordKey?: string | null;
   bibKey?: string | null;
@@ -99,7 +99,7 @@ export interface ImpactItemDto {
 }
 
 export interface ImpactGroupDto {
-  key: "notes" | "outline" | "manuscript" | string;
+  key: "notes" | "outline" | "manuscript" | "figures" | string;
   label: string;
   summary: string;
   items: ImpactItemDto[];

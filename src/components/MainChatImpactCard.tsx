@@ -80,6 +80,12 @@ function itemKindLabel(kind: string, advisoryOnly: boolean): { text: string; ton
       return { text: "已删残留", tone: "bg-warn/45 text-warn-text" };
     case "removed_citation":
       return { text: "已删仍被引用", tone: "bg-err/45 text-err-text" };
+    case "number_changed":
+      return { text: "数字对不上", tone: "bg-err/45 text-err-text" };
+    case "figure_source_removed":
+      return { text: "图用了已删文献", tone: "bg-err/45 text-err-text" };
+    case "figure_data_changed":
+      return { text: "图的数据变了", tone: "bg-warn/45 text-warn-text" };
     case "missing_file":
       return { text: "文件缺失/已改名", tone: "bg-warn/50 text-warn-text" };
     case "insufficient_evidence":

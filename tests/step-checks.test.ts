@@ -244,3 +244,19 @@ test("对照 stat_check.py CI 与 num_check.py：算术矛盾与数字追溯结�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("数字追溯：与 Rust 影响分析共读同一份比对口径", () => {
+  const { cases } = JSON.parse(readFileSync(resolve("tests/fixtures/number-trace.json"), "utf8")) as {
+    cases: { name: string; entry: Record<string, unknown> & { value: string; source: string }; sourceText: string; expect: string }[];
+  };
+  for (const c of cases) {
+    const items = checkNumbersTrace(
+      "manuscript/numbers.json",
+      JSON.stringify({ numbers: [{ id: "N001", location: "manuscript/draft.md:1", ...c.entry }] }),
+      new Map([[c.entry.source, c.sourceText]]),
+    );
+    if (c.expect === "same") assert.deepEqual(items, [], c.name);
+    else if (c.expect === "unreadable") assert.match(items[0]!.title, /在结果文件里取不到/, c.name);
+    else assert.equal(items[0]!.title, `正文写 ${c.entry.value}，结果文件是 ${c.expect.slice("differs:".length)}`, c.name);
+  }
+});

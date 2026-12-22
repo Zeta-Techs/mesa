@@ -1,0 +1,13 @@
+{
+  "说明": "正文数字对来源文件的比对口径。Rust research_impact/figures.rs 与前端 step-checks.ts 共读。",
+  "cases": [
+    { "name": "json 一致（按显示位数舍入）", "entry": { "value": "0.42", "source": "r.json", "path": "m.auc" }, "sourceText": "{\"m\":{\"auc\":0.4213}}", "expect": "same" },
+    { "name": "json 变了", "entry": { "value": "24", "source": "r.json", "path": "n[1]" }, "sourceText": "{\"n\":[3,39]}", "expect": "differs:39" },
+    { "name": "百分数按 scale 换算", "entry": { "value": "81.5%", "source": "r.json", "path": "acc", "scale": 100 }, "sourceText": "{\"acc\":0.8149}", "expect": "same" },
+    { "name": "带千分位与 Unicode 负号", "entry": { "value": "−1,200", "source": "r.json", "path": "v" }, "sourceText": "{\"v\":-1200}", "expect": "same" },
+    { "name": "键没了", "entry": { "value": "1", "source": "r.json", "path": "gone" }, "sourceText": "{\"v\":1}", "expect": "unreadable" },
+    { "name": "csv 按行", "entry": { "value": "3.1", "source": "t.csv", "row": 2, "column": "b" }, "sourceText": "a,b\n1,2.0\n2,3.4\n", "expect": "differs:3.4" },
+    { "name": "csv 按条件", "entry": { "value": "2.0", "source": "t.csv", "match": { "a": "1" }, "column": "b" }, "sourceText": "a,b\n1,2.0\n2,3.4\n", "expect": "same" },
+    { "name": "csv 条件命中两行", "entry": { "value": "2.0", "source": "t.csv", "match": { "a": "1" }, "column": "b" }, "sourceText": "a,b\n1,2.0\n1,3.4\n", "expect": "unreadable" }
+  ]
+}

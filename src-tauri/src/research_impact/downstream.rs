@@ -6,6 +6,7 @@ use std::path::Path;
 
 use crate::projects::{AcceptanceLogEntry, StepDto};
 
+use super::figures::{figures_group_at, ChangedRecord};
 use super::version_diff::{
     compute_version_diff_at, find_note_index_row, parse_notes_index_at, resolve_literature_step,
 };
@@ -70,7 +71,7 @@ fn is_bib_key_char(b: u8) -> bool {
 }
 
 /// 精确匹配行内引用键（支持 Pandoc `[@Key]` / `@Key` 与 LaTeX `\cite{Key}`），防止前缀误命中（如 `@Li2024` 不命中 `@Li2024a`）。
-fn line_mentions_bib_key(line: &str, bib_key: &str) -> bool {
+pub(super) fn line_mentions_bib_key(line: &str, bib_key: &str) -> bool {
     if bib_key.is_empty() {
         return false;
     }
@@ -987,6 +988,16 @@ pub(crate) fn compute_downstream_impact_at(
         }
     };
 
+    let label_of = |keys: &[String], fallback: &str| {
+        keys.first().map_or_else(|| fallback.to_string(), |k| format!("@{k}"))
+    };
+    let changed_records: Vec<ChangedRecord> = removed_lookup
+        .iter()
+        .map(|(rem, keys)| (label_of(keys, &rem.record_key), keys, true))
+        .chain(completed_keys_map.iter().map(|(rec, keys, _)| (label_of(keys, rec), keys, false)))
+        .map(|(label, keys, removed)| ChangedRecord { label, keys: keys.clone(), removed })
+        .collect();
+
     let groups = vec![
         ImpactGroupDto {
             key: "notes".into(),
@@ -1006,6 +1017,7 @@ pub(crate) fn compute_downstream_impact_at(
             summary: manuscript_summary,
             items: manuscript_items,
         },
+        figures_group_at(root, &manuscript_files, &changed_records),
     ];
 
     // ===== 4. 建议跟进项（默认只勾「精读新增」与「补读并复核」） =====
@@ -1052,7 +1064,7 @@ pub(crate) fn compute_downstream_impact_at(
             description: "核对初稿中的受影响引用键与待复核段落（默认不自动勾选，绝不静默改稿）"
                 .into(),
             default_checked: false,
-            target_step_name: draft_step_name,
+            target_step_name: draft_step_name.clone(),
         });
     }
 

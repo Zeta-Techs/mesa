@@ -10,6 +10,7 @@
 //! - 所有出站标题、摘录片段与依据说明统一经 `sessions::redact_sensitive_text` 脱敏。
 
 mod downstream;
+mod figures;
 mod version_diff;
 
 use serde::{Deserialize, Serialize};
@@ -104,7 +105,7 @@ pub struct ImpactLocationDto {
 #[serde(rename_all = "camelCase")]
 pub struct ImpactItemDto {
     pub id: String,
-    /// `notes` | `outline` | `manuscript`
+    /// `notes` | `outline` | `manuscript` | `figures`
     pub category: String,
     pub change_kind: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,7 +121,7 @@ pub struct ImpactItemDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ImpactGroupDto {
-    /// `notes` | `outline` | `manuscript`
+    /// `notes` | `outline` | `manuscript` | `figures`
     pub key: String,
     pub label: String,
     pub summary: String,

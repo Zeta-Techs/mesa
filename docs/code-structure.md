@@ -2474,6 +2474,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   research_impact.rs         # 科研补料版本差异与下游影响清单只读命令与比对核心（T17a，预留 R27 成果过期通用命名，前后端共读 tests/fixtures/research-impact-f2.json）：DTO 契约、按 id → 归一 DOI → bibKey 优先级五趟比对（标题/文件名仅作线索进 ambiguous）、Tauri 命令 research_version_diff / research_downstream_impact 及全量出站 redact_sensitive_text 脱敏
   research_impact/version_diff.rs # 项目级文献清单只读数据源读取、未合入候选副本识别与经 GIT_OPTIONAL_LOCKS=0 只读 git show 提取上一正式版本（缺少验收提交或历史对象时返回 freshness=unknown「无法判断是否最新」与原因，自 research_impact.rs 拆出）
   research_impact/downstream.rs # 补料采纳后的下游影响清单只读推算（自 research_impact.rs 拆出）：只读定位受影响的精读笔记、notes/index.json、references.bib、大纲与稿件文件行号及缺失/证据不足说明，生成默认仅勾「精读新增」与「补读并复核」的跟进选项
+  research_impact/figures.rs # 影响清单「图与数据」一组：只读 numbers.json / figures/manifest.json / 拼图记录，核对图用到的文献与数据、正文登记过的数字；没有记录如实单列（数字比对与前端 step-checks 共读 tests/fixtures/number-trace.json）
   research_followup.rs       # 科研补料按勾选范围建立跟进链、逐项授权越权拒绝与开工输入快照冻结（T17b）：复用 step_loop 的补料单与补料链（仅纳入已勾选步骤，同版本同范围幂等防重）；Rust 强校验逐项可写白名单与禁止全文改写/禁止外发（「检查大纲」只准产出 outline-check.md）；开工冻结输入快照至 .ccode/local/followup-snapshots/ 与工作区 .ccode/local/frozen-inputs/，执行期上游再变时原快照保留并提供 keep_frozen / restart_with_latest 二选一，候选不自动保存且须前一项正式验收后才解锁下一项
   research_followup/planner.rs # 按用户在补料影响清单勾选的范围匹配项目步骤、拼装逐项授权范围与幂等建立跟进链（自 research_followup.rs 拆出，T17b）
   research_followup/snapshot.rs # 跟进链步骤开工输入快照冻结（含上游内容哈希、纳入篇数、验收版本锚点与工作区 .ccode/local/frozen-inputs/ 副本）、执行期上游变化只读比对与工作区受保护原稿基线指纹（自 research_followup.rs 拆出，T17b）；检查类步骤开工时记检查报告的指纹与修改时间，结案前核对报告存在、非空且是本次开工后写的；上游漂移比对把文件变化与 verdicts.rs 的裁决变化合成同一份提示
