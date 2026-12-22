@@ -1059,8 +1059,8 @@ export default function ResearchMainStartCard({
       aria-label="新项目研究设定"
       className="mx-auto w-full max-w-[40rem] rounded-2xl ccode-well p-4"
     >
-      <div className="flex items-center justify-between gap-2">
-        <div>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0">
           <h2 className="text-sm font-semibold text-l1">想从哪里开始？</h2>
           <p className="mt-0.5 text-xs text-l3">
             选一个研究模板配置流程，或直接在下方输入框开始对话（不选模板不会改动项目文件）。

@@ -1,7 +1,8 @@
 /**
  * 右栏签字台子组件（从 `RightPaneResearchSignoff` 外抽）：
  * - `SignoffCandidateReceiptView`：权威核验收据、四段哨兵科学差异与侧聊带回意见列表；
- * - `RightPaneSignoffTabBody`：签字页主体。
+ * - `RightPaneSignoffTabBody`：签字页主体；
+ * - `SignoffNoProject`：随手聊等不属于项目的对话里的空状态。
  */
 import {
   AlertTriangle,
@@ -18,6 +19,19 @@ import type {
   SignoffTargetLock,
   StepAdoptionDisplayState,
 } from "../research-signoff";
+
+/** 当前对话不属于任何项目时的空状态：说明要做什么，不留一片空白 */
+export function SignoffNoProject() {
+  return (
+    <div
+      data-testid="right-pane-signoff-empty"
+      className="flex min-h-0 flex-1 flex-col items-center justify-center bg-canvas px-6 text-center text-xs text-l3"
+    >
+      <ShieldCheck size={20} strokeWidth={1.6} className="mb-2 text-l4" aria-hidden="true" />
+      <p>这段对话不属于任何项目。打开一个科研项目的对话后，可在此核对成果并签字。</p>
+    </div>
+  );
+}
 
 export function SignoffCandidateReceiptView({
   receipt,

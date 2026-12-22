@@ -139,10 +139,10 @@
   /* 次级实心按钮 */
   --color-btn: #444444;
 
-  /* 开关（Toggle）：滑块恒为浅色、状态由轨道表达。深色沿用原值（外观不变），
-     浅色在 [data-theme$="-light"] 覆写为「白滑块 + 可见灰轨道」——
+  /* 开关（Toggle）：滑块恒为浅色、状态由轨道表达。深色轨道比卡片底亮一档
+     （2026-12-22：原值 #1f1f1f 与卡片几乎同色，关着的开关只剩一个滑块），浅色在 [data-theme$="-light"] 覆写为「白滑块 + 可见灰轨道」——
      原实现滑块用 bg-l1、轨道用 bg-inset，在浅色主题分别是近黑与近白，成了白底上的黑疙瘩 */
-  --color-switch-off: #1f1f1f;
+  --color-switch-off: #5a5a5a;
   --color-switch-knob: #e2e2e2;
 
   /* 编辑器面（Monaco 经 getComputedStyle 读这三个变量，与聊天层同底） */
@@ -198,7 +198,7 @@
   --color-cta-pill: #3b2b0e;
   --color-cta-pill-text: #f8c45c;
   --color-folder: #9c8f78;
-  --color-switch-off: #252422;
+  --color-switch-off: #5c5953;
   --color-editor-bg: #161615; --color-editor-fg: #c3c1bb; --color-editor-line: #615f5a;
   --color-done: #7fa56a;
 }

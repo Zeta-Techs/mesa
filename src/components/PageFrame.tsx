@@ -215,7 +215,7 @@ export const rowActionClass =
 /** 弹窗页脚里的低调动作（跳过 / 忽略 / 稍后）：无框、与主次按钮同为 32px 高——
  *  ghostActionClass 是 28px 行内尺寸，放进弹窗页脚会和旁边的主按钮高低不齐 */
 export const quietActionClass =
-  "ccode-action-quiet inline-flex h-8 items-center justify-center rounded-md px-3 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:cursor-not-allowed disabled:opacity-50";
+  "ccode-action-quiet inline-flex h-8 items-center justify-center rounded-md px-3 whitespace-nowrap text-xs text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:cursor-not-allowed disabled:opacity-50";
 
 /** 设置页按钮（2026-10-18，借鉴 Codex 设置页）：抬底胶囊，行内操作与卡头动作统一一档 */
 export const settingsPillClass =

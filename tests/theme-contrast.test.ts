@@ -47,6 +47,7 @@ function tokens(themeId: string | null): Record<string, string> {
   return out;
 }
 
+const DARK_THEMES = [...css.matchAll(/^\[data-theme="([\w-]+)"\] \{/gm)].map((m) => m[1]!).filter((id) => !id.endsWith("-light"));
 const LIGHT_THEMES = [
   "midnight-light", "terracotta-light", "ayu-light", "mocha-light",
   "neutral-light", "dracula-light", "shadcn-light",
@@ -170,6 +171,15 @@ test("浅色状态语义色是浅底深字（pill 底比文字浅）", () => {
 
 test("开关令牌深浅都成立：滑块必须比轨道浅", () => {
   const dark = tokens(null);
+  // 关闭态轨道要能从卡片和浮层底色里看出来（逐个深色主题，未覆写的用默认值）
+  for (const id of DARK_THEMES) {
+    const own = tokens(id);
+    const off = own["switch-off"] ?? dark["switch-off"];
+    for (const base of ["canvas", "inset", "raised"]) {
+      const ratio = contrast(off, own[base] ?? dark[base]);
+      assert.ok(ratio >= 1.9, `${id}: 关闭态开关轨道对 ${base} 仅 ${ratio.toFixed(2)}:1`);
+    }
+  }
   assert.ok(
     lum(dark["switch-knob"]) > lum(dark["switch-off"]),
     "深色：滑块不比轨道浅",

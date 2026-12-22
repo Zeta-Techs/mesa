@@ -61,7 +61,7 @@
   **浅色 twin 必须与深色同色相**：选中/线条/正文/mac 中间档 l3·l4/终端底字不得残留另一套主题的冷暖；
   mocha-light 走 Mauve 灰、shadcn-light 走冷石板，两套浅色不得共用同一组底色 hex
   （`tests/theme-contrast.test.ts` 锁 canvas/rail 不相等）。TerminalPage `XTERM_BG_FG` 随主题色相同步。
-  **开关（Toggle）走专用令牌 `--color-switch-off`（轨道）/`--color-switch-knob`（滑块）**：
+  **开关（Toggle）走专用令牌 `--color-switch-off`（轨道）/`--color-switch-knob`（滑块）**：关闭态轨道对 canvas / inset / raised 至少 1.9:1（2026-12-22）；
   滑块恒为浅色、状态由轨道表达；禁用 `bg-l1` 当滑块（l1 是文字最亮档，浅色主题是近黑，会渲染成白底黑疙瘩）。
   **以上几条已写成可执行断言 `tests/theme-contrast.test.ts`（直接解析 App.css），改主题令牌必须跑它**；
   对比度断言要用 WCAG 相对亮度（先线性化 sRGB），直接拿 0–255 加权会高估暗色、把合格色误判成不合格。

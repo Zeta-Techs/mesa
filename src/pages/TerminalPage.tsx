@@ -112,6 +112,7 @@ import RightPaneLauncher from "../components/RightPaneLauncher";
 import RightPaneTerminal from "../components/RightPaneTerminal";
 import RightPanePreview from "../components/RightPanePreview";
 import RightPaneResearchSignoff from "../components/RightPaneResearchSignoff";
+import { SignoffNoProject } from "../components/RightPaneSignoffParts";
 import RightPaneSchedules, { useProjectSchedulesSummary } from "../components/RightPaneSchedules";
 import { useHasLegacyAssistantHistory } from "../components/ProjectAssistantHost";
 import { openAdvancedProjectFlowSettings } from "../components/ResearchAdvancedFlowGate";
@@ -6673,7 +6674,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
         {/* 科研唯一签字台与任务清单模块（M1b） */}
         <div hidden={rightActive !== "research"} className={rightActive === "research" ? "flex min-h-0 flex-1 flex-col" : undefined}>
-          {resolvedProjectRoot && <RightPaneResearchSignoff
+          {!resolvedProjectRoot ? <SignoffNoProject /> : <RightPaneResearchSignoff
             key={pathKey(resolvedProjectRoot, IS_WINDOWS)}
             projectRoot={resolvedProjectRoot}
             active={rightActive === "research" && visible}
