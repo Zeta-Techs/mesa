@@ -209,6 +209,14 @@ export default function ProjectSettingsHost() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectsVersion, open]);
 
+  // 侧栏的项目分类比上面那次刷新晚到：分类一变就重算类型，免得切成科研后整页仍按普通项目显示
+  const projectWorkMode = project?.workMode;
+  useEffect(() => {
+    if (!open || !project) return;
+    setTeam(teamOfKind(kind, projectWorkMode));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, kind, projectWorkMode]);
+
   // 切到「高级流程」分区时按需拉取步骤与工作区
   useEffect(() => {
     if (!open || !projectPath || activeTab !== "flow" || !showFlowTab) return;
