@@ -970,10 +970,14 @@ test("A39：仅批准补读及大纲检查，执行期间更新上游时保留�
 
     // 点击建立跟进链（仅建链，不自动开工或保存候选）
     const createChainBtn = card.querySelector<HTMLButtonElement>('[data-impact-create-chain="1"]')!;
+    const impactReads = () => backend.stub.calls.filter((c) => c.cmd === "research_downstream_impact").length;
+    const readsBeforeChain = impactReads();
     await ui.act(async () => {
       createChainBtn.click();
     });
     await ui.flush(6);
+    // 测试后端建链时自己读 1 次，界面还要再重读 1 次
+    assert.ok(impactReads() >= readsBeforeChain + 2, "建链后影响清单重读，和跟进链用同一份范围");
 
     const reworks = backend.listReworks();
     assert.equal(reworks.length, 1, "只建立 1 张补料跟进单");

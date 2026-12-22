@@ -265,6 +265,31 @@ export default function MainChatImpactCard({
     void reloadImpact(researchRoot);
   }, [researchRoot, active, humanTasksTick, projectsVersion, reloadImpact]);
 
+  // 稿件、数据和工作区可能在离开这段时间被改过：卡片重新出现（切回标签或页面）、窗口重新获得焦点时重读一次
+  const [cardEl, setCardEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!researchRoot || !active || !cardEl) return;
+    let shown = true;
+    const refresh = () => {
+      if (shown) void reloadImpact(researchRoot);
+    };
+    window.addEventListener("focus", refresh);
+    const io =
+      typeof IntersectionObserver === "undefined"
+        ? null
+        : new IntersectionObserver((entries) => {
+            const next = entries[entries.length - 1]?.isIntersecting ?? false;
+            if (next === shown) return;
+            shown = next;
+            refresh();
+          });
+    io?.observe(cardEl);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      io?.disconnect();
+    };
+  }, [researchRoot, active, cardEl, reloadImpact]);
+
   useEffect(() => {
     if (!researchRoot) return;
     const unsubInvite = subscribeAdoptionInviteChanged((changedRoot) => {
@@ -454,6 +479,8 @@ export default function MainChatImpactCard({
         sourceVersionId: versionId,
       });
       setFollowupChain(created);
+      // 建链时后端按现在的文件重算过范围，清单也跟着重读，免得上面写 3 段、下面写 4 段
+      void reloadImpact(researchRoot);
     } catch (err) {
       setChainCreateError(String(err instanceof Error ? err.message : err));
     } finally {
@@ -621,7 +648,7 @@ export default function MainChatImpactCard({
   // 1. 采纳前：正式数保持不变，单独显示候选差异
   if (diff.mode === "candidate_vs_formal") {
     return (
-      <div data-research-impact-wrap="1" className="relative z-10 shrink-0 px-4 pt-2">
+      <div ref={setCardEl} data-research-impact-wrap="1" className="relative z-10 shrink-0 px-4 pt-2">
         <div className="ccode-chat-column mx-auto w-full">
           <section
             data-research-impact-card="1"
@@ -708,7 +735,7 @@ export default function MainChatImpactCard({
   // 2. 无法读取上一版正式清单：明确显示「无法判断是否最新」与原因，绝不猜测
   if (diff.freshness === "unknown") {
     return (
-      <div data-research-impact-wrap="1" className="relative z-10 shrink-0 px-4 pt-2">
+      <div ref={setCardEl} data-research-impact-wrap="1" className="relative z-10 shrink-0 px-4 pt-2">
         <div className="ccode-chat-column mx-auto w-full">
           <section
             data-research-impact-card="1"
@@ -762,7 +789,7 @@ export default function MainChatImpactCard({
 
   // 3. 采纳后：正式版本差异 + 需你确认歧义 + 按笔记/大纲/稿件分组影响清单 + 跟进范围勾选
   return (
-    <div data-research-impact-wrap="1" className="relative z-10 shrink-0 px-4 pt-2">
+    <div ref={setCardEl} data-research-impact-wrap="1" className="relative z-10 shrink-0 px-4 pt-2">
       <div className="ccode-chat-column mx-auto w-full">
         <section
           data-research-impact-card="1"

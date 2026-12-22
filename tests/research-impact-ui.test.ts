@@ -698,3 +698,53 @@ test("笔记文件被改名/移除时不省略并明确标示缺失，普通子�
     f2.cleanup();
   }
 });
+
+test("离开期间文件变了：窗口重新获得焦点、卡片重新出现时各重读一次；卡片区自己滚动，不挤走输入框", async () => {
+  const f2 = createF2SupplementFixture({ scenario: "a37" });
+  const stub = f2.createTauriInvokeStub();
+  let reads = 0;
+  const ui = mountUiHarness(async (cmd, args) => {
+    if (cmd === "research_downstream_impact") reads += 1;
+    return await stub.invoke(cmd, args);
+  });
+  const observed: Array<{ target: Element; fire: (shown: boolean) => void }> = [];
+  (globalThis as Record<string, unknown>).IntersectionObserver = class {
+    private cb: (entries: Array<{ isIntersecting: boolean }>) => void;
+    constructor(cb: (entries: Array<{ isIntersecting: boolean }>) => void) { this.cb = cb; }
+    observe(target: Element) { observed.push({ target, fire: (shown) => this.cb([{ isIntersecting: shown }]) }); }
+    unobserve() {}
+    disconnect() {}
+  };
+  try {
+    await ui.act(async () => {
+      ui.root.render(ui.createElement(ui.ChatSurface, makeChatSurfaceProps({
+        cwd: f2.projectRoot, tabId: "tab-f2-main", reuseKey: f2.mainRun.reuseKey,
+      })));
+    });
+    await ui.flush(8);
+    const card = () => ui.host.querySelector('[data-research-impact-card="1"]');
+    assert.equal(card()?.getAttribute("data-impact-phase"), "pre_adoption");
+
+    const region = ui.host.querySelector('[data-main-chat-cards="1"]')!;
+    assert.ok(region.contains(card()));
+    assert.match(region.className, /max-h-\[60%\].*overflow-y-auto/);
+    assert.equal(region.querySelector("textarea"), null, "输入框不在卡片区里");
+
+    f2.adoptSearchCandidate();
+    await ui.act(async () => { ui.w.dispatchEvent(new ui.w.Event("focus")); });
+    await ui.flush(8);
+    assert.notEqual(card()?.getAttribute("data-impact-phase"), "pre_adoption", "回到窗口后显示最新状态");
+
+    const watch = observed.filter((o) => o.target.getAttribute("data-research-impact-wrap") === "1").pop()!;
+    const before = reads;
+    await ui.act(async () => watch.fire(false));
+    await ui.flush(4);
+    assert.equal(reads, before, "看不见时不读");
+    await ui.act(async () => watch.fire(true));
+    await ui.flush(4);
+    assert.equal(reads, before + 1, "重新出现时读一次");
+  } finally {
+    await ui.cleanup();
+    f2.cleanup();
+  }
+});

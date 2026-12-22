@@ -465,6 +465,13 @@ export default function ChatTimeline({
   return (
     <>
       {topBar}
+      {/* 小结留在滚动区外：卡片区停在半截时，回来也要一眼看到 */}
+      <MainChatReturnNote cwd={cwd} tabId={tabId} reuseKey={reuseKey} active={active} generating={generating} />
+      {/* 顶部卡片区自己滚动、封顶六成高：影响清单一长，不能把对话和输入框挤出窗口 */}
+      <div
+        data-main-chat-cards="1"
+        className="relative z-10 flex max-h-[60%] shrink-0 flex-col overflow-y-auto overscroll-contain"
+      >
       <ResearchKickoffStatusCards
         cwd={cwd}
         tabId={tabId}
@@ -477,7 +484,6 @@ export default function ChatTimeline({
         reuseKey={reuseKey}
         active={active}
       />
-      <MainChatReturnNote cwd={cwd} tabId={tabId} reuseKey={reuseKey} active={active} generating={generating} />
       <MainChatReceiptCards
         cwd={cwd}
         tabId={tabId}
@@ -513,6 +519,7 @@ export default function ChatTimeline({
         onOpenFile={openFileDefault}
         onActiveChange={setImpactCardActive}
       />
+      </div>
       <div
         ref={scrollRef}
         onWheel={(e) => scrollController.onWheel(e.deltaY)}
