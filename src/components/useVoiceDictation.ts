@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { IS_MAC } from "../hotkeys";
 import {
@@ -12,15 +12,25 @@ import {
 import { useAppStore } from "../store";
 import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import {
+  applyLiveDictation,
   assembleSpeechTranscript,
   cleanDictatedTranscript,
   getSpeechRecognitionCtor,
   mergeDictatedSegment,
+  startDictationAnchor,
   voiceErrorMessage,
+  type DictationAnchor,
   type SpeechRecognitionLike,
 } from "../voice-dictation";
 
+/** 一次录音的身份：请求号被作废、或输入框已换成别的草稿，迟到结果就不落笔 */
+interface DictationRequest {
+  id: number;
+  draftKey: string | null;
+}
+
 interface LocalRecSession {
+  req: DictationRequest;
   stream: MediaStream;
   ctx: AudioContext;
   source: MediaStreamAudioSourceNode;
@@ -30,10 +40,20 @@ interface LocalRecSession {
   limitTimer: number;
 }
 
+interface WebRecSession {
+  req: DictationRequest;
+  rec: SpeechRecognitionLike;
+  anchor: DictationAnchor;
+  /** 已写入但宿主还没重渲染时，`valueRef` 仍是旧值，此时以这里为准 */
+  pending: string | null;
+  stopping: boolean;
+}
+
 /**
  * 语音口述输入 hook（主聊天层、项目群/项目助手、负责人私聊共用）：
  * - 已下载本地 `SenseVoice-Small` 模型时，优先走本地离线 PCM 录音 + `local_speech_transcribe`；
- * - 未下载时 macOS 沿用系统 `webkitSpeechRecognition`，Windows/Linux 引导前往设置下载（并提示 `Win + H`）。
+ * - 未下载时 macOS 沿用系统 `webkitSpeechRecognition`，Windows/Linux 引导前往设置下载（并提示 `Win + H`）；
+ * - 识别文字一律写进**当前**草稿：识别期间键入的字保留；取消、发送、换收件人、卸载（`stopDictation(true)` 或 `draftKey` 变化）后迟到结果丢弃。
  */
 export function useTeamComposerVoice({
   valueRef,
@@ -41,29 +61,46 @@ export function useTeamComposerVoice({
   disabled,
   onError,
   inputRef,
+  draftKey = null,
 }: {
   valueRef: RefObject<string>;
-  setValue: (next: string) => void;
+  setValue: Dispatch<SetStateAction<string>>;
   disabled?: boolean;
   onError?: (msg: string | null) => void;
   inputRef: RefObject<HTMLTextAreaElement | null>;
+  /** 当前草稿标识（对话 / 收件人）；同一份草稿改名时由宿主调 `retargetDictation` */
+  draftKey?: string | null;
 }) {
   const [dictating, setDictating] = useState(false);
-  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
+  const webRecRef = useRef<WebRecSession | null>(null);
   const localRecRef = useRef<LocalRecSession | null>(null);
-  const transcribingRef = useRef(false);
-  const baseRef = useRef("");
-  const liveRef = useRef("");
+  /** 启动麦克风 / 识别中的那次请求；不为空时不接受新的录音 */
+  const busyReqRef = useRef<DictationRequest | null>(null);
+  const reqSeqRef = useRef(0);
+  const draftKeyRef = useRef(draftKey);
+  draftKeyRef.current = draftKey;
+  if (webRecRef.current?.pending === valueRef.current) webRecRef.current.pending = null;
 
-  function finalizeWebDictation() {
-    const base = baseRef.current;
-    const rawLive = liveRef.current;
-    liveRef.current = "";
-    if (rawLive.trim()) {
-      const cleaned = cleanDictatedTranscript(rawLive) || rawLive.trim();
-      setValue(mergeDictatedSegment(base, cleaned));
-    }
-    setDictating(false);
+  function isLive(req: DictationRequest): boolean {
+    return req.id === reqSeqRef.current && req.draftKey === draftKeyRef.current;
+  }
+
+  function newRequest(): DictationRequest {
+    return { id: ++reqSeqRef.current, draftKey: draftKeyRef.current };
+  }
+
+  /** 收尾只归本次请求：旧请求迟到时不得关掉新录音的状态 */
+  function settle(req: DictationRequest) {
+    if (busyReqRef.current === req) busyReqRef.current = null;
+    if (req.id === reqSeqRef.current) setDictating(false);
+  }
+
+  function writeWebTranscript(session: WebRecSession, live: string, finalize: boolean) {
+    if (!isLive(session.req) || !live.trim()) return;
+    const current = session.pending ?? valueRef.current ?? "";
+    session.anchor = applyLiveDictation(session.anchor, current, live, finalize);
+    session.pending = session.anchor.written;
+    setValue(session.anchor.written);
   }
 
   function releaseLocalSession(session: LocalRecSession) {
@@ -78,87 +115,97 @@ export function useTeamComposerVoice({
     }
   }
 
-  async function finishLocalDictation(session: LocalRecSession, discard: boolean) {
+  async function finishLocalDictation(session: LocalRecSession) {
     releaseLocalSession(session);
-    if (discard) {
-      setDictating(false);
-      return;
-    }
+    const { req } = session;
     const raw = mergeFloat32Chunks(session.chunks);
     if (raw.length < Math.round(session.sampleRate * 0.2)) {
-      setDictating(false);
-      onError?.("录音时间太短，没有检测到有效语音");
+      if (isLive(req)) onError?.("录音时间太短，没有检测到有效语音");
+      settle(req);
       return;
     }
-    transcribingRef.current = true;
+    busyReqRef.current = req;
     try {
       const wav = encodeWav16kMono(raw, session.sampleRate);
       const text = await invoke<string>("local_speech_transcribe", {
         wavBase64: uint8ToBase64(wav),
       });
+      if (!isLive(req)) return;
       const cleaned = cleanDictatedTranscript(text) || text.trim();
       if (cleaned) {
-        setValue(mergeDictatedSegment(baseRef.current, cleaned));
+        setValue((current) => mergeDictatedSegment(current, cleaned));
         onError?.(null);
       } else {
         onError?.("没有听到说话声，请重试");
       }
     } catch (e) {
-      onError?.(String(e));
+      if (isLive(req)) onError?.(String(e));
     } finally {
-      transcribingRef.current = false;
-      setDictating(false);
+      settle(req);
     }
   }
 
-  function stopDictation(discardUpdate = false) {
+  /** 作废在途录音与识别，并释放麦克风；已经显示在输入框里的文字不动 */
+  function discardDictation() {
+    reqSeqRef.current += 1;
+    busyReqRef.current = null;
     const local = localRecRef.current;
-    if (local) {
-      localRecRef.current = null;
-      void finishLocalDictation(local, discardUpdate);
-      return;
-    }
-    const rec = recognitionRef.current;
-    recognitionRef.current = null;
-    if (rec) {
+    localRecRef.current = null;
+    if (local) releaseLocalSession(local);
+    const web = webRecRef.current;
+    webRecRef.current = null;
+    if (web) {
       try {
-        if (discardUpdate && rec.abort) rec.abort();
-        else rec.stop();
+        if (web.rec.abort) web.rec.abort();
+        else web.rec.stop();
       } catch {
         // 忽略已停止异常
       }
-      if (discardUpdate) {
-        liveRef.current = "";
-        setDictating(false);
-      } else {
-        finalizeWebDictation();
-      }
-    } else {
-      if (discardUpdate) liveRef.current = "";
-      setDictating(false);
     }
   }
 
-  useEffect(
-    () => () => {
-      const local = localRecRef.current;
+  /** 结束说话并落笔；`discardUpdate`（发送 / 换收件人）或识别中再停一次（取消）则丢弃 */
+  function stopDictation(discardUpdate = false) {
+    if (discardUpdate) {
+      discardDictation();
+      setDictating(false);
+      return;
+    }
+    const local = localRecRef.current;
+    if (local) {
       localRecRef.current = null;
-      if (local) releaseLocalSession(local);
-      const rec = recognitionRef.current;
-      recognitionRef.current = null;
-      liveRef.current = "";
-      if (rec) {
-        try {
-          rec.abort?.();
-        } catch {
-          // 忽略卸载清理异常
-        }
+      void finishLocalDictation(local);
+      return;
+    }
+    const web = webRecRef.current;
+    if (web && !web.stopping) {
+      // 会话留到 onend：停止后系统才补来的最后几个字仍写进当前草稿
+      web.stopping = true;
+      try {
+        web.rec.stop();
+      } catch {
+        // 忽略已停止异常
       }
-    },
-    [],
-  );
+      writeWebTranscript(web, web.anchor.live, true);
+      setDictating(false);
+      return;
+    }
+    if (busyReqRef.current) discardDictation();
+    setDictating(false);
+  }
 
-  async function startLocalRecording() {
+  /** 同一份草稿换了标识（如标签页锁定到会话）：在途听写跟着走，不当成换收件人 */
+  function retargetDictation(nextKey: string | null) {
+    for (const req of [busyReqRef.current, localRecRef.current?.req, webRecRef.current?.req]) {
+      if (req && req.id === reqSeqRef.current) req.draftKey = nextKey;
+    }
+  }
+
+  const discardRef = useRef(discardDictation);
+  discardRef.current = discardDictation;
+  useEffect(() => () => discardRef.current(), []);
+
+  async function startLocalRecording(req: DictationRequest) {
     if (!navigator.mediaDevices?.getUserMedia || typeof AudioContext === "undefined") {
       onError?.("当前窗口不支持麦克风录音，也可直接按 Win + H 使用系统听写");
       return;
@@ -167,11 +214,16 @@ export function useTeamComposerVoice({
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
+      if (!isLive(req)) return;
       onError?.(null);
       openSystemPermissionGuide("microphone", {
         detail: voiceErrorMessage("not-allowed", IS_MAC),
         onRetry: () => void toggleDictation(),
       });
+      return;
+    }
+    if (!isLive(req)) {
+      stream.getTracks().forEach((t) => t.stop());
       return;
     }
     const ctx = new AudioContext();
@@ -186,29 +238,41 @@ export function useTeamComposerVoice({
     const limitTimer = window.setTimeout(() => {
       if (localRecRef.current?.limitTimer === limitTimer) stopDictation(false);
     }, LOCAL_SPEECH_MAX_SECONDS * 1000);
-    localRecRef.current = { stream, ctx, source, processor, chunks, sampleRate: ctx.sampleRate, limitTimer };
-    baseRef.current = valueRef.current ?? "";
+    localRecRef.current = { req, stream, ctx, source, processor, chunks, sampleRate: ctx.sampleRate, limitTimer };
     setDictating(true);
     inputRef.current?.focus();
   }
 
-  function startWebSpeech(Ctor: NonNullable<ReturnType<typeof getSpeechRecognitionCtor>>) {
+  function startWebSpeech(
+    Ctor: NonNullable<ReturnType<typeof getSpeechRecognitionCtor>>,
+    req: DictationRequest,
+  ) {
     onError?.(null);
-    baseRef.current = valueRef.current ?? "";
-    liveRef.current = "";
     try {
       const rec = new Ctor();
       rec.lang = "zh-CN";
       rec.continuous = true;
       rec.interimResults = true;
+      const session: WebRecSession = {
+        req,
+        rec,
+        anchor: startDictationAnchor(valueRef.current ?? ""),
+        pending: null,
+        stopping: false,
+      };
+      const finish = () => {
+        if (webRecRef.current !== session) return false;
+        writeWebTranscript(session, session.anchor.live, true);
+        webRecRef.current = null;
+        settle(req);
+        return true;
+      };
       rec.onresult = (event) => {
-        const live = assembleSpeechTranscript(event.results);
-        liveRef.current = live;
-        setValue(mergeDictatedSegment(baseRef.current, live));
+        if (webRecRef.current !== session) return;
+        writeWebTranscript(session, assembleSpeechTranscript(event.results), session.stopping);
       };
       rec.onerror = (ev) => {
-        recognitionRef.current = null;
-        finalizeWebDictation();
+        if (!finish()) return;
         if (ev?.error === "aborted") return;
         const msg = voiceErrorMessage(ev?.error, IS_MAC);
         if (ev?.error === "not-allowed" || ev?.error === "service-not-allowed") {
@@ -221,20 +285,13 @@ export function useTeamComposerVoice({
           onError?.(msg);
         }
       };
-      rec.onend = () => {
-        if (recognitionRef.current === rec) {
-          recognitionRef.current = null;
-          finalizeWebDictation();
-        } else {
-          setDictating(false);
-        }
-      };
-      recognitionRef.current = rec;
+      rec.onend = () => void finish();
+      webRecRef.current = session;
       setDictating(true);
       inputRef.current?.focus();
       rec.start();
     } catch {
-      recognitionRef.current = null;
+      webRecRef.current = null;
       setDictating(false);
       onError?.(null);
       openSystemPermissionGuide("microphone", {
@@ -245,21 +302,34 @@ export function useTeamComposerVoice({
   }
 
   async function toggleDictation() {
-    if (disabled || transcribingRef.current) return;
+    if (disabled || busyReqRef.current) return;
     if (dictating) {
       stopDictation();
       return;
     }
     onError?.(null);
+    const req = newRequest();
+    // 上一段系统听写若还在等 onend，先收尾，避免两段会话争同一份草稿
+    webRecRef.current = null;
+    busyReqRef.current = req;
+    try {
+      await startDictation(req);
+    } finally {
+      if (busyReqRef.current === req) busyReqRef.current = null;
+    }
+  }
+
+  async function startDictation(req: DictationRequest) {
     const status = await invoke<LocalSpeechStatusDto>("local_speech_status").catch(() => null);
+    if (!isLive(req)) return;
     const Ctor = getSpeechRecognitionCtor();
     const backend = chooseVoiceBackend(status, Boolean(Ctor), IS_MAC);
     if (backend === "local") {
-      await startLocalRecording();
+      await startLocalRecording(req);
       return;
     }
     if (backend === "web" && Ctor) {
-      startWebSpeech(Ctor);
+      startWebSpeech(Ctor, req);
       return;
     }
     const st = useAppStore.getState();
@@ -272,5 +342,5 @@ export function useTeamComposerVoice({
     st.setPage("settings");
   }
 
-  return { dictating, toggleDictation, stopDictation };
+  return { dictating, toggleDictation, stopDictation, retargetDictation };
 }

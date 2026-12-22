@@ -1070,12 +1070,13 @@ export default function ChatComposer({
     return () => window.removeEventListener("ccode:tool-fix-returned", onRet);
   }, [draftKey]);
 
-  const { dictating, toggleDictation: startDictation, stopDictation } = useTeamComposerVoice({
+  const { dictating, toggleDictation: startDictation, stopDictation, retargetDictation } = useTeamComposerVoice({
     valueRef,
     setValue,
     disabled,
     onError: setError,
     inputRef: ref,
+    draftKey: draftKey ?? null,
   });
 
   // 按对话与收件人持久化草稿：初次挂载 / 切换收件人或对话时整组还原，tab:* 锁定 sessionId 时无感迁移
@@ -1108,6 +1109,7 @@ export default function ChatComposer({
 
     if (nextKey?.startsWith("session:") && (prevKey?.startsWith("tab:")
       || (cwd && isProjectMainKeyFor(prevKey, cwd, IS_WINDOWS)))) {
+      retargetDictation(nextKey);
       stash.syncStashForKey(nextKey, prevKey);
       const curDraft = snapshotLiveDraft();
       if (!isDraftEmpty(curDraft)) {
@@ -1606,7 +1608,7 @@ export default function ChatComposer({
       setError("评审追问仅发送纯文字，请移除附件、引用或批注后再试");
       return;
     }
-    if (dictating) stopDictation(true);
+    stopDictation(true);
     setError(null);
     // 侧边提问直发：主框里敲 `/btw` 或 `/btw 问题` 直接交给侧边浮卡，不写进主对话、不打断主 Agent
     if (!plainTextRecipient && onAside && !raw && attachments.length === 0 && !quote && pendingAnns.length === 0) {

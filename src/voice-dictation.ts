@@ -86,6 +86,68 @@ export function mergeDictatedSegment(existing: string, segment: string): string 
   return `${existing}${clean}`;
 }
 
+/** 系统听写正在输入框里维护的那一段：`written` 是上次写入的全文，`[start, start+shown.length)` 是听写显示的那段 */
+export interface DictationAnchor {
+  written: string;
+  start: number;
+  shown: string;
+  /** 上次收到的整段识别原文 */
+  live: string;
+  /** 用户动过听写那段后，这部分原文已归用户，不再改写 */
+  consumed: string;
+}
+
+export function startDictationAnchor(base: string): DictationAnchor {
+  return { written: base, start: base.length, shown: "", live: "", consumed: "" };
+}
+
+function commonPrefixLength(a: string, b: string): number {
+  const max = Math.min(a.length, b.length);
+  let i = 0;
+  while (i < max && a[i] === b[i]) i++;
+  return i;
+}
+
+/** 用户在听写期间改过输入框：听写那段没被碰到就跟着挪位置，被改过就整段归用户、后续识别接到末尾 */
+function rebaseDictationAnchor(anchor: DictationAnchor, current: string): DictationAnchor {
+  if (current === anchor.written) return anchor;
+  if (!anchor.shown) return { ...anchor, written: current, start: current.length };
+  const prefix = commonPrefixLength(anchor.written, current);
+  let suffix = 0;
+  const maxSuffix = Math.min(anchor.written.length, current.length) - prefix;
+  while (
+    suffix < maxSuffix &&
+    anchor.written[anchor.written.length - 1 - suffix] === current[current.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const segEnd = anchor.start + anchor.shown.length;
+  if (prefix >= segEnd) return { ...anchor, written: current };
+  if (anchor.written.length - suffix <= anchor.start) {
+    return { ...anchor, written: current, start: anchor.start + current.length - anchor.written.length };
+  }
+  return { written: current, start: current.length, shown: "", live: anchor.live, consumed: anchor.live };
+}
+
+/**
+ * 把系统听写最新的整段识别写进**当前**草稿（不是录音开始前的草稿）：
+ * 只改写听写自己显示的那一段，用户在前后补的字原样保留；`finalize` 时顺带做口语清理。
+ */
+export function applyLiveDictation(
+  anchor: DictationAnchor,
+  current: string,
+  live: string,
+  finalize = false,
+): DictationAnchor {
+  const a = rebaseDictationAnchor(anchor, current);
+  const raw = a.consumed ? live.slice(commonPrefixLength(a.consumed, live)) : live;
+  const piece = (finalize ? cleanDictatedTranscript(raw) || raw : raw).trim();
+  const before = current.slice(0, a.start);
+  const after = current.slice(a.start + a.shown.length);
+  const shown = before.trim() ? mergeDictatedSegment(before, piece).slice(before.length) : piece;
+  return { ...a, written: `${before}${shown}${after}`, shown, live };
+}
+
 /**
  * 合并单条语音识别片段，消除 Safari / WKWebView 在 continuous 模式下常见的
  * 「整段累计覆写」或「首尾词重叠重复」错乱（例如前一段为「帮我看」、后一段为「帮我看看代码」）。

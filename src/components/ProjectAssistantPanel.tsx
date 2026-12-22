@@ -473,7 +473,7 @@ export default function ProjectAssistantPanel({
   }
 
   function submitComposer() {
-    if (voice.dictating) voice.stopDictation(true);
+    voice.stopDictation(true);
     if (hasOwnerTarget) {
       void submitOwnerAssign();
     } else {
@@ -773,6 +773,7 @@ export default function ProjectAssistantPanel({
     disabled: anyAsking,
     onError: setImageNote,
     inputRef,
+    draftKey: currentDraftKey,
   });
   stopVoiceRef.current = () => voice.stopDictation(true);
   const stash = useTeamComposerStash({

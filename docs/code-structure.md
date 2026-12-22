@@ -205,7 +205,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
   components/ExternalEditorIcon.tsx # 工作概览外部编辑器与系统文件管理器图标（2026-12-07）：Antigravity / Cursor 复用 AgentIcon，VS Code / 访达 / Zed / Windsurf / Trae / Sublime Text / Xcode 使用自绘极简矢量标，不新增第三方资产依赖
   components/UsageFilterBar.tsx # 用量页 Agent 与项目自绘浮层筛选栏（2026-12-07）：替代系统原生 <select>，Agent 行带官方图标与会话数，项目浮层支持搜索并按「我的项目 / 随手聊（合并全部 scratch*）/ 其他目录（默认折叠）」分组
 session-mention.ts           # 输入框 @引用旧对话纯逻辑（2026-12-07，tests/session-mention.test.ts）：同项目优先检索历史对话、剥离 @查询、从已脱敏分页消息抽末尾核心问答并格式化跨会话上下文块
-voice-dictation.ts           # 语音输入与识别片段整理纯逻辑（2026-12-07，tests/voice-dictation.test.ts）：Web Speech API 兼容探测、assembleSpeechTranscript 消除 WKWebView 累计覆写与首尾重叠重复、确定性去口语词与标点规范及权限指引
+voice-dictation.ts           # 语音输入与识别片段整理纯逻辑（2026-12-07，tests/voice-dictation.test.ts）：Web Speech API 兼容探测、assembleSpeechTranscript 消除 WKWebView 累计覆写与首尾重叠重复、确定性去口语词与标点规范及权限指引；applyLiveDictation 只改写听写自己显示的那一段，用户前后补打的字保留
 local-speech.ts              # 本地离线语音识别纯逻辑（2026-12-21，tests/local-speech.test.ts）：两档模型/识别语言 DTO 与常量、16kHz 单声道 16-bit PCM WAV 编码与重采样、base64 分块编码及本地模型 / 系统听写分流判定
 git-diff-views.ts            # 改动面板多文件连续通读与提交记录展示纯逻辑（2026-12-07，tests/git-diff-views.test.ts）：大型差异判定、多文件展开/上限裁剪与中文相对时间格式化
   components/OrderScheduleRow.tsx # 派活单「建成定时任务（先不启用）」（2026-11-08）：create_paused_schedule 一键建（Mesa 按单子生成技能、enabled=false），
@@ -559,7 +559,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              # portal 到 body（免疫祖先 opacity/transform 的 fixed 包含块问题）、滚动/缩放即关、
                              # up 参数支持锚点上方弹出（行内动作栏 tooltip 专用）；PageFrame 的 RowAction 内置上方 tooltip
   components/ProjectAssistantPanel.tsx # 项目助手抽屉与项目群/编程/目标嵌入主区（2026-12-04 对齐聊天层 UI、2026-12-08 复用 TeamComposerTools 补齐「＋」菜单/随手抓一屏/引用项目文件/提示词/语音输入/草稿暂存/看图标注台与框沿栖息宠物）：bg-chat-canvas、sticky .ccode-chat-fade、.ccode-chat-column、带悬停复制/编辑重发的聊天层气泡、回答底栏快捷操作 + ChatSelectionBar、ComposerAura + .ccode-composer-box、32px 底栏嵌 ChatSlotModelMenu 直写 assistant 槽；保留 @负责人、问他们/交给他们做、@文件、截图与全部派活/补料/知识卡
-  components/useVoiceDictation.ts # 语音口述输入统一 hook（2026-12-21，自 TeamComposerTools 抽出）：已下载本地模型时优先离线 PCM 录音转写，未下载时 macOS 沿用 Web Speech、Windows/Linux 引导下载模型或 Win + H
+  components/useVoiceDictation.ts # 语音口述输入统一 hook（2026-12-21，自 TeamComposerTools 抽出）：已下载本地模型时优先离线 PCM 录音转写，未下载时 macOS 沿用 Web Speech、Windows/Linux 引导下载模型或 Win + H；每次识别带请求号与草稿标识，取消/发送/换收件人/卸载后迟到结果丢弃（tests/voice-dictation-draft-ui.test.ts）
   components/TeamComposerTools.tsx # 项目群与负责人私聊共用的聊天层输入与浏览工具集（2026-12-08）：「＋」菜单（文件或图片 / 随手抓一屏 / ProjectFilePicker 引用项目文件 / 常用提示词 / 草稿暂存）、语音口述（经 useVoiceDictation.ts 转发）、草稿暂存条（composer-drafts.ts）、缩略图与 ChatImageStage 看图标注台（含发送前 exportMarkup 落盘）、ComposerPet 框沿栖息宠物、ChatOutlineButton 左缘提问刻度轨与 ⌘F/Ctrl+F 站内查找；ProjectAssistantPanel 与 OwnerDmView 共用
   components/ProjectGroupView.tsx # 项目群主视图（P0–P5，docs/archive/design/design-expert-roster.md）：顶栏复用 22px 无字步进器花名册（StepperChain / StepperCell，点击进负责人私聊 OwnerDmView）+ 重启后待续走确认卡 + 老项目温和提示；中列嵌入 ProjectAssistantPanel + GroupWelcomeCard；右栏挂 GroupOverviewPane（待办、在办线程、传话放行、流程外单路活、定时与文件预览）；点击线程在主区切 GroupThreadPage
   components/GoalsTeamView.tsx # 目标页（日常工作与岗位并行「项目策划与交付团」，docs/archive/design/design-team-project-shell.md §4.1）：顶上目标条 + 岗位专家条 RoleRosterBar + 中间多专家项目群对话（@岗位专家问答与并行派活、底部并行任务实况 SpecialistActivityStrip）+ 右栏 GoalsOverviewPane；原页面收进「全部」
