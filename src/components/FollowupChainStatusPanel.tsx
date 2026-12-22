@@ -35,7 +35,7 @@ import {
 import type { ResearchImpactReportDto } from "../research-impact";
 import { useAppStore } from "../store";
 import type { WorkspaceDto } from "../types";
-import { requestResearchPaneTab } from "../use-research-checklist";
+import { requestResearchSignoff } from "../research-signoff-request";
 import {
   compactPrimaryActionClass,
   quietActionClass,
@@ -450,7 +450,14 @@ export default function FollowupChainStatusPanel({
                     <button
                       type="button"
                       data-followup-open-review={step.stepName}
-                      onClick={() => requestResearchPaneTab("signoff")}
+                      onClick={() =>
+                        requestResearchSignoff({
+                          projectRoot,
+                          stepName: step.stepName,
+                          workspaceName: step.workspaceName,
+                          worktreePath: step.boundWorktreePath,
+                        })
+                      }
                       className={secondaryActionClass}
                     >
                       去审阅候选

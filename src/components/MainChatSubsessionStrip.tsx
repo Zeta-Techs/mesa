@@ -5,10 +5,9 @@ import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import { buildWorkspaceTerminalRequest } from "../pipeline-start";
 import { isProjectMainKeyFor } from "../quick-chat";
-import { requestRightPaneModule } from "../right-pane";
+import { requestResearchSignoff } from "../research-signoff-request";
 import { safeListen } from "../safe-listen";
 import { useAppStore } from "../store";
-import { requestResearchPaneTab } from "../use-research-checklist";
 import {
   deriveProjectSubsessions,
   deriveRevisitChoiceCopy,
@@ -161,10 +160,13 @@ export default function MainChatSubsessionStrip({
   );
 
   const handleReviewItem = useCallback((item: ProjectSubsessionItem) => {
-    if (!item.worktreePath) return;
-    requestResearchPaneTab("signoff");
-    requestRightPaneModule("research");
-  }, []);
+    if (!item.worktreePath || !cwd) return;
+    requestResearchSignoff({
+      projectRoot: cwd,
+      worktreePath: item.worktreePath,
+      workspaceName: item.workspaceName,
+    });
+  }, [cwd]);
 
   if (!isMainChat || items.length === 0) return null;
 

@@ -50,7 +50,7 @@ import {
 import { safeListen } from "../safe-listen";
 import { useAppStore } from "../store";
 import type { ProjectDto } from "../types";
-import { requestResearchPaneTab } from "../use-research-checklist";
+import { requestResearchSignoff } from "../research-signoff-request";
 import { resolveProjectEntryRoute } from "../workspace-flow";
 import {
   compactPrimaryActionClass,
@@ -678,7 +678,14 @@ export default function MainChatImpactCard({
                   <button
                     type="button"
                     data-impact-open-signoff="1"
-                    onClick={() => requestResearchPaneTab("signoff")}
+                    onClick={() =>
+                      requestResearchSignoff({
+                        projectRoot: researchRoot,
+                        stepName: diff.stepName,
+                        workspaceName: diff.workspaceName,
+                        worktreePath: diff.candidateWorktreePath,
+                      })
+                    }
                     className={secondaryActionClass}
                   >
                     去审阅候选

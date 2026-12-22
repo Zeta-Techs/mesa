@@ -59,6 +59,7 @@ import {
   buildScheduleDraftFromActionCard,
   detectUserScheduleIntent,
 } from "../schedule-draft";
+import { requestResearchSignoff } from "../research-signoff-request";
 import { requestResearchPaneTab } from "../use-research-checklist";
 import { useStepKickoff } from "../use-step-kickoff";
 import { resolveProjectEntryRoute } from "../workspace-flow";
@@ -447,8 +448,11 @@ export default function MainChatActionCards({
         return;
       }
       if (card.kind === "review") {
-        requestResearchPaneTab("signoff");
-        onOpenRightChecklist?.();
+        requestResearchSignoff({
+          projectRoot: researchRoot,
+          stepName: card.targetStepName,
+          workspaceName: card.targetWorkspaceName,
+        });
         return;
       }
       requestResearchPaneTab("tasks");
@@ -762,8 +766,11 @@ export default function MainChatActionCards({
             });
             return `已打开「${card.targetStepName ?? activeWs.name}」审阅面板`;
           }
-          requestResearchPaneTab("signoff");
-          onOpenRightChecklist?.();
+          requestResearchSignoff({
+            projectRoot: targetRoot,
+            stepName: card.targetStepName,
+            workspaceName: card.targetWorkspaceName,
+          });
           return "已展开右侧签字审阅栏";
         }
         case "schedule_draft": {

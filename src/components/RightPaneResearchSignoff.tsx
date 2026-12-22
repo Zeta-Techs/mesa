@@ -50,6 +50,7 @@ import { buildGuidanceCard } from "../workspace-flow";
 import { sealWritingDraftGate } from "../writing-draft-gate";
 import type { PartialAdoptionOutcome } from "./AdoptionOutcomeBanners";
 import { RightPaneSignoffTabBody } from "./RightPaneSignoffParts";
+import { SignoffTargetMissing, useSignoffRequest } from "./useSignoffRequest";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
 import PaywallModal, { loadPaywallTarget } from "./PaywallModal";
 import PendingConfirmModal, { loadPendingConfirmTarget } from "./PendingConfirmModal";
@@ -116,6 +117,7 @@ export default function RightPaneResearchSignoff({
   const [cfgRead, setCfgRead] = useState<ProjectConfigReadDto | null>(null);
   const [workspaces, setWorkspaces] = useState<WorkspaceDto[]>([]);
   const [selectedStepName, setSelectedStepName] = useState<string>("");
+  const [loadTick, setLoadTick] = useState(0);
 
   const [busCarryNotes, setBusCarryNotes] = useState<readonly string[]>(() => listAsideCarryNotes());
   useEffect(() => subscribeAsideCarryNotes(() => setBusCarryNotes(listAsideCarryNotes())), []);
@@ -261,6 +263,7 @@ export default function RightPaneResearchSignoff({
       );
       setSelectedStepName((prev) => (sameLoaded && prev ? prev : initialStep?.name || "当前工作区"));
       setLoadedProjectRoot(targetProject);
+      setLoadTick((n) => n + 1);
 
       // 若后台工作区已合并/归档或切换为新副本，与当前缓存的清单工作区快照不一致时主动重算（不产生多余重复探测）
       const searchMatch = findLiteratureSearchStep(read.config.steps);
@@ -348,8 +351,26 @@ export default function RightPaneResearchSignoff({
     });
   }, [projectCfgRead, lock?.stepName, activeStep, projectWorkspaces, projectRoot, activeStepWs]);
 
-  // 首次锁定签字目标（一旦锁定，切换聊天焦点栏 activeCwd 不会漂移 lock！）
+  const signoffRequest = useSignoffRequest({
+    projectRoot,
+    loadTick,
+    steps: projectCfgRead?.config.steps ?? [],
+    workspaces: projectWorkspaces,
+    busy: adopting || partialRetryBusy,
+    lockedStepName: lock?.stepName ?? null,
+    reload: () => void loadProjectState(),
+    showSignoff: () => setInnerTab("signoff"),
+    relockToStep,
+    clearLock: () => {
+      setLock(null);
+      setReceipt(null);
+      setReviewed(null);
+    },
+  });
+
+  // 首次锁定签字目标（一旦锁定，切换聊天焦点栏 activeCwd 不会漂移 lock！）；有指定对象还没认出来时不代选
   useEffect(() => {
+    if (signoffRequest.hold) return;
     if (!loadedProjectRoot || !samePath(loadedProjectRoot, projectRoot, IS_WINDOWS)) return;
     if (lock && samePath(lock.projectRoot, projectRoot, IS_WINDOWS)) return;
     const stepName = activeStep?.name ?? "当前候选";
@@ -363,7 +384,7 @@ export default function RightPaneResearchSignoff({
         saved: stepSaved,
       }),
     );
-  }, [loadedProjectRoot, projectRoot, activeStep?.name, activeStepWs?.id, activeStepWs?.worktreePath, activeStepWs?.branch, stepSaved, lock]);
+  }, [loadedProjectRoot, projectRoot, activeStep?.name, activeStepWs?.id, activeStepWs?.worktreePath, activeStepWs?.branch, stepSaved, lock, signoffRequest.hold]);
 
   // R12 + T05：待获取清单写入根始终锚定检索步（绝不随右栏当前选中的精读/写作步漂移）
   const searchWriteRoot = useMemo(() => {
@@ -440,6 +461,7 @@ export default function RightPaneResearchSignoff({
 
   function relockToStep(stepName: string) {
     if (adopting) return;
+    signoffRequest.clearMissing();
     verifySeqRef.current += 1;
     setVerifying(false);
     setVerifyError(null);
@@ -1103,6 +1125,12 @@ export default function RightPaneResearchSignoff({
             )}
           </div>
         </div>
+      ) : signoffRequest.missing !== null ? (
+        <SignoffTargetMissing
+          label={signoffRequest.missing}
+          steps={projectCfgRead?.config.steps ?? []}
+          onPick={relockToStep}
+        />
       ) : (
         <RightPaneSignoffTabBody
           projectRoot={projectRoot}
