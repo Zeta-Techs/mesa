@@ -73,17 +73,17 @@ function itemKindLabel(kind: string, advisoryOnly: boolean): { text: string; ton
   }
   switch (kind) {
     case "added_need_read":
-      return { text: "新增待补读", tone: "bg-ok-bg/40 text-ok-text" };
+      return { text: "新增待补读", tone: "bg-ok/40 text-ok-text" };
     case "completed_need_reread":
       return { text: "补齐待复核", tone: "bg-cta-pill/75 text-cta-pill-text" };
     case "removed_residual":
-      return { text: "已删残留", tone: "bg-warn-bg/45 text-warn-text" };
+      return { text: "已删残留", tone: "bg-warn/45 text-warn-text" };
     case "removed_citation":
-      return { text: "已删仍被引用", tone: "bg-err-bg/45 text-err-text" };
+      return { text: "已删仍被引用", tone: "bg-err/45 text-err-text" };
     case "missing_file":
-      return { text: "文件缺失/已改名", tone: "bg-warn-bg/50 text-warn-text" };
+      return { text: "文件缺失/已改名", tone: "bg-warn/50 text-warn-text" };
     case "insufficient_evidence":
-      return { text: "证据不足", tone: "bg-warn-bg/45 text-warn-text" };
+      return { text: "证据不足", tone: "bg-warn/45 text-warn-text" };
     default:
       return { text: "受影响项", tone: "bg-inset text-l2" };
   }
@@ -548,7 +548,7 @@ export default function MainChatImpactCard({
                   data-impact-file-link={loc.file}
                   data-impact-file-line={loc.line ? String(loc.line) : ""}
                   onClick={() => openImpactLocation(loc.file, loc.line)}
-                  className="inline-flex items-center gap-1 rounded border border-field bg-surface px-2 py-0.5 font-mono text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+                  className="inline-flex items-center gap-1 rounded border border-field bg-strip px-2 py-0.5 font-mono text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
                   title={loc.snippet ? `${locLabel} — ${loc.snippet}` : `打开 ${locLabel}`}
                 >
                   <FileText size={10} aria-hidden="true" />
@@ -558,7 +558,7 @@ export default function MainChatImpactCard({
                 <span
                   key={`${loc.file}-missing-${idx}`}
                   data-impact-file-missing={loc.file}
-                  className="inline-flex items-center gap-1 rounded border border-warn-border/60 bg-warn-bg/25 px-2 py-0.5 font-mono text-micro text-warn-text"
+                  className="inline-flex items-center gap-1 rounded border border-warn-text/30 bg-warn/25 px-2 py-0.5 font-mono text-micro text-warn-text"
                 >
                   <AlertTriangle size={10} aria-hidden="true" />
                   <span>{loc.file}（文件不存在或已改名）</span>
@@ -633,13 +633,13 @@ export default function MainChatImpactCard({
                 {(provenanceAudit.affectedAnchorIds.length > 0 || pendingVerifyCount > 0) && (
                   <span
                     data-testid="r27-provenance-audit-badge"
-                    className="rounded bg-warn-bg/45 px-1.5 py-0.5 text-micro text-warn-text"
+                    className="rounded bg-warn/45 px-1.5 py-0.5 text-micro text-warn-text"
                     title="新材料到达仅生成待复核提示，已交付/已采纳正式稿件字节未被自动改写"
                   >
                     证据溯源：{pendingVerifyCount > 0 ? `${pendingVerifyCount} 处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处锚点受影响`}（原稿零自动改写）
                   </span>
                 )}
-                <span className="rounded bg-warn-bg/45 px-1.5 py-0.5 text-micro font-medium text-warn-text">
+                <span className="rounded bg-warn/45 px-1.5 py-0.5 text-micro font-medium text-warn-text">
                   补料候选待审
                 </span>
                 <span className="tabular-nums font-medium text-l1">
@@ -711,7 +711,7 @@ export default function MainChatImpactCard({
             data-impact-freshness="unknown"
             data-impact-formal-count={String(diff.formalCount)}
             aria-label="版本状态无法判断是否最新"
-            className="space-y-2 rounded-xl border border-warn-border/60 ccode-well px-3.5 py-2.5 text-xs text-l2"
+            className="space-y-2 rounded-xl border border-warn-text/30 ccode-well px-3.5 py-2.5 text-xs text-l2"
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -721,13 +721,13 @@ export default function MainChatImpactCard({
                 {(provenanceAudit.affectedAnchorIds.length > 0 || pendingVerifyCount > 0) && (
                   <span
                     data-testid="r27-provenance-audit-badge"
-                    className="rounded bg-warn-bg/45 px-1.5 py-0.5 text-micro text-warn-text"
+                    className="rounded bg-warn/45 px-1.5 py-0.5 text-micro text-warn-text"
                     title="新材料到达仅生成待复核提示，已交付/已采纳正式稿件字节未被自动改写"
                   >
                     证据溯源：{pendingVerifyCount > 0 ? `${pendingVerifyCount} 处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处锚点受影响`}（原稿零自动改写）
                   </span>
                 )}
-                <span className="inline-flex items-center gap-1 rounded bg-warn-bg/50 px-1.5 py-0.5 text-micro font-medium text-warn-text">
+                <span className="inline-flex items-center gap-1 rounded bg-warn/50 px-1.5 py-0.5 text-micro font-medium text-warn-text">
                   <AlertTriangle size={11} aria-hidden="true" />
                   无法判断是否最新
                 </span>
@@ -775,13 +775,13 @@ export default function MainChatImpactCard({
                 {(provenanceAudit.affectedAnchorIds.length > 0 || pendingVerifyCount > 0) && (
                   <span
                     data-testid="r27-provenance-audit-badge"
-                    className="rounded bg-warn-bg/45 px-1.5 py-0.5 text-micro text-warn-text"
+                    className="rounded bg-warn/45 px-1.5 py-0.5 text-micro text-warn-text"
                     title="新材料到达仅生成待复核提示，已交付/已采纳正式稿件字节未被自动改写"
                   >
                     证据溯源：{pendingVerifyCount > 0 ? `${pendingVerifyCount} 处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处锚点受影响`}（原稿零自动改写）
                   </span>
                 )}
-                <span className="inline-flex items-center gap-1 rounded bg-ok-bg/40 px-1.5 py-0.5 text-micro font-medium text-ok-text">
+                <span className="inline-flex items-center gap-1 rounded bg-ok/40 px-1.5 py-0.5 text-micro font-medium text-ok-text">
                   <GitCompareArrows size={11} aria-hidden="true" />
                   补料影响清单
                 </span>
@@ -815,7 +815,7 @@ export default function MainChatImpactCard({
               {diff.ambiguous.length > 0 && (
                 <div
                   data-impact-ambiguous="1"
-                  className="space-y-1.5 rounded-lg border border-warn-border/65 bg-warn-bg/25 p-2.5"
+                  className="space-y-1.5 rounded-lg border border-warn-text/30 bg-warn/25 p-2.5"
                 >
                   <p className="inline-flex items-center gap-1 text-micro font-medium text-warn-text">
                     <AlertTriangle size={12} aria-hidden="true" />
@@ -826,7 +826,7 @@ export default function MainChatImpactCard({
                       <li
                         key={`${amb.kind}-${idx}`}
                         data-impact-ambiguous-item={amb.kind}
-                        className="rounded border border-warn-border/40 bg-canvas/75 px-2 py-1.5"
+                        className="rounded border border-warn-text/30 bg-canvas/75 px-2 py-1.5"
                       >
                         <p className="font-medium text-l1">{amb.reason}</p>
                         <p className="mt-0.5 font-mono text-l3">
@@ -907,7 +907,7 @@ export default function MainChatImpactCard({
                   {chainCreateError && (
                     <div
                       data-impact-chain-error="1"
-                      className="flex items-start gap-1.5 rounded border border-err-border/65 bg-err-bg/30 px-2.5 py-1.5 text-micro text-err-text"
+                      className="flex items-start gap-1.5 rounded border border-err-text/30 bg-err/30 px-2.5 py-1.5 text-micro text-err-text"
                     >
                       <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
                       <span>{chainCreateError}</span>

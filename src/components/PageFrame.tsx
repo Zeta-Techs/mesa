@@ -409,7 +409,7 @@ export function MenuSelect({
                   {showGroupHeader && (
                     <li
                       role="presentation"
-                      className={`select-none px-2 pb-0.5 text-micro font-medium text-l4 ${idx > 0 ? "mt-1 border-t border-hair pt-1.5" : "pt-1"}`}
+                      className={`select-none px-2 pb-0.5 text-micro font-medium text-l4 ${idx > 0 ? "mt-1 border-t border-hairline pt-1.5" : "pt-1"}`}
                     >
                       {item.group}
                     </li>

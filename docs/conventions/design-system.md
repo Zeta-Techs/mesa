@@ -72,6 +72,8 @@
   **一切实心状态圆点/圆形**使用。**禁止用底色档铺实心形状**——浅色下 `--color-warn` 是浅黄 `#fdf1cd`，
   铺成圆点/22px 步进器大圆会在近白 canvas 上消失（v3.85 已修 `stepCircleClass` 的 blocked、
   任务卡主仓改动点；同为实心圆的 done 本就用 `-text` 档，原先是自相矛盾；大圆右上角待确认角标 2026-09-19 用户拍板拿掉）；
+  **颜色类只能写 `App.css` 里定义过的令牌（2026-12-22）**：未定义的类（如 `bg-warn-bg`、`border-err-border`、`bg-surface`、`text-accent`）不会生成任何样式，底色直接消失、
+  边框退回文字色变成亮白线；Tailwind 自带调色板（`amber-500` 等）和 `dark:` 前缀不跟应用主题走，同样禁用。状态底色用 `bg-ok/warn/err`，状态边线用 `border-*-text/30`，卡片用 `bg-strip`，强调标签用 `bg-cta-pill text-cta-pill-text`。`tests/token-lint.test.ts` 守门。
   **期刊指标标签**（IF / 中科院分区 / TOP）不用 `bg-ok` / `bg-warn` / `bg-cta-pill` 实心底：深色主题这三块近黑，浅色铺开发闷。用同色文字的 15% 淡底 + 30% 细边，1 区与 TOP 走强调色，2 区通过色，3 区提醒色，4 区与仅 IF 走 `bg-inset`。出处 `journalMetricTone`。
   **结果横幅一律 bg-strip/inset 底 + ✓/✗ 语义色文字**，不用整块 bg-ok/bg-err（bg-err
   仅留给需警惕的小 pill）；**diff 增删行铺底走专用令牌 `--color-diff-add-bg/fg`、`--color-diff-del-bg/fg`**（v3.81：

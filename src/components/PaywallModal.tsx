@@ -367,12 +367,12 @@ export function PaywallListBody({
         <p className="mb-1 shrink-0 text-micro font-medium text-cta-pill-text">{dropNote}</p>
       )}
       {paywallList.error ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-border bg-err-bg/35 px-2.5 py-1.5 text-micro text-err-text">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-text/30 bg-err/35 px-2.5 py-1.5 text-micro text-err-text">
           <span className="min-w-0 flex-1 break-words">{paywallList.error}</span>
           <button
             type="button"
             onClick={() => void controller.loadPaywallList()}
-            className="shrink-0 rounded border border-err-border px-1.5 py-0.5 text-micro hover:bg-err-bg/50"
+            className="shrink-0 rounded border border-err-text/30 px-1.5 py-0.5 text-micro hover:bg-err/50"
           >
             重试
           </button>
@@ -633,7 +633,7 @@ export function PaywallListBody({
                           if (!info || done || skipped) return null;
                           const tone =
                             info.tier === "must"
-                              ? "bg-warn-bg text-warn-text"
+                              ? "bg-warn text-warn-text"
                               : info.tier === "recommended"
                                 ? "bg-inset text-l2"
                                 : "bg-inset/60 text-l4";

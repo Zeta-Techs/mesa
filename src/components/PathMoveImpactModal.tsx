@@ -222,7 +222,7 @@ export function PathMoveImpactModal({
         </div>
 
         {impact.activeWriterBusy && (
-          <div className="space-y-1.5 rounded-lg border border-warn-border bg-warn-bg/30 px-3 py-2 text-warn-text">
+          <div className="space-y-1.5 rounded-lg border border-warn-text/30 bg-warn/30 px-3 py-2 text-warn-text">
             <div className="flex items-center gap-1.5 font-medium">
               <ShieldAlert size={14} className="shrink-0" aria-hidden="true" />
               <span>检测到正在运行的可写任务或长作业</span>
@@ -330,7 +330,7 @@ export function PathMoveImpactModal({
         {error && (
           <div
             role="alert"
-            className="flex items-start justify-between gap-2 rounded-lg border border-err-border bg-err-bg/30 px-3 py-2 text-xs text-err-text"
+            className="flex items-start justify-between gap-2 rounded-lg border border-err-text/30 bg-err/30 px-3 py-2 text-xs text-err-text"
           >
             <span>{error}</span>
             <button
@@ -357,7 +357,7 @@ export function PathMoveImpactModal({
             type="button"
             disabled={busy || (impact.activeWriterBusy && !allowWhileBusy)}
             onClick={() => void handleConfirm()}
-            className="h-8 rounded-lg bg-cta px-3.5 text-xs font-medium text-cta-fg transition-colors hover:bg-cta-hover disabled:opacity-45"
+            className="h-8 rounded-lg bg-cta px-3.5 text-xs font-medium text-cta-text transition-[filter,opacity] hover:brightness-110 disabled:opacity-45"
           >
             {busy
               ? "更新中…"

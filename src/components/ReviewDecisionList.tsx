@@ -935,7 +935,7 @@ export default function ReviewDecisionList({
                         disabled={busy}
                         onClick={() => void choose(item, "修改", suggestion)}
                         title="直接按这条建议写入「修改」"
-                        className="shrink-0 rounded-sm border border-field bg-surface px-1.5 py-0.5 text-micro text-l2 transition-colors hover:border-cta-bd hover:bg-cta-pill hover:text-cta-pill-text disabled:opacity-50"
+                        className="shrink-0 rounded-sm border border-field bg-strip px-1.5 py-0.5 text-micro text-l2 transition-colors hover:border-cta-bd hover:bg-cta-pill hover:text-cta-pill-text disabled:opacity-50"
                       >
                         {itemBusy ? "保存中…" : "按建议修改"}
                       </button>

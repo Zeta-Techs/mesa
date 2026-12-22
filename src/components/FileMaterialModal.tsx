@@ -755,7 +755,7 @@ export function ImportMaterialModal({
                   </div>
                   <div className="flex shrink-0 items-center gap-1.5">
                     {item.error ? (
-                      <span className="rounded bg-err-bg/40 px-1.5 py-0.5 text-micro text-err-text" title={item.error}>
+                      <span className="rounded bg-err/40 px-1.5 py-0.5 text-micro text-err-text" title={item.error}>
                         不可读
                       </span>
                     ) : mode === "copy" && item.conflictKind === "same_content" ? (
@@ -763,7 +763,7 @@ export function ImportMaterialModal({
                         已有相同内容
                       </span>
                     ) : mode === "copy" && item.conflictKind === "different_content" ? (
-                      <span className="rounded bg-warn-bg/40 px-1.5 py-0.5 text-micro text-warn-text">
+                      <span className="rounded bg-warn/40 px-1.5 py-0.5 text-micro text-warn-text">
                         同名不同内容
                       </span>
                     ) : mode === "link" && item.alreadyLinked ? (
@@ -807,7 +807,7 @@ export function ImportMaterialModal({
                   type="button"
                   disabled={executing}
                   onClick={() => void runImport(retryPaths)}
-                  className="inline-flex items-center gap-1 rounded border border-warn-border bg-canvas px-2 py-0.5 text-micro font-medium text-l1 hover:bg-hover disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded border border-warn-text/30 bg-canvas px-2 py-0.5 text-micro font-medium text-l1 hover:bg-hover disabled:opacity-50"
                 >
                   <RefreshCw size={11} strokeWidth={1.8} aria-hidden="true" />
                   仅重试失败项（{retryPaths.length}）
@@ -827,9 +827,9 @@ export function ImportMaterialModal({
                   <span
                     className={`shrink-0 rounded px-1.5 py-0.5 text-micro ${
                       item.status === "copied" || item.status === "linked"
-                        ? "bg-ok-bg/40 text-ok-text"
+                        ? "bg-ok/40 text-ok-text"
                         : item.status === "failed"
-                          ? "bg-err-bg/40 text-err-text"
+                          ? "bg-err/40 text-err-text"
                           : "bg-inset text-l3"
                     }`}
                   >

@@ -67,11 +67,11 @@ function defaultTargetPathsForScope(step: FollowupStepStatusDto): string[] {
 function stepStatusBadge(status: string): { label: string; tone: string } {
   switch (status) {
     case "done":
-      return { label: "已验收完成", tone: "bg-ok-bg/45 text-ok-text" };
+      return { label: "已验收完成", tone: "bg-ok/45 text-ok-text" };
     case "running":
       return { label: "进行中 / 待审阅（候选不自动保存）", tone: "bg-cta-pill/75 text-cta-pill-text" };
     case "ready":
-      return { label: "轮到本项（待冻结输入开工）", tone: "bg-warn-bg/45 text-warn-text" };
+      return { label: "轮到本项（待冻结输入开工）", tone: "bg-warn/45 text-warn-text" };
     case "stopped":
       return { label: "已停止", tone: "bg-inset text-l3" };
     default:
@@ -279,7 +279,7 @@ export default function FollowupChainStatusPanel({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded bg-ok-bg/45 px-1.5 py-0.5 text-micro font-medium text-ok-text">
+          <span className="inline-flex items-center gap-1 rounded bg-ok/45 px-1.5 py-0.5 text-micro font-medium text-ok-text">
             <ShieldCheck size={11} aria-hidden="true" />
             已按批准范围建立跟进链（{chain.steps.length} 项）
           </span>
@@ -304,7 +304,7 @@ export default function FollowupChainStatusPanel({
       {errorMsg && (
         <div
           data-followup-error="1"
-          className="flex items-start gap-1.5 rounded border border-err-border/65 bg-err-bg/30 px-2.5 py-1.5 text-micro text-err-text"
+          className="flex items-start gap-1.5 rounded border border-err-text/30 bg-err/30 px-2.5 py-1.5 text-micro text-err-text"
         >
           <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>{errorMsg}</span>
@@ -375,7 +375,7 @@ export default function FollowupChainStatusPanel({
                   data-followup-upstream-drift="1"
                   data-followup-drift-step={step.stepName}
                   data-followup-drift-resolution={drift.resolution}
-                  className="space-y-2 rounded-md border border-warn-border/70 bg-warn-bg/30 p-2.5"
+                  className="space-y-2 rounded-md border border-warn-text/30 bg-warn/30 p-2.5"
                 >
                   <p className="flex items-start gap-1.5 text-micro font-medium text-warn-text">
                     <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden="true" />

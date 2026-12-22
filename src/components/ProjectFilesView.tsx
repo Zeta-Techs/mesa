@@ -1654,7 +1654,7 @@ export default function ProjectFilesView({
                       <FileTypeMark path={file.path} />
                       <span className="min-w-0 flex-1 truncate">{file.name}</span>
                       {file.exists === false ? (
-                        <span className="shrink-0 rounded bg-warn-bg/40 px-1.5 py-px text-micro text-warn-text">
+                        <span className="shrink-0 rounded bg-warn/40 px-1.5 py-px text-micro text-warn-text">
                           外链断开
                         </span>
                       ) : (

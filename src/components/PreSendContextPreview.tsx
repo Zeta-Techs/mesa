@@ -204,8 +204,8 @@ export default function PreSendContextPreview({
           <span
             className={`truncate rounded px-1.5 py-0.5 text-micro ${
               report.isComplete
-                ? "bg-ok-bg/40 text-ok-text"
-                : "bg-warn-bg/40 text-warn-text"
+                ? "bg-ok/40 text-ok-text"
+                : "bg-warn/40 text-warn-text"
             }`}
           >
             {report.completenessBadge}

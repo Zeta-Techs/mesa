@@ -6269,7 +6269,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                       clear: () => setDataPeekErr(null),
                                     };
                               return (
-                                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-surface px-3 py-1.5 text-xs text-l2">
+                                <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline bg-strip px-3 py-1.5 text-xs text-l2">
                                   <span className="min-w-0 flex-1 break-words">{activeErr.message}</span>
                                   <div className="flex shrink-0 items-center gap-1.5">
                                     {activeErr.showDiag && (
@@ -6279,7 +6279,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                           useAppStore.getState().setSettingsSectionReq("diag");
                                           setPage("settings");
                                         }}
-                                        className="rounded border border-line bg-bg px-2 py-0.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
+                                        className="rounded border border-field bg-strip px-2 py-0.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
                                       >
                                         去依赖体检
                                       </button>

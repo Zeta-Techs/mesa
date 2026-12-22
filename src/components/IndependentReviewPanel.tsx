@@ -62,7 +62,7 @@ export function UndeliveredMessagesBanner({
     <div
       role="alert"
       data-unified-undelivered-banner="1"
-      className="space-y-1 border-b border-warn-bd/60 bg-warn-bg/40 px-3 py-1.5 text-micro text-l1"
+      className="space-y-1 border-b border-warn-text/30 bg-warn/40 px-3 py-1.5 text-micro text-l1"
     >
       {failed.slice(0, 3).map((item) => (
         <div
@@ -379,7 +379,7 @@ export default function IndependentReviewPanel({
               {reconcileReport && reconcileReport.overallState === "pending_verify" && (
                 <span
                   data-review-reconcile-badge={reconcileReport.overallState}
-                  className="rounded bg-warn-bg/60 px-1.5 py-0.5 font-medium text-warn-text"
+                  className="rounded bg-warn/60 px-1.5 py-0.5 font-medium text-warn-text"
                 >
                   {reconcileReport.statusBadge}（未宣称全员完成 · 不自动补发计费）
                 </span>
@@ -434,7 +434,7 @@ export default function IndependentReviewPanel({
                       {(entry.attempt ?? 1) > 1 && (
                         <span
                           data-review-attempt-badge={String(entry.attempt)}
-                          className="rounded bg-accent/12 px-1.5 py-0.5 text-micro font-medium text-accent"
+                          className="rounded bg-cta-pill px-1.5 py-0.5 text-micro font-medium text-cta-pill-text"
                         >
                           尝试 #{entry.attempt}
                         </span>
@@ -454,7 +454,7 @@ export default function IndependentReviewPanel({
                           badge.tone === "ok"
                             ? "bg-done/15 text-done"
                             : badge.tone === "warn"
-                              ? "bg-warn-bg/60 text-warn-text"
+                              ? "bg-warn/60 text-warn-text"
                               : "bg-cta/12 text-cta"
                         }`}
                       >
@@ -636,7 +636,7 @@ export default function IndependentReviewPanel({
                     <>
                       <span
                         data-review-limited-badge="1"
-                        className="inline-flex items-center gap-1 rounded-full border border-warn-bd/70 bg-warn-bg/60 px-2.5 py-0.5 text-micro font-semibold text-warn-text"
+                        className="inline-flex items-center gap-1 rounded-full border border-warn-text/30 bg-warn/60 px-2.5 py-0.5 text-micro font-semibold text-warn-text"
                       >
                         <AlertTriangle size={11} />
                         <span>有限意见</span>
@@ -644,7 +644,7 @@ export default function IndependentReviewPanel({
                       {partialOpinionBadge && (
                         <span
                           data-review-partial-opinion="1"
-                          className="rounded-full border border-warn-bd/60 bg-warn-bg/35 px-2 py-0.5 text-micro font-medium text-warn-text"
+                          className="rounded-full border border-warn-text/30 bg-warn/35 px-2 py-0.5 text-micro font-medium text-warn-text"
                         >
                           {partialOpinionBadge}
                         </span>
@@ -662,7 +662,7 @@ export default function IndependentReviewPanel({
               {outcome.absentReviewers.length > 0 && (
                 <div
                   data-review-absent-list="1"
-                  className="rounded-lg border border-warn-bd/50 bg-warn-bg/30 px-3 py-2 text-micro text-warn-text"
+                  className="rounded-lg border border-warn-text/30 bg-warn/30 px-3 py-2 text-micro text-warn-text"
                 >
                   <span className="font-medium">缺席 / 未计入本轮结论评审：</span>
                   {outcome.absentReviewers
@@ -941,7 +941,7 @@ export default function IndependentReviewPanel({
                         data-unified-delivery-status={d.status}
                         className={`rounded px-1.5 py-0.5 font-medium ${
                           d.status === "undelivered"
-                            ? "bg-warn-bg/60 text-warn-text"
+                            ? "bg-warn/60 text-warn-text"
                             : d.status === "delivered"
                               ? "bg-done/15 text-done"
                               : "bg-inset text-l3"

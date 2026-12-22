@@ -68,7 +68,7 @@ export default function GatewayDeleteImpactModal({
             <div
               role="alert"
               data-gateway-scan-unknown="1"
-              className="space-y-1.5 rounded-xl border border-err-bd/70 bg-err-bg/35 p-3 text-err-text"
+              className="space-y-1.5 rounded-xl border border-err-text/30 bg-err/35 p-3 text-err-text"
             >
               <p className="flex items-center gap-1.5 font-semibold">
                 <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
@@ -134,7 +134,7 @@ export default function GatewayDeleteImpactModal({
                   </select>
                 </div>
               ) : (
-                <p className="rounded-lg bg-warn-bg/35 p-2.5 text-micro leading-5 text-warn-text">
+                <p className="rounded-lg bg-warn/35 p-2.5 text-micro leading-5 text-warn-text">
                   当前没有其他可用网关供迁移；确认删除将一并解绑关联连接并清理项目与内置 AI 引用，关联定时任务不会静默改投，将在下次运行时停下提示重选。
                 </p>
               )}

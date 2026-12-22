@@ -180,7 +180,7 @@ export default function MainChatSubsessionStrip({
       data-testid="main-chat-subsession-strip"
       className="relative z-10 shrink-0 px-4 pt-2"
     >
-      <div className="ccode-chat-column mx-auto w-full rounded-xl border border-hairline bg-card/85 px-3 py-2 text-xs">
+      <div className="ccode-chat-column mx-auto w-full rounded-xl border border-hairline bg-strip px-3 py-2 text-xs">
         <div className="flex items-center gap-2">
           <button
             type="button"

@@ -85,3 +85,36 @@ test("rounded-[Npx] 只允许 ≤4px 的微标记，且仅限 ≤14px 的图标/
     );
   }
 });
+
+test("颜色类只能用 App.css 定义过的令牌（未定义的类不会生成样式，底色消失、边框退回文字色）", () => {
+  const css = readFileSync(`${SRC}/App.css`, "utf8");
+  const defined = new Set([...css.matchAll(/--color-([\w-]+)\s*:/g)].map((m) => m[1]));
+  assert.ok(defined.size > 40, `只读到 ${defined.size} 个颜色令牌，解析不对`);
+  // 同前缀的非颜色工具类与无色相的黑白；Tailwind 自带调色板（amber-500 等）不跟主题走，故意不放行
+  const utility =
+    /^(?:micro|xs|sm|md|base|lg|xl|\d?xl|left|center|right|justify|top|bottom|none|white|black|transparent|current|dashed|dotted|solid|collapse|separate|spacing-\d+|gradient-to-[lrtb]+|clip-[a-z]+|[lrtbxyse](?:-\d+)?|[xy]-\d+|offset-\d+|inherit|ellipsis|wrap|nowrap|balance|pretty|inset)$/;
+  // 模块名、事件名与内联 CSS 属性，不是类名
+  const notClass = new Set([
+    "text-fences", "text-reveal", "text-align", "border-color", "border-radius",
+    "outline-check", "outline-marks", "outline-marks-changed", "stroke-dashoffset",
+  ]);
+  const re =
+    /(?<![\w-])(?:bg|text|border(?:-[lrtbxyse])?|ring|ring-offset|divide|from|via|fill|stroke|outline|decoration|placeholder|caret)-([a-z][a-z0-9-]*[a-z0-9])(?![\w-])/g;
+  const bad: string[] = [];
+  for (const file of FILES.filter((f) => f.endsWith(".tsx"))) {
+    const code = readFileSync(file, "utf8")
+      .replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "))
+      .replace(/(^|\s)\/\/.*$/gm, "$1");
+    code.split("\n").forEach((line, i) => {
+      for (const m of line.matchAll(re)) {
+        if (defined.has(m[1]) || utility.test(m[1]) || notClass.has(m[0])) continue;
+        bad.push(`${rel(file)}:${i + 1}: ${m[0]}`);
+      }
+    });
+  }
+  assert.deepEqual(
+    bad,
+    [],
+    `这些颜色没有在 App.css 定义：状态底色用 bg-ok/warn/err，状态边线用 border-ok-text/30 这类同色淡线，卡片用 bg-strip，边框用 border-hairline / border-field：\n${bad.join("\n")}`,
+  );
+});

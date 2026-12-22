@@ -595,14 +595,14 @@ export default function ProjectOverviewPane({
           data-testid="overview-human-task-detail"
           className="min-h-0 flex-1 space-y-3 overflow-auto p-3.5"
         >
-          <div className="rounded-lg border border-hairline bg-card p-3">
+          <div className="rounded-lg border border-hairline bg-strip p-3">
             <div className="text-micro text-l3">所属步骤：{subView.step}</div>
             <div className="mt-1 text-sm font-medium text-l1">{subView.title}</div>
             <div className="mt-1.5 flex items-center gap-2">
               <span
                 data-testid="overview-human-task-status"
                 className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro ${
-                  done ? "bg-ok-bg/40 text-ok-text" : "bg-warn-bg/45 text-warn-text"
+                  done ? "bg-ok/40 text-ok-text" : "bg-warn/45 text-warn-text"
                 }`}
               >
                 {done ? "已完成" : "待处理"}
@@ -651,7 +651,7 @@ export default function ProjectOverviewPane({
           </div>
 
           {actionError && (
-            <div className="rounded-md bg-err-bg/35 px-2.5 py-1.5 text-err-text">
+            <div className="rounded-md bg-err/35 px-2.5 py-1.5 text-err-text">
               {actionError}
             </div>
           )}
@@ -712,7 +712,7 @@ export default function ProjectOverviewPane({
             <p className="text-l3">未找到该定时任务</p>
           ) : (
             <>
-              <div className="rounded-lg border border-hairline bg-card p-3">
+              <div className="rounded-lg border border-hairline bg-strip p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium text-l1">{sched.name}</span>
                   <span className="text-micro text-l3">
@@ -732,7 +732,7 @@ export default function ProjectOverviewPane({
                 {missed && (
                   <div
                     data-testid="overview-schedule-missed-box"
-                    className="mt-2.5 rounded-md border border-warn-text/30 bg-warn-bg/25 p-2.5"
+                    className="mt-2.5 rounded-md border border-warn-text/30 bg-warn/25 p-2.5"
                   >
                     <p className="text-l1">
                       漏跑报告：因{skipReasonText(missed.skipReason)}错过了计划时刻，未自动补跑收费模型任务。
@@ -765,7 +765,7 @@ export default function ProjectOverviewPane({
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="font-medium text-l1">本次定时运行结果</span>
                       {targetRunRec?.adopted ? (
-                        <span className="rounded bg-ok-bg/40 px-1.5 py-0.5 text-micro text-ok-text">
+                        <span className="rounded bg-ok/40 px-1.5 py-0.5 text-micro text-ok-text">
                           已采纳
                         </span>
                       ) : confirmingAdoptRunId === targetRunId ? (
@@ -863,7 +863,7 @@ export default function ProjectOverviewPane({
                 )}
               </div>
 
-              <div className="rounded-lg border border-hairline bg-card p-3">
+              <div className="rounded-lg border border-hairline bg-strip p-3">
                 <div className="mb-1.5 font-medium text-l1">历史运行记录</div>
                 {sched.history.length === 0 ? (
                   <p className="text-micro text-l4">尚无历史记录</p>
@@ -887,7 +887,7 @@ export default function ProjectOverviewPane({
           )}
 
           {actionError && (
-            <div className="rounded-md bg-err-bg/35 px-2.5 py-1.5 text-err-text">
+            <div className="rounded-md bg-err/35 px-2.5 py-1.5 text-err-text">
               {actionError}
             </div>
           )}
@@ -906,7 +906,7 @@ export default function ProjectOverviewPane({
       case "err":
         return "text-err-text";
       case "accent":
-        return "text-accent";
+        return "text-cta-pill-text";
       default:
         return "text-l2";
     }
@@ -964,7 +964,7 @@ export default function ProjectOverviewPane({
             <div
               key={prompt.id}
               data-testid={`overview-risk-prompt-${prompt.kind}`}
-              className="rounded-lg border border-warn-text/30 bg-warn-bg/25 p-2.5"
+              className="rounded-lg border border-warn-text/30 bg-warn/25 p-2.5"
             >
               <div className="flex items-start gap-1.5">
                 <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warn-text" />
@@ -1021,7 +1021,7 @@ export default function ProjectOverviewPane({
           <section
             key={sec.id}
             data-testid={`overview-section-${sec.kind}`}
-            className="rounded-lg border border-hairline bg-card p-2.5"
+            className="rounded-lg border border-hairline bg-strip p-2.5"
           >
             <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
               <h3 className="text-xs font-semibold text-l1">{sec.title}</h3>
@@ -1078,9 +1078,9 @@ export default function ProjectOverviewPane({
                               key={b.id}
                               className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro ${
                                 b.tone === "warn"
-                                  ? "bg-warn-bg/45 text-warn-text"
+                                  ? "bg-warn/45 text-warn-text"
                                   : b.tone === "info"
-                                    ? "bg-accent/15 text-accent"
+                                    ? "bg-cta-pill text-cta-pill-text"
                                     : "bg-inset text-l3"
                               }`}
                             >

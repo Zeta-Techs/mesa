@@ -121,7 +121,7 @@ export function ReviewReplyCard({ record, onFollowup }: {
     setAdoptedSlots((cur) => ({ ...cur, [slotId]: true }));
   }
 
-  return <details className="rounded border border-hairline bg-surface px-2.5 py-1.5 text-xs text-l2">
+  return <details className="rounded border border-hairline bg-strip px-2.5 py-1.5 text-xs text-l2">
     <summary className="cursor-pointer">独立会审 · {record.ledger.filter((seat) => seat.status === "submitted").length}/{record.ledger.length} 席已回</summary>
     {resolveError && <div className="mt-1 break-words text-micro text-warn-text">{resolveError}</div>}
     {record.ledger.map((seat) => {

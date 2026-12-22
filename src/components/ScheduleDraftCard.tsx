@@ -429,14 +429,14 @@ export default function ScheduleDraftCard({
         data-testid="schedule-draft-card"
         data-schedule-state={createdSchedule.enabled ? "enabled" : "disabled"}
         data-schedule-id={createdSchedule.id}
-        className="rounded-lg border border-hairline bg-card px-3.5 py-3 text-xs"
+        className="rounded-lg border border-hairline bg-strip px-3.5 py-3 text-xs"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <span
               className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro font-medium ${
                 createdSchedule.enabled
-                  ? "bg-ok-bg/40 text-ok-text"
+                  ? "bg-ok/40 text-ok-text"
                   : "bg-inset text-l3"
               }`}
             >
@@ -531,9 +531,9 @@ export default function ScheduleDraftCard({
               key={b.id}
               className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro ${
                 b.tone === "warn"
-                  ? "bg-warn-bg/45 text-warn-text"
+                  ? "bg-warn/45 text-warn-text"
                   : b.tone === "info"
-                    ? "bg-accent/15 text-accent"
+                    ? "bg-cta-pill text-cta-pill-text"
                     : "bg-inset text-l3"
               }`}
             >
@@ -546,7 +546,7 @@ export default function ScheduleDraftCard({
         {missedRun && (
           <div
             data-testid="schedule-missed-run-banner"
-            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warn-text/30 bg-warn-bg/25 px-2.5 py-2 text-xs text-l1"
+            className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-md border border-warn-text/30 bg-warn/25 px-2.5 py-2 text-xs text-l1"
           >
             <div className="flex items-start gap-1.5">
               <AlertTriangle size={13} className="mt-0.5 shrink-0 text-warn-text" />
@@ -710,7 +710,7 @@ export default function ScheduleDraftCard({
         )}
 
         {errorMsg && (
-          <div className="mt-2 rounded-md bg-err-bg/35 px-2.5 py-1.5 text-xs text-err-text">
+          <div className="mt-2 rounded-md bg-err/35 px-2.5 py-1.5 text-xs text-err-text">
             {errorMsg}
           </div>
         )}
@@ -723,11 +723,11 @@ export default function ScheduleDraftCard({
     <div
       data-testid="schedule-draft-card"
       data-schedule-state="draft"
-      className="rounded-lg border border-hairline bg-card px-3.5 py-3 text-xs"
+      className="rounded-lg border border-hairline bg-strip px-3.5 py-3 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded bg-accent/15 px-1.5 py-0.5 text-micro font-medium text-accent">
+          <span className="inline-flex items-center gap-1 rounded bg-cta-pill px-1.5 py-0.5 text-micro font-medium text-cta-pill-text">
             <CalendarClock size={12} />
             Mesa 定时草案（待你确认后才创建）
           </span>
@@ -760,7 +760,7 @@ export default function ScheduleDraftCard({
                   onClick={() => toggleSource(src.id)}
                   className={`rounded-md border px-2 py-1 text-micro transition-colors ${
                     checked
-                      ? "border-accent bg-accent/15 font-medium text-l1"
+                      ? "border-cta-bd bg-cta-pill font-medium text-cta-pill-text"
                       : "border-hairline bg-inset/40 text-l3 hover:text-l1"
                   }`}
                 >
@@ -925,9 +925,9 @@ export default function ScheduleDraftCard({
             key={b.id}
             className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro ${
               b.tone === "warn"
-                ? "bg-warn-bg/45 text-warn-text"
+                ? "bg-warn/45 text-warn-text"
                 : b.tone === "info"
-                  ? "bg-accent/15 text-accent"
+                  ? "bg-cta-pill text-cta-pill-text"
                   : "bg-inset text-l3"
             }`}
           >
@@ -938,7 +938,7 @@ export default function ScheduleDraftCard({
       </div>
 
       {errorMsg && (
-        <div className="mt-2 rounded-md bg-err-bg/35 px-2.5 py-1.5 text-xs text-err-text">
+        <div className="mt-2 rounded-md bg-err/35 px-2.5 py-1.5 text-xs text-err-text">
           {errorMsg}
         </div>
       )}

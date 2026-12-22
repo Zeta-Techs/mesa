@@ -1487,7 +1487,7 @@ function ChatAsidePane({
             <div
               role="status"
               data-testid="aside-source-stale-warning"
-              className="rounded-md border border-warn-bd/50 bg-warn/[0.06] px-2 py-1 text-micro leading-4 text-warn-text"
+              className="rounded-md border border-warn-text/30 bg-warn/[0.06] px-2 py-1 text-micro leading-4 text-warn-text"
             >
               来源文件自发起侧聊后已更新，转为正式工作前请先确认是否仍采用此版本结论。
             </div>
@@ -1570,7 +1570,7 @@ function ChatAsidePane({
                   <div
                     role="alert"
                     data-testid="aside-stale-confirm-gate"
-                    className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-bd/60 bg-warn/[0.08] px-2.5 py-1.5 text-micro text-warn-text"
+                    className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-text/30 bg-warn/[0.08] px-2.5 py-1.5 text-micro text-warn-text"
                   >
                     <span>来源文件已过期，确定仍将旧版侧聊结论转为正式内容？</span>
                     <span className="flex items-center gap-1">

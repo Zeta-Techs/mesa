@@ -963,7 +963,7 @@ export default function RightPaneTaskDraftSection({
       )}
 
       {actionError && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-border bg-err-bg/35 px-2 py-1.5 text-micro text-err-text">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-text/30 bg-err/35 px-2 py-1.5 text-micro text-err-text">
           <span className="min-w-0 flex-1 break-words">{actionError}</span>
           <button
             type="button"
@@ -1088,12 +1088,12 @@ export default function RightPaneTaskDraftSection({
       ) : loading ? (
         <p className="text-micro text-l4">正在读取…</p>
       ) : loadError ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-border bg-err-bg/35 px-2 py-1.5 text-micro text-err-text">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-text/30 bg-err/35 px-2 py-1.5 text-micro text-err-text">
           <span className="min-w-0 flex-1 break-words">读取失败：{loadError}</span>
           <button
             type="button"
             onClick={() => void loadDraftReadState(focusStep.name)}
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-err-border px-1.5 py-0.5 text-micro hover:bg-err-bg/50"
+            className="inline-flex shrink-0 items-center gap-1 rounded border border-err-text/30 px-1.5 py-0.5 text-micro hover:bg-err/50"
           >
             <RefreshCw size={10} aria-hidden="true" />
             重试

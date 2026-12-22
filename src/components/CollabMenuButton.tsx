@@ -309,7 +309,7 @@ export default function CollabMenuButton({
                   setOpen(false);
                   onExitDesk();
                 }}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-l3 transition-colors hover:bg-warn-bg/35 hover:text-warn-text"
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-l3 transition-colors hover:bg-warn/35 hover:text-warn-text"
               >
                 <Columns2 size={13} strokeWidth={1.8} className="shrink-0" />
                 <span className="flex-1">结束协作</span>

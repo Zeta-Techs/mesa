@@ -252,7 +252,7 @@ export default function TaskDraftInlineModal({
             正在读取…
           </div>
         ) : readOnly && draftEdit.loadError ? (
-          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-md border border-err-border bg-err-bg/30 p-4 text-xs text-err-text">
+          <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 rounded-md border border-err-text/30 bg-err/30 p-4 text-xs text-err-text">
             <p>读取任务书预览失败：{draftEdit.loadError}</p>
             <button
               type="button"

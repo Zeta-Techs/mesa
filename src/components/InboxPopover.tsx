@@ -173,7 +173,7 @@ export default function InboxPopover({
             {effectiveTotal}
           </span>
           {pendingSignoffCount > 0 && (
-            <span className="rounded-full bg-amber-500/15 px-1.5 py-px text-micro font-medium text-amber-600 dark:text-amber-400">
+            <span className="rounded-full bg-warn-text/15 px-1.5 py-px text-micro font-medium text-warn-text">
               待你签 {pendingSignoffCount}
             </span>
           )}

@@ -83,7 +83,7 @@ export function SignoffCandidateReceiptView({
           ))}
 
           {!receipt.coverageComplete && receipt.uncoveredPaths.length > 0 && (
-            <div className="rounded-md border border-warn-border bg-warn-bg/30 px-2.5 py-1.5 text-micro text-warn-text">
+            <div className="rounded-md border border-warn-text/30 bg-warn/30 px-2.5 py-1.5 text-micro text-warn-text">
               以下 {receipt.uncoveredPaths.length} 个文件超出扫描上限未覆盖（R04）：
               {receipt.uncoveredPaths.slice(0, 5).map((u) => u.path).join("、")}
             </div>
@@ -267,13 +267,13 @@ export function RightPaneSignoffTabBody({
       </div>
 
       {loadError && (
-        <div className="rounded-md border border-err-border bg-err-bg/40 px-2.5 py-2 text-micro text-err-text">
+        <div className="rounded-md border border-err-text/30 bg-err/40 px-2.5 py-2 text-micro text-err-text">
           {loadError}
         </div>
       )}
 
       {verifyError && (
-        <div className="rounded-md border border-err-border bg-err-bg/40 px-2.5 py-2 text-micro text-err-text">
+        <div className="rounded-md border border-err-text/30 bg-err/40 px-2.5 py-2 text-micro text-err-text">
           核验失败：{verifyError}
         </div>
       )}
@@ -282,7 +282,7 @@ export function RightPaneSignoffTabBody({
         <div
           data-signoff-adopt-error="1"
           role="alert"
-          className="rounded-md border border-err-border bg-err-bg/40 px-2.5 py-2 text-micro text-err-text"
+          className="rounded-md border border-err-text/30 bg-err/40 px-2.5 py-2 text-micro text-err-text"
         >
           {adoptError}
         </div>
@@ -303,7 +303,7 @@ export function RightPaneSignoffTabBody({
         <div
           data-signoff-adopt-success="1"
           role="status"
-          className="rounded-md border border-hairline bg-ok-bg/35 px-2.5 py-2 text-micro text-ok-text"
+          className="rounded-md border border-hairline bg-ok/35 px-2.5 py-2 text-micro text-ok-text"
         >
           {adoptResultText}
         </div>
@@ -341,7 +341,7 @@ export function RightPaneSignoffTabBody({
               type="button"
               disabled={adopting || verifying || !reviewedReady || receipt.verdict === "blocked"}
               onClick={onSignAndAdopt}
-              className="inline-flex items-center gap-1 rounded-md bg-cta-pill-bg px-2.5 py-1 text-micro font-medium text-cta-pill-text disabled:opacity-50"
+              className="inline-flex items-center gap-1 rounded-md bg-cta-pill px-2.5 py-1 text-micro font-medium text-cta-pill-text disabled:opacity-50"
             >
               <CheckCircle2 size={11} />
               {adopting ? "校验采纳中…" : "签字并保存进项目"}

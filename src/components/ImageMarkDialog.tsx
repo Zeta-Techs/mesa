@@ -297,7 +297,7 @@ export default function ImageMarkDialog({
               取消
             </button>
           </div>
-          {error && <p className="mt-1 text-micro text-danger">{error}</p>}
+          {error && <p className="mt-1 text-micro text-err-text">{error}</p>}
         </form>
       </div>
     </div>,

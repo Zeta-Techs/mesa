@@ -114,7 +114,7 @@ export default function LocalSpeechSettingsCard() {
     <div
       id="startup-local-speech"
       data-setting-id="startup:local-speech"
-      className="space-y-2.5 rounded-lg border border-hairline bg-card/60 px-3.5 py-3"
+      className="space-y-2.5 rounded-lg border border-hairline bg-strip px-3.5 py-3"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-micro leading-relaxed text-l3">
@@ -220,7 +220,7 @@ export default function LocalSpeechSettingsCard() {
                       onClick={() => void downloadModel(model)}
                       className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-micro font-medium disabled:opacity-50 ${
                         model.recommended
-                          ? "bg-cta text-cta-ink hover:opacity-90"
+                          ? "bg-cta text-cta-text hover:opacity-90"
                           : "border border-field bg-canvas text-l1 hover:bg-hover"
                       }`}
                     >

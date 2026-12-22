@@ -90,7 +90,7 @@ export default function ProjectAutoCollabPanel({ projectRoot, snapshot }: {
   }
 
   return (
-    <div className="grid gap-2 rounded-md border border-hairline bg-surface px-3 py-2 text-xs text-l2">
+    <div className="grid gap-2 rounded-md border border-hairline bg-strip px-3 py-2 text-xs text-l2">
       <label className="flex flex-wrap items-center gap-2">
         <span className="font-medium text-l1">项目协作模式</span>
         <select aria-label="项目协作模式" className={compactFieldClass} value={state?.mode ?? "suggest"}

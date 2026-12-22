@@ -417,7 +417,7 @@ export default function HostJobsPanel({
       )}
 
       {showRecoveryTickets && (tickets.length > 0 || recoveryRun) && (
-        <div className="space-y-1 rounded border border-amber-500/30 bg-amber-500/5 p-2 text-micro">
+        <div className="space-y-1 rounded border border-warn-text/30 bg-warn-text/5 p-2 text-micro">
           <div className="flex items-center justify-between gap-2">
             <span className="font-medium text-l1">限流恢复与额度预约</span>
             {recoveryRun && (
@@ -434,7 +434,7 @@ export default function HostJobsPanel({
           {tickets.map((t) => (
             <div
               key={t.ticketId}
-              className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/25 bg-canvas/70 px-2 py-1"
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-warn-text/25 bg-canvas/70 px-2 py-1"
             >
               <div className="min-w-0">
                 <span className="font-medium text-l1">
@@ -526,7 +526,7 @@ export default function HostJobsPanel({
         <div className="flex items-center gap-1.5">
           <span className="font-medium text-l1">本机长跑托管（独立监工 · 退出 Mesa 不中断）</span>
           {hostJobContention && (
-            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-micro text-emerald-700 dark:text-emerald-300">
+            <span className="rounded-full bg-ok-text/15 px-2 py-0.5 text-micro text-ok-text">
               {hostJobContention}
             </span>
           )}
@@ -580,11 +580,11 @@ export default function HostJobsPanel({
                   <span
                     className={`ml-1.5 rounded px-1.5 py-0.5 text-micro ${
                       badge.tone === "danger"
-                        ? "bg-red-500/15 text-red-600 dark:text-red-400"
+                        ? "bg-err-text/15 text-err-text"
                         : badge.tone === "warn"
-                          ? "bg-amber-500/15 text-amber-700 dark:text-amber-300"
+                          ? "bg-warn-text/15 text-warn-text"
                           : badge.tone === "ok"
-                            ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-300"
+                            ? "bg-ok-text/15 text-ok-text"
                             : "bg-l1/[0.06] text-l3"
                     }`}
                   >
@@ -604,7 +604,7 @@ export default function HostJobsPanel({
                     <button
                       type="button"
                       onClick={() => void handleHostJobStop(job.attemptId)}
-                      className="rounded border border-red-500/40 px-1.5 py-0.5 text-red-600 hover:bg-red-500/10 dark:text-red-400"
+                      className="rounded border border-err-text/40 px-1.5 py-0.5 text-err-text hover:bg-err-text/10"
                     >
                       停止
                     </button>
@@ -613,7 +613,7 @@ export default function HostJobsPanel({
                     <button
                       type="button"
                       onClick={() => void handleHostJobManualRecheck(job.attemptId)}
-                      className="rounded bg-amber-500/20 px-1.5 py-0.5 text-amber-800 hover:bg-amber-500/30 dark:text-amber-200"
+                      className="rounded bg-warn-text/20 px-1.5 py-0.5 text-warn-text hover:bg-warn-text/30"
                     >
                       我已手动处理，重新核对
                     </button>
@@ -644,7 +644,7 @@ export default function HostJobsPanel({
       )}
 
       {cleanupPlan && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-amber-500/35 bg-amber-500/5 px-2 py-1 text-micro">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-warn-text/35 bg-warn-text/5 px-2 py-1 text-micro">
           <span className="text-l2">
             暂存清理计划：待直删 {cleanupPlan.candidates.length} 项（
             {formatBytesCompact(cleanupPlan.totalReclaimBytes)}），免疫/跳过 {cleanupPlan.protected.length} 项
@@ -752,7 +752,7 @@ export default function HostJobsPanel({
             {cliDrift.map((d) => (
               <span
                 key={d.binary}
-                className={d.status === "ok" ? "text-l3" : "text-amber-600 dark:text-amber-400"}
+                className={d.status === "ok" ? "text-l3" : "text-warn-text"}
               >
                 {d.binary}: {d.status}
               </span>

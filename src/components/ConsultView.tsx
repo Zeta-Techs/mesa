@@ -1018,7 +1018,7 @@ export default function ConsultView({
           {partialCoverage.partialBadge && (
             <span
               data-consult-partial-badge="1"
-              className="rounded-full border border-warn-bd/60 bg-warn-bg/40 px-2 py-0.5 text-micro font-medium text-warn-text"
+              className="rounded-full border border-warn-text/30 bg-warn/40 px-2 py-0.5 text-micro font-medium text-warn-text"
             >
               {partialCoverage.partialBadge}
             </span>
@@ -1273,7 +1273,7 @@ export default function ConsultView({
             <div
               role="alert"
               data-consult-draft-conflict="1"
-              className="mt-2 rounded-lg border border-warn-bd/60 bg-warn-bg/40 px-2.5 py-1.5 text-micro text-warn-text"
+              className="mt-2 rounded-lg border border-warn-text/30 bg-warn/40 px-2.5 py-1.5 text-micro text-warn-text"
             >
               {draftConflictNotice}
             </div>

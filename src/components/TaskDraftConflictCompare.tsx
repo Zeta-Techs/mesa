@@ -191,7 +191,7 @@ export function TaskDraftSideBySideTable({
               <div
                 className={`flex min-w-0 px-1.5 py-0.5 ${
                   row.rightKind === "changed"
-                    ? "bg-warn-bg/35 text-l1"
+                    ? "bg-warn/35 text-l1"
                     : row.rightKind === "empty"
                       ? "bg-inset/40 text-l4"
                       : "text-l2"
@@ -244,7 +244,7 @@ export default function TaskDraftConflictCompare({
     <div
       role="alert"
       data-task-draft-conflict="1"
-      className="mt-2 space-y-2 rounded-md border border-warn-border bg-warn-bg/25 p-2.5 text-xs"
+      className="mt-2 space-y-2 rounded-md border border-warn-text/30 bg-warn/25 p-2.5 text-xs"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-1.5 text-warn-text">

@@ -4162,7 +4162,7 @@ export default function StepFlow({
                     <span
                       className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-micro font-medium ${
                         nextActions.readiness === "blocked"
-                          ? "bg-warn-bg text-warn-text"
+                          ? "bg-warn text-warn-text"
                           : "bg-cta-pill text-cta-pill-text"
                       }`}
                     >
@@ -4190,7 +4190,7 @@ export default function StepFlow({
                             type="button"
                             onClick={runPrimary}
                             title={`建议等「${pendingRework.toStep}」保存跟进后再操作；也可直接继续`}
-                            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-field bg-surface px-2 text-micro text-l3 hover:bg-hover hover:text-l1"
+                            className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-field bg-strip px-2 text-micro text-l3 hover:bg-hover hover:text-l1"
                           >
                             {primary.label}
                           </button>
@@ -4204,7 +4204,7 @@ export default function StepFlow({
                           className={
                             primary.emphasize
                               ? "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-cta-bd bg-cta px-2.5 text-xs font-medium text-cta-text hover:brightness-110"
-                              : "inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-field bg-surface px-2 text-micro text-l2 hover:bg-hover hover:text-l1"
+                              : "inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-field bg-strip px-2 text-micro text-l2 hover:bg-hover hover:text-l1"
                           }
                         >
                           {primary.label}
@@ -4285,7 +4285,7 @@ export default function StepFlow({
                                 <span
                                   className={`ml-1.5 inline-flex rounded-sm px-1 text-micro tabular-nums ${
                                     fetchProg.saved >= fetchProg.total
-                                      ? "bg-ok-bg text-ok-text"
+                                      ? "bg-ok text-ok-text"
                                       : fetchProg.saved > 0
                                         ? "bg-cta-pill text-cta-pill-text"
                                         : "bg-inset text-l4"
@@ -4341,7 +4341,7 @@ export default function StepFlow({
                                   type="button"
                                   disabled={rememberBusyId === opt.id}
                                   onClick={() => runAction(opt)}
-                                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-field bg-surface px-2 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+                                  className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md border border-field bg-strip px-2 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
                                 >
                                   {opt.action === "remember" && (
                                     <BookmarkPlus size={11} strokeWidth={1.8} aria-hidden="true" />

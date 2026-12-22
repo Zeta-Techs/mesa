@@ -528,7 +528,7 @@ export default function ProjectLifecycleModalBody({
         )}
 
         {!creating && inspection?.copiedFromProject && (
-          <div className="mt-2.5 rounded-md border border-amber-500/35 bg-amber-500/[0.06] px-2.5 py-2 text-xs text-l2">
+          <div className="mt-2.5 rounded-md border border-warn-text/35 bg-warn-text/[0.06] px-2.5 py-2 text-xs text-l2">
             <p className="font-medium text-l1">
               检测到与已有项目「{inspection.copiedFromProject.name}」相同的身份标识
             </p>

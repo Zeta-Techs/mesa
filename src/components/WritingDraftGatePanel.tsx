@@ -75,7 +75,7 @@ export default function WritingDraftGatePanel({ id, projectRoot, worktreeRoot, i
   const canEdit = Boolean(onFeedback) && !loading && !saving && snapshot?.blockers.length === 0;
 
   return (
-    <section aria-label="试写校准与统稿" className="shrink-0 border-b border-hairline bg-surface">
+    <section aria-label="试写校准与统稿" className="shrink-0 border-b border-hairline bg-strip">
       <div className="flex flex-wrap items-center gap-x-2 px-3 py-1">
         <button type="button" aria-label="试写校准与统稿" aria-expanded={open} className={quietActionClass}
           onClick={() => setOpen((current) => !current)}>试写校准与统稿</button>
@@ -108,7 +108,7 @@ export default function WritingDraftGatePanel({ id, projectRoot, worktreeRoot, i
             const evidenceText = row.evidence.map((source) =>
               `${source.citationKey}，${Object.values(source.conditions).join(" · ")}，${source.location}（版本 ${source.sourceVersion}）`);
             return (
-              <details key={row.id} className="rounded-md border border-hairline bg-surface px-3 py-2">
+              <details key={row.id} className="rounded-md border border-hairline bg-strip px-3 py-2">
                 <summary aria-label={`${row.title}的试写状态`} className="cursor-pointer font-medium text-l1">
                   {row.title} · {row.stale ? "材料或稿件已换版" : row.approved ? "论断已确认" : row.ready ? "待作者校准" : "待补材料或候选"}
                 </summary>

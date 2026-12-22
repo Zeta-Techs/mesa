@@ -143,11 +143,11 @@ export default function MainChatReviewProposalCard({
       data-action-kind={card.kind}
       data-validation-status={card.validationStatus}
       data-execution-state={card.executionState}
-      className="rounded-lg border border-hairline bg-card px-3 py-2.5"
+      className="rounded-lg border border-hairline bg-strip px-3 py-2.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="inline-flex items-center gap-1 rounded bg-accent/15 px-1.5 py-0.5 text-micro font-medium text-accent">
+          <span className="inline-flex items-center gap-1 rounded bg-cta-pill px-1.5 py-0.5 text-micro font-medium text-cta-pill-text">
             <Scale size={12} />
             <span>Mesa 会审建议 · 修订 r{proposal.revision}</span>
           </span>
@@ -257,7 +257,7 @@ export default function MainChatReviewProposalCard({
       {needsControlledAdjust && (
         <div
           data-testid="review-proposal-controlled-adjust"
-          className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md bg-warn-bg/35 px-2.5 py-1.5 text-micro text-warn-text"
+          className="mt-1.5 flex flex-wrap items-center justify-between gap-2 rounded-md bg-warn/35 px-2.5 py-1.5 text-micro text-warn-text"
         >
           <span>
             主对话受控快评仅支持「已选摘录 · 单轮 · 2 席独立复核」；当前提议为
@@ -274,7 +274,7 @@ export default function MainChatReviewProposalCard({
       )}
 
       {proposal.hasScopeIsolationMismatch && !reviewed && (
-        <div className="mt-1.5 flex items-start gap-1.5 rounded-md bg-warn-bg/35 px-2.5 py-1.5 text-micro text-warn-text">
+        <div className="mt-1.5 flex items-start gap-1.5 rounded-md bg-warn/35 px-2.5 py-1.5 text-micro text-warn-text">
           <AlertTriangle size={12} className="mt-0.5 shrink-0" />
           <span>
             启动前会验证所选连接能否隔离项目文件。
@@ -305,7 +305,7 @@ export default function MainChatReviewProposalCard({
       {noticeText && !errorText && (
         <div
           data-testid="review-proposal-notice"
-          className="mt-2 rounded-md bg-ok-bg/25 px-2.5 py-1.5 text-xs text-ok-text"
+          className="mt-2 rounded-md bg-ok/25 px-2.5 py-1.5 text-xs text-ok-text"
         >
           {noticeText}
         </div>

@@ -2448,7 +2448,7 @@ function TextFilePreviewEditor({
                 ? `当前定位第 ${revealLine} 行；点一下切到源码精确查看该行`
                 : `回到第 ${revealLine} 行`
             }
-            className="shrink-0 rounded-md bg-accent-tint px-1.5 py-0.5 font-mono text-micro text-accent transition-opacity hover:opacity-90"
+            className="shrink-0 rounded-md bg-cta-pill px-1.5 py-0.5 font-mono text-micro text-cta-pill-text transition-opacity hover:opacity-90"
           >
             第 {revealLine} 行
           </button>

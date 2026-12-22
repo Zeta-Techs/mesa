@@ -111,7 +111,7 @@ export default function KickoffHost({
         <div
           data-kickoff-task-write-error="1"
           role="alert"
-          className={`rounded-lg border border-err-border bg-err-bg/35 ${
+          className={`rounded-lg border border-err-text/30 bg-err/35 ${
             compact ? "p-2 text-micro" : "px-3.5 py-2.5 text-xs"
           } text-err-text`}
         >
@@ -121,7 +121,7 @@ export default function KickoffHost({
               type="button"
               aria-label="关闭开工错误提示"
               onClick={controller.dismissFailure}
-              className="shrink-0 rounded p-0.5 text-err-text/80 hover:bg-err-bg/50 hover:text-err-text"
+              className="shrink-0 rounded p-0.5 text-err-text/80 hover:bg-err/50 hover:text-err-text"
             >
               <X size={13} aria-hidden="true" />
             </button>

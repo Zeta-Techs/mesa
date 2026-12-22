@@ -33,7 +33,7 @@ export default function ReviewEntryStart({
         <div
           role="alert"
           data-review-probe-error="1"
-          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-border/70 bg-warn-bg/25 px-3 py-2 text-xs text-warn-text"
+          className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-text/30 bg-warn/25 px-3 py-2 text-xs text-warn-text"
         >
           <span>暂时无法读取项目材料（{probeError}），可直接继续对话或重试探测。</span>
           {onRetryProbe && (
@@ -49,7 +49,7 @@ export default function ReviewEntryStart({
         </div>
       )}
       {plan && (
-        <div className="mt-2 rounded-lg border border-hairline bg-surface px-3 py-2 text-xs text-l2">
+        <div className="mt-2 rounded-lg border border-hairline bg-strip px-3 py-2 text-xs text-l2">
           <p>
             {plan.existingTask ? `已有任务：${plan.existingTask.name}。` : ""}
             {empty ? "先明确研究问题、纳排口径与交付范围。" : `建议从${REVIEW_STAGE_LABEL[plan.stage]}接续。`}

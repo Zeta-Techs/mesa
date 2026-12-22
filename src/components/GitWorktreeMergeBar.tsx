@@ -192,7 +192,7 @@ export default function GitWorktreeMergeBar({
       {conflictCwd && (
         <div
           data-git-merge-conflict="1"
-          className="flex flex-wrap items-center gap-1.5 rounded-md border border-warn-bd/60 bg-warn-bg/40 px-2 py-1.5 text-micro text-warn-text"
+          className="flex flex-wrap items-center gap-1.5 rounded-md border border-warn-text/30 bg-warn/40 px-2 py-1.5 text-micro text-warn-text"
         >
           <TriangleAlert size={12} strokeWidth={2} aria-hidden="true" className="shrink-0" />
           <span className="min-w-0 flex-1">合并出现冲突</span>

@@ -17,7 +17,7 @@ export function ScreeningCalibrationSection({ records }: { records: CalibrationR
 
   return (
     <details
-      className="mt-3 rounded-md border border-hairline bg-surface"
+      className="mt-3 rounded-md border border-hairline bg-strip"
       onToggle={(event) => setExpanded(event.currentTarget.open)}
     >
       <summary aria-label="试筛校准与缺口盘点" className="cursor-pointer rounded-md px-3 py-2 text-sm font-medium text-l1 focus-visible:outline-2">

@@ -24,13 +24,13 @@ function statusMeta(status: DeskHistoryStatus): { label: string; cls: string } {
     case "question":
       return { label: "中途提问", cls: "border-cta/40 bg-cta/12 text-cta" };
     case "rejected":
-      return { label: "已拒收", cls: "border-warn-bd/60 bg-warn-bg/50 text-warn-text" };
+      return { label: "已拒收", cls: "border-warn-text/30 bg-warn/50 text-warn-text" };
     case "paused":
       return { label: "已暂停", cls: "border-hairline bg-inset text-l3" };
     case "timeout":
-      return { label: "等待超时", cls: "border-warn-bd/60 bg-warn-bg/50 text-warn-text" };
+      return { label: "等待超时", cls: "border-warn-text/30 bg-warn/50 text-warn-text" };
     case "error":
-      return { label: "失败", cls: "border-err-bd/60 bg-err-bg/40 text-err-text" };
+      return { label: "失败", cls: "border-err-text/30 bg-err/40 text-err-text" };
   }
 }
 
@@ -250,7 +250,7 @@ export default function CollabDeskHistoryPopover({
                       item.verdictStatus === "passed"
                         ? "bg-done/10 text-done"
                         : item.verdictStatus === "failed"
-                          ? "bg-err-bg/40 text-err-text"
+                          ? "bg-err/40 text-err-text"
                           : "bg-inset/60 text-l3"
                     }`}
                   >

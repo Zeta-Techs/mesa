@@ -165,7 +165,7 @@ export default function TurnDiffCard({
             type="button"
             onClick={handleHeaderReview}
             title={canReviewDiff ? "在右侧改动面板审阅全部差异" : "在右侧预览打开"}
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-hairline bg-surface/80 px-2.5 text-xs font-medium text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1 active:bg-seg-sel/60"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-md border border-hairline bg-strip px-2.5 text-xs font-medium text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1 active:bg-seg-sel/60"
           >
             <FileDiff size={13} strokeWidth={1.7} aria-hidden="true" className="text-l3" />
             <span>{canReviewDiff ? "审阅" : "预览"}</span>

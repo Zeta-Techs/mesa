@@ -62,7 +62,7 @@ export default function OutlineQuestionMatrixPanel({ claims, projectRoot, outlin
     if (view === "paper") claim.evidence.forEach((row) => add(row.key + " · " + row.title, [row]));
     else add(view === "section" ? claim.section : claim.question, claim.evidence);
   });
-  return <section aria-label="大纲证据矩阵" className="mb-2 space-y-2 rounded-md border border-hairline bg-surface p-2 text-xs">
+  return <section aria-label="大纲证据矩阵" className="mb-2 space-y-2 rounded-md border border-hairline bg-strip p-2 text-xs">
     <SegTabs items={VIEWS} value={view} onChange={setView} size="sm" wrap />
     {error && <InlineNotice tone="warn">{error}</InlineNotice>}
     {[...groups].map(([label, rows]) => {

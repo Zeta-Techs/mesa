@@ -107,7 +107,7 @@ export default function ResearchChecklistButton({
       title={title}
       className={`inline-flex h-7 items-center gap-1 rounded-md px-2 text-micro transition-colors ${
         isError
-          ? "bg-err-bg/50 text-err-text hover:bg-err-bg/80"
+          ? "bg-err/50 text-err-text hover:bg-err/80"
           : active
             ? "bg-seg-sel font-medium text-l1"
             : snapshot.groupCount > 0

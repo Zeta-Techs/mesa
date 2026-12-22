@@ -6389,7 +6389,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                     <button
                       type="button"
                       disabled={globalBusy !== null}
-                      className="rounded-sm border border-warn-bd bg-warn px-2 py-1 text-xs text-warn-text hover:brightness-110 disabled:opacity-50"
+                      className="rounded-sm border border-warn-text/30 bg-warn px-2 py-1 text-xs text-warn-text hover:brightness-110 disabled:opacity-50"
                       onClick={() => {
                         setConflictPop(null);
                         void quickApplyGlobal(officialProfile);
@@ -6404,7 +6404,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       className={
                         canSwitchOfficialGlobal
                           ? "rounded-sm border border-field px-2 py-1 text-xs text-l2 hover:bg-hover hover:text-l1"
-                          : "rounded-sm border border-warn-bd bg-warn px-2 py-1 text-xs text-warn-text hover:brightness-110"
+                          : "rounded-sm border border-warn-text/30 bg-warn px-2 py-1 text-xs text-warn-text hover:brightness-110"
                       }
                       onClick={() => void clearAccountConflicts(conflictPop.agentId)}
                     >

@@ -843,7 +843,7 @@ export default function CollabDeskLauncher({
         {pausedSlots.length > 0 && (
           <div
             data-desk-paused-panel="1"
-            className="space-y-2.5 rounded-xl border border-warn-bd/60 bg-warn-bg/30 p-3 text-xs"
+            className="space-y-2.5 rounded-xl border border-warn-text/30 bg-warn/30 p-3 text-xs"
           >
             <div className="font-medium text-warn-text">
               部分席位的独立工作目录创建失败，已暂停启动该席（未降级为共享目录可写）
@@ -890,7 +890,7 @@ export default function CollabDeskLauncher({
                       disabled={submitting}
                       data-desk-paused-action="confirm-shared"
                       onClick={() => void handleResolvePausedSlot(item, "confirm-shared")}
-                      className="rounded-md border border-warn-bd/60 bg-warn-bg/35 px-2.5 py-1 text-micro text-warn-text hover:brightness-105 disabled:opacity-45"
+                      className="rounded-md border border-warn-text/30 bg-warn/35 px-2.5 py-1 text-micro text-warn-text hover:brightness-105 disabled:opacity-45"
                     >
                       确认共享目录可写
                     </button>
@@ -902,7 +902,7 @@ export default function CollabDeskLauncher({
         )}
 
         {error && (
-          <p role="alert" className="rounded-lg border border-warn-bd/60 bg-warn-bg/40 px-3 py-2 text-xs text-warn-text">
+          <p role="alert" className="rounded-lg border border-warn-text/30 bg-warn/40 px-3 py-2 text-xs text-warn-text">
             {error}
           </p>
         )}

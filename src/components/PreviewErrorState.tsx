@@ -23,7 +23,7 @@ export default function PreviewErrorState({
         <button
           type="button"
           onClick={onRetry}
-          className="rounded-sm border border-line px-2 py-1 text-xs text-l2 hover:bg-hover"
+          className="rounded-sm border border-field px-2 py-1 text-xs text-l2 hover:bg-hover"
         >
           重试
         </button>
@@ -32,14 +32,14 @@ export default function PreviewErrorState({
             <button
               type="button"
               onClick={() => void openPath(path)}
-              className="rounded-sm border border-line px-2 py-1 text-xs text-l2 hover:bg-hover"
+              className="rounded-sm border border-field px-2 py-1 text-xs text-l2 hover:bg-hover"
             >
               用系统应用打开
             </button>
             <button
               type="button"
               onClick={() => void revealItemInDir(path)}
-              className="rounded-sm border border-line px-2 py-1 text-xs text-l2 hover:bg-hover"
+              className="rounded-sm border border-field px-2 py-1 text-xs text-l2 hover:bg-hover"
             >
               在文件夹中显示
             </button>

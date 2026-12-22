@@ -318,7 +318,7 @@ export default function ReviewWritebackModal({
           <div
             role="alert"
             data-writeback-load-error="1"
-            className="rounded-xl border border-err-border bg-err-bg/35 p-3 text-xs text-err-text"
+            className="rounded-xl border border-err-text/30 bg-err/35 p-3 text-xs text-err-text"
           >
             <div>{loadError}</div>
           </div>
@@ -337,7 +337,7 @@ export default function ReviewWritebackModal({
                 <div
                   role="alert"
                   data-writeback-cas-error="1"
-                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-err-border bg-err-bg/40 p-3 text-xs text-err-text"
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-err-text/30 bg-err/40 p-3 text-xs text-err-text"
                 >
                   <span className="min-w-0 flex-1">{applyError}</span>
                   <button
@@ -345,7 +345,7 @@ export default function ReviewWritebackModal({
                     data-writeback-reload-preview="1"
                     disabled={loading}
                     onClick={() => void runPreview(activeIds, overrides)}
-                    className="shrink-0 rounded-md border border-err-border bg-canvas px-2.5 py-1 text-micro font-medium text-l1 hover:bg-hover"
+                    className="shrink-0 rounded-md border border-err-text/30 bg-canvas px-2.5 py-1 text-micro font-medium text-l1 hover:bg-hover"
                   >
                     重新预览最新版本
                   </button>
@@ -357,7 +357,7 @@ export default function ReviewWritebackModal({
                 <div
                   role="status"
                   data-writeback-baseline-changed="1"
-                  className="space-y-2 rounded-xl border border-warn-bd/70 bg-warn-bg/35 p-3 text-xs"
+                  className="space-y-2 rounded-xl border border-warn-text/30 bg-warn/35 p-3 text-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="inline-flex items-center gap-1.5 font-semibold text-warn-text">
@@ -383,7 +383,7 @@ export default function ReviewWritebackModal({
                             line.kind === "add"
                               ? "rounded-xs bg-done/12 px-1.5 text-l1"
                               : line.kind === "remove"
-                                ? "rounded-xs bg-warn-bg/55 px-1.5 text-l3 line-through"
+                                ? "rounded-xs bg-warn/55 px-1.5 text-l3 line-through"
                                 : "px-1.5 text-l4"
                           }
                         >
@@ -468,7 +468,7 @@ export default function ReviewWritebackModal({
                           ) : (
                             <span
                               data-writeback-badge="conflict"
-                              className="inline-flex items-center gap-1 rounded-full bg-warn-bg/65 px-2 py-0.5 text-micro font-semibold text-warn-text"
+                              className="inline-flex items-center gap-1 rounded-full bg-warn/65 px-2 py-0.5 text-micro font-semibold text-warn-text"
                             >
                               <AlertTriangle size={11} />
                               <span>冲突</span>
@@ -492,7 +492,7 @@ export default function ReviewWritebackModal({
                                 type="button"
                                 data-writeback-abandon-btn={item.suggestionId}
                                 onClick={() => void handleAbandonItem(item.suggestionId)}
-                                className="inline-flex items-center gap-1 rounded border border-hairline px-2 py-0.5 text-micro text-l3 hover:bg-warn-bg/40 hover:text-warn-text"
+                                className="inline-flex items-center gap-1 rounded border border-hairline px-2 py-0.5 text-micro text-l3 hover:bg-warn/40 hover:text-warn-text"
                               >
                                 <Trash2 size={10.5} />
                                 <span>放弃此条</span>
@@ -514,7 +514,7 @@ export default function ReviewWritebackModal({
                       {item.status === "conflict" && item.conflictReason && (
                         <div
                           data-writeback-conflict-reason={item.suggestionId}
-                          className="rounded-lg border border-warn-bd/60 bg-warn-bg/35 px-2.5 py-1.5 text-micro text-warn-text"
+                          className="rounded-lg border border-warn-text/30 bg-warn/35 px-2.5 py-1.5 text-micro text-warn-text"
                         >
                           冲突原因：{item.conflictReason}
                         </div>

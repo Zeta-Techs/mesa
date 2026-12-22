@@ -169,7 +169,7 @@ export default function InstructionLayerPreviewCard({
         <div
           role="alert"
           data-layer-conflicts="1"
-          className="space-y-1 rounded-lg border border-err-bd/60 bg-err-bg/30 p-2.5 text-err-text"
+          className="space-y-1 rounded-lg border border-err-text/30 bg-err/30 p-2.5 text-err-text"
         >
           <p className="flex items-center gap-1 font-medium">
             <AlertTriangle size={12.5} className="shrink-0" aria-hidden="true" />
@@ -199,7 +199,7 @@ export default function InstructionLayerPreviewCard({
                   {pref.effectiveValue}
                   <span className="ml-1 text-l3">（来源：{pref.winningLayerLabel}）</span>
                   {pref.required && (
-                    <span className="ml-1 rounded bg-warn-bg/40 px-1 py-px text-warn-text">
+                    <span className="ml-1 rounded bg-warn/40 px-1 py-px text-warn-text">
                       项目必需
                     </span>
                   )}
@@ -270,7 +270,7 @@ export default function InstructionLayerPreviewCard({
             {frozenSnap.hasNewerStoreVersion && (
               <span
                 data-frozen-drift-badge="1"
-                className="rounded bg-warn-bg/45 px-1.5 py-px text-warn-text"
+                className="rounded bg-warn/45 px-1.5 py-px text-warn-text"
               >
                 新编辑版本用于新开任务，本任务保持原快照
               </span>

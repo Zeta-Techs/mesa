@@ -989,7 +989,7 @@ export function AgentInstructionEditorPanel({
           <div
             role="alert"
             data-strict-block-alert="1"
-            className="flex items-start gap-2 rounded-lg border border-err-bd/60 bg-err-bg/35 p-2.5 text-micro leading-5 text-err-text"
+            className="flex items-start gap-2 rounded-lg border border-err-text/30 bg-err/35 p-2.5 text-micro leading-5 text-err-text"
           >
             <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
             <span>{preview.delivery.strictBlockReason}</span>

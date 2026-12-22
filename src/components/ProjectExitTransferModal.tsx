@@ -34,9 +34,9 @@ const EXPORT_REASONS: Record<string, string> = {
 const BTN_QUIET =
   "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-field bg-canvas px-3 text-xs text-l2 transition-colors hover:bg-hover disabled:opacity-45";
 const BTN_PRIMARY =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-cta px-3.5 text-xs font-medium text-cta-fg transition-colors hover:bg-cta-hover disabled:opacity-45";
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg bg-cta px-3.5 text-xs font-medium text-cta-text transition-[filter,opacity] hover:brightness-110 disabled:opacity-45";
 const BTN_DANGER =
-  "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-err-border bg-err-bg/35 px-3.5 text-xs font-medium text-err-text transition-colors hover:bg-err-bg/60 disabled:opacity-45";
+  "inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-err-text/30 bg-err/35 px-3.5 text-xs font-medium text-err-text transition-colors hover:bg-err/60 disabled:opacity-45";
 const INPUT_CLS =
   "h-8 w-full rounded-lg border border-field bg-canvas px-2.5 text-xs text-l1 outline-none focus:border-cta-bd";
 
@@ -412,7 +412,7 @@ export function ProjectExitTransferModal({
                 : "从左侧常用项目列表收起至底部「已归档项目」折叠区，全站搜索与只读浏览照常可用，磁盘文件零删除。"}
             </p>
             {inspection.activeRuns.length > 0 && (
-              <div className="rounded-lg border border-warn-border bg-warn-bg/30 px-3 py-2 text-warn-text">
+              <div className="rounded-lg border border-warn-text/30 bg-warn/30 px-3 py-2 text-warn-text">
                 <div className="font-medium">仍在运行的任务（归档不会静默强杀活动运行）：</div>
                 <ul className="mt-1 list-disc pl-4 text-micro">
                   {inspection.activeRuns.map((r, idx) => (
@@ -581,7 +581,7 @@ export function ProjectExitTransferModal({
               </div>
             )}
             {!moveGate.allowed && moveGate.blockerReason && (
-              <div className="flex items-start gap-2 rounded-lg border border-warn-border bg-warn-bg/35 px-3 py-2 text-warn-text">
+              <div className="flex items-start gap-2 rounded-lg border border-warn-text/30 bg-warn/35 px-3 py-2 text-warn-text">
                 <ShieldAlert size={14} className="mt-0.5 shrink-0" />
                 <span>{moveGate.blockerReason}</span>
               </div>
@@ -834,11 +834,11 @@ export function ProjectExitTransferModal({
                     {formatTransferBytes(importPreview.totalBytes)}）
                   </span>
                   {importPreview.integrityOk ? (
-                    <span className="inline-flex items-center gap-1 rounded bg-ok-bg/40 px-2 py-0.5 font-medium text-ok-text">
+                    <span className="inline-flex items-center gap-1 rounded bg-ok/40 px-2 py-0.5 font-medium text-ok-text">
                       <CheckCircle2 size={12} /> SHA-256 完整性校验通过
                     </span>
                   ) : (
-                    <span className="inline-flex items-center gap-1 rounded bg-err-bg/40 px-2 py-0.5 font-medium text-err-text">
+                    <span className="inline-flex items-center gap-1 rounded bg-err/40 px-2 py-0.5 font-medium text-err-text">
                       <ShieldAlert size={12} /> 校验未通过（已阻断导入）
                     </span>
                   )}
@@ -853,7 +853,7 @@ export function ProjectExitTransferModal({
                 )}
 
                 {importPreview.nonResumableSessions.length > 0 && (
-                  <div className="rounded border border-warn-border/70 bg-warn-bg/20 px-2.5 py-1.5">
+                  <div className="rounded border border-warn-text/30 bg-warn/20 px-2.5 py-1.5">
                     <div className="font-medium text-warn-text">
                       不可直接续聊项（{importPreview.nonResumableSessions.length} 项，仅恢复只读记录）：
                     </div>
@@ -976,7 +976,7 @@ export function ProjectExitTransferModal({
 
         {mode === "trash" && inspection && (
           <div className="space-y-2.5">
-            <div className="rounded-lg border border-err-border bg-err-bg/20 p-3 space-y-1.5">
+            <div className="rounded-lg border border-err-text/30 bg-err/20 p-3 space-y-1.5">
               <div className="flex items-center gap-1.5 font-medium text-err-text">
                 <AlertTriangle size={14} />
                 <span>将整个项目文件夹移入系统回收站（如果只希望从左侧列表摘除，请使用「从 Mesa 移除」）</span>
@@ -1013,7 +1013,7 @@ export function ProjectExitTransferModal({
             </div>
 
             {!trashGate.allowed && trashGate.blockerReason ? (
-              <div className="rounded-lg border border-warn-border bg-warn-bg/35 px-3 py-2 text-warn-text">
+              <div className="rounded-lg border border-warn-text/30 bg-warn/35 px-3 py-2 text-warn-text">
                 {trashGate.blockerReason}
               </div>
             ) : (
@@ -1047,7 +1047,7 @@ export function ProjectExitTransferModal({
         {error && (
           <div
             role="alert"
-            className="rounded-lg border border-err-border bg-err-bg/30 px-3 py-2 text-xs text-err-text"
+            className="rounded-lg border border-err-text/30 bg-err/30 px-3 py-2 text-xs text-err-text"
           >
             {error}
           </div>
@@ -1055,7 +1055,7 @@ export function ProjectExitTransferModal({
         {successNote && (
           <div
             role="status"
-            className="rounded-lg border border-ok-border bg-ok-bg/30 px-3 py-2 text-xs text-ok-text"
+            className="rounded-lg border border-ok-text/30 bg-ok/30 px-3 py-2 text-xs text-ok-text"
           >
             {successNote}
           </div>
@@ -1166,7 +1166,7 @@ export function ProjectExitManageActions({
 
       <div
         data-project-danger-zone={projectPath}
-        className="mt-2 flex items-center justify-between gap-3 border-t border-err-border/40 pt-2.5"
+        className="mt-2 flex items-center justify-between gap-3 border-t border-err-text/30 pt-2.5"
       >
         <div className="min-w-0 flex-1">
           <span className="font-medium text-err-text">危险区 · 移到回收站</span>

@@ -119,7 +119,7 @@ export default function DelegationSettings({
                 未开启 · 当前全部手动
               </span>
             ) : cfg.paused ? (
-              <span className="rounded-full bg-warn-bg px-2 py-0.5 text-micro font-medium text-warn-text">
+              <span className="rounded-full bg-warn px-2 py-0.5 text-micro font-medium text-warn-text">
                 已暂停自动
               </span>
             ) : (

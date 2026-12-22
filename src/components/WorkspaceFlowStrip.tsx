@@ -259,14 +259,14 @@ export default function WorkspaceFlowStrip({
     });
     if (!topAlert) return null;
     return (
-      <div className="border-b border-hairline/70 bg-amber-500/[0.06] px-3 py-1 text-micro">
+      <div className="border-b border-hairline/70 bg-warn-text/[0.06] px-3 py-1 text-micro">
         <button
           type="button"
           onClick={() => (onOpenTasks ?? onOpenSignoff)()}
           className="flex w-full items-center justify-between gap-2 text-left text-l2 hover:text-l1"
         >
           <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-            <Bell size={12} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <Bell size={12} className="shrink-0 text-warn-text" aria-hidden="true" />
             <span className="truncate">{topAlert.text}</span>
           </span>
           <span className="inline-flex shrink-0 items-center gap-1 font-medium text-cta">
@@ -311,7 +311,7 @@ export default function WorkspaceFlowStrip({
                   }),
                 )
               }
-              className="rounded-full bg-amber-500/15 px-2 py-0.5 text-micro text-amber-600 hover:bg-amber-500/25 dark:text-amber-400"
+              className="rounded-full bg-warn-text/15 px-2 py-0.5 text-micro text-warn-text hover:bg-warn-text/25"
               title={continuity.reason}
             >
               {continuity.title}
@@ -327,7 +327,7 @@ export default function WorkspaceFlowStrip({
             <button
               type="button"
               onClick={() => setExpanded(true)}
-              className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2 py-0.5 text-micro text-emerald-700 hover:bg-emerald-500/25 dark:text-emerald-300"
+              className="inline-flex items-center gap-1 rounded-full bg-ok-text/15 px-2 py-0.5 text-micro text-ok-text hover:bg-ok-text/25"
               title="脱离 Mesa 存活的独立长跑计算状态"
             >
               {hostJobContention}
@@ -376,7 +376,7 @@ export default function WorkspaceFlowStrip({
           {tickets.map((t) => (
             <div
               key={t.ticketId}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/5 px-2.5 py-1.5 text-micro"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-text/30 bg-warn-text/5 px-2.5 py-1.5 text-micro"
             >
               <div className="min-w-0">
                 <span className="font-medium text-l1">

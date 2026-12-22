@@ -32,7 +32,7 @@ export function ZoteroSyncRetryNotice({
   return (
     <div
       data-zotero-sync-failure="1"
-      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-border bg-warn-bg/30 px-3 py-2 text-xs text-warn-text"
+      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-text/30 bg-warn/30 px-3 py-2 text-xs text-warn-text"
     >
       <span className="min-w-0 flex-1 leading-5">
         {configSyncError
@@ -43,7 +43,7 @@ export function ZoteroSyncRetryNotice({
         type="button"
         disabled={syncBusy}
         onClick={() => void retrySync()}
-        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-warn-border bg-canvas px-2.5 py-1 text-xs font-medium text-l1 hover:bg-hover disabled:opacity-50"
+        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-warn-text/30 bg-canvas px-2.5 py-1 text-xs font-medium text-l1 hover:bg-hover disabled:opacity-50"
       >
         <RefreshCw size={12} className={syncBusy ? "animate-spin" : ""} aria-hidden="true" />
         {syncBusy ? "同步中…" : "重试同步"}

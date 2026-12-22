@@ -92,7 +92,7 @@ export default function CompactDiagnosticsPreviewPanel({
         </button>
       </div>
       {preview && (
-        <div className="mt-1 rounded-md border border-hairline bg-surface/70 p-2.5 text-micro text-l2">
+        <div className="mt-1 rounded-md border border-hairline bg-strip p-2.5 text-micro text-l2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-medium text-l1">精简诊断预览（默认不含日志与研究内容）</span>
             <div className="flex items-center gap-2">

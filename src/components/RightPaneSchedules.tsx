@@ -185,7 +185,7 @@ export default function RightPaneSchedules({
 
       <div className="min-h-0 flex-1 overflow-auto p-3.5">
         {error && (
-          <div className="mb-3 rounded-md bg-err-bg/35 px-2.5 py-1.5 text-err-text">{error}</div>
+          <div className="mb-3 rounded-md bg-err/35 px-2.5 py-1.5 text-err-text">{error}</div>
         )}
         {loading && !project ? (
           <p className="py-6 text-center text-l4">正在读取项目定时任务…</p>

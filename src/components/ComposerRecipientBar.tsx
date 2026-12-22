@@ -395,7 +395,7 @@ export function useChatComposerRecipient({
         aria-label={`当前消息收件人：${state.target.stepName}`}
         className={`mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs ${
           validity.needsReconfirm
-            ? "border-warn-border bg-warn-bg/30 text-l1"
+            ? "border-warn-text/30 bg-warn/30 text-l1"
             : "border-cta-bd/60 bg-inset/80 text-l2"
         }`}
       >
@@ -411,7 +411,7 @@ export function useChatComposerRecipient({
           {validity.needsReconfirm && (
             <span
               data-recipient-reconfirm-badge="1"
-              className="rounded bg-warn-bg/60 px-1.5 py-0.5 text-micro font-medium text-warn-text"
+              className="rounded bg-warn/60 px-1.5 py-0.5 text-micro font-medium text-warn-text"
             >
               需重新确认（{validity.reasonLabels.join("、")}）
             </span>
@@ -489,7 +489,7 @@ export function useChatComposerRecipient({
     bar: (turnOnlyKey || mainTurnOnlyFallbackKey) && turnOnlyRules.length && state.kind !== "task" ? (
       <div className="space-y-1" aria-label="仅本轮项目规则">
         {bar}
-        {turnOnlyRules.map((rule) => <div key={rule.id} className="flex items-center justify-between gap-2 rounded border border-hairline bg-surface px-2 py-1 text-micro text-l3">
+        {turnOnlyRules.map((rule) => <div key={rule.id} className="flex items-center justify-between gap-2 rounded border border-hairline bg-strip px-2 py-1 text-micro text-l3">
           <span className="break-words">仅本轮：{rule.text}</span>
           <button type="button" className="shrink-0 text-l2 hover:text-l1" aria-label="移除本轮规则"
             onClick={() => {

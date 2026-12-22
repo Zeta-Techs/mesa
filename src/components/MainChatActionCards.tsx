@@ -875,7 +875,7 @@ export default function MainChatActionCards({
       <div
         data-testid="main-chat-action-cards"
         aria-label="Mesa 主对话原生操作卡"
-        className="relative z-10 shrink-0 border-b border-hairline bg-surface/65 px-4 py-2"
+        className="relative z-10 shrink-0 border-b border-hairline bg-strip px-4 py-2"
       >
         <div className="ccode-chat-column mx-auto flex w-full flex-col gap-2">
           {(hasAutoCollabActivity || hasActiveAutoCollabAuth || visibleCards.some(isIndependentReviewProposal)) && (
@@ -884,7 +884,7 @@ export default function MainChatActionCards({
           {collaboration?.state?.mode === "bounded_auto" && hasActiveAutoCollabAuth && autoCollabPaused && (
             <div
               data-testid="auto-collab-paused-banner"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-card px-3 py-2 text-xs text-l2"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hairline bg-strip px-3 py-2 text-xs text-l2"
             >
               <span>受限自动复核已在对话中暂停；文字回复不会自动恢复派发，如需恢复请手动点击。</span>
               <button
@@ -1005,12 +1005,12 @@ export default function MainChatActionCards({
 
             const badgeClass =
               pres.tone === "rejected"
-                ? "bg-warn-bg/45 text-warn-text"
+                ? "bg-warn/45 text-warn-text"
                 : pres.tone === "stale"
                   ? "bg-inset text-l3"
                   : pres.tone === "executed"
-                    ? "bg-ok-bg/40 text-ok-text"
-                    : "bg-accent/15 text-accent";
+                    ? "bg-ok/40 text-ok-text"
+                    : "bg-cta-pill text-cta-pill-text";
 
             return (
               <div
@@ -1019,7 +1019,7 @@ export default function MainChatActionCards({
                 data-action-kind={card.kind}
                 data-validation-status={card.validationStatus}
                 data-execution-state={card.executionState}
-                className="rounded-lg border border-hairline bg-card px-3 py-2.5"
+                className="rounded-lg border border-hairline bg-strip px-3 py-2.5"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
@@ -1070,14 +1070,14 @@ export default function MainChatActionCards({
                 {card.executionState === "executed" && card.executedResult && (
                   <div
                     data-testid="mesa-action-card-result"
-                    className="mt-2 rounded-md bg-ok-bg/25 px-2.5 py-1.5 text-xs text-ok-text"
+                    className="mt-2 rounded-md bg-ok/25 px-2.5 py-1.5 text-xs text-ok-text"
                   >
                     {card.executedResult}
                   </div>
                 )}
 
                 {errText && (
-                  <div className="mt-2 rounded-md bg-err-bg/35 px-2.5 py-1.5 text-xs text-err-text">
+                  <div className="mt-2 rounded-md bg-err/35 px-2.5 py-1.5 text-xs text-err-text">
                     {errText}
                   </div>
                 )}

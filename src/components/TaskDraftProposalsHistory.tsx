@@ -71,7 +71,7 @@ export function TaskDraftRecentDiffStrip({
           <div
             key={`add-${i}`}
             data-taskbook-changed-line="added"
-            className="whitespace-pre-wrap break-all rounded-sm border-l-2 border-cta/60 bg-warn-bg/30 px-1.5 py-0.5 text-l1"
+            className="whitespace-pre-wrap break-all rounded-sm border-l-2 border-cta/60 bg-warn/30 px-1.5 py-0.5 text-l1"
           >
             {line}
           </div>
@@ -141,13 +141,13 @@ export function TaskDraftProposalsHistoryPanel({
             <div
               role="alert"
               data-taskbook-proposals-error="1"
-              className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-border bg-err-bg/35 px-2 py-1.5 text-micro text-err-text"
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-text/30 bg-err/35 px-2 py-1.5 text-micro text-err-text"
             >
               <span className="min-w-0 flex-1 break-words">{proposalsError}</span>
               <button
                 type="button"
                 onClick={onRetryProposals}
-                className="shrink-0 rounded border border-err-border px-1.5 py-0.5 text-micro hover:bg-err-bg/50"
+                className="shrink-0 rounded border border-err-text/30 px-1.5 py-0.5 text-micro hover:bg-err/50"
               >
                 重试
               </button>
@@ -177,7 +177,7 @@ export function TaskDraftProposalsHistoryPanel({
                               ? "bg-cta/15 text-l1"
                               : prop.status === "ignored"
                                 ? "bg-inset text-l4"
-                                : "bg-warn-bg/35 text-warn-text"
+                                : "bg-warn/35 text-warn-text"
                           }`}
                         >
                           {formatProposalStatusLabel(prop.status)}
@@ -192,7 +192,7 @@ export function TaskDraftProposalsHistoryPanel({
                               data-proposal-action="adopt"
                               disabled={busy || undoBusy}
                               onClick={() => onResolveProposal(prop.id, "adopt")}
-                              className="rounded border border-cta-bd bg-cta px-2 py-0.5 text-micro font-medium text-cta-fg hover:bg-cta-hover disabled:opacity-50"
+                              className="rounded border border-cta-bd bg-cta px-2 py-0.5 text-micro font-medium text-cta-text hover:brightness-110 disabled:opacity-50"
                             >
                               {busy ? "处理中…" : "采用"}
                             </button>

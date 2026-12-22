@@ -53,7 +53,7 @@ export default function ResearchAdvancedFlowGate({
     <div data-testid="research-advanced-flow-gate" className="space-y-4">
       <section
         aria-label="主对话研究工作空间入口"
-        className="rounded-lg border border-hairline bg-card p-4"
+        className="rounded-lg border border-hairline bg-strip p-4"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1 space-y-1">

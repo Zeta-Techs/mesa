@@ -1012,7 +1012,7 @@ export default forwardRef<PendingConfirmHandle, {
           <button
             type="button"
             onClick={() => void load()}
-            className="shrink-0 rounded border border-err-border px-1.5 py-0.5 text-micro hover:bg-err-bg/50"
+            className="shrink-0 rounded border border-err-text/30 px-1.5 py-0.5 text-micro hover:bg-err/50"
           >
             重试
           </button>
@@ -1029,7 +1029,7 @@ export default forwardRef<PendingConfirmHandle, {
           <button
             type="button"
             onClick={() => void load()}
-            className="shrink-0 rounded border border-err-border px-1.5 py-0.5 text-micro hover:bg-err-bg/50"
+            className="shrink-0 rounded border border-err-text/30 px-1.5 py-0.5 text-micro hover:bg-err/50"
           >
             重试
           </button>
@@ -1548,7 +1548,7 @@ export default forwardRef<PendingConfirmHandle, {
                   type="button"
                   disabled={retryingCompanions || includingAll || busyKey != null}
                   onClick={() => void retryFailedCompanions()}
-                  className="shrink-0 rounded border border-err-border px-1.5 py-0.5 text-micro hover:bg-err-bg/50 disabled:opacity-50"
+                  className="shrink-0 rounded border border-err-text/30 px-1.5 py-0.5 text-micro hover:bg-err/50 disabled:opacity-50"
                 >
                   {retryingCompanions ? "重试中…" : "重试失败项"}
                 </button>
@@ -1660,7 +1660,7 @@ export default forwardRef<PendingConfirmHandle, {
                 row,
                 <div className="flex items-center gap-1.5">
                   {bTag && (
-                    <span className="rounded bg-warn-bg px-1.5 py-px text-micro text-warn-text">
+                    <span className="rounded bg-warn px-1.5 py-px text-micro text-warn-text">
                       {bTag}
                     </span>
                   )}

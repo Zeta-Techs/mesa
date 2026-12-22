@@ -143,15 +143,15 @@ function receiptBadgeTone(kind: MainChatReceiptKind): string {
     case "conflict":
     case "unknown_status":
     case "adopt_partial":
-      return "bg-warn-bg/45 text-warn-text";
+      return "bg-warn/45 text-warn-text";
     case "completed":
     case "review_ready":
     case "adopted":
     case "action_executed":
-      return "bg-ok-bg/40 text-ok-text";
+      return "bg-ok/40 text-ok-text";
     case "failed":
     case "adopt_failed":
-      return "bg-err-bg/45 text-err-text";
+      return "bg-err/45 text-err-text";
     default:
       return "bg-inset text-l3";
   }

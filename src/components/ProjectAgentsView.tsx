@@ -1511,7 +1511,7 @@ export default function ProjectAgentsView({
               <div className="flex flex-wrap items-center gap-1.5">
                 <h3 className="text-sm font-medium text-l1">定时任务</h3>
                 {scheduleStaleCount > 0 ? (
-                  <span className="rounded-full bg-warn-bg px-2 py-0.5 text-micro font-medium text-warn-text">
+                  <span className="rounded-full bg-warn px-2 py-0.5 text-micro font-medium text-warn-text">
                     {scheduleStaleCount} 条失效
                   </span>
                 ) : scheduleCustomCount > 0 ? (

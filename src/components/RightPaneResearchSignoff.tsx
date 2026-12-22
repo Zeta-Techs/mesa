@@ -819,7 +819,7 @@ export default function RightPaneResearchSignoff({
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-surface text-xs text-l1">
+    <div className="flex min-h-0 flex-1 flex-col bg-canvas text-xs text-l1">
       {/* 顶部分段：任务与清单 / 审阅与签字 */}
       <div className="flex shrink-0 items-center justify-between gap-2 border-b border-hairline px-3 py-2">
         <div className="flex items-center gap-1 rounded-md bg-inset p-0.5">
@@ -873,7 +873,7 @@ export default function RightPaneResearchSignoff({
                 <button
                   type="button"
                   onClick={() => void refreshChecklist()}
-                  className="inline-flex items-center gap-1 rounded border border-err-border px-1.5 py-0.5 text-micro text-err-text hover:bg-err-bg/40"
+                  className="inline-flex items-center gap-1 rounded border border-err-text/30 px-1.5 py-0.5 text-micro text-err-text hover:bg-err/40"
                 >
                   <RefreshCw size={10} aria-hidden="true" />
                   重试
@@ -895,7 +895,7 @@ export default function RightPaneResearchSignoff({
             </div>
 
             {checklist.status === "error" ? (
-              <div className="rounded border border-err-border bg-err-bg/35 px-2 py-1.5 text-micro text-err-text">
+              <div className="rounded border border-err-text/30 bg-err/35 px-2 py-1.5 text-micro text-err-text">
                 读取失败：{checklist.error}
               </div>
             ) : checklist.status === "loading" ? (
@@ -912,7 +912,7 @@ export default function RightPaneResearchSignoff({
                 {checklist.candidateDiff?.hasChanges && (
                   <p
                     data-rightpane-candidate-diff="1"
-                    className="rounded border border-warn-border/60 bg-warn-bg/30 px-2 py-1 tabular-nums text-micro text-warn-text"
+                    className="rounded border border-warn-text/30 bg-warn/30 px-2 py-1 tabular-nums text-micro text-warn-text"
                   >
                     {checklist.candidateDiff.summaryText}
                   </p>
@@ -1039,7 +1039,7 @@ export default function RightPaneResearchSignoff({
                         type="button"
                         onClick={() => relockToStep(step.name)}
                         className={`flex w-full items-center justify-between rounded-md border px-2.5 py-1.5 text-left transition-colors ${
-                          active ? "border-accent bg-inset text-l1" : "border-hairline hover:bg-hover text-l2"
+                          active ? "border-cta-bd bg-inset text-l1" : "border-hairline hover:bg-hover text-l2"
                         }`}
                       >
                         <span className="truncate font-medium">{step.name}</span>
@@ -1074,12 +1074,12 @@ export default function RightPaneResearchSignoff({
             {checklist.status === "loading" ? (
               <p className="text-micro text-l4">正在读取待获取全文清单…</p>
             ) : checklist.status === "error" ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-border bg-err-bg/35 px-2 py-1.5 text-micro text-err-text">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-err-text/30 bg-err/35 px-2 py-1.5 text-micro text-err-text">
                 <span className="min-w-0 flex-1 break-words">读取失败：{checklist.error}</span>
                 <button
                   type="button"
                   onClick={() => void refreshChecklist()}
-                  className="inline-flex shrink-0 items-center gap-1 rounded border border-err-border px-1.5 py-0.5 text-micro hover:bg-err-bg/50"
+                  className="inline-flex shrink-0 items-center gap-1 rounded border border-err-text/30 px-1.5 py-0.5 text-micro hover:bg-err/50"
                 >
                   <RefreshCw size={10} aria-hidden="true" />
                   重试

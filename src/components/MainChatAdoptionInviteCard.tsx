@@ -378,7 +378,7 @@ export default function MainChatAdoptionInviteCard({
                 <span className="shrink-0 rounded bg-inset px-1.5 py-0.5 text-micro font-medium text-l3">
                   Mesa
                 </span>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ok-bg/40 px-2 py-0.5 text-micro font-medium text-ok-text">
+                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ok/40 px-2 py-0.5 text-micro font-medium text-ok-text">
                   <CheckCircle2 size={11} aria-hidden="true" />
                   已保存
                 </span>
@@ -430,7 +430,7 @@ export default function MainChatAdoptionInviteCard({
             <div
               data-adoption-counts-drift="1"
               role="status"
-              className="flex items-start gap-1.5 rounded-lg border border-warn-border bg-warn-bg/30 px-2.5 py-1.5 text-micro text-warn-text"
+              className="flex items-start gap-1.5 rounded-lg border border-warn-text/30 bg-warn/30 px-2.5 py-1.5 text-micro text-warn-text"
             >
               <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
               <span>{factsDrift.notice}</span>

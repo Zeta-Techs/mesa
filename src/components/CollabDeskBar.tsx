@@ -256,7 +256,7 @@ export default function CollabDeskBar({
               title="点击查看独立会审意见台账、授权推进阶段或查阅结构化结果"
               className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-micro font-medium transition-colors ${
                 isLimited
-                  ? "border-warn-bd/70 bg-warn-bg/60 text-warn-text hover:brightness-105"
+                  ? "border-warn-text/30 bg-warn/60 text-warn-text hover:brightness-105"
                   : "border-cta/45 bg-cta/12 text-cta hover:bg-cta/18"
               }`}
             >
@@ -292,7 +292,7 @@ export default function CollabDeskBar({
           <span className="text-micro text-warn-text">单模型降级提醒：盲审两席使用同一家 CLI</span>
         )}
         {paused ? (
-          <span className="rounded-full border border-warn-bd/60 bg-warn-bg/50 px-2 py-0.5 text-micro text-warn-text">
+          <span className="rounded-full border border-warn-text/30 bg-warn/50 px-2 py-0.5 text-micro text-warn-text">
             已暂停
           </span>
         ) : awaitingPanes.length > 0 ? (
@@ -304,7 +304,7 @@ export default function CollabDeskBar({
                 data-desk-awaiting-jump={p.tabId}
                 onClick={() => onFocusPane?.(p.tabId)}
                 title={`点击立刻跳到「${p.alias}」栏批准工具操作`}
-                className="inline-flex items-center gap-1 rounded-full border border-warn-bd/70 bg-warn-bg/70 px-2 py-0.5 text-micro font-medium text-warn-text transition-colors hover:brightness-105"
+                className="inline-flex items-center gap-1 rounded-full border border-warn-text/30 bg-warn/70 px-2 py-0.5 text-micro font-medium text-warn-text transition-colors hover:brightness-105"
               >
                 <span className="size-1.5 animate-pulse rounded-full bg-warn-text" aria-hidden="true" />
                 <span>{p.alias} 等你批准 →</span>
@@ -409,7 +409,7 @@ export default function CollabDeskBar({
               setHistoryOpen((v) => !v);
             }}
             className={`inline-flex h-6 items-center gap-1 rounded-md border border-hairline bg-canvas/60 px-2 text-micro tabular-nums transition-colors hover:bg-hover ${
-              nearCap ? "border-warn-bd/70 font-medium text-warn-text" : "text-l2 hover:text-l1"
+              nearCap ? "border-warn-text/30 font-medium text-warn-text" : "text-l2 hover:text-l1"
             }`}
             title="查看本桌跨栏往来记录，或一键调整跨栏互发上限（20 次 / 50 次 / 不限）"
           >
@@ -453,7 +453,7 @@ export default function CollabDeskBar({
           className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-micro font-medium transition-colors ${
             paused
               ? "border-cta-bd bg-cta text-cta-text hover:brightness-105"
-              : "border-hairline bg-canvas/60 text-l2 hover:border-warn-bd hover:text-warn-text"
+              : "border-hairline bg-canvas/60 text-l2 hover:border-warn-text/50 hover:text-warn-text"
           }`}
           title={paused ? "恢复本桌跨栏指挥" : "立即暂停本桌跨栏派活"}
         >
@@ -500,7 +500,7 @@ export default function CollabDeskBar({
             type="button"
             data-desk-stop-focused="1"
             onClick={onStopFocusedTask}
-            className="inline-flex h-6 items-center gap-1 rounded-md border border-warn-bd/70 bg-warn-bg/35 px-2 text-micro font-medium text-warn-text transition-colors hover:bg-warn-bg/60"
+            className="inline-flex h-6 items-center gap-1 rounded-md border border-warn-text/30 bg-warn/35 px-2 text-micro font-medium text-warn-text transition-colors hover:bg-warn/60"
             title="只停止当前选中对话的执行（不影响其他成员，不结束协作）"
           >
             <Square size={9.5} strokeWidth={2.2} aria-hidden="true" />
@@ -634,7 +634,7 @@ export default function CollabDeskBar({
           onClick={onExitDesk}
           aria-label="结束协作"
           title="结束本轮协作关系并回到单栏（所有对话保留在侧栏继续运行，不关闭会话、不停止任务）"
-          className="inline-flex h-6 items-center gap-1 rounded-md border border-hairline bg-canvas/60 px-2 text-micro text-l3 transition-colors hover:border-warn-bd hover:bg-warn-bg/30 hover:text-warn-text"
+          className="inline-flex h-6 items-center gap-1 rounded-md border border-hairline bg-canvas/60 px-2 text-micro text-l3 transition-colors hover:border-warn-text/50 hover:bg-warn/30 hover:text-warn-text"
         >
           <X size={11.5} strokeWidth={1.8} aria-hidden="true" />
           <span>结束协作</span>
@@ -646,7 +646,7 @@ export default function CollabDeskBar({
           data-desk-interrupted-banner="1"
           role="region"
           aria-label="上次中断的跨栏派活单恢复提醒"
-          className="flex basis-full flex-wrap items-center gap-2 rounded-md border border-warn-bd/60 bg-warn-bg/35 px-2.5 py-1 text-micro text-l1"
+          className="flex basis-full flex-wrap items-center gap-2 rounded-md border border-warn-text/30 bg-warn/35 px-2.5 py-1 text-micro text-l1"
         >
           <RotateCcw size={11.5} strokeWidth={1.9} aria-hidden="true" className="shrink-0 text-warn-text" />
           <span className="min-w-0 flex-1 truncate">

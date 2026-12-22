@@ -252,7 +252,7 @@ function TemporaryTeamUseModal({
               ? <button type="button" aria-label="重读项目材料与任务" onClick={() => setReload((v) => v + 1)} className={secondaryActionClass}>重读项目材料与任务</button>
               : <p role="status" className="text-l3">正在核对项目材料和任务…</p>)}
             {entry && (
-              <div className="space-y-2 rounded-lg border border-hairline bg-surface p-3">
+              <div className="space-y-2 rounded-lg border border-hairline bg-strip p-3">
                 <p className="font-medium text-l1">建议从{REVIEW_STAGE_LABEL[entry.stage]}接续</p>
                 {entry.existingTask && (
                   <InlineNotice tone="warn">

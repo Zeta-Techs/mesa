@@ -3205,7 +3205,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                 {stats.cards.costPartial && (
                   <span
                     data-stats-unpriced-scope="1"
-                    className="rounded bg-warn-bg/45 px-1.5 py-0.5 text-micro text-warn-text"
+                    className="rounded bg-warn/45 px-1.5 py-0.5 text-micro text-warn-text"
                   >
                     含未计价按量模型（缺价格不记作免费）
                   </span>

@@ -152,7 +152,7 @@ export function ExternalLinksTreeSection({
         <FolderSymlink size={13} className="shrink-0 text-folder" aria-hidden="true" />
         <span className="min-w-0 flex-1 truncate font-medium">{label}</span>
         {summary.brokenLinkedCount > 0 && (
-          <span className="shrink-0 rounded bg-warn-bg/40 px-1.5 py-px text-micro text-warn-text">
+          <span className="shrink-0 rounded bg-warn/40 px-1.5 py-px text-micro text-warn-text">
             {summary.brokenLinkedCount} 断开
           </span>
         )}
@@ -206,7 +206,7 @@ export function ExternalLinksTreeSection({
                       引用
                     </span>
                   ) : (
-                    <span className="shrink-0 rounded bg-warn-bg/40 px-1.5 py-px text-micro text-warn-text">
+                    <span className="shrink-0 rounded bg-warn/40 px-1.5 py-px text-micro text-warn-text">
                       外链断开
                     </span>
                   )}

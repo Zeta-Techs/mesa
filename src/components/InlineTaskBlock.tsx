@@ -78,12 +78,12 @@ function statusBadgeToneClass(kind: InlineTaskStatusKind): string {
       return "bg-cta-pill text-cta-pill-text";
     case "awaiting":
     case "unknown":
-      return "bg-warn-bg/50 text-warn-text";
+      return "bg-warn/50 text-warn-text";
     case "review":
     case "saved":
-      return "bg-ok-bg/40 text-ok-text";
+      return "bg-ok/40 text-ok-text";
     case "failed":
-      return "bg-err-bg/45 text-err-text";
+      return "bg-err/45 text-err-text";
     default:
       return "bg-inset text-l3";
   }
@@ -726,7 +726,7 @@ function InlineTaskBlockCard({
         <div
           data-revisit-handoff-confirm="1"
           role="alert"
-          className="space-y-2 border-t border-warn-border/60 bg-warn-bg/25 px-3.5 py-2.5 text-micro text-l1"
+          className="space-y-2 border-t border-warn-text/30 bg-warn/25 px-3.5 py-2.5 text-micro text-l1"
         >
           <p className="leading-5">{revisit.pendingHandoff.decision.basis}</p>
           <div className="flex flex-wrap items-center gap-2">
@@ -982,7 +982,7 @@ export function ChecklistInProgressSection({
                   <div
                     data-checklist-handoff-confirm="1"
                     role="alert"
-                    className="space-y-1.5 rounded border border-warn-border/60 bg-warn-bg/25 p-2 text-micro text-l1"
+                    className="space-y-1.5 rounded border border-warn-text/30 bg-warn/25 p-2 text-micro text-l1"
                   >
                     <p className="leading-4">{revisit.pendingHandoff.decision.basis}</p>
                     <div className="flex flex-wrap items-center gap-1.5">

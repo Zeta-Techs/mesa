@@ -1104,7 +1104,7 @@ export default function ConversationView({
                     type="button"
                     data-fix-connection-from-log="1"
                     title={connFixHint.tailErrorLine}
-                    className="min-h-7 rounded-md border border-warn-bd/60 bg-warn-bg/35 px-2 text-xs text-warn-text hover:brightness-105"
+                    className="min-h-7 rounded-md border border-warn-text/30 bg-warn/35 px-2 text-xs text-warn-text hover:brightness-105"
                     onClick={() => useAppStore.getState().setPage(connFixHint.fixDestination)}
                   >
                     去连接页修连接后继续

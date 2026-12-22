@@ -333,7 +333,7 @@ function XlsxPreview({
                   setLoadingMore(true);
                   setRowLimit((n) => Math.min(ROWS_CAP, n + MORE_ROWS));
                 }}
-                className="rounded-sm border border-line px-2 py-0.5 text-l2 hover:bg-hover disabled:opacity-50"
+                className="rounded-sm border border-field px-2 py-0.5 text-l2 hover:bg-hover disabled:opacity-50"
               >
                 {loadingMore ? "加载中…" : `再载入 ${MORE_ROWS} 行`}
               </button>

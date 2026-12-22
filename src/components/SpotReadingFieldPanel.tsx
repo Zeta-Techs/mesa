@@ -89,7 +89,7 @@ export function SpotReadingFieldPanel({ session, spot, item }: { session: SpotCh
     setTargetUnit("");
   };
 
-  return <details className="mb-3 rounded-md border border-hairline bg-surface" onToggle={(event) => setExpanded(event.currentTarget.open)}>
+  return <details className="mb-3 rounded-md border border-hairline bg-strip" onToggle={(event) => setExpanded(event.currentTarget.open)}>
     <summary aria-label="精读字段与纠偏" className="cursor-pointer px-2 py-1.5 text-xs font-medium text-l1 focus-visible:outline-2">
       精读字段与纠偏
     </summary>

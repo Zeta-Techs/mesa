@@ -240,7 +240,7 @@ export default function GuestSharePanel({
       {showBoundaries && (
         <div className="mt-2 grid gap-1.5 rounded-lg border border-hairline bg-canvas/55 p-2.5 text-micro text-l3 sm:grid-cols-2">
           {OUTBOUND_BOUNDARIES.map((b) => (
-            <div key={b.kind} className="rounded border border-hairline/70 bg-surface/50 p-2">
+            <div key={b.kind} className="rounded border border-hairline/70 bg-strip p-2">
               <div className="font-medium text-l1">{b.label}</div>
               <div className="mt-0.5">{b.deliveryForm}</div>
               <div className="mt-0.5 text-l4">控制：{b.authorControls}</div>
@@ -337,7 +337,7 @@ export default function GuestSharePanel({
             </span>
           </div>
           {outboundPreview.filePreviews.map((fp) => (
-            <div key={fp.path} className="mt-2 rounded border border-hairline bg-surface/60 p-2">
+            <div key={fp.path} className="mt-2 rounded border border-hairline bg-strip p-2">
               <div className="font-mono text-micro text-l3">{fp.path}{fp.truncated ? "（已截取）" : ""}</div>
               <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap break-words text-micro text-l2">
                 {fp.text}

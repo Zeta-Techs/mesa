@@ -157,7 +157,7 @@ export default function ResearchRecordPanel({
         研究记录
         <span className="font-normal text-l4">{totalRuns}</span>
         {!isComplete && (
-          <span className="rounded bg-warn-bg/50 px-1 py-0.5 text-micro font-normal text-warn-text">
+          <span className="rounded bg-warn/50 px-1 py-0.5 text-micro font-normal text-warn-text">
             记录不完整
           </span>
         )}
@@ -165,7 +165,7 @@ export default function ResearchRecordPanel({
       {integrityWarning && (
         <p
           role="alert"
-          className="mt-1 rounded-md border border-hairline bg-warn-bg/20 px-2 py-1 text-micro text-warn-text"
+          className="mt-1 rounded-md border border-hairline bg-warn/20 px-2 py-1 text-micro text-warn-text"
         >
           {integrityWarning}
         </p>
@@ -234,7 +234,7 @@ export default function ResearchRecordPanel({
         </button>
       </div>
       {manifestPreview && (
-        <div className="mt-1.5 rounded-md border border-hairline bg-surface/60 p-2 text-micro text-l2">
+        <div className="mt-1.5 rounded-md border border-hairline bg-strip p-2 text-micro text-l2">
           <div className="flex items-center justify-between gap-2">
             <span className="font-medium text-l1">{manifestPreview.quality.headline}</span>
             <button
@@ -259,7 +259,7 @@ export default function ResearchRecordPanel({
         </div>
       )}
       {verifyOpen && (
-        <div className="mt-1.5 rounded-md border border-hairline bg-surface/60 p-2 text-micro">
+        <div className="mt-1.5 rounded-md border border-hairline bg-strip p-2 text-micro">
           <div className="flex items-center gap-1.5">
             <input
               type="text"

@@ -753,7 +753,7 @@ export default function IndependentReviewModal({
               <div
                 role="alert"
                 data-review-no-candidate="1"
-                className="rounded-lg border border-warn-bd/60 bg-warn-bg/35 px-3 py-2 text-micro text-warn-text"
+                className="rounded-lg border border-warn-text/30 bg-warn/35 px-3 py-2 text-micro text-warn-text"
               >
                 {noCandidateReason}
               </div>
@@ -765,7 +765,7 @@ export default function IndependentReviewModal({
                   <div
                     role="status"
                     data-review-single-vendor-warn="1"
-                    className="flex items-center gap-2 rounded-lg border border-warn-bd/60 bg-warn-bg/35 px-3 py-1.5 text-micro text-warn-text"
+                    className="flex items-center gap-2 rounded-lg border border-warn-text/30 bg-warn/35 px-3 py-1.5 text-micro text-warn-text"
                   >
                     <AlertTriangle size={12.5} strokeWidth={1.9} className="shrink-0" />
                     <span>
@@ -964,7 +964,7 @@ export default function IndependentReviewModal({
         {error && (
           <p
             role="alert"
-            className="rounded-lg border border-warn-bd/60 bg-warn-bg/40 px-3 py-2 text-xs text-warn-text"
+            className="rounded-lg border border-warn-text/30 bg-warn/40 px-3 py-2 text-xs text-warn-text"
           >
             {error}
           </p>

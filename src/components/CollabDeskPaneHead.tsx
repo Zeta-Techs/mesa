@@ -302,11 +302,11 @@ export default function CollabDeskPaneHead({
         )}
 
         {awaitingConfirm ? (
-          <span className="shrink-0 rounded bg-warn-bg/60 px-1.5 py-0.5 text-micro font-medium text-warn-text">
+          <span className="shrink-0 rounded bg-warn/60 px-1.5 py-0.5 text-micro font-medium text-warn-text">
             等你批准
           </span>
         ) : isStalled ? (
-          <span className="shrink-0 rounded bg-warn-bg/60 px-1.5 py-0.5 text-micro font-medium text-warn-text">
+          <span className="shrink-0 rounded bg-warn/60 px-1.5 py-0.5 text-micro font-medium text-warn-text">
             可能卡住
           </span>
         ) : busy && effectiveBusyElapsedMs >= 3000 ? (
@@ -322,7 +322,7 @@ export default function CollabDeskPaneHead({
             onClick={onInterruptPane}
             title="只停止本栏当前任务（不影响其他成员，不结束协作）"
             aria-label={`停止 ${alias} 栏当前任务`}
-            className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded border border-warn-bd/65 bg-warn-bg/40 px-1.5 text-micro font-medium text-warn-text transition-colors hover:bg-warn-bg/70"
+            className="inline-flex h-5 shrink-0 items-center gap-0.5 rounded border border-warn-text/30 bg-warn/40 px-1.5 text-micro font-medium text-warn-text transition-colors hover:bg-warn/70"
           >
             <Square size={8.5} strokeWidth={2.2} aria-hidden="true" />
             <span>停止任务</span>
@@ -435,7 +435,7 @@ export default function CollabDeskPaneHead({
           data-desk-stall-bar={tabId}
           role="region"
           aria-label="长时间无输出急救条"
-          className="relative flex flex-wrap items-center gap-1.5 border-b border-warn-bd/60 bg-warn-bg/45 px-2.5 py-1.5 text-micro"
+          className="relative flex flex-wrap items-center gap-1.5 border-b border-warn-text/30 bg-warn/45 px-2.5 py-1.5 text-micro"
         >
           <AlertTriangle size={12} strokeWidth={2} aria-hidden="true" className="shrink-0 text-warn-text" />
           <span className="min-w-0 flex-1 truncate text-warn-text">
@@ -449,7 +449,7 @@ export default function CollabDeskPaneHead({
                 setRetryOpen(false);
                 onInterruptPane();
               }}
-              className="inline-flex items-center gap-1 rounded border border-warn-bd/70 bg-canvas/85 px-2 py-0.5 text-micro font-medium text-warn-text hover:bg-canvas"
+              className="inline-flex items-center gap-1 rounded border border-warn-text/30 bg-canvas/85 px-2 py-0.5 text-micro font-medium text-warn-text hover:bg-canvas"
             >
               <Square size={9} strokeWidth={2.2} aria-hidden="true" />
               <span>停止这轮</span>
@@ -557,7 +557,7 @@ export default function CollabDeskPaneHead({
                 </span>
               )}
               {pendingDelivery.verify && (
-                <span className="rounded border border-warn-bd/60 bg-warn-bg/40 px-1.5 py-0.5 font-mono text-warn-text">
+                <span className="rounded border border-warn-text/30 bg-warn/40 px-1.5 py-0.5 font-mono text-warn-text">
                   完工自动跑验收：{pendingDelivery.verify}
                 </span>
               )}
@@ -621,7 +621,7 @@ export default function CollabDeskPaneHead({
                 setEditingDeliveryId(null);
                 onRejectDelivery(pendingDelivery.deliveryId);
               }}
-              className="ml-auto rounded-md border border-hairline px-2 py-1 text-micro text-l3 hover:border-warn-bd hover:text-warn-text"
+              className="ml-auto rounded-md border border-hairline px-2 py-1 text-micro text-l3 hover:border-warn-text/50 hover:text-warn-text"
             >
               拒绝
             </button>
@@ -755,7 +755,7 @@ export function CollabDeskSlimStrip({
           {alias}
         </span>
         {awaitingConfirm && (
-          <span className="rounded bg-warn-bg/80 px-1 py-0.5 text-micro font-medium text-warn-text">
+          <span className="rounded bg-warn/80 px-1 py-0.5 text-micro font-medium text-warn-text">
             批
           </span>
         )}
@@ -765,7 +765,7 @@ export function CollabDeskSlimStrip({
           </span>
         )}
         {!awaitingConfirm && !hasPendingDelivery && stalled && (
-          <span className="rounded bg-warn-bg/80 px-1 py-0.5 text-micro font-medium text-warn-text">
+          <span className="rounded bg-warn/80 px-1 py-0.5 text-micro font-medium text-warn-text">
             卡
           </span>
         )}

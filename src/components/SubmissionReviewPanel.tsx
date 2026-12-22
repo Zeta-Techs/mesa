@@ -130,7 +130,7 @@ function FindingDecision({ finding, decision, busy, onDecide, onJump }: {
   const [action, setAction] = useState<Action>(decision?.action ?? "defer");
   const [note, setNote] = useState(decision?.note ?? "");
   const needsNote = action === "modify" || action === "retain";
-  return <li className="space-y-2 rounded border border-hairline bg-surface p-2">
+  return <li className="space-y-2 rounded border border-hairline bg-strip p-2">
     <p className="break-words text-l2">{finding.priority && <strong className="mr-1 text-l1">{finding.priority}</strong>}{finding.note}</p>
     {finding.location && <button type="button" className={quietActionClass} aria-label={"回看原文 " + finding.location} onClick={() => onJump(finding.location!)}>{finding.location}</button>}
     <label className="block">作者裁决
@@ -226,7 +226,7 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
     useAppStore.getState().openProjectFile({ projectRoot, root: worktreePath, path: joinRepoPath(worktreePath, rel), name: rel, rel, line: Number(line) });
   }
 
-  return <section aria-label={summaryOnly ? "投稿门禁" : "独立评审与作者裁决"} className="rounded border border-hairline bg-surface text-xs text-l2">
+  return <section aria-label={summaryOnly ? "投稿门禁" : "独立评审与作者裁决"} className="rounded border border-hairline bg-strip text-xs text-l2">
     <button type="button" className={quietActionClass} aria-expanded={open} aria-label={summaryOnly ? "投稿门禁" : "独立评审与作者裁决"} onClick={() => setOpen((current) => !current)}>
       {summaryOnly ? "投稿门禁" : "独立评审与作者裁决"}
     </button>
@@ -241,7 +241,7 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
         <p className="break-words text-l3">{snapshot.manuscriptPath} · 版本 {snapshot.revision.slice(0, 12)}</p>
         <div data-submission-scope="1" className="space-y-1.5 rounded border border-hairline bg-inset px-2.5 py-2">
           <div className="flex flex-wrap items-center gap-1.5">
-            <span className="rounded border border-field bg-surface px-1.5 py-0.5 text-micro font-medium text-l1">
+            <span className="rounded border border-field bg-strip px-1.5 py-0.5 text-micro font-medium text-l1">
               {reviewScope.badge}
             </span>
             <span className="text-l3">{reviewScope.detail}</span>
@@ -305,7 +305,7 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
               </span>
             </summary>
             <p className="text-l3">{description}</p>
-            <div data-seat-meta={id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-hairline bg-surface px-2 py-1 text-micro text-l3">
+            <div data-seat-meta={id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded border border-hairline bg-strip px-2 py-1 text-micro text-l3">
               <span>审阅范围：{reviewScope.badge}</span>
               {report && (
                 <span className={report.readonlyVerified ? "text-ok-text" : "text-warn-text"}>

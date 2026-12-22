@@ -228,7 +228,7 @@ export default function MainChatHandoffPanel({
             正在读取项目已确认知识、正式版本与资料清单…
           </div>
         ) : loadError ? (
-          <div className="my-2.5 flex items-center justify-between gap-2 rounded-lg border border-err-bd/50 bg-err/[0.06] px-3 py-2 text-xs text-err-text">
+          <div className="my-2.5 flex items-center justify-between gap-2 rounded-lg border border-err-text/30 bg-err/[0.06] px-3 py-2 text-xs text-err-text">
             <span className="flex items-center gap-1.5">
               <AlertCircle size={13} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
               <span>读取交接清单失败：{loadError}</span>
@@ -253,7 +253,7 @@ export default function MainChatHandoffPanel({
                   data-testid={`handoff-group-${spec.id}`}
                   className={`rounded-lg border px-2.5 py-2 ${
                     isHypothesisGroup
-                      ? "border-warn-bd/40 bg-warn/[0.04]"
+                      ? "border-warn-text/30 bg-warn/[0.04]"
                       : "border-hairline/80 bg-inset/40"
                   }`}
                 >
@@ -265,7 +265,7 @@ export default function MainChatHandoffPanel({
                       {isHypothesisGroup && (
                         <span
                           data-testid="handoff-hypothesis-note"
-                          className="rounded border border-warn-bd/60 bg-warn/[0.1] px-1.5 py-0.2 text-micro text-warn-text"
+                          className="rounded border border-warn-text/30 bg-warn/[0.1] px-1.5 py-0.2 text-micro text-warn-text"
                         >
                           {HYPOTHESIS_BADGE_TEXT}
                         </span>
@@ -353,7 +353,7 @@ export default function MainChatHandoffPanel({
           <div
             role="alert"
             data-testid="handoff-submit-error"
-            className="mt-2 rounded-lg border border-err-bd/50 bg-err/[0.06] px-2.5 py-1.5 text-micro leading-4 text-err-text"
+            className="mt-2 rounded-lg border border-err-text/30 bg-err/[0.06] px-2.5 py-1.5 text-micro leading-4 text-err-text"
           >
             {submitError}
           </div>

@@ -41,7 +41,7 @@ export function AdoptionPartialRecoveryBanner({
     <div
       data-adoption-partial-recovery="1"
       role="alert"
-      className={`shrink-0 border-b border-warn-border bg-warn-bg/30 ${
+      className={`shrink-0 border-b border-warn-text/30 bg-warn/30 ${
         compact ? "rounded-md border px-2.5 py-2 text-micro" : "px-3.5 py-2.5 text-xs"
       } text-l1`}
     >
@@ -195,7 +195,7 @@ export function WorkspaceReviewPostMergeBar({
                 type="button"
                 onClick={onGoSavedStepFollowup}
                 title={`回到「${savedFollowup.summary.stepName}」查看：${savedFollowup.summary.summaryText}`}
-                className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border border-field bg-surface px-2.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
+                className="inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md border border-field bg-strip px-2.5 text-xs font-medium text-l1 transition-colors hover:bg-hover"
               >
                 先看本步收尾（{savedFollowup.summary.totalCount}）
               </button>
@@ -285,7 +285,7 @@ export function WorkspaceReviewPostMergeBar({
                 type="button"
                 disabled={distillBusy || !distillText.trim()}
                 onClick={() => onSaveDistillNote(false)}
-                className="inline-flex h-7 items-center justify-center rounded-md border border-field bg-surface px-2.5 text-xs text-l2 hover:bg-hover hover:text-l1 disabled:opacity-50"
+                className="inline-flex h-7 items-center justify-center rounded-md border border-field bg-strip px-2.5 text-xs text-l2 hover:bg-hover hover:text-l1 disabled:opacity-50"
               >
                 仅保存
               </button>
