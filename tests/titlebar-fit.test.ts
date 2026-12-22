@@ -17,6 +17,7 @@ test("宽窗口不收，越窄收得越多，且单调", () => {
 test("窄窗打开右栏时收到底，关掉右栏就放回来", () => {
   assert.equal(titlebarFitLevel({ ...base, bar: 709, rightPane: 222 }), 3);
   assert.equal(titlebarFitLevel({ ...base, bar: 709 }), 1);
+  assert.equal(titlebarFitLevel({ ...base, bar: 900, rightPane: 360 }), 3, "这一档不收到底，标题只剩两三个字");
 });
 
 test("还没量到宽度时按全部显示处理", () => {

@@ -15,7 +15,7 @@ export function titlebarFitLevel(w: {
   if (w.bar <= 0) return 0;
   const room = w.bar - w.rightPane - w.windowControls - (w.railExpanded ? w.rail : COLLAPSED_ICONS);
   if (room >= 520) return 0;
-  if (room >= 380) return 1;
-  if (room >= 250) return 2;
+  if (room >= 420) return 1;
+  if (room >= 330) return 2;
   return 3;
 }
