@@ -9,7 +9,8 @@ use std::time::Duration;
 
 mod upstream;
 pub(crate) use upstream::{
-    step_acceptances_at, upstream_acceptances_at, upstream_pending_label, upstream_state_label,
+    intended_use_label, step_acceptances_at, upstream_acceptances_at, upstream_pending_label,
+    upstream_state_label,
 };
 pub use upstream::UpstreamAcceptance;
 
@@ -69,6 +70,9 @@ pub struct ResearchAcceptanceDto {
     pub workspace_id: String,
     pub files: Vec<ResearchAcceptedFile>,
     pub conclusion_scope: String,
+    /// 作者限定的用途：`primary` 可作主要依据 / `background` 只作背景 / 空 = 没有限定
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub intended_use: String,
     pub open_blockers: Vec<String>,
     pub run_id: Option<String>,
     pub created_at: String,
@@ -757,6 +761,11 @@ pub async fn research_save_acceptance(
             "accept" | "accept_with_conditions" | "return"
         ) {
             return Err("验收决定必须是接受、有条件接受或退回".into());
+        }
+        if !matches!(record.intended_use.as_str(), "" | "primary" | "background")
+            || (record.verdict == "return" && !record.intended_use.is_empty())
+        {
+            return Err("用途只能在接受时选「可作主要依据」或「只作背景」".into());
         }
         if record.conclusion_scope.len() > 32 * 1024
             || record.open_blockers.len() > 200

@@ -367,6 +367,9 @@ fn collect_handoff_entries_at(
                 if !u.open_blockers.is_empty() {
                     detail_parts.push(format!("未关闭：{}", u.open_blockers.join("；")));
                 }
+                if let Some(usage) = crate::research_quality::intended_use_label(&u.intended_use) {
+                    detail_parts.push(format!("用途：{usage}"));
+                }
                 if u.source != "saved_only" {
                     detail_parts.push(format!("适用范围：{}", u.conclusion_scope));
                 }

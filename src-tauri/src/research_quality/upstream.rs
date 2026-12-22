@@ -42,6 +42,9 @@ pub struct UpstreamAcceptance {
     pub verdict: String,
     pub source: String,
     pub conclusion_scope: String,
+    /// 作者限定的用途；空 = 没有限定
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub intended_use: String,
     pub open_blockers: Vec<String>,
     pub created_at: String,
     pub result_version: Option<String>,
@@ -237,6 +240,7 @@ fn step_row(
             verdict: record.verdict.clone(),
             source: SOURCE_VERDICT.into(),
             conclusion_scope: record.conclusion_scope.clone(),
+            intended_use: record.intended_use.clone(),
             open_blockers: record.open_blockers.clone(),
             created_at: record.created_at.clone(),
             result_version: formal_version.or_else(|| record.result_version.clone()),
@@ -264,6 +268,7 @@ fn step_row(
             verdict: "accept".into(),
             source: SOURCE_SAVED_ONLY.into(),
             conclusion_scope: inv.format_upstream_scope(),
+            intended_use: String::new(),
             open_blockers: Vec::new(),
             created_at: inv.saved_at.clone(),
             result_version: formal_version,
@@ -277,6 +282,7 @@ fn step_row(
         verdict: "return".into(),
         source: SOURCE_NONE.into(),
         conclusion_scope: p.conclusion_scope.clone(),
+        intended_use: String::new(),
         open_blockers: p.open_blockers.clone(),
         created_at: p.created_at.clone(),
         result_version: None,
@@ -332,6 +338,15 @@ pub(crate) fn upstream_state_label(row: &UpstreamAcceptance) -> &'static str {
         "accept" => "证据文件版本一致，认可范围",
         "accept_with_conditions" => "有条件接受，仅可准备",
         _ => "正式版已退回，不可沿用",
+    }
+}
+
+/// 作者限定的用途，一句话；没有限定返回 None。与前端 `intendedUseLabel` 镜像。
+pub(crate) fn intended_use_label(value: &str) -> Option<&'static str> {
+    match value {
+        "primary" => Some("可作主要依据"),
+        "background" => Some("只作背景，不能作主要依据"),
+        _ => None,
     }
 }
 
@@ -549,6 +564,8 @@ mod tests {
         row: UpstreamAcceptance,
         state: String,
         pending: Option<String>,
+        #[serde(default, rename = "use")]
+        usage: Option<String>,
     }
 
     #[test]
@@ -559,6 +576,7 @@ mod tests {
         for c in cases {
             assert_eq!(upstream_state_label(&c.row), c.state);
             assert_eq!(upstream_pending_label(&c.row), c.pending);
+            assert_eq!(intended_use_label(&c.row.intended_use), c.usage.as_deref());
         }
     }
 }

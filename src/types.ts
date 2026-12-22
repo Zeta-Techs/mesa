@@ -998,6 +998,8 @@ export interface ResearchAcceptanceDto {
   workspaceId: string;
   files: ResearchAcceptedFile[];
   conclusionScope: string;
+  /** 作者限定的用途：primary 可作主要依据 / background 只作背景；缺省 = 没有限定 */
+  intendedUse?: string;
   openBlockers: string[];
   runId: string | null;
   createdAt: string;

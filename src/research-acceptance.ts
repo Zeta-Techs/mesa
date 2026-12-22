@@ -4,6 +4,8 @@ export interface UpstreamPendingReturn {
 }
 export interface UpstreamAcceptance {
   stepName: string; verdict: string; conclusionScope: string; openBlockers: string[];
+  /** 作者限定的用途；缺省 = 没有限定 */
+  intendedUse?: string;
   createdAt: string; resultVersion: string | null; valid: boolean; changedFiles: string[];
   /** verdict = 有作者裁决；saved_only = 只保存进项目还没裁决；none = 只有一条对不上版本的退回。缺省按 verdict */
   source?: string;
@@ -18,6 +20,12 @@ export function upstreamAcceptanceState(row: UpstreamAcceptance): string {
   if (row.verdict !== "accept" && row.verdict !== "accept_with_conditions") return "正式版已退回，不可沿用";
   if (!row.valid) return "依据缺失或已变化，必须复核";
   return row.verdict === "accept" ? "证据文件版本一致，认可范围" : "有条件接受，仅可准备";
+}
+/** 作者限定的用途，一句话；没有限定返回 null。与 `intended_use_label` 镜像。 */
+export function intendedUseLabel(value: string | null | undefined): string | null {
+  if (value === "primary") return "可作主要依据";
+  if (value === "background") return "只作背景，不能作主要依据";
+  return null;
 }
 /** 不属于正式版的那条退回。与 `upstream_pending_label` 镜像。 */
 export function upstreamPendingReturnNote(row: UpstreamAcceptance): string | null {
@@ -35,7 +43,8 @@ export function upstreamAcceptanceUsable(row: UpstreamAcceptance): boolean {
     && row.pendingReturn?.attribution !== "unknown";
 }
 export function upstreamAcceptanceNote(row: UpstreamAcceptance): string {
-  return `${row.stepName}（${row.createdAt}；${row.resultVersion ?? "未记录版本"}）：${row.conclusionScope}${row.openBlockers.length ? `；未关闭：${row.openBlockers.join("；")}` : ""}`;
+  const use = intendedUseLabel(row.intendedUse);
+  return `${row.stepName}（${row.createdAt}；${row.resultVersion ?? "未记录版本"}）：${row.conclusionScope}${use ? `；用途：${use}` : ""}${row.openBlockers.length ? `；未关闭：${row.openBlockers.join("；")}` : ""}`;
 }
 export function appendUpstreamAcceptance(text: string, rows: UpstreamAcceptance[]): string {
   const start = "<!-- mesa-upstream-acceptance -->";

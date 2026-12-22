@@ -133,17 +133,19 @@ test("实验方式：问在设计步；实验室实验给设计与执行加合�
 });
 
 test("上游验收状态与后端共读同一份文案，三种退回在任务书里分得开", async () => {
-  const { appendUpstreamAcceptance, upstreamAcceptanceState, upstreamAcceptanceUsable, upstreamPendingReturnNote } = await import("../src/research-acceptance.ts");
+  const { appendUpstreamAcceptance, intendedUseLabel, upstreamAcceptanceState, upstreamAcceptanceUsable, upstreamPendingReturnNote } = await import("../src/research-acceptance.ts");
   const cases = JSON.parse(readFileSync(new URL("./fixtures/upstream-acceptance-labels.json", import.meta.url), "utf8"));
   for (const c of cases) {
     assert.equal(upstreamAcceptanceState(c.row), c.state);
     assert.equal(upstreamPendingReturnNote(c.row), c.pending);
+    assert.equal(intendedUseLabel(c.row.intendedUse), c.use ?? null);
     const text = appendUpstreamAcceptance("# TASK", [c.row]);
     assert.ok(text.includes(`- ${c.state}：`), text);
     if (c.pending) assert.ok(text.includes(c.pending), text);
+    if (c.use) assert.ok(text.includes(`用途：${c.use}`), text);
   }
   const usable = cases.filter((c: { row: Parameters<typeof upstreamAcceptanceUsable>[0] }) => upstreamAcceptanceUsable(c.row)).map((c: { state: string }) => c.state);
-  assert.deepEqual(usable, ["证据文件版本一致，认可范围", "有条件接受，仅可准备", "已保存为正式版，作者还没有裁决", "证据文件版本一致，认可范围"]);
+  assert.deepEqual(usable, ["证据文件版本一致，认可范围", "有条件接受，仅可准备", "已保存为正式版，作者还没有裁决", "证据文件版本一致，认可范围", "证据文件版本一致，认可范围", "证据文件版本一致，认可范围"]);
 });
 
 test("刚保存还没裁决的正式版不写成作者已认可", async () => {

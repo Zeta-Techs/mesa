@@ -28,7 +28,12 @@ test("科研验收：传来源版本，未重看变更不得确认", async () =>
     const text = host.querySelector("textarea")!;
     await act(async () => { Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(text, "仅接受此批样本"); text.dispatchEvent(new dom.window.Event("input", { bubbles: true })); });
     revision = "file-v2"; await click("记下验收决定"); assert.equal(calls.length, 0); assert.match(host.textContent!, /无法绑定完整版本/);
+    const use = () => [...host.querySelectorAll("select")].find((s) => s.textContent!.includes("只作背景，不能作主要依据"));
+    await act(async () => { use()!.value = "background"; use()!.dispatchEvent(new dom.window.Event("change", { bubbles: true })); });
     revision = "file-v1"; await click("记下验收决定");
-    assert.equal(calls.length, 1); assert.equal(calls[0].record.sourceRevision, "source-v1"); assert.equal(calls[0].record.resultVersion, "run:2"); assert.equal(calls[0].record.sourceRunId, "run");
+    assert.equal(calls.length, 1); assert.equal(calls[0].record.intendedUse, "background"); assert.equal(calls[0].record.sourceRevision, "source-v1"); assert.equal(calls[0].record.resultVersion, "run:2"); assert.equal(calls[0].record.sourceRunId, "run");
+    await act(async () => { const s = host.querySelector("select")!; s.value = "return"; s.dispatchEvent(new dom.window.Event("change", { bubbles: true })); });
+    assert.equal(use(), undefined, "退回时不问用途");
+    await click("记下验收决定"); assert.equal(calls[1].record.intendedUse, "");
   } finally { await act(async () => root.unmount()); dom.window.close(); for (const [key, descriptor] of restore) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); } }
 });

@@ -4,7 +4,9 @@
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 
-use crate::research_quality::{step_acceptances_at, upstream_acceptances_at, UpstreamAcceptance};
+use crate::research_quality::{
+    intended_use_label, step_acceptances_at, upstream_acceptances_at, UpstreamAcceptance,
+};
 
 use super::snapshot::{redact, sha256_bytes, FrozenStepSnapshotManifestDto};
 
@@ -22,6 +24,9 @@ pub struct FrozenVerdictDto {
     pub conclusion_scope: String,
     #[serde(default)]
     pub open_blockers: Vec<String>,
+    /// 作者限定的用途；旧快照没有这一项，按没有限定
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub intended_use: String,
     /// 归属不明的退回记录的时间，用来认出是不是同一条
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unknown_return_at: Option<String>,
@@ -46,6 +51,7 @@ impl FrozenVerdictDto {
             verdict: if decided { row.verdict.clone() } else { String::new() },
             conclusion_scope: if decided { row.conclusion_scope.clone() } else { String::new() },
             open_blockers: if decided { row.open_blockers.clone() } else { Vec::new() },
+            intended_use: if decided { row.intended_use.clone() } else { String::new() },
             unknown_return_at: unknown.map(|p| p.created_at.clone()),
             unknown_return_reason: unknown
                 .map(|p| detail(&p.conclusion_scope, &p.open_blockers))
@@ -54,7 +60,10 @@ impl FrozenVerdictDto {
     }
 
     fn describe(&self) -> String {
-        let detail = detail(&self.conclusion_scope, &self.open_blockers);
+        let mut detail = detail(&self.conclusion_scope, &self.open_blockers);
+        if let Some(usage) = intended_use_label(&self.intended_use) {
+            detail.push_str(&format!("；{usage}"));
+        }
         match self.verdict.as_str() {
             "" => "没有作者裁决".into(),
             "accept" => format!("已接受（{detail}）"),
@@ -67,10 +76,13 @@ impl FrozenVerdictDto {
     fn changed_from(&self, old: Option<&Self>) -> bool {
         let old_verdict = old.map_or("", |o| o.verdict.as_str());
         match (old_verdict, self.verdict.as_str()) {
-            (_, "") | ("", "accept") => false,
+            ("", "accept") => self.intended_use == "background",
+            (_, "") => false,
             (a, b) if a != b => true,
             _ => old.is_some_and(|o| {
-                o.conclusion_scope != self.conclusion_scope || o.open_blockers != self.open_blockers
+                o.conclusion_scope != self.conclusion_scope
+                    || o.open_blockers != self.open_blockers
+                    || o.intended_use != self.intended_use
             }),
         }
     }

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { loadResearchReports, readResearchFile } from "../research-report-load";
 import { researchReportPatterns } from "../research-report";
+import { intendedUseLabel } from "../research-acceptance";
 import type { ProjectStepDto, ResearchAcceptanceDto, ResearchAcceptedFile, ResearchSourceDto, ResearchWorkspaceRef } from "../types";
 import { InlineNotice } from "./PageFrame";
 
@@ -24,6 +25,7 @@ export default function ResearchAcceptancePanel({ workspace, step, runId = null,
   const screening = variant === "screening";
   const [verdict, setVerdict] = useState<typeof VERDICTS[number]["value"] | "">(screening ? "" : "return");
   const [scope, setScope] = useState("");
+  const [use, setUse] = useState("");
   const [blockers, setBlockers] = useState("");
   const [files, setFiles] = useState<ResearchAcceptedFile[]>([]);
   const [saved, setSaved] = useState<ResearchAcceptanceDto | null>(null);
@@ -39,7 +41,7 @@ export default function ResearchAcceptancePanel({ workspace, step, runId = null,
   useEffect(() => { setLinkRun(true); }, [runId, identity]);
   useEffect(() => {
     let cancelled = false;
-    setError(null); setBusy(false); setSource(null); setFiles([]); setSaved(null); setScope(""); setBlockers(""); setStale([]);
+    setError(null); setBusy(false); setSource(null); setFiles([]); setSaved(null); setScope(""); setUse(""); setBlockers(""); setStale([]);
     void (async () => {
       try {
         const source = await invoke<ResearchSourceDto>("research_source", { projectRoot: workspace.repoPath, workspaceId: workspace.id, worktreePath: workspace.worktreePath, sourceRunId });
@@ -58,6 +60,7 @@ export default function ResearchAcceptancePanel({ workspace, step, runId = null,
           setSaved(existing);
           setVerdict(existing.verdict === "accept" || existing.verdict === "accept_with_conditions" ? existing.verdict : "return");
           setScope(existing.conclusionScope);
+          setUse(existing.intendedUse ?? "");
           setBlockers(existing.openBlockers.join("\n"));
           const changed = existing.files.filter((file) => current.find((c) => c.path === file.path)?.revision !== file.revision).map((f) => f.path);
           setStale(changed);
@@ -94,6 +97,7 @@ export default function ResearchAcceptancePanel({ workspace, step, runId = null,
           workspaceId: workspace.id,
           files: current,
           conclusionScope: scope.trim(),
+          intendedUse: verdict === "return" ? "" : use,
           openBlockers: blockers.split(/\r?\n/).map((s) => s.trim()).filter(Boolean),
           runId: linkRun ? runId : null,
           createdAt: "",
@@ -143,6 +147,13 @@ export default function ResearchAcceptancePanel({ workspace, step, runId = null,
     <label className="mt-2 block text-l2">接受的结论范围
       <textarea value={scope} onChange={(e) => setScope(e.target.value)} rows={2} className="mt-1 w-full rounded border border-field bg-canvas p-1" placeholder="例如：仅接受合成演示范围内的描述性差值，不外推真实任务。" />
     </label>
+    {verdict !== "return" && <label className="mt-2 block text-l2">后面能怎么用（可不选）
+      <select value={use} onChange={(e) => setUse(e.target.value)} className="mt-1 w-full rounded border border-field bg-canvas p-1">
+        <option value="">不限定</option>
+        <option value="primary">{intendedUseLabel("primary")}</option>
+        <option value="background">{intendedUseLabel("background")}</option>
+      </select>
+    </label>}
     <label className="mt-2 block text-l2">未关闭的阻塞项
       <textarea value={blockers} onChange={(e) => setBlockers(e.target.value)} rows={2} className="mt-1 w-full rounded border border-field bg-canvas p-1" placeholder="一行一项；没有则留空" />
     </label>
