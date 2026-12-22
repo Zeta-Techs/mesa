@@ -78,6 +78,7 @@ import { renderMathInto } from "../md-math";
 import { mdBlockForChild, mdBlocks, mdChildTagOf, mdLineForChild, type MdBlockInfo } from "../md-block-map";
 import { renderMarkdownDocument, splitMdFrontmatter } from "../md-render";
 import { citeTipFor, decorateCitations } from "../chat-inline-refs";
+import { useCitationEvidence } from "./CitationEvidenceCard";
 import { parentDir } from "../path-utils";
 import {
   continueListItem,
@@ -791,6 +792,7 @@ function MarkdownView({
     window.addEventListener("scroll", hide, true);
     return () => window.removeEventListener("scroll", hide, true);
   }, [citeTip]);
+  const cite = useCitationEvidence(filePath, root, bodyRef);
   function onBodyOver(e: React.MouseEvent<HTMLDivElement>) {
     const chip = (e.target as HTMLElement).closest(".md-cite-item");
     const tip = chip ? citeTipFor(chip) : null;
@@ -832,6 +834,7 @@ function MarkdownView({
       onPdfRef!(ref);
       return;
     }
+    if (cite.onClick(e.target, childLines, text)) return;
     // 点正文内嵌图片：审阅里走框选加意见；非审阅（对话页右栏 / 文件阅读）默认开大图灯箱，灯箱顶栏可一键进左侧聊天标注台
     const img = !(e.target as HTMLElement).closest("a")
       ? (e.target as HTMLElement).closest("img")
@@ -1051,6 +1054,7 @@ function MarkdownView({
           dangerouslySetInnerHTML={bodyHtml}
         />
         <HoverTip tip={citeTip} text={citeTip?.text ?? ""} warn={citeTip?.warn} up />
+        {cite.card}
         {showMermaid && (
           <Suspense fallback={null}>
             <MermaidDiagrams hostRef={bodyRef} html={html} />

@@ -3,6 +3,8 @@
 //! 纯只读扫描，不走 AI；路径口径同 pdf.rs——canonicalize 后必须落在注册项目根或
 //! 工作区工作树/主仓内。
 
+pub mod evidence;
+
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::fs;

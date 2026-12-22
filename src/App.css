@@ -4487,6 +4487,9 @@ select:focus-visible {
   white-space: nowrap;
   cursor: default;
 }
+.md-body .md-cite-item {
+  cursor: pointer;
+}
 .md-chat .md-cite-item[data-state="found"]:hover,
 .md-body .md-cite-item[data-state="found"]:hover {
   background: var(--color-hover);

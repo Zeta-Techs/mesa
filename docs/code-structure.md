@@ -47,6 +47,8 @@ components/ChatComposer.tsx # 聊天输入框（ChatSurface / ChatImageGen）：
 components/PreSendContextPreview.tsx # 输入框上方零费用「发送前资料与背景预览」面板（R11 / V11A、V11B）：按收件人展示本次实际附带（正文/摘录/路径/图像/首句自动背景）、工具可按权限读取范围（目录/权限/技能/MCP/CLI 目录规则/不可观测第三方内部状态标「不可见」）、截断与读取异常（6000 字省略、超长必需规则、记忆读取失败时标「上下文不完整」）及已排除项原因（tests/composer-drafts.test.ts）
 components/ComposerRecipientBar.tsx # 主对话输入框上方「发给 · <步骤名>」收件人路由横条与薄接入 Hook（useChatComposerRecipient，T10/T11）：按收件人派生隔离 draftKey 实现主对话与任务草稿互不串稿，发送走 sendToWorkspace 单次后台投递（主对话 CLI 零接收，未勾「持续和这个任务聊」发完下一微拍回主对话），任务已结束/项目已切换/权限变化时保留文字并转为「需重新确认」；科研主对话向主模型发非斜杠消息前经 prepareMainSendText 调用 main_chat_state_delta 前置拼接脱敏〔Mesa 状态〕增量（tests/research-main-chat-inline-task-ui.test.ts、tests/research-main-chat-followup-ui.test.ts）
 components/MainChatReceiptCards.tsx # 科研主对话原生回执卡与自动跟进宿主（ChatTimeline 挂载，T11/T13/T14a）：仅在已登记科研项目主对话（project-main:）按本机事件 250ms 去抖即时刷新与活跃任务 15s 有限复核（无活跃任务或隐藏/收起即停表，全程零模型调用、不写 CLI 会话文件），渲染等你回答/完成/待审阅/有冲突/已停止或失败/状态未知 · 可核对、T13 采纳三态回执以及 T14a 操作卡已执行回执（action_executed）卡片并同步刷新 T03 研究清单（tests/research-main-chat-followup-ui.test.ts、tests/research-main-chat-adoption-ui.test.ts）
+components/CitationEvidenceCard.tsx # 稿件阅读视图里点引用弹出的依据卡（FilePreviewEditor 挂载）：登记的原文摘录、看原文第 N 页、看笔记；对不上的写明
+components/EvidenceReturnBar.tsx # 从引用跳到 PDF 后页顶的返回条：原句在不在这一页、回到稿件原来的行
 components/MainChatReturnNote.tsx # 离开 4 小时以上回到科研主对话时的小结（ChatTimeline 挂载，在回执卡之前）：上次离开 / 离开前 / 离开后 / 下一步，读不全不出，规则见 main-chat-return.ts
 components/MainChatActionCards.tsx # 科研主对话受控提议原生操作卡与定时草案卡宿主（ChatTimeline 挂载，T14a/T18/R49）：仅消费受控提议通道签发 mca- ID 且经 Rust 校验的卡片（模型消息正文伪造文本不进入此组件），以及用户在主对话显式输入的周期跟进意图（仅匹配 role=user 纯文本）；渲染 10 类白名单操作卡（其中 schedule_draft 原地嵌入可编辑 ScheduleDraftCard，独立会审 collaborate 原地嵌入来源明确且可编辑的 MainChatReviewProposalCard，revisit/propose_rework 内嵌「在原对话继续 / 新开干净对话」二选一按钮组）、白名单外/越界「这个操作 Mesa 不代办」只读说明卡与版本变化过期卡（只打开当前最新状态不执行旧动作），点击按幂等键合并连点并先调 prepare_main_chat_action_execution 二次重验（tests/research-main-chat-actions-ui.test.ts、tests/research-overview-schedule-ui.test.ts、tests/main-chat-interaction-fixtures.test.ts）
 components/MainChatSubsessionStrip.tsx # 主对话子任务会话实时进度条与回访二选一选择组件（ChatTimeline 与 MainChatActionCards 挂载，2026-12-21）：按真实活跃工作区与子标签在主对话顶部紧凑展示等你处理（带具体原因）/进行中/本轮已答完/未保存进项目的子任务并支持一键「切去查看」「去审阅」（空闲零高度，不标绿）；导出 `MainChatRevisitChoiceActions` 供回访/补充/返工卡原地展示「在原对话继续」与「新开干净对话」双选项（tests/main-chat-subsessions-ui.test.ts）
@@ -1065,6 +1067,8 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
   chat-cite.ts               # 聊天回复里的 [@key] 引用段（与 citation.rs extract_cite_keys 同口径）、胶囊字样 citeLabel、带五档证据深度与待核对原因的 citeTipText、cite_lookup 30 秒缓存
   evidence-provenance.ts     # 来源证据五档深度分级（仅题录 / 仅摘要 / 全文 / 已定位段落 / 人工已核实）、查看位置返回栈（EvidenceJumpReturnStack，影响卡查看来源后返回原位置用，V27A）、同名 PDF / 换版 / 页码越界缺页 / 仅摘要支撑具体数值的「待核对」判定及新材料零自动改写已交付稿件守卫（R27 / V27B；tests/chat-cite.test.ts）
   chat-inline-refs.ts        # 回复上屏后的就地加工：文件路径 → .md-file-link（existing_files 核实、15 秒缓存）、引用键 → .md-cite-item
+  citation-evidence.ts       # 依据卡纯逻辑：点中的引用在源文件第几行、标题与位置怎么写、跳转上下文（tests/citation-evidence.test.ts）
+  use-evidence-jump.ts       # 运行页里从稿件引用跳到 PDF 再返回的状态（TerminalPage 用）
                              # （先键名占位再换作者年份）、商量对话里的「开始」→ .md-step-start（linkStepStart，只在商量对话调）；只动 DOM，sanitize 之后做（tests/chat-inline-refs.test.ts）
   code-highlight.ts          # 代码块语法高亮：highlight.js 核心 + 二十几种语言按需 import，只认围栏写明的语言；颜色在 App.css .hljs-*
   paste-guard.ts             # 终端粘贴防线：剪收尾回车、shell 多行先确认、备用屏原样（tests/paste-guard.test.ts）
@@ -2443,6 +2447,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # reader_paper_title（paper_title_for：配对笔记 H1→index.json→included.json→included.md/reading-list→雷达收件箱，
                              # 截断文件名按 ≥24 字前缀认；新建档笔记标题同口径）；门槛 = gated_root 注册项目根 + canonicalize + 原子写
   citation.rs                # 引用健康检查：.md 引用键（[@key]/多键/[-@key]）对照 references.bib（白名单同 pdf.rs 口径）；
+  citation/evidence.rs       # 稿件里一处引用的依据（cite_evidence）：按稿件、行号与该行现在的引用键匹配 manuscript/evidence.json，核对 PDF 指纹，给出 PDF 与笔记位置；只读
                              # cite_lookup：聊天引用胶囊按键取作者姓 / 年份 / 题名（会话目录往上到白名单根找 bib，只读，8MB 上限）
   handoff.rs                 # 接力（§11.3 机制四）：简报生成（脱敏+64KB；AI 提炼接力 2026-11-11 已删）、handoff_links 接力链登记/固化（只剩同一家分叉用）；
                              # build_handoff_brief 的 until_text = 聊天层「从这里分叉」，按正文截到那条助手回复（cut_messages_at，认不出报错不给全文）

@@ -1038,6 +1038,7 @@ pub fn run() {
             sheet_preview::read_sheet_preview,
             citation::check_citation_health,
             citation::cite_lookup,
+            citation::evidence::cite_evidence,
             git_info::git_status,
             git_info::git_file_diff,
             git_info::git_file_hunks,

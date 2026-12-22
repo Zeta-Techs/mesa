@@ -75,6 +75,8 @@ function PreviewContent({
             path={path}
             cwdHint={root}
             maxFitMultiplier={1.5}
+            // PDF 里「行」就是页码（引用依据卡在独立窗口打开时带过来）
+            jumpReq={revealLine ? { page: revealLine, label: `第 ${revealLine} 页`, nonce: (revealNonce ?? 0) + 1 } : null}
             onOpenReader={onOpenReader}
             onOrganize={onOrganize}
             onCaptureReview={

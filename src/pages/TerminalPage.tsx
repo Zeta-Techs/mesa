@@ -259,6 +259,9 @@ import type {
 import type { PdfActionResult } from "../components/PdfPreview";
 import { FileVersionsButton } from "../components/FileVersions";
 import { FileVersionsPanel } from "../components/FileVersions";
+import EvidenceReturnBar from "../components/EvidenceReturnBar";
+import { EvidenceJumpContext } from "../citation-evidence";
+import { useEvidenceJump } from "../use-evidence-jump";
 import { useProjectPeerCoord } from "../components/useProjectPeerCoord";
 import CollabMenuButton from "../components/CollabMenuButton";
 import { UndeliveredMessagesBanner } from "../components/IndependentReviewPanel";
@@ -2221,6 +2224,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [confirmReplacePreview, openRightModule],
   );
+
+  const evidence = useEvidenceJump(openPreview, previewReveal, preview?.path ?? null);
 
   /** 终端/聊天路径点击 → 独立窗口优先（已拆出独立窗口且主窗未打开预览时）；否则右侧预览 + 滚行。 */
   const handleTerminalOpenPath = useCallback(
@@ -6173,7 +6178,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                     }
                   >
                     {preview ? (
-                      <Suspense
+                      <EvidenceJumpContext.Provider value={evidence.open}><Suspense
                         fallback={
                           <div className="min-h-0 flex-1 px-4">
                             <LoadingRows />
@@ -6301,8 +6306,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                               );
                             })()}
                             {previewKind === "pdf" ? (
+                              <><EvidenceReturnBar from={evidence.from} check={evidence.check} onBack={evidence.back} />
                               <PdfContinuousView
                                 path={preview.path}
+                                jumpReq={evidence.jumpReq}
+                                onQuoteChecker={evidence.onQuoteChecker}
                                 cwdHint={previewEffectiveRoot}
                                 maxFitMultiplier={1.5}
                                 onAskAi={askAiFromPdf}
@@ -6311,7 +6319,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                                 onCaptureAgent={focusedId ? capturePdfImageToChat : undefined}
                                 onOrganize={organizePdfExcerpt}
                                 onOpenReader={() => void openReaderForPdf(preview.path)}
-                              />
+                              /></>
                             ) : previewKind === "docx" ? (
                               <DocxPreview
                                 path={preview.path}
@@ -6420,7 +6428,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                             )}
                           </>
                         )}
-                      </Suspense>
+                      </Suspense></EvidenceJumpContext.Provider>
                     ) : null}
                   </div>
 

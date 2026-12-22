@@ -213,6 +213,7 @@ export async function decorateCitations(host: HTMLElement, cwd: string | null): 
             const chip = doc.createElement("span");
             chip.className = "md-cite-item";
             chip.dataset.state = "pending";
+            chip.dataset.citeKey = item.key;
             chip.textContent = citeLabel(null, item);
             citeTips.set(chip, { text: `@${item.key}`, warn: null });
             group.append(chip);
