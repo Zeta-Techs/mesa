@@ -199,18 +199,33 @@ pub(super) fn list_plans_at(root: &Path) -> Vec<FollowupChainPlan> {
     plans
 }
 
+/// 每一步最近一次保存进项目的时间。合入记录带工作区编号时只认这一步自己的工作区
+/// （含跟进步骤绑定的工作区）；没有编号的旧记录才按产物路径匹配。
 pub(super) fn collect_step_saved_map(
     root: &Path,
     steps: &[StepDto],
     logs: &[AcceptanceLogEntry],
+    chain_steps: &[FollowupAuthorizedStepPlan],
 ) -> std::collections::BTreeMap<String, String> {
-    let ws_id_to_name: std::collections::HashMap<String, String> = crate::workspaces::db()
-        .ok()
-        .and_then(|conn| crate::workspaces::workspaces_of_repo(&conn, root).ok())
-        .unwrap_or_default()
-        .into_iter()
-        .map(|w| (w.id, w.name))
+    let workspaces: std::collections::HashMap<String, crate::workspaces::WorkspaceDto> =
+        crate::workspaces::db()
+            .ok()
+            .and_then(|conn| crate::workspaces::workspaces_of_repo(&conn, root).ok())
+            .unwrap_or_default()
+            .into_iter()
+            .map(|w| (w.id.clone(), w))
+            .collect();
+
+    // 链上步骤建链后若在流程里改了名，也按链上的旧名记一份
+    let mut targets: Vec<(&str, &str, &[String])> = steps
+        .iter()
+        .map(|st| (st.name.as_str(), st.workspace_name.as_str(), st.expected_artifacts.as_slice()))
         .collect();
+    for cs in chain_steps {
+        if !steps.iter().any(|st| st.name == cs.step_name) {
+            targets.push((&cs.step_name, &cs.workspace_name, &[]));
+        }
+    }
 
     let mut out = std::collections::BTreeMap::new();
     for entry in logs {
@@ -218,31 +233,35 @@ pub(super) fn collect_step_saved_map(
             continue;
         }
         let goal_ws = entry.goal_name.split(" / ").next().unwrap_or("").trim();
-        let scene_ws = entry
-            .scene_ref
-            .as_ref()
-            .and_then(|id| ws_id_to_name.get(id))
-            .map(String::as_str)
-            .unwrap_or("");
-        for st in steps {
-            let matched = (!st.workspace_name.is_empty()
-                && (st.workspace_name == goal_ws || st.workspace_name == scene_ws))
-                || st.name == goal_ws
-                || st.expected_artifacts.iter().any(|art| {
-                    let norm_art = normalize_rel_path(art);
-                    !norm_art.is_empty()
-                        && entry
-                            .paths
-                            .iter()
-                            .any(|p| normalize_rel_path(p) == norm_art)
-                });
-            if matched {
-                let replace = out
-                    .get(&st.name)
-                    .is_none_or(|prev: &String| entry.decided_at > *prev);
-                if replace {
-                    out.insert(st.name.clone(), entry.decided_at.clone());
-                }
+        let scene_id = entry.scene_ref.as_deref().map(str::trim).filter(|id| !id.is_empty());
+        let scene_ws = scene_id.and_then(|id| workspaces.get(id));
+        for (step_name, workspace_name, artifacts) in &targets {
+            let is_step_ws = |ws: &str| {
+                !ws.is_empty() && (ws == *workspace_name || ws == *step_name)
+            };
+            let own_ws = is_step_ws(goal_ws) || scene_ws.is_some_and(|w| is_step_ws(&w.name));
+            let matched = own_ws
+                || match scene_id {
+                    Some(_) => scene_ws.is_some_and(|w| {
+                        chain_steps.iter().any(|cs| {
+                            (cs.step_name == *step_name || is_step_ws(&cs.workspace_name))
+                                && cs.bound_worktree_path.as_deref().is_some_and(|bound| {
+                                    crate::paths::same_path(bound, &w.worktree_path)
+                                })
+                        })
+                    }),
+                    None => artifacts.iter().any(|art| {
+                        let norm_art = normalize_rel_path(art);
+                        !norm_art.is_empty()
+                            && entry.paths.iter().any(|p| normalize_rel_path(p) == norm_art)
+                    }),
+                };
+            if matched
+                && out
+                    .get(*step_name)
+                    .is_none_or(|prev: &String| entry.decided_at > *prev)
+            {
+                out.insert(step_name.to_string(), entry.decided_at.clone());
             }
         }
     }
@@ -284,7 +303,7 @@ pub(super) fn assemble_chain_status(
 ) -> FollowupChainStatusDto {
     let cfg = crate::projects::read_config_at(root).config;
     let logs = crate::projects::read_acceptance_log_at(root);
-    let mut step_saved_map = collect_step_saved_map(root, &cfg.steps, &logs);
+    let mut step_saved_map = collect_step_saved_map(root, &cfg.steps, &logs, &plan.steps);
     if !step_saved_map.contains_key(&plan.source_step_name) {
         step_saved_map.insert(plan.source_step_name.clone(), plan.anchor_saved_at.clone());
     }
@@ -516,7 +535,7 @@ pub(crate) fn start_followup_step_at(
 
     let cfg = crate::projects::read_config_at(root).config;
     let logs = crate::projects::read_acceptance_log_at(root);
-    let step_saved_map = collect_step_saved_map(root, &cfg.steps, &logs);
+    let step_saved_map = collect_step_saved_map(root, &cfg.steps, &logs, &plan.steps);
 
     if step_idx > 0 {
         let prev = &plan.steps[step_idx - 1];
@@ -671,7 +690,8 @@ pub(crate) fn resolve_followup_drift_at(
                 effective_wt.as_deref(),
                 &logs,
             )?;
-            let step_saved_map = collect_step_saved_map(root, &crate::projects::read_config_at(root).config.steps, &logs);
+            let cfg = crate::projects::read_config_at(root).config;
+            let step_saved_map = collect_step_saved_map(root, &cfg.steps, &logs, &plan.steps);
             let step_mut = &mut plan.steps[step_idx];
             step_mut.current_attempt = new_attempt;
             step_mut.pre_start_saved_at = step_saved_map.get(&step_mut.step_name).cloned();
@@ -1415,5 +1435,130 @@ mod tests {
         fs::write(wt.join("outline-check.md"), "# 第 2 次检查\n- 未发现问题\n").unwrap();
         let done = complete_check_only_step_at(&proj.root, &rework_id, &step, None).unwrap();
         assert_eq!(done.steps[0].status, "done");
+    }
+
+    fn ws_row(root: &Path, id: &str, name: &str, wt: &Path) {
+        let conn = crate::workspaces::db().unwrap();
+        crate::workspaces::workspaces_of_repo(&conn, root).unwrap();
+        conn.execute(
+            "INSERT OR REPLACE INTO workspaces(id, repo_path, name, branch, worktree_path, base_branch, port_base, status, created_at)
+             VALUES(?1, ?2, ?3, ?3, ?4, 'main', 0, 'active', '2026-12-16T00:00:00Z')",
+            rusqlite::params![id, root.to_string_lossy(), name, wt.to_string_lossy()],
+        )
+        .unwrap();
+    }
+
+    fn append_merge(root: &Path, scene_ref: Option<&str>, goal_name: &str, paths: &[&str], at: &str) {
+        let entry = AcceptanceLogEntry {
+            kind: crate::review_contract::KIND_PIPELINE_MERGE.into(),
+            goal_name: goal_name.into(),
+            decided_at: at.into(),
+            version_id: "4444444444444444444444444444444444444444".into(),
+            paths: paths.iter().map(|p| p.to_string()).collect(),
+            scene_ref: scene_ref.map(str::to_string),
+            ..Default::default()
+        };
+        let log = root.join(".ccode/acceptance-log.jsonl");
+        let mut raw = fs::read_to_string(&log).unwrap();
+        raw.push_str(&serde_json::to_string(&entry).unwrap());
+        raw.push('\n');
+        fs::write(log, raw).unwrap();
+    }
+
+    fn step_statuses(root: &Path, rework_id: &str) -> Vec<String> {
+        let chain = read_followup_status_at(root, Some(rework_id)).unwrap().unwrap();
+        chain.steps.into_iter().map(|s| s.status).collect()
+    }
+
+    /// 建「补读 + 检查大纲」链并在精读工作区开工第 1 项
+    fn start_notes_chain(proj: &TempFollowupProj) -> String {
+        ws_row(&proj.root, "ws-notes", "lit-notes", &proj.notes_wt);
+        ws_row(&proj.root, "ws-other", "coding-side", &proj.base.join("wt-other"));
+        ws_row(&proj.root, "ws-draft", "draft", &proj.base.join("wt-draft"));
+        let chain = create_followup_chain_at(
+            &proj.root,
+            vec!["reread_completed".into(), "check_outline".into()],
+            None,
+        )
+        .unwrap();
+        start_followup_step_at(
+            &proj.root,
+            &chain.rework_id,
+            "文献精读与笔记",
+            Some(&proj.notes_wt.to_string_lossy()),
+        )
+        .unwrap();
+        chain.rework_id
+    }
+
+    #[test]
+    fn merge_from_another_workspace_does_not_unlock_this_step() {
+        let cfg = std::env::temp_dir().join(format!("mesa-followup-cfg-{}", uuid::Uuid::new_v4()));
+        let _guard = crate::storage::redirect_config_root(&cfg);
+        let proj = TempFollowupProj::new("scene-ref");
+        let rework_id = start_notes_chain(&proj);
+
+        // 无关工作区、别的步骤、已经查不到的工作区：同路径文件都不算本步保存
+        let notes = &["notes/index.json", "references.bib"][..];
+        append_merge(&proj.root, Some("ws-other"), "coding-side / x", notes, "2099-01-01T00:00:00Z");
+        append_merge(&proj.root, Some("ws-draft"), "draft / x", notes, "2099-01-01T00:00:01Z");
+        append_merge(&proj.root, Some("ws-gone"), "scratch / x", notes, "2099-01-01T00:00:02Z");
+        assert_eq!(step_statuses(&proj.root, &rework_id), ["running", "waiting_prev"]);
+        let early = start_followup_step_at(
+            &proj.root,
+            &rework_id,
+            "综述大纲",
+            Some(&proj.outline_wt.to_string_lossy()),
+        )
+        .unwrap_err();
+        assert!(early.contains("尚未完成审阅与验收"), "{early}");
+
+        // 本步工作区合入：产物文件改了名也照常解锁
+        append_merge(&proj.root, Some("ws-notes"), "lit-notes / x", &["notes/index-v2.json"], "2099-01-01T00:00:03Z");
+        assert_eq!(step_statuses(&proj.root, &rework_id), ["done", "ready"]);
+        let _ = fs::remove_dir_all(cfg);
+    }
+
+    #[test]
+    fn renamed_or_restarted_own_workspace_still_unlocks_and_legacy_logs_fall_back_to_paths() {
+        let cfg = std::env::temp_dir().join(format!("mesa-followup-cfg-{}", uuid::Uuid::new_v4()));
+        let _guard = crate::storage::redirect_config_root(&cfg);
+
+        // 工作区改名：编号不变，靠跟进步骤绑定的工作区认出来
+        let proj = TempFollowupProj::new("ws-renamed");
+        let rework_id = start_notes_chain(&proj);
+        ws_row(&proj.root, "ws-notes", "精读-改名", &proj.notes_wt);
+        append_merge(&proj.root, Some("ws-notes"), "精读-改名 / x", &["notes/index.json"], "2099-01-01T00:00:00Z");
+        assert_eq!(step_statuses(&proj.root, &rework_id), ["done", "ready"]);
+
+        // 步骤改名：链上还是旧步骤名
+        let proj = TempFollowupProj::new("step-renamed");
+        let rework_id = start_notes_chain(&proj);
+        let toml = proj.root.join(".ccode/project.toml");
+        let text = fs::read_to_string(&toml).unwrap().replace("文献精读与笔记", "精读");
+        fs::write(&toml, text).unwrap();
+        append_merge(&proj.root, Some("ws-notes"), "lit-notes / x", &["notes/index.json"], "2099-01-01T00:00:00Z");
+        assert_eq!(step_statuses(&proj.root, &rework_id), ["done", "ready"]);
+
+        // 按新版重开之后再合入
+        let proj = TempFollowupProj::new("restarted");
+        let rework_id = start_notes_chain(&proj);
+        resolve_followup_drift_at(
+            &proj.root,
+            &rework_id,
+            "文献精读与笔记",
+            "restart_with_latest",
+            Some(&proj.notes_wt.to_string_lossy()),
+        )
+        .unwrap();
+        append_merge(&proj.root, Some("ws-notes"), "lit-notes / x", &["notes/index.json"], "2099-01-01T00:00:00Z");
+        assert_eq!(step_statuses(&proj.root, &rework_id), ["done", "ready"]);
+
+        // 没有工作区编号的旧记录：退回按产物路径认
+        let proj = TempFollowupProj::new("legacy-log");
+        let rework_id = start_notes_chain(&proj);
+        append_merge(&proj.root, None, "旧记录", &["notes/index.json"], "2099-01-01T00:00:00Z");
+        assert_eq!(step_statuses(&proj.root, &rework_id), ["done", "ready"]);
+        let _ = fs::remove_dir_all(cfg);
     }
 }

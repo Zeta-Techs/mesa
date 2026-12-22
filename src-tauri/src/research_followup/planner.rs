@@ -113,7 +113,7 @@ pub(crate) fn create_followup_chain_at(
 
     let cfg = crate::projects::read_config_at(root).config;
     let logs = crate::projects::read_acceptance_log_at(root);
-    let step_saved_map = collect_step_saved_map(root, &cfg.steps, &logs);
+    let step_saved_map = collect_step_saved_map(root, &cfg.steps, &logs, &[]);
 
     let source_step_name = impact
         .diff
