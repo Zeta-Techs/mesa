@@ -7,6 +7,12 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod upstream;
+pub(crate) use upstream::{
+    step_acceptances_at, upstream_acceptances_at, upstream_pending_label, upstream_state_label,
+};
+pub use upstream::UpstreamAcceptance;
+
 const RUN_TIMEOUT: Duration = Duration::from_secs(600);
 const OUTPUT_CAP: usize = 256 * 1024;
 const FILE_LIST_CAP: usize = 200;
@@ -843,127 +849,6 @@ pub async fn research_save_acceptance(
     })
     .await
     .map_err(|e| format!("保存验收决定失败: {e}"))?
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct UpstreamAcceptance {
-    pub step_name: String,
-    pub verdict: String,
-    pub conclusion_scope: String,
-    pub open_blockers: Vec<String>,
-    pub created_at: String,
-    pub result_version: Option<String>,
-    pub valid: bool,
-    pub changed_files: Vec<String>,
-}
-
-pub(crate) fn upstream_acceptances_at(
-    root: &Path,
-    step_name: &str,
-) -> Result<Vec<UpstreamAcceptance>, String> {
-    let cfg = crate::projects::read_config_at(root).config;
-    let index = cfg
-        .steps
-        .iter()
-        .position(|s| s.name == step_name)
-        .ok_or("步骤不存在")?;
-    let records = load_acceptances(root)?;
-    let merge_logs = crate::projects::read_acceptance_log_at(root);
-    let mut out = Vec::new();
-    for step in &cfg.steps[..index] {
-        let latest_invite = crate::main_chat_receipts::latest_adoption_for_step_at(
-            root,
-            &step.name,
-            &step.workspace_name,
-        );
-        if let Some(record) = records.iter().rev().find(|r| r.step_name == step.name) {
-            let mut changed_files = Vec::new();
-            let mut bytes = 0u64;
-            if record.files.len() > 200 {
-                return Err("上游验收文件超过核验预算".into());
-            }
-            for file in &record.files {
-                let relative = file.path.replace('\\', "/");
-                let safe = !Path::new(&relative).is_absolute()
-                    && !relative.split('/').any(|p| matches!(p, "" | "." | ".."));
-                let matches = safe
-                    && crate::paths::canonicalize_plain(&root.join(&relative))
-                        .ok()
-                        .filter(|p| crate::paths::path_within_path(p, root))
-                        .filter(|p| {
-                            fs::metadata(p).is_ok_and(|m| {
-                                bytes = bytes.saturating_add(m.len());
-                                m.len() <= 8 * 1024 * 1024 && bytes <= 64 * 1024 * 1024
-                            })
-                        })
-                        .and_then(|p| sha256_file(&p).ok())
-                        .is_some_and(|revision| revision == file.revision);
-                if !matches {
-                    changed_files.push(file.path.clone());
-                }
-            }
-            out.push(UpstreamAcceptance {
-                step_name: record.step_name.clone(),
-                verdict: record.verdict.clone(),
-                conclusion_scope: record.conclusion_scope.clone(),
-                open_blockers: record.open_blockers.clone(),
-                created_at: record.created_at.clone(),
-                result_version: record
-                    .result_version
-                    .clone()
-                    .or_else(|| latest_invite.as_ref().map(|inv| inv.formal_result_version())),
-                valid: !record.files.is_empty() && changed_files.is_empty(),
-                changed_files,
-            });
-            continue;
-        }
-        if let Some(inv) = latest_invite {
-            let mut changed_files = Vec::new();
-            // 与人工验收同口径：找不到这次合入的台账、或台账里没有可核对的文件指纹，都算依据缺失
-            let mut checked = 0usize;
-            if let Some(fact) = merge_logs.iter().rev().find(|e| {
-                e.kind == crate::review_contract::KIND_PIPELINE_MERGE
-                    && e.version_id == inv.version_id
-            }) {
-                let mut bytes = 0u64;
-                for fp in &fact.content_fingerprints {
-                    if let Some(expected_sha) = fp.sha256.as_deref().filter(|s| !s.is_empty()) {
-                        checked += 1;
-                        let relative = fp.path.replace('\\', "/");
-                        let safe = !Path::new(&relative).is_absolute()
-                            && !relative.split('/').any(|p| matches!(p, "" | "." | ".."));
-                        let matches = safe
-                            && crate::paths::canonicalize_plain(&root.join(&relative))
-                                .ok()
-                                .filter(|p| crate::paths::path_within_path(p, root))
-                                .filter(|p| {
-                                    fs::metadata(p).is_ok_and(|m| {
-                                        bytes = bytes.saturating_add(m.len());
-                                        m.len() <= 8 * 1024 * 1024 && bytes <= 64 * 1024 * 1024
-                                    })
-                                })
-                                .and_then(|p| sha256_file(&p).ok())
-                                .is_some_and(|revision| revision == expected_sha);
-                        if !matches {
-                            changed_files.push(fp.path.clone());
-                        }
-                    }
-                }
-            }
-            out.push(UpstreamAcceptance {
-                step_name: step.name.clone(),
-                verdict: "accept".into(),
-                conclusion_scope: inv.format_upstream_scope(),
-                open_blockers: Vec::new(),
-                created_at: inv.saved_at.clone(),
-                result_version: Some(inv.formal_result_version()),
-                valid: checked > 0 && changed_files.is_empty(),
-                changed_files,
-            });
-        }
-    }
-    Ok(out)
 }
 
 /// 上游验收只供当前步骤引用；核对主仓证据哈希，不能把旧版本或退回当授权。

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { PIPELINE_TEMPLATES, pipelineStepsForTemplate } from "../src/pipeline-presets.ts";
 import { researchToolAskFieldsForStep, researchToolStageOutputs, withResearchTools } from "../src/research-tools.ts";
@@ -129,4 +130,27 @@ test("实验方式：问在设计步；实验室实验给设计与执行加合�
   const run = steps.find((s) => s.workspaceName === "exp-run")!;
   assert.deepEqual(researchToolAskFieldsForStep(design, steps).map((f) => f.key).filter((k) => k === "experiment"), ["experiment"]);
   assert.ok(!researchToolAskFieldsForStep(run, steps).some((f) => f.key === "experiment"), "只在第一步（设计）问");
+});
+
+test("上游验收状态与后端共读同一份文案，三种退回在任务书里分得开", async () => {
+  const { appendUpstreamAcceptance, upstreamAcceptanceState, upstreamAcceptanceUsable, upstreamPendingReturnNote } = await import("../src/research-acceptance.ts");
+  const cases = JSON.parse(readFileSync(new URL("./fixtures/upstream-acceptance-labels.json", import.meta.url), "utf8"));
+  for (const c of cases) {
+    assert.equal(upstreamAcceptanceState(c.row), c.state);
+    assert.equal(upstreamPendingReturnNote(c.row), c.pending);
+    const text = appendUpstreamAcceptance("# TASK", [c.row]);
+    assert.ok(text.includes(`- ${c.state}：`), text);
+    if (c.pending) assert.ok(text.includes(c.pending), text);
+  }
+  const usable = cases.filter((c: { row: Parameters<typeof upstreamAcceptanceUsable>[0] }) => upstreamAcceptanceUsable(c.row)).map((c: { state: string }) => c.state);
+  assert.deepEqual(usable, ["证据文件版本一致，认可范围", "有条件接受，仅可准备", "已保存为正式版，作者还没有裁决", "证据文件版本一致，认可范围"]);
+});
+
+test("刚保存还没裁决的正式版不写成作者已认可", async () => {
+  const { appendUpstreamAcceptance } = await import("../src/research-acceptance.ts");
+  const { buildAdoptionUpstreamAcceptance } = await import("../src/adoption-outcome.ts");
+  const row = buildAdoptionUpstreamAcceptance({ inviteId: "i", versionId: "abc1234", versionNumber: 2, savedAt: "2026-12-10T00:00:00Z", savedStepName: "检索", savedWorkspaceName: null, nextStepName: null, nextWorkspaceName: null, facts: { kind: "other", includedCount: null, fulltextCount: null, abstractOnlyCount: null, missingFulltextCount: null, abstractOnlyTitles: [], artifactFacts: [] }, handledAction: null, handledAt: null });
+  const text = appendUpstreamAcceptance("# TASK", [row]);
+  assert.match(text, /作者还没有裁决/);
+  assert.doesNotMatch(text, /认可范围/);
 });

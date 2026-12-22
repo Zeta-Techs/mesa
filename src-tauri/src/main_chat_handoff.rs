@@ -340,11 +340,10 @@ fn collect_handoff_entries_at(
 
     // ===== 2. 当前任务与正式版本（T13 + 核验记录 + 上游验收） =====
     if !cfg.steps.is_empty() {
-        let upstream_map = cfg
-            .steps
-            .last()
-            .and_then(|last| crate::research_quality::upstream_acceptances_at(root, &last.name).ok())
-            .unwrap_or_default();
+        // 验收状态含最后一步；读不出来要写明，不能让人以为没有退回
+        let acceptances = crate::research_quality::step_acceptances_at(root);
+        let acceptance_unreadable = acceptances.is_err();
+        let acceptances = acceptances.unwrap_or_default();
         for (idx, step) in cfg.steps.iter().enumerate() {
             let n = (idx + 1) as u32;
             let step_key = if step.workspace_name.trim().is_empty() {
@@ -355,20 +354,39 @@ fn collect_handoff_entries_at(
             let ov_step = ov.as_ref().and_then(|o| o.steps.iter().find(|s| s.n == n || s.name == step.name));
             let state_text = ov_step.map(|s| s.state.as_str()).unwrap_or("待启动");
             let adopted = main_chat_receipts::latest_adoption_for_step_at(root, &step.name, &step.workspace_name);
-            let up = upstream_map.iter().find(|u| u.step_name == step.name);
+            let up = acceptances.iter().find(|u| u.step_name == step.name);
 
             let mut detail_parts = vec![format!("状态：{state_text}")];
             let mut badge = None;
+            // 验收状态放在版本和范围之前：摘要超长截断时，先丢的不能是「已退回」
+            if let Some(u) = up {
+                detail_parts.push(format!("验收：{}", crate::research_quality::upstream_state_label(u)));
+                if let Some(pending) = crate::research_quality::upstream_pending_label(u) {
+                    detail_parts.push(pending);
+                }
+                if !u.open_blockers.is_empty() {
+                    detail_parts.push(format!("未关闭：{}", u.open_blockers.join("；")));
+                }
+                if u.source != "saved_only" {
+                    detail_parts.push(format!("适用范围：{}", u.conclusion_scope));
+                }
+                if !u.changed_files.is_empty() {
+                    detail_parts.push(format!("有变化的依据：{}", u.changed_files.join("、")));
+                }
+            } else if acceptance_unreadable {
+                detail_parts.push("验收记录读不出来，是否退回过无法确认".into());
+            }
             if let Some(ref inv) = adopted {
                 let ver = inv.formal_result_version();
                 let scope = inv.format_upstream_scope();
                 badge = Some(format!("正式版本 {ver}"));
                 detail_parts.push(format!("正式版本：{ver}（{scope}，保存于 {}）", inv.saved_at));
-            } else if let Some(u) = up {
-                let ver = u.result_version.as_deref().unwrap_or("已验收");
-                let validity = if u.valid { "主仓证据指纹有效" } else { "关联文件已变化待复核" };
+            } else if let Some(ver) = up.and_then(|u| u.result_version.as_deref()) {
                 badge = Some(format!("验收 {ver}"));
-                detail_parts.push(format!("上游验收：{ver}（{}，{validity}）", u.conclusion_scope));
+                detail_parts.push(format!("验收对应版本：{ver}"));
+            }
+            if up.is_some_and(|u| u.verdict == "return" && u.source == "verdict") {
+                badge = Some("正式版已退回".into());
             }
             if let Some(s) = ov_step {
                 if s.human_total > 0 {
@@ -381,7 +399,12 @@ fn collect_handoff_entries_at(
                     ));
                 }
             }
-            let summary = detail_parts.join("｜");
+            // 逐段脱敏再拼：密钥后面紧跟的版本号不能一起被遮掉
+            let summary = detail_parts
+                .iter()
+                .map(|p| sessions::redact_sensitive_text(p))
+                .collect::<Vec<_>>()
+                .join("｜");
             entries.push(make_entry(
                 format!("task:step:{step_key}"),
                 CAT_CURRENT_TASKS,
@@ -1174,6 +1197,53 @@ mod tests {
             .collect();
         assert!(hypotheses.iter().all(|h| !h.default_checked));
         assert!(hypotheses.iter().all(|h| h.badge.as_deref() == Some(HYPOTHESIS_BADGE)));
+    }
+
+    /// 换模型接手时，退回和限制不能丢：正式保存过的步骤、最后一步都要带判定、范围和未关闭问题
+    #[test]
+    fn step_items_carry_returns_scope_and_blockers_including_the_last_step() {
+        let (dir, source) = setup_a31_project_fixture();
+        let root = dir.path();
+        let line = |step: &str| {
+            list_main_chat_handoff_items_at(None, root, Some(&source))
+                .unwrap()
+                .into_iter()
+                .find(|i| i.category == CAT_CURRENT_TASKS && i.title.contains(step))
+                .unwrap()
+                .summary
+        };
+        assert!(line("文献检索与筛选").contains("作者还没有裁决"));
+
+        let write = |rows: serde_json::Value| {
+            fs::write(root.join(".ccode/research-acceptance.json"), rows.to_string()).unwrap()
+        };
+        let evidence = |text: &str| {
+            serde_json::json!([{"path":"papers/included.json","revision":format!("{:x}", <sha2::Sha256 as sha2::Digest>::digest(text.as_bytes()))}])
+        };
+        let formal = fs::read_to_string(root.join("papers/included.json")).unwrap();
+        let row = |step: &str, verdict: &str, files: serde_json::Value| {
+            serde_json::json!({"verdict":verdict,"stepName":step,"workspaceId":"w","files":files,
+                "conclusionScope":"仅限碱性体系","openBlockers":["缺两篇全文 sk-ant-api03-abcdefghijklmnopqrstuvwxyz1234567890ABCD"],
+                "runId":null,"createdAt":"2026-12-17T00:00:00Z"})
+        };
+
+        write(serde_json::json!([
+            row("文献检索与筛选", "return", evidence(&formal)),
+            row("文献精读", "accept_with_conditions", evidence(&formal)),
+        ]));
+        let first = line("文献检索与筛选");
+        for part in ["正式版已退回，不可沿用", "仅限碱性体系", "缺两篇全文", "正式版本：v1"] {
+            assert!(first.contains(part), "{part} / {first}");
+        }
+        assert!(!first.contains("sk-ant-api03-"), "退回理由也要在 Rust 层脱敏");
+        let last = line("文献精读");
+        assert!(last.contains("有条件接受，仅可准备") && last.contains("缺两篇全文"), "{last}");
+
+        write(serde_json::json!([row("文献检索与筛选", "return", serde_json::json!([]))]));
+        assert!(line("文献检索与筛选").contains("有一条退回记录，归属待核对"));
+
+        fs::write(root.join(".ccode/research-acceptance.json"), "{坏").unwrap();
+        assert!(line("文献检索与筛选").contains("验收记录读不出来"));
     }
 
     #[test]

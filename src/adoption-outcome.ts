@@ -668,6 +668,7 @@ export function buildAdoptionUpstreamAcceptance(invite: AdoptionInviteDto): Upst
   return {
     stepName: invite.savedStepName,
     verdict: "accept",
+    source: "saved_only",
     conclusionScope: formatAdoptionUpstreamScope(invite),
     openBlockers: [],
     createdAt: invite.savedAt,

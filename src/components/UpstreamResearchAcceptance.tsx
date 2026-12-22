@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { upstreamAcceptanceNote, type UpstreamAcceptance } from "../research-acceptance";
+import { upstreamAcceptanceNote, upstreamAcceptanceState, upstreamAcceptanceUsable, upstreamPendingReturnNote, type UpstreamAcceptance } from "../research-acceptance";
 import { formatDecisionAnswer, setDecisionAnswer } from "../step-decisions";
 import type { StepDecisionDto } from "../types";
 import { InlineNotice } from "./PageFrame";
@@ -21,13 +21,14 @@ export default function UpstreamResearchAcceptance({ projectRoot, stepName, deci
   }, [projectRoot, stepName]);
   if (!rows.length && !error) return null;
   return <section aria-label="引用上游验收" className="my-2 rounded ccode-well p-3 text-xs">
-    <h3 className="font-medium text-l2">上游已确认的结论范围</h3>
+    <h3 className="font-medium text-l2">上游验收状态与结论范围</h3>
     <p className="text-l3">引用既有依据，不自动批准本步。</p>
     {error && <InlineNotice tone="warn">{error}</InlineNotice>}
     {decisions.length > 1 && <select value={question} onChange={(e) => setQuestion(e.target.value)} className="mt-1 max-w-full rounded border border-field bg-canvas p-1">{decisions.map((d) => <option key={d.q} value={d.q}>{d.q}</option>)}</select>}
     {rows.map((row) => <div key={`${row.stepName}:${row.createdAt}`} className="mt-2">
-      <p className={row.valid ? "text-l2" : "text-warn-text"}>{upstreamAcceptanceNote(row)}{!row.valid ? `；需重验：${row.changedFiles.join("、") || "缺少完整证据"}` : ""}</p>
-      {row.valid && row.verdict !== "return" && question && <button type="button" className="mt-1 text-l3" onClick={() => onChange(setDecisionAnswer(text, question, formatDecisionAnswer("prepare", `引用上游：${upstreamAcceptanceNote(row)}。本步当前仅允许准备；正式批准须按本步证据重新选择。`, evidenceRevision)))}>引用依据，当前仅允许准备</button>}
+      <p className={upstreamAcceptanceUsable(row) ? "text-l2" : "text-warn-text"}><span className="font-medium">{upstreamAcceptanceState(row)}</span>：{upstreamAcceptanceNote(row)}{row.changedFiles.length ? `；变化：${row.changedFiles.join("、")}` : ""}</p>
+      {upstreamPendingReturnNote(row) && <p className="text-warn-text">{upstreamPendingReturnNote(row)}</p>}
+      {upstreamAcceptanceUsable(row) && question && <button type="button" className="mt-1 text-l3" onClick={() => onChange(setDecisionAnswer(text, question, formatDecisionAnswer("prepare", `引用上游：${upstreamAcceptanceState(row)}：${upstreamAcceptanceNote(row)}。本步当前仅允许准备；正式批准须按本步证据重新选择。`, evidenceRevision)))}>引用依据，当前仅允许准备</button>}
     </div>)}
   </section>;
 }

@@ -121,7 +121,7 @@ components/SessionSlimDialog.tsx # 「瘦身会话」确认弹层（SessionsPage
 components/Modal.tsx       # 全站对话框壳 Modal / 抽屉 Sheet：Esc、遮罩、焦点只给最上层、两档层级（z-40 / z-60）、滚动边界
 components/ToastHost.tsx   # 全局提示条（App）：同 key 顶替、常驻不挤、按字数延长停留，首句结果其余说明
 inst-access.ts             # 学校图书馆（机构访问）前端纯逻辑（LitWatchCard / StepFlow / SettingsPage）：inst_session_status 状态镜像与文案、CARSI 入口、打开目标 instOpenTarget
-research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmDialog / UpstreamResearchAcceptance / pipeline-start.ts）：upstreamAcceptanceNote / appendUpstreamAcceptance
+research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmDialog / UpstreamResearchAcceptance / pipeline-start.ts）：upstreamAcceptanceState（正式版状态）/ upstreamPendingReturnNote（不属于正式版的退回）/ upstreamAcceptanceUsable / upstreamAcceptanceNote / appendUpstreamAcceptance；前两者与 research_quality/upstream.rs 镜像，共读 tests/fixtures/upstream-acceptance-labels.json
   components/                # WorkspaceReviewView、PipelineEditor（含「＋ 从模板追加」）、ProjectGroup、ArtifactChecklist（本步文件清单：点文件一律经 showProjectFile 开在项目页右侧文件栏（2026-11-11，取代就地弹层 / 跳运行页）+
                              # 拖出手柄（GripVertical）经 tauri-plugin-drag 做 OS 级文件拖出——WebView HTML5 拖拽出不了窗口）、TaskCardsSection、FileTree、
                              # FilePreviewEditor、PdfPreview/DocxPreview/XlsxPreview/ImagePreview、ImagePairView、GitPanel、RelayPicker（换 Agent 那组两层选择：先一家一行，再怎么接 + 按连接分组的模型；聊天模型屏与对话页回放头部共用）、ChatRelayCard（聊天里接力那句前面的卡：前面由谁做 / 你离开期间谁做了几轮，点开摆前一段交出前的几轮、看交接简报）、SessionSlimDialog（会话瘦身确认弹层：先讲清动什么、结果页给备份位置与「客户端里需归档再恢复」提醒；提示条与菜单项在 SessionsPage 回放头部）、
@@ -489,7 +489,7 @@ components/OutlineCoverageCompare.tsx  # 核验清单末尾「覆盖检查对照
 components/ReviewAskAiMenu.tsx  # 评审页「请 AI 看看 ▾」：项目助手先看一遍 / 另一家复核引用 / 请几家研讨收进一个菜单，每项一句说明；行尾小入口（换复核方）的浮层点击不算点到菜单外
 components/CheckList.tsx   # 评审页「基础检查」行展开的核验清单（2026-11-02）：按 拦下 / 待你判断 / 通过 分组，通过默认收起；每条标来源（checkSourceLabel：Mesa 核对 / 核验脚本 / 任务包脚本 / AI 判断）；拦下 / 待你判断每条可「加进意见」（checkReviewNote）；children 挂在列表下（覆盖检查对照）；末尾固定写「通过≠论断被支持」（tests/research-review-ui.test.ts）；待你判断的条目可「请几家研讨这一条」（onConsult，评审页传入）
 components/ResearchReproductionPanel.tsx  # 复现运行面板（评审页 WorkspaceReviewView 与目标页 ProjectUserTasksView）：从报告抽复现约定（parseReproductionContract：MESA_REPRODUCE / reproduce 子命令）+ 项目脚本拼可运行清单，research_run_reproduce 在工作区执行——确认框写明不是只读沙箱、约定输出写 ~/ccode/reproductions/；入口版本变了拒跑要求重新审阅（tests/research-panels.test.ts）
-components/UpstreamResearchAcceptance.tsx  # 开工弹层「上游已确认的结论范围」（KickoffConfirmDialog）：research_upstream_acceptances 列上游验收行（白话 upstreamAcceptanceNote），有效行一键「引用依据，当前仅允许准备」写 prepare 答案并绑当前证据版本——引用既有依据不自动批准本步；上游文件变了标「需重验」
+components/UpstreamResearchAcceptance.tsx  # 开工弹层「上游验收状态与结论范围」（KickoffConfirmDialog）：research_upstream_acceptances 列上游验收行（白话 upstreamAcceptanceNote），有效行一键「引用依据，当前仅允许准备」写 prepare 答案并绑当前证据版本——引用既有依据不自动批准本步；正式版被退回、依据变了或有归属不明的退回时不给引用
 components/WatchRunReview.tsx  # 定时雷达单次运行评审（WorkspaceReviewView 里 taskKind=watch 的运行，历史行「去评审」进入）：watch_run_snapshot 只看冻结证据（before/initial/after）、watch_run_entries 只列该次新命中、逐条留下/排除（watch_run_decide）后采纳把留下的并进项目（排除的不写、已收过不重复加）；locked=已采纳只读重开，决定文件坏了 fail-closed 点名（tests/watch-run-review.test.ts）
   components/HandbackPanels.tsx # 定稿步「打开清单 / 打开填写」展开的面板：许可清单一篇一行（文章页、状态下拉即存、原图文件夹），投稿声明一节一框离开即存
 components/ResearchToolFields.tsx  # 步骤编辑器里的科研工具下拉组（PipelineEditor 唯一消费者）：稿件载体/文献库等 select（Zotero 与 EndNote 二选一的白话说明在此），字段表与默认值单一出处 research-tool-fields.ts / research-tools.ts；折叠态已选过非默认交付自动展开，不把既有选择藏起来（tests/research-tool-ui.test.ts 经 PipelineEditor）
@@ -2324,6 +2324,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # journal_metrics_status（含 downloadedAt：两份 CSV 取较新 mtime）+ check_journal_metrics_update
                              # （GitHub commits API 按数据目录查最近 commit，与本地 mtime 比对出 hasUpdate，前端静默失败）
   research_quality.rs        # 科研复现运行记录与验收决定：独立输出 ~/ccode/reproductions/；验收写 .ccode/research-acceptance.json，不替代 Git 合并
+  research_quality/upstream.rs # 每一步最新裁决归到哪一版：证据对得上项目根 → 正式版的裁决，确认是另一版 → 新一轮候选，对不上 → 归属待核对；只保存未裁决用 source 标出，不新增判定值。供开工弹层、任务书上游段落（upstream_acceptances_at）与主对话交接摘要（step_acceptances_at，含最后一步）共用；状态文案与前端 research-acceptance.ts 镜像
   candidate_checks.rs        # 科研可信候选身份与 Mesa 独立核验收据（M1a，2026-12-14；T12 补只读实况探测 probe_candidate_live）：Git/非 Git 候选+派生产物+共享输入 SHA-256 身份、非 Git 超限大文件未覆盖清单（R04）、独立内置核验器与私有目录 `mesa_verified` 权威收据（R05）、改动后旧收据/旧签字立即失效并接入 `workspaces.rs` 合并门（R06 / A27）
   recovery_tickets.rs  # 受控限流恢复票据与明示热接棒（M2a-3，2026-12-14，过 R11）：独立于 scheduler 雷达补跑，missed_closed/missed_asleep 禁自动补跑、原子 CAS 单胜出领取与余量/代次前置核对
   host_jobs/                 # M4 长跑托管子系统（2026-12-15，过 R14–R16/R19）：mod.rs 账本命令与更新互斥；spec.rs 不可变 attempts/ 目录、资源键重叠判定与 run_execution_attempts 窄表；identity.rs 三平台原生高精度启动时间与 hostjobs/locks 独立永久锁；supervisor.rs --mesa-hostjob 独立监工、Windows 按版本和二进制摘要选用 shim、自持防休眠与受控整树停机；probe.rs 声明式只读探针（0 子进程、probe.jsonl 环形缓冲）与零 Token 弹性看守；authoring.rs 边算边写三级诚实隔离、冻结脚本副本与防误操作 PATH 提醒桩；artifacts.rs CheckpointReceipt 校验、原生 clonefile/reflink、attempt_artifact_refs 关联表与 ManagedScratch 人工精确清理；remote_ssh.rs 纯 Rust 静态 ~/.ssh/config 解析、源配置摘要锁、0600 最小 -F 配置、10 秒只读体检、跳板别名展开与 CLI 漂移诊断；remote_agent.rs 在测试中验证远端代理协议和 remote-inbox 复核，远端托管待实机联调；tests.rs / tests_m4b.rs / tests_m4c.rs 全套红队矩阵（R14–R20）
