@@ -244,7 +244,10 @@ test("R06 V06A/V06B：目录预检与模板影响预览、仅打开零写盘请�
     isWindows: false,
   });
   assert.equal(freshPreview.targetPath, "/Users/alice/Documents/电解水研究");
-  assert.match(freshPreview.templateImpact, /按需建项.*英文综述.*不预建空白论文目录树/);
+  assert.match(freshPreview.templateImpact, /新建一个文件夹.*英文综述/);
+  for (const text of [freshPreview.templateImpact, freshPreview.researchConversionNotice ?? ""]) {
+    assert.doesNotMatch(text, /project\.toml|身份卡|按需建项/, "不露内部文件名");
+  }
   assert.equal(freshPreview.registrationBlockedReason, null);
 
   const sameNameBlocked = buildProjectLifecyclePreview({
@@ -489,7 +492,7 @@ test("R06 V06A/V06B UI：仅打开零写盘不调 register_project、复制旧�
       );
     });
     await flush();
-    assert.match(doc.body.textContent ?? "", /检测到与已有项目「原 HER 课题」相同的身份标识/);
+    assert.match(doc.body.textContent ?? "", /像是从已有项目「原 HER 课题」复制来的/);
     calls.length = 0;
     const addBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent?.trim() === "添加")!;
     await act(async () => addBtn.click());

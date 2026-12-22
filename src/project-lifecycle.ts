@@ -101,7 +101,7 @@ export function buildProjectLifecyclePreview(input: {
   const ins = input.inspection;
   if (ins && !input.creating) {
     if (ins.matchedRegistered) {
-      badges.push(`已登记为「${ins.matchedRegistered.name}」`);
+      badges.push(`已是项目「${ins.matchedRegistered.name}」`);
     } else if (ins.hasMesaConfig) {
       badges.push(ins.stepCount > 0 ? `已有 Mesa 配置（${ins.stepCount} 步）` : "已有 Mesa 配置");
     }
@@ -123,22 +123,19 @@ export function buildProjectLifecyclePreview(input: {
     (input.mode === "research" || input.teamSummary.source === "role");
 
   if (ins?.matchedRegistered) {
-    templateImpact = `该路径指向已登记项目「${ins.matchedRegistered.name}」，确认后直接回到原项目主对话，不会重复登记或覆盖配置。`;
+    templateImpact = `这个文件夹已经是项目「${ins.matchedRegistered.name}」，确认后直接回到它的主对话，不会重复添加，也不改设置。`;
   } else if (hasResearchSteps && input.teamSummary) {
-    const stepsText = input.teamSummary.stepNames.slice(0, 4).join(" → ");
-    const more =
-      input.teamSummary.stepNames.length > 4
-        ? ` 等 ${input.teamSummary.stepNames.length} 步`
-        : "";
+    // 步骤链选模板那一栏已经写了，这里只说会发生什么
+    const name = input.teamSummary.name;
     templateImpact = input.creating
-      ? `按需建项：创建项目目录并把「${input.teamSummary.name}」（${stepsText}${more}）写入 .ccode/project.toml，不预建空白论文目录树。`
-      : `将写入 .ccode/project.toml 并套用「${input.teamSummary.name}」（${stepsText}${more}），不改动目录内已有原文件。`;
+      ? `会新建一个文件夹，并套好「${name}」。`
+      : `会给这个文件夹套上「${name}」，里面已有的文件不动。`;
   } else if (input.creating) {
     templateImpact =
-      "按需建项：仅创建项目文件夹与 .ccode/project.toml 身份卡，不预建空白论文目录树，建好直接进入主对话。";
+      "会新建一个空文件夹，建好直接进入主对话。";
   } else {
     templateImpact =
-      "登记为项目仅写入 .ccode/project.toml 身份与资源索引；若只想先看文件与对话、不改动原目录，可点「仅打开」。";
+      "会在文件夹里新增一份项目设置，已有的文件不动；只想先看看，可以点「仅打开」。";
   }
 
   const researchConversionNotice =
@@ -146,7 +143,7 @@ export function buildProjectLifecyclePreview(input: {
     !input.modeLocked &&
     input.mode === "research" &&
     (!ins?.hasMesaConfig || (ins.detectedWorkMode && ins.detectedWorkMode !== "research"))
-      ? "将以科研模式登记此已有目录（在 .ccode/project.toml 中记录科研工作方式与资源索引，不移动或改写你的原始文件）。"
+      ? "会把这个文件夹添加为科研项目：只新增一份项目设置，不移动、不改动你的文件。"
       : null;
 
   let registrationBlockedReason: string | null = null;
@@ -155,11 +152,11 @@ export function buildProjectLifecyclePreview(input: {
       registrationBlockedReason = ins.accessError || "目标文件夹不可访问或磁盘已离线";
     } else if (!ins.writable && !ins.matchedRegistered) {
       registrationBlockedReason =
-        "该文件夹为只读或无写入权限，不能写入项目配置；你可以点击「仅打开」零写入浏览与对话";
+        "这个文件夹是只读的或没有写入权限，没法保存项目设置；可以点「仅打开」只浏览和对话";
     }
   } else if (input.creating && !input.createdPath && ins && ins.exists) {
     registrationBlockedReason = ins.matchedRegistered
-      ? `同名目录已登记为项目「${ins.matchedRegistered.name}」，请换一个项目名或直接打开已有文件夹`
+      ? `同名文件夹已经是项目「${ins.matchedRegistered.name}」，请换一个项目名或直接打开已有文件夹`
       : "该位置已存在同名文件夹，请换一个项目名，或点左下角「添加已有文件夹…」打开它";
   }
 

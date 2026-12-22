@@ -273,9 +273,9 @@ export default function ProjectLifecycleModalBody({
     }
     if (preview.researchConversionNotice && !confirmResearchConvert) {
       const ok = await confirmDialog(
-        `将「${name.trim() || pathBaseName(pickedPath ?? "")}」转为科研模式并登记为项目？\n\n` +
-          "将在该目录创建 .ccode/project.toml 记录科研工作方式与资源索引，不会移动或修改已有文件。若只想先阅读文件与对话，请取消并点「仅打开」。",
-        { confirmText: "确认登记为科研项目", focusCancel: false },
+        `将「${name.trim() || pathBaseName(pickedPath ?? "")}」添加为科研项目？\n\n` +
+          "会在文件夹里新增一份项目设置，不移动、不改动已有文件。只想先看看，可以取消后点「仅打开」。",
+        { confirmText: "添加为科研项目", focusCancel: false },
       );
       if (!ok) return;
       setConfirmResearchConvert(true);
@@ -413,7 +413,7 @@ export default function ProjectLifecycleModalBody({
         } catch {
           /* 注册已成功 */
         }
-        setError(`项目已注册，但写入 project.toml 失败：${String(reason)}`);
+        setError(`项目已添加，但保存项目设置失败：${String(reason)}`);
         return;
       }
 
@@ -530,7 +530,7 @@ export default function ProjectLifecycleModalBody({
         {!creating && inspection?.copiedFromProject && (
           <div className="mt-2.5 rounded-md border border-warn-text/35 bg-warn-text/[0.06] px-2.5 py-2 text-xs text-l2">
             <p className="font-medium text-l1">
-              检测到与已有项目「{inspection.copiedFromProject.name}」相同的身份标识
+              这个文件夹像是从已有项目「{inspection.copiedFromProject.name}」复制来的
             </p>
             <p className="mt-0.5 text-micro text-l3">
               原项目文件夹仍存在于 {inspection.copiedFromProject.path}。为防止覆盖原项目或串入历史计划，请选择处理方式：
@@ -543,7 +543,7 @@ export default function ProjectLifecycleModalBody({
                   checked={copyPolicy === "fork_new_id"}
                   onChange={() => setCopyPolicy("fork_new_id")}
                 />
-                <span>作为独立新副本登记（生成新身份，不带旧任务与计划）</span>
+                <span>当作新项目添加（不带旧任务与计划）</span>
               </label>
               <label className="inline-flex cursor-pointer items-center gap-1.5">
                 <input
@@ -552,7 +552,7 @@ export default function ProjectLifecycleModalBody({
                   checked={copyPolicy === "block"}
                   onChange={() => setCopyPolicy("block")}
                 />
-                <span>暂不登记（可用下方「仅打开」零写入查看）</span>
+                <span>先不添加（可以点下方「仅打开」查看）</span>
               </label>
             </div>
           </div>
@@ -583,7 +583,7 @@ export default function ProjectLifecycleModalBody({
               <button
                 type="button"
                 className={`${quietActionClass} gap-1.5`}
-                title="文献、数据或稿子已经在一个文件夹里：选它仅打开浏览或登记成项目"
+                title="文献、数据或稿子已经在一个文件夹里：选它，可以只打开浏览，也可以添加成项目"
                 onClick={() =>
                   void open({ directory: true, multiple: false }).then((dir) => {
                     if (typeof dir === "string" && dir.trim()) onPickExisting(dir, { mode, teamId });
@@ -617,7 +617,7 @@ export default function ProjectLifecycleModalBody({
               disabled={busy}
               onClick={() => void handleOpenReadOnly()}
               className={secondaryActionClass}
-              title="不在原文件夹写入 .ccode 配置，也不加入项目注册表，直接在工作空间打开对话与文件"
+              title="不往文件夹里写任何东西，也不加进项目列表，只打开对话与文件"
             >
               仅打开
             </button>
