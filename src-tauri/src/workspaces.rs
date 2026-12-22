@@ -2293,6 +2293,7 @@ fn merge_impl_with_guard_checked(
             .clone()
             .or_else(|| crate::projects::project_id_at(&repo)),
         scene_ref: Some(w.id.clone()),
+        rules: None,
         content_fingerprints: review
             .files
             .iter()

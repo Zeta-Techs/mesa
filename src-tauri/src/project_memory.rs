@@ -4,6 +4,7 @@ use sha2::{Digest, Sha256};
 use std::{fs, io::Read, path::Path};
 
 pub mod lifecycle;
+pub mod rule_usage;
 
 const OPEN: &str = "<!-- mesa-memory:";
 const CLOSE: &str = "<!-- /mesa-memory -->";
@@ -49,6 +50,14 @@ pub struct MemoryDocument {
     pub affected_artifacts: Vec<String>,
     #[serde(default)]
     pub affected_artifacts_truncated: bool,
+    /// 最近一次保存时用的还是旧规则的成果（见 rule_usage）
+    #[serde(default)]
+    pub outdated_saves: Vec<rule_usage::OutdatedSaveDto>,
+    #[serde(default)]
+    pub outdated_saves_truncated: bool,
+    /// 保存时没有记规则的成果数
+    #[serde(default)]
+    pub unrecorded_saves: usize,
 }
 
 pub(crate) fn revision(text: &str) -> String {

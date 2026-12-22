@@ -49,7 +49,8 @@ test("项目知识：人工修订传版本，作废确认，保存失败不丢�
     restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]); Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   }
   const entry = { meta: { id: "m1", createdAt: "t1", goalName: "实验", sourceVersion: "run:1", state: "active", replaces: null, reason: "人工确认" }, text: "旧结论", stalePaths: ["data.csv"] };
-  let disk = { revision: "v1", legacyText: "旧笔记", entries: [entry] };
+  let disk: any = { revision: "v1", legacyText: "旧笔记", entries: [entry], unrecordedSaves: 2, outdatedSavesTruncated: false,
+    outdatedSaves: [{ paths: ["manuscript/draft.md"], decidedAt: "2026-12-01T00:00:00Z", versionId: "", changes: [{ before: "只收 2015 年后", now: "只收 2018 年后" }, { before: "不收会议论文", now: null }] }] };
   const calls: any[] = []; let fail = true;
   Object.assign(dom.window, { __TAURI_INTERNALS__: { invoke: async (command: string, args: any) => {
     if (command === "project_memory_read") return disk;
@@ -57,7 +58,7 @@ test("项目知识：人工修订传版本，作废确认，保存失败不丢�
     assert.equal(args.path, "/project");
     if (fail) throw new Error("项目知识已被修改，请重新读取后再确认");
     if (args.action === "replace") disk = { ...disk, revision: "v2", entries: [{ ...entry, meta: { ...entry.meta, state: "superseded" } }, { ...entry, meta: { ...entry.meta, id: "m2", replaces: "m1" }, text: args.text, stalePaths: [] }] };
-    else disk = { ...disk, revision: "v3", entries: disk.entries.map((e) => e.meta.id === args.id ? { ...e, meta: { ...e.meta, state: "revoked" } } : e) };
+    else disk = { ...disk, revision: "v3", entries: disk.entries.map((e: any) => e.meta.id === args.id ? { ...e, meta: { ...e.meta, state: "revoked" } } : e) };
     return disk;
   } } });
   const mod = { exports: {} as Record<string, any> }; new Function("require", "module", "exports", compiled.outputFiles[0].text)(createRequire(import.meta.url), mod, mod.exports);
@@ -73,6 +74,10 @@ test("项目知识：人工修订传版本，作废确认，保存失败不丢�
     // 面板默认折叠（摘要给有效条数），先点开再进条目操作
     await act(async () => [...dom.window.document.querySelectorAll("button")].find((b) => b.textContent!.includes("项目长期知识"))!.click());
     assert.match(host.textContent!, /来源已变化/);
+    assert.match(host.textContent!, /保存时用的是旧规则.*manuscript\/draft\.md · 2026-12-01 保存/);
+    assert.match(host.textContent!, /当时：只收 2015 年后 → 现在：只收 2018 年后/);
+    assert.match(host.textContent!, /当时：不收会议论文 → 现在：已撤回/);
+    assert.match(host.textContent!, /另有 2 份成果保存时没有记录规则，无法判断/);
     await act(async () => button("修订 / 重新确认").click());
     await input(host.querySelector("textarea")!, "新结论"); await input(host.querySelector("input")!, "复算后确认");
     await act(async () => button("确认替代旧结论").click());
@@ -101,7 +106,7 @@ test("项目知识：新增时依据选填默认人工直接录入；非科研�
   const calls: any[] = [];
   Object.assign(dom.window, { __TAURI_INTERNALS__: { invoke: async (command: string, args: any) => {
     if (command === "project_memory_read") return disk;
-    if (command === "project_memory_for_ai") return { included: disk.entries.length, omitted: 0, stale: 0, omittedIds: [], lines: disk.entries.map((e) => e.text) };
+    if (command === "project_memory_for_ai") return { included: disk.entries.length, omitted: 0, stale: 0, omittedIds: [], lines: disk.entries.map((e: any) => e.text) };
     if (command === "project_memory_update") {
       calls.push(args);
       disk = { ...disk, revision: "v2", entries: [...disk.entries, { ...entry, meta: { ...entry.meta, id: "m2", reason: args.reason }, text: args.text }] };

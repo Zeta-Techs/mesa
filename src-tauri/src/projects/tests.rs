@@ -795,7 +795,9 @@ fn acceptance_log_recovers_after_a_partial_final_line_without_destroying_evidenc
         ..Default::default()
     };
     append_acceptance_log_at(&dir, &entry).unwrap();
-    assert_eq!(read_acceptance_log_at(&dir), vec![entry.clone()]);
+    // 保存时补上当时生效的规则；这个项目没有规则，记成空名单而不是「没有记录」
+    let saved = AcceptanceLogEntry { rules: Some(Vec::new()), ..entry.clone() };
+    assert_eq!(read_acceptance_log_at(&dir), vec![saved]);
     assert!(fs::read(acceptance_log_path(&dir))
         .unwrap()
         .starts_with(torn));

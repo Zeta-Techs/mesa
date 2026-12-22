@@ -450,6 +450,7 @@ fn record_outside_merge(conn: &Connection, w: &WorkspaceDto, repo: &Path) -> Res
         project_id: w.project_id.clone().or_else(|| crate::projects::project_id_at(repo)),
         scene_ref: Some(w.id.clone()),
         content_fingerprints: Vec::new(),
+        rules: None,
     };
     crate::review_contract::record_pending_fact(repo, &w.id, &fact)?;
     conn.execute("UPDATE workspaces SET merged_at=?1 WHERE id=?2", params![decided_at, w.id])

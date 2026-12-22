@@ -921,6 +921,10 @@ pub(crate) fn populate_doc_lifecycle_fields(root: &Path, doc: &mut MemoryDocumen
         .first()
         .map(|latest| scan_affected_accepted_artifacts(root, latest))
         .unwrap_or_default();
+    let usage = super::rule_usage::scan(root, doc);
+    doc.outdated_saves = usage.outdated;
+    doc.outdated_saves_truncated = usage.truncated;
+    doc.unrecorded_saves = usage.unrecorded;
 }
 
 #[tauri::command]

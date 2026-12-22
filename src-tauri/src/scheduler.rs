@@ -2116,6 +2116,7 @@ fn adopt_watch_run_sync(app: tauri::AppHandle, run_id: String) -> Result<Vec<Str
         project_id: crate::projects::project_id_at(&project),
         scene_ref: Some(schedule.id.clone()),
         content_fingerprints: Vec::new(),
+        rules: None,
     };
     crate::review_contract::commit_fact(&project, &fact)
         .map_err(|e| format!("文件已采纳，但验收记录落盘失败：{e}。请再执行一次采纳以补记"))?;

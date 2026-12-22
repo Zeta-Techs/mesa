@@ -1296,6 +1296,7 @@ mod tests {
             project_id: None,
             scene_ref: Some("step".into()),
             content_fingerprints: Vec::new(),
+            rules: None,
         }
     }
 

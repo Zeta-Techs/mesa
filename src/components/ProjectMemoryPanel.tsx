@@ -18,8 +18,10 @@ import {
   writeTurnOnlyProjectRules,
   type MemoryCandidateDto,
   type MemoryCandidateResolutionResultDto,
+  type OutdatedRuleSave,
 } from "../project-memory-lifecycle";
 import type { KnowledgeForAiDto } from "../types";
+import OutdatedRuleSaves from "./OutdatedRuleSaves";
 import {
   FoldMark,
   ghostActionClass,
@@ -52,6 +54,9 @@ type Document = {
   historyBackupsCount?: number;
   affectedArtifacts?: string[];
   affectedArtifactsTruncated?: boolean;
+  outdatedSaves?: OutdatedRuleSave[];
+  outdatedSavesTruncated?: boolean;
+  unrecordedSaves?: number;
 };
 
 /** 与后端 research_profile::CATEGORIES 同序（提升时选分类用） */
@@ -636,6 +641,8 @@ export default function ProjectMemoryPanel({
               )}
             </div>
           )}
+
+          <OutdatedRuleSaves saves={doc?.outdatedSaves} truncated={doc?.outdatedSavesTruncated} unrecorded={doc?.unrecordedSaves} rulesChanged={hasHistory} />
 
           {/* 4. 历史与作废条目 */}
           {hasHistory && (

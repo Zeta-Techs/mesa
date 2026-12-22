@@ -612,6 +612,7 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              #   ④ SettingsRecordsAndManageSection「记录与管理」（只读验收记录 AcceptanceLogList + 研究记录与导出 ResearchRecordPanel + 从 Mesa 移除）（tests/project-settings-drawer-ui.test.ts）
   components/ProjectInjectionPanel.tsx # 项目设置「新对话附带项目背景」面板（2026-11-16 由三态模板编辑器简化为自动开关 + 预览 AI 拿到的全文；R10 补切走前自定义模板自动备份与「恢复上次自定义模板」、锁定规则超预算提示、知识读取失败告警及三类附带边界说明）：保存走 project_set_session_injection 单键原子写 + saveChain 串行化
   components/ProjectMemoryPanel.tsx  # 项目设置「项目长期知识」面板：读写 .ccode/memory.md（project_memory_read/update）与待确认候选（project_memory_resolve_candidate）——按「本次带入 → 待确认（含并排冲突三选一）→ 已确认 / 需复核 → 历史」分层展示来源版本、6000 字截取被省略条目明细及撤回后需人工复核的已验收成果；仅科研项目展示「提升到研究档案」（tests/project-memory-panel.test.ts）
+  components/OutdatedRuleSaves.tsx # 项目长期知识里的「按旧规则保存的成果」列表：只提示不改成果，没有记录的写「无法判断」（tests/project-memory-panel.test.ts）
   components/ProjectRulesPanel.tsx  # 项目设置「规则」面板：待填设定项拆分为独立输入框、隐藏保留科研工具机器键、检测仓库根 AGENTS.md/CLAUDE.md 并提供一键预览；无流程科研与工作项目提供保护路径勾选与项目技能池（编程与有流程科研不展示技能池）（tests/project-rules-panel.test.ts）
   components/ActivityHeatmap.tsx  # 用量页「活跃度」热力图区块（2026-10-12）：真 table role=grid + CSS 格子（几何全在
                              #   App.css .ccode-heat*，档位色 --heat-1..4 令牌）；去年同月 1 日到今天、与 range 解耦；
@@ -1826,6 +1827,7 @@ src-tauri/src/
                              # knowledge_for_ai = 交给 AI 的唯一一份（已定 / 不做优先、6000 字封顶、带来源版本与 omittedItems/staleItems 明细、待重新确认只汇一句），
                              # context_at（开对话 / 目标冻结）与 project_memory_for_ai（任务书 / 项目助手 / 设置预览）都走它
   project_memory/lifecycle.rs # 项目记忆与规则生命周期扩展（R10）：子目录与隔离 Git 工作树按真实路径与 project_id 反查所属主项目根（防同名项目串入）、.ccode/local/memory-candidates.json 待确认提议与记忆/规则双向冲突并排裁决（仅本轮例外/从下轮替换/保留原决定/改成项目规则防双存）、撤回受影响成果只读扫描、自定义背景模板备份恢复与 session_auto_context_allowed
+  project_memory/rule_usage.rs # 保存成果时记下当时生效的规则，规则修订或作废后查出最近一次保存还用旧规则的成果；旧记录没有规则名单一律算「没有记录」
   pty.rs                     # PtyManager：spawn_tracked 公共拉起，agent/shell 复用；pty_shell_busy = 退回的 shell 里有没有命令在跑（unix 前台进程组 / Windows 子进程）；
                              #   开 PTY 用前端传入的 cols/rows（缺省 24×80），避免 resume 先窄后宽把旧帧留进滚动记录；
                              # terminal_link_target = 终端相对路径点击的终审（cwd 拼 + ~ 展开 + 存在性）；

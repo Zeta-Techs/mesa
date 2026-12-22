@@ -119,6 +119,14 @@ export interface MemoryLifecycleDocLike {
   affectedArtifactsTruncated?: boolean;
 }
 
+/** 最近一次保存时用的还是旧规则的成果；now 为空 = 那条规则已撤回 */
+export interface OutdatedRuleSave {
+  paths: string[];
+  decidedAt: string;
+  versionId: string;
+  changes: { before: string; now: string | null }[];
+}
+
 export interface MemoryCandidateResolutionResultDto {
   document: MemoryLifecycleDocLike;
   candidate: MemoryCandidateDto;

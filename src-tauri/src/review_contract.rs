@@ -143,6 +143,7 @@ pub fn fact_from_goal_adopt(
         project_id: project_id_at(root),
         scene_ref: None,
         content_fingerprints: Vec::new(),
+        rules: None,
     }
 }
 

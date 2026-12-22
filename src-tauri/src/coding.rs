@@ -1577,6 +1577,7 @@ fn merge_at(
                 project_id: crate::projects::project_id_at(&repo),
                 scene_ref: Some(branch.clone()),
                 content_fingerprints: Vec::new(),
+                rules: None,
             };
             let ledger =
                 crate::review_contract::record_pending_fact(&repo, &pending_key, &entry).is_ok();

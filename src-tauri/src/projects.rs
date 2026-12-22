@@ -2472,6 +2472,9 @@ pub struct AcceptanceLogEntry {
     pub scene_ref: Option<String>,
     #[serde(default)]
     pub content_fingerprints: Vec<ContentFingerprint>,
+    /// 保存时生效的项目规则；旧记录没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<Vec<crate::project_memory::rule_usage::AcceptedRule>>,
 }
 
 impl Default for AcceptanceLogEntry {
@@ -2490,6 +2493,7 @@ impl Default for AcceptanceLogEntry {
             project_id: None,
             scene_ref: None,
             content_fingerprints: Vec::new(),
+            rules: None,
         }
     }
 }
@@ -2638,7 +2642,8 @@ pub(crate) fn append_acceptance_log_at(
         return Ok(());
     }
     // 上次进程可能在 JSONL 一行写到一半时退出：通用追加会保留原字节并另起一行
-    let line = serde_json::to_string(entry).map_err(|e| e.to_string())?;
+    let entry = crate::project_memory::rule_usage::stamped(root, entry);
+    let line = serde_json::to_string(&entry).map_err(|e| e.to_string())?;
     crate::research_record::append_jsonl_line(&acceptance_log_path(root), &line)
         .map_err(|e| format!("写入接受记录失败：{e}"))?;
     crate::local_stats::record_accept();
