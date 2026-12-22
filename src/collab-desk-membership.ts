@@ -256,6 +256,41 @@ export function joinSplitTabsToDesk(
   });
 }
 
+export type SplitPairPlan =
+  | { kind: "desk"; state: CollabDeskMembershipState }
+  | { kind: "plain"; reason: "desk_full" | "narrow" };
+
+/**
+ * 点「并排」就要当场看到这两段对话并排（2026-12-22 走查：窄窗下停在列表视图，还得再点「多栏视图」）：
+ * - 放得下两栏：照常组入协作桌，这两段不在可见栏里时提到最前；
+ * - 放不下两栏、桌上只有这两段：直接用多栏视图；
+ * - 桌上还有别人而窗口窄，或桌已满：不动成员名单，只把这两段并排看。
+ */
+export function planSplitPair(
+  state: CollabDeskMembershipState,
+  leftTabId: string,
+  rightTabId: string,
+  ownerScopeKey: string | null,
+  maxVisiblePanes: number,
+): SplitPairPlan {
+  const joined = joinSplitTabsToDesk(state, leftTabId, rightTabId, ownerScopeKey);
+  const members = joined.memberPaneIds;
+  if (!members.includes(leftTabId) || !members.includes(rightTabId)) {
+    return { kind: "plain", reason: "desk_full" };
+  }
+  if (joined.viewMode === "multi") return { kind: "desk", state: joined };
+  if (maxVisiblePanes < 2) {
+    return members.length === 2
+      ? { kind: "desk", state: setDeskViewMode(joined, "multi") }
+      : { kind: "plain", reason: "narrow" };
+  }
+  const order = normalizeDeskPaneOrder(members, joined.paneOrder);
+  const shown = order.slice(0, maxVisiblePanes);
+  if (shown.includes(leftTabId) && shown.includes(rightTabId)) return { kind: "desk", state: joined };
+  const rest = order.filter((id) => id !== leftTabId && id !== rightTabId);
+  return { kind: "desk", state: { ...joined, paneOrder: [leftTabId, rightTabId, ...rest] } };
+}
+
 /** 明确动作 3：从协作桌移出某一成员（保留原会话继续运行；不足 2 位时自动结束协作） */
 export function removeMemberFromDesk(
   state: CollabDeskMembershipState,

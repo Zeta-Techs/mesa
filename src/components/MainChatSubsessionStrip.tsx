@@ -242,7 +242,7 @@ export default function MainChatSubsessionStrip({
                       type="button"
                       data-subsession-split={item.id}
                       onClick={() => void handleSplitItem(item)}
-                      title="与主对话并排成多栏视图对照查看（可随时一键切回列表视图）"
+                      title="放到主对话右边，两段一起看"
                       className={secondaryActionClass}
                     >
                       <Columns2 size={11} className="mr-1 inline" aria-hidden="true" />

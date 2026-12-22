@@ -39,6 +39,7 @@ import {
   isDeskInCurrentScope,
   joinMemberToDesk,
   joinSplitTabsToDesk,
+  planSplitPair,
   launchDeskMembership,
   pruneClosedTabsFromDesk,
   removeMemberFromDesk,
@@ -1649,4 +1650,28 @@ test("【4.9】分屏的两段对话归属不同时只并排：不进协作组�
     await ui.cleanup();
     f4.cleanup();
   }
+});
+
+test("并排一步到位：窄窗两段直接多栏；桌上有别人或已满时只并排、成员不变；可见栏里没有就提到最前", () => {
+  const scope = "scope:/p";
+  const empty = createEmptyDeskMembership();
+  const pair = planSplitPair(empty, "t1", "t2", scope, 1);
+  assert.ok(pair.kind === "desk");
+  assert.equal(pair.state.viewMode, "multi", "放不下两栏时也不停在列表视图");
+  const narrow = deriveDeskLayoutProjection({
+    state: pair.state, activeTabId: "t1", activeTabScopeKey: scope, viewportWidth: 1000, rightPaneOpen: true, rightPaneWidth: 360,
+  });
+  assert.deepEqual(narrow.visibleMemberIds, ["t1", "t2"]);
+
+  const wide = planSplitPair(empty, "t1", "t2", scope, 3);
+  assert.ok(wide.kind === "desk" && wide.state.viewMode === "auto");
+
+  const three = launchDeskMembership({ paneIds: ["a", "b", "t1"], ownerScopeKey: scope, viewMode: "auto" });
+  assert.deepEqual(planSplitPair(three, "t1", "t2", scope, 1), { kind: "plain", reason: "narrow" });
+  const promoted = planSplitPair(three, "t1", "t2", scope, 2);
+  assert.ok(promoted.kind === "desk");
+  assert.deepEqual(promoted.state.paneOrder, ["t1", "t2", "a", "b"]);
+
+  const full = launchDeskMembership({ paneIds: ["a", "b", "c", "t1"], ownerScopeKey: scope, viewMode: "auto" });
+  assert.deepEqual(planSplitPair(full, "t1", "t2", scope, 3), { kind: "plain", reason: "desk_full" });
 });

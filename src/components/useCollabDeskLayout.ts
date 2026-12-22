@@ -13,7 +13,7 @@ import {
   createInitialDeskMembership,
   deriveDeskLayoutProjection,
   joinMemberToDesk,
-  joinSplitTabsToDesk,
+  planSplitPair,
   launchDeskMembership,
   pruneClosedTabsFromDesk,
   removeMemberFromDesk,
@@ -401,8 +401,9 @@ export function useCollabDeskLayout({
     ],
   );
 
-  const latestRef = useRef({ tabs, statuses, codingOverviews, workspaces });
-  latestRef.current = { tabs, statuses, codingOverviews, workspaces };
+  const maxVisiblePanes = projection.space.maxVisiblePanes;
+  const latestRef = useRef({ tabs, statuses, codingOverviews, workspaces, deskState, maxVisiblePanes });
+  latestRef.current = { tabs, statuses, codingOverviews, workspaces, deskState, maxVisiblePanes };
   const joinSplitTabs = useCallback(
     async (leftTabId: string, rightTabId: string) => {
       // 先读到最新工作副本再判断归属：副本目录在项目外，认不出会把同项目误当成两个项目
@@ -421,14 +422,27 @@ export function useCollabDeskLayout({
         });
       };
       const ownerScopeKey = scopeOf(leftTabId);
-      if (leftTabId !== rightTabId && scopeOf(rightTabId) !== ownerScopeKey) {
+      if (leftTabId === rightTabId) return;
+      const showPlain = (note: string) => {
         setPlainSplit([leftTabId, rightTabId]);
         setActiveId(leftTabId);
         setExtraPaneIds([rightTabId]);
-        toast("这两段对话属于不同项目，只并排查看，不共享材料，也不加入同一协作组", "info");
+        toast(note, "info");
+      };
+      if (scopeOf(rightTabId) !== ownerScopeKey) {
+        showPlain("这两段对话属于不同项目，只并排查看，不共享材料，也不加入同一协作组");
       } else {
-        setPlainSplit(null);
-        setDeskState((prev) => joinSplitTabsToDesk(prev, leftTabId, rightTabId, ownerScopeKey));
+        const plan = planSplitPair(now.deskState, leftTabId, rightTabId, ownerScopeKey, now.maxVisiblePanes);
+        if (plan.kind === "desk") {
+          setPlainSplit(null);
+          setDeskState(plan.state);
+        } else {
+          showPlain(
+            plan.reason === "desk_full"
+              ? "协作桌已满，这两段只并排查看，协作成员不变"
+              : "窗口放不下整张协作桌，先只并排这两段，协作成员不变",
+          );
+        }
       }
       setFocusedPaneId(rightTabId);
     },
