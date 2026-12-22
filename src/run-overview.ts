@@ -1,4 +1,4 @@
-import type { RunBlocker } from "./run-blocker";
+import { blockerShortLabel, type RunBlocker } from "./run-blocker.ts";
 import type { RailStep } from "./sidebar-chats.ts";
 import { pathWithin, samePath } from "./path-utils.ts";
 /**
@@ -94,6 +94,45 @@ export interface RunOverviewInput {
   inSplitView?: boolean;
   /** 是否为只读讨论会话（R21：同目录单写者守卫跳过只读讨论标签） */
   readonly?: boolean;
+}
+
+/** 一个标签此刻的状态：等你处理 / 进行中 / 本轮答完 / 停着。没做完、没起来的都归「等你处理」，不当成完成 */
+export interface RunTabState {
+  kind: "awaiting" | "working" | "answered" | "idle";
+  label: string;
+  /** 完整原因（悬停看） */
+  detail: string | null;
+}
+
+export function runTabState(input: RunOverviewInput): RunTabState {
+  const blocker = input.blocker && input.blocker.kind !== "idle" ? input.blocker : null;
+  if (blocker) return { kind: "awaiting", label: blockerShortLabel(blocker.kind), detail: blocker.text };
+  const runningAgent = input.running && !input.shell;
+  if (runningAgent && input.attention === "confirm") return { kind: "awaiting", label: "等你确认", detail: null };
+  if (runningAgent && input.attention === "working") return { kind: "working", label: "进行中", detail: null };
+  const queued = input.queuedCount ?? 0;
+  if (input.queuePaused && queued > 0) {
+    return { kind: "awaiting", label: `已暂停 · ${queued} 条待发`, detail: null };
+  }
+  if (!runningAgent && input.cutOff) return { kind: "awaiting", label: "上次中断，未完成", detail: null };
+  if (runningAgent) {
+    return { kind: "answered", label: input.attention === "done" ? "本轮已答完" : "对话已打开", detail: null };
+  }
+  return { kind: "idle", label: "已停止 · 可查看", detail: null };
+}
+
+const TAB_STATE_ORDER: Record<RunTabState["kind"], number> = { awaiting: 0, working: 1, answered: 2, idle: 3 };
+
+/** 同一处开着好几个标签时取最要紧的一个（同级取先开的） */
+export function mostPressingTab(
+  inputs: readonly RunOverviewInput[],
+): { input: RunOverviewInput; state: RunTabState } | null {
+  let best: { input: RunOverviewInput; state: RunTabState } | null = null;
+  for (const input of inputs) {
+    const state = runTabState(input);
+    if (!best || TAB_STATE_ORDER[state.kind] < TAB_STATE_ORDER[best.state.kind]) best = { input, state };
+  }
+  return best;
 }
 
 /** 一个标签折成 RunOverviewInput。标签刚开、TerminalView 还没上报状态时先用开标签时就知道的（Agent / 目录 / 要接的会话）：

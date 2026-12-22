@@ -64,6 +64,20 @@ export function runBlocker(i: BlockerInput): RunBlocker | null {
   return null;
 }
 
+/** 窄处用的短说法（子任务条等）；完整原因看 RunBlocker.text */
+export function blockerShortLabel(kind: BlockerKind): string {
+  switch (kind) {
+    case "launch_failed": return "没有启动成功";
+    case "trust": return "等你确认是否信任文件夹";
+    case "login": return "停在登录或密钥这一屏";
+    case "conn": return "连接出了问题";
+    case "wait": return "终端在等你";
+    case "stalled": return "十分钟没有输出，可能卡住了";
+    case "idle": return "本轮已答完";
+    default: return "等你确认";
+  }
+}
+
 /** 登录类特殊屏的叫法 */
 export function loginScreenLabel(special: { kind: string } | null | undefined, grokLoginStuck: boolean): string | null {
   if (grokLoginStuck) return "Grok 登录";

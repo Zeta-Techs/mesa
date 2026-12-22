@@ -6,16 +6,19 @@
 import { pathKey, pathWithin, samePath } from "./path-utils.ts";
 import { isProjectMainKeyFor } from "./quick-chat.ts";
 import type { MainChatActionCardDto } from "./main-chat-actions.ts";
-import type { RunOverviewInput } from "./run-overview.ts";
+import { mostPressingTab, runTabState, type RunOverviewInput, type RunTabState } from "./run-overview.ts";
 import type { WorkspaceDto } from "./types.ts";
 
-export type ProjectSubsessionStatus = "awaiting" | "working" | "review" | "idle";
+/** 与 runTabState 同一套：等你处理 / 进行中 / 本轮答完 / 停着（含没有打开的标签） */
+export type ProjectSubsessionStatus = RunTabState["kind"];
 
 export interface ProjectSubsessionItem {
   id: string;
   title: string;
   status: ProjectSubsessionStatus;
   statusLabel: string;
+  /** 卡住时的完整原因 */
+  statusDetail: string | null;
   tabId: string | null;
   worktreePath: string | null;
   workspaceName: string | null;
@@ -26,7 +29,7 @@ export interface ProjectSubsessionItem {
 const STATUS_ORDER: Record<ProjectSubsessionStatus, number> = {
   awaiting: 0,
   working: 1,
-  review: 2,
+  answered: 2,
   idle: 3,
 };
 
@@ -36,7 +39,13 @@ function labelFromTabTitle(tab: RunOverviewInput, fallback: string): string {
   return fallback;
 }
 
-/** 汇总当前项目下正在进行、等你确认或待审阅的子任务会话（排除主对话本身、预览与纯终端标签）。 */
+/** 预览与纯终端不算子任务；AI 没起来、中断或暂停后落回终端的标签仍要让人看见 */
+function isSubsessionTab(tab: RunOverviewInput): boolean {
+  if (tab.preview) return false;
+  return !tab.shell || runTabState(tab).kind === "awaiting";
+}
+
+/** 汇总当前项目下的子任务会话（排除主对话本身、预览与纯终端标签）。没保存进项目的不写成已完成。 */
 export function deriveProjectSubsessions(input: {
   projectRoot: string;
   mainTabId?: string | null;
@@ -59,38 +68,25 @@ export function deriveProjectSubsessions(input: {
   );
 
   for (const ws of activeWorkspaces) {
-    const liveTab =
-      input.liveTabs.find(
-        (t) =>
-          !t.preview &&
-          !t.shell &&
-          t.tabId !== input.mainTabId &&
-          t.cwd &&
-          pathWithin(t.cwd, ws.worktreePath, isWindows),
-      ) ?? null;
-
-    if (liveTab) matchedTabIds.add(liveTab.tabId);
-
-    let status: ProjectSubsessionStatus = "review";
-    let statusLabel = "待审阅";
-    if (liveTab?.running) {
-      if (liveTab.attention === "confirm") {
-        status = "awaiting";
-        statusLabel = "等你确认";
-      } else {
-        status = "working";
-        statusLabel = "进行中";
-      }
-    } else if (liveTab) {
-      status = "review";
-      statusLabel = "已完成 · 可查看";
-    }
+    const tabs = input.liveTabs.filter(
+      (t) =>
+        isSubsessionTab(t) &&
+        t.tabId !== input.mainTabId &&
+        t.cwd &&
+        pathWithin(t.cwd, ws.worktreePath, isWindows),
+    );
+    for (const t of tabs) matchedTabIds.add(t.tabId);
+    const top = mostPressingTab(tabs);
+    const liveTab = top?.input ?? null;
+    const status = top?.state.kind ?? "idle";
+    const statusLabel = status === "idle" ? "未保存进项目 · 可查看" : top!.state.label;
 
     items.push({
       id: `ws:${pathKey(ws.worktreePath, isWindows) || ws.id}`,
       title: liveTab ? labelFromTabTitle(liveTab, ws.name) : ws.name,
       status,
       statusLabel,
+      statusDetail: top?.state.detail ?? null,
       tabId: liveTab?.tabId ?? null,
       worktreePath: ws.worktreePath,
       workspaceName: ws.name,
@@ -101,8 +97,7 @@ export function deriveProjectSubsessions(input: {
   // 同项目下用户另开的普通子对话标签（非主对话、非已配对工作区、非纯终端）
   for (const tab of input.liveTabs) {
     if (
-      tab.preview ||
-      tab.shell ||
+      !isSubsessionTab(tab) ||
       tab.tabId === input.mainTabId ||
       matchedTabIds.has(tab.tabId) ||
       !tab.cwd
@@ -114,23 +109,13 @@ export function deriveProjectSubsessions(input: {
     }
     if (!pathWithin(tab.cwd, projectRoot, isWindows)) continue;
 
-    let status: ProjectSubsessionStatus = "idle";
-    let statusLabel = "子对话";
-    if (tab.running) {
-      if (tab.attention === "confirm") {
-        status = "awaiting";
-        statusLabel = "等你确认";
-      } else {
-        status = "working";
-        statusLabel = "进行中";
-      }
-    }
-
+    const state = runTabState(tab);
     items.push({
       id: `tab:${tab.tabId}`,
       title: labelFromTabTitle(tab, "子对话"),
-      status,
-      statusLabel,
+      status: state.kind,
+      statusLabel: state.label,
+      statusDetail: state.detail,
       tabId: tab.tabId,
       worktreePath: null,
       workspaceName: null,

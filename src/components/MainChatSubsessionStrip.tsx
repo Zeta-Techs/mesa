@@ -8,6 +8,7 @@ import { isProjectMainKeyFor } from "../quick-chat";
 import { requestRightPaneModule } from "../right-pane";
 import { safeListen } from "../safe-listen";
 import { useAppStore } from "../store";
+import { requestResearchPaneTab } from "../use-research-checklist";
 import {
   deriveProjectSubsessions,
   deriveRevisitChoiceCopy,
@@ -16,7 +17,6 @@ import {
 } from "../main-chat-subsessions";
 import type { MainChatActionCardDto } from "../main-chat-actions";
 import type { WorkspaceDto } from "../types";
-import { requestResearchPaneTab } from "../use-research-checklist";
 import {
   compactPrimaryActionClass,
   primaryActionClass,
@@ -25,8 +25,8 @@ import {
 
 /**
  * 主对话时间线上方的实时子任务会话进度条：
- * - 仅在项目主对话且存在至少一个运行中/待确认/待审阅的子任务会话时显现（空闲零高度）；
- * - 真实反映进行中 / 等你确认 / 待审阅状态，支持一键「切去查看」或「进入审阅」。
+ * - 仅在项目主对话且存在至少一个子任务会话时显现（空闲零高度）；
+ * - 状态取自 runTabState：等你处理 / 进行中 / 本轮已答完 / 未保存进项目，没做完的不写成完成；支持一键「切去查看」或「进入审阅」。
  */
 export default function MainChatSubsessionStrip({
   cwd,
@@ -168,8 +168,8 @@ export default function MainChatSubsessionStrip({
 
   if (!isMainChat || items.length === 0) return null;
 
-  const activeCount = items.filter((i) => i.status === "working" || i.status === "awaiting").length;
-  const reviewCount = items.filter((i) => i.status === "review").length;
+  const awaitingCount = items.filter((i) => i.status === "awaiting").length;
+  const workingCount = items.filter((i) => i.status === "working").length;
 
   return (
     <div
@@ -196,8 +196,8 @@ export default function MainChatSubsessionStrip({
             </span>
           </button>
           <span className="ml-auto flex shrink-0 items-center gap-2 text-micro text-l3 tabular-nums">
-            {activeCount > 0 && <span className="text-cta-pill-text">{activeCount} 进行中</span>}
-            {reviewCount > 0 && <span className="text-ok-text">{reviewCount} 待审阅</span>}
+            {awaitingCount > 0 && <span className="text-warn-text">{awaitingCount} 等你处理</span>}
+            {workingCount > 0 && <span className="text-cta-pill-text">{workingCount} 进行中</span>}
           </span>
         </div>
 
@@ -209,9 +209,7 @@ export default function MainChatSubsessionStrip({
                   ? "bg-warn-text"
                   : item.status === "working"
                     ? "animate-pulse bg-cta"
-                    : item.status === "review"
-                      ? "bg-ok-text"
-                      : "bg-l4";
+                    : "bg-l4";
               return (
                 <div
                   key={item.id}
@@ -223,7 +221,9 @@ export default function MainChatSubsessionStrip({
                   <span className="min-w-0 flex-1 truncate font-medium text-l1" title={item.title}>
                     {item.title}
                   </span>
-                  <span className="shrink-0 text-micro text-l3">{item.statusLabel}</span>
+                  <span className="shrink-0 text-micro text-l3" title={item.statusDetail ?? undefined}>
+                    {item.statusLabel}
+                  </span>
                   <div className="flex shrink-0 items-center gap-1">
                     <button
                       type="button"
@@ -244,7 +244,7 @@ export default function MainChatSubsessionStrip({
                       <Columns2 size={11} className="mr-1 inline" aria-hidden="true" />
                       并排
                     </button>
-                    {item.canReview && item.status === "review" && (
+                    {item.canReview && (item.status === "answered" || item.status === "idle") && (
                       <button
                         type="button"
                         data-subsession-review={item.id}

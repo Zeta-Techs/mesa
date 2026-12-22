@@ -21,7 +21,7 @@ function makeWs(overrides: Partial<WorkspaceDto> & { name: string; worktreePath:
   };
 }
 
-test("deriveProjectSubsessions：按等你确认 → 进行中 → 待审阅 → 子对话排序，排除主对话/终端/已合入工作区", () => {
+test("deriveProjectSubsessions：按等你处理 → 进行中 → 其余排序，排除主对话/终端/已合入工作区", () => {
   const projectRoot = "C:\\Projects\\HER";
   const workspaces: WorkspaceDto[] = [
     makeWs({ name: "lit-search", repoPath: projectRoot, worktreePath: "C:\\Projects\\HER\\.ccode\\ws\\lit-search" }),
@@ -80,9 +80,43 @@ test("deriveProjectSubsessions：按等你确认 → 进行中 → 待审阅 →
     [
       ["文献精读", "awaiting", "等你确认", true],
       ["补充公式核对", "working", "进行中", false],
-      ["lit-search", "review", "待审阅", true],
+      ["lit-search", "idle", "未保存进项目 · 可查看", true],
     ],
   );
+});
+
+test("子任务状态：没做完、没起来、停着的都不写成完成；多个标签取最要紧的一个", () => {
+  const root = "/p";
+  const wt = "/p/.ccode/ws/notes";
+  const tab = (o: Partial<RunOverviewInput>): RunOverviewInput => ({
+    tabId: "t", title: "精读", agentId: "", model: "", cwd: wt, running: true, shell: false, attention: null, ...o,
+  });
+  const one = (...tabs: Partial<RunOverviewInput>[]) => {
+    const items = deriveProjectSubsessions({
+      projectRoot: root,
+      liveTabs: tabs.map((t, i) => tab({ tabId: `t${i}`, ...t })),
+      workspaces: [makeWs({ name: "notes", repoPath: root, worktreePath: wt })],
+    });
+    assert.equal(items.length, 1);
+    return [items[0].status, items[0].statusLabel, items[0].tabId];
+  };
+  const blocker = (kind: string) => ({ kind, text: `原因:${kind}`, phone: "notify" }) as RunOverviewInput["blocker"];
+
+  assert.deepEqual(one({ attention: "confirm" }), ["awaiting", "等你确认", "t0"]);
+  assert.deepEqual(one({ blocker: blocker("login") }), ["awaiting", "停在登录或密钥这一屏", "t0"]);
+  assert.deepEqual(one({ attention: "working", blocker: blocker("stalled") }), ["awaiting", "十分钟没有输出，可能卡住了", "t0"]);
+  assert.deepEqual(one({ running: false, blocker: blocker("launch_failed") }), ["awaiting", "没有启动成功", "t0"]);
+  assert.deepEqual(one({ running: false, shell: true, blocker: blocker("launch_failed") }), ["awaiting", "没有启动成功", "t0"]);
+  assert.deepEqual(one({ attention: "working" }), ["working", "进行中", "t0"]);
+  assert.deepEqual(one({ attention: "done", queuedCount: 2, queuePaused: true }), ["awaiting", "已暂停 · 2 条待发", "t0"]);
+  assert.deepEqual(one({ running: false, cutOff: true }), ["awaiting", "上次中断，未完成", "t0"]);
+  assert.deepEqual(one({ attention: "done" }), ["answered", "本轮已答完", "t0"]);
+  assert.deepEqual(one({ attention: "done", blocker: blocker("idle") }), ["answered", "本轮已答完", "t0"]);
+  assert.deepEqual(one({ running: false, attention: "done" }), ["idle", "未保存进项目 · 可查看", "t0"]);
+  assert.deepEqual(one(), ["idle", "未保存进项目 · 可查看", null]);
+
+  assert.deepEqual(one({ running: false }, { attention: "working" }, { attention: "confirm" }), ["awaiting", "等你确认", "t2"]);
+  assert.deepEqual(one({ running: false }, { attention: "working" }), ["working", "进行中", "t1"]);
 });
 
 test("deriveRevisitChoiceCopy：区分回访补充与返工，生成原对话继续与新开干净对话二选一文案", () => {
@@ -225,7 +259,11 @@ test("MainChatSubsessionStrip 与 MainChatRevisitChoiceActions：实时展示子
     const strip = doc.querySelector('[data-testid="main-chat-subsession-strip"]');
     assert.ok(strip, "有活跃/待审阅子任务会话时应在主对话顶部渲染紧凑进度条");
     assert.ok(strip.textContent?.includes("文献精读") && strip.textContent?.includes("进行中"));
-    assert.ok(strip.textContent?.includes("lit-search") && strip.textContent?.includes("待审阅"));
+    assert.ok(strip.textContent?.includes("lit-search") && strip.textContent?.includes("未保存进项目 · 可查看"));
+
+    assert.ok(!strip.textContent?.includes("待审阅"), "没有打开的标签不能算待审阅");
+    assert.equal(strip.querySelector(".bg-ok-text, .text-ok-text"), null, "没保存进项目不标绿");
+    assert.ok(strip.textContent?.includes("1 进行中") && !strip.textContent?.includes("等你处理"));
 
     // 点击「切去查看」聚焦文献精读标签
     const openNotesBtn = Array.from(strip.querySelectorAll("button")).find(
