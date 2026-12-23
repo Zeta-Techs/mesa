@@ -7,6 +7,7 @@ import {
   sessionIsInterrupted,
   tidySessionText,
   tidySessionTitle,
+  unwrapAttachedFiles,
   unwrapPromptTags,
 } from "../src/session-title.ts";
 
@@ -135,4 +136,11 @@ test("聊天中途校正标题只在第 3、第 8 句各一次", () => {
   assert.equal(autoTitleMilestone(7), 3);
   assert.equal(autoTitleMilestone(8), 8);
   assert.equal(autoTitleMilestone(40), 8);
+});
+
+test("Codex 带附件的首句：有正文用正文，看不到正文写附件名", () => {
+  const head = "# Files mentioned by the user: ## report.md: C:/work/report.md";
+  assert.equal(tidySessionText(`${head} ## My request for Codex: 核对第三章引用`), "核对第三章引用");
+  assert.equal(tidySessionText(head), "附件：report.md");
+  assert.equal(unwrapAttachedFiles("普通的一句话"), "普通的一句话");
 });

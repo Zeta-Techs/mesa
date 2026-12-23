@@ -200,7 +200,7 @@ const RANGES: { id: Range; label: string }[] = [
 /** 明细表费用列保持单行；金额过长时省略，完整值仍可通过悬浮查看。 */
 function CostText({ children }: { children: ReactNode }) {
   return (
-    <span className="inline-block max-w-full truncate whitespace-nowrap" title={typeof children === "string" ? children : undefined}>
+    <span className="inline-block max-w-full align-bottom truncate whitespace-nowrap" title={typeof children === "string" ? children : undefined}>
       {children}
     </span>
   );
@@ -581,7 +581,7 @@ function UsageChart({
         {hasData && !hd && (
           <span
             aria-hidden="true"
-            className="pointer-events-none absolute right-0 -translate-y-1/2 rounded-sm bg-strip/80 px-1 text-micro tabular-nums text-l4"
+            className="pointer-events-none absolute right-0 -translate-y-full rounded-sm bg-strip/80 px-1 text-micro tabular-nums text-l4"
             style={{ top: `${(midY / H) * 100}%` }}
           >
             {formatMid(peak / 2)}
@@ -804,7 +804,7 @@ function MultiAgentChart({
           <>
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute right-0 -translate-y-1/2 rounded-sm bg-strip/80 px-1 text-micro tabular-nums text-l4"
+              className="pointer-events-none absolute right-0 -translate-y-full rounded-sm bg-strip/80 px-1 text-micro tabular-nums text-l4"
               style={{ top: `${(midY / H) * 100}%` }}
             >
               {fmtVal(peak / 2)}
@@ -2314,13 +2314,13 @@ function DistList({
                   }}
                 />
               </span>
-              <span className="w-16 shrink-0 text-right font-mono text-xs tabular-nums text-l2">
+              <span className="w-16 shrink-0 text-right text-xs tabular-nums text-l2">
                 {compact(r.tokens)}
               </span>
-              <span className="w-12 shrink-0 text-right font-mono text-xs tabular-nums text-l3">
+              <span className="w-12 shrink-0 text-right text-xs tabular-nums text-l3">
                 {sharePctLabel(r.share)}
               </span>
-              <span className="w-20 max-w-20 shrink-0 overflow-hidden text-right font-mono text-xs tabular-nums text-l1">
+              <span className="w-20 max-w-20 shrink-0 overflow-hidden text-right text-xs tabular-nums text-l1">
                 {r.cost}
               </span>
             </>
@@ -3551,7 +3551,7 @@ export default function StatsPage({ visible }: { visible: boolean }) {
                 onClick={() => void copyDistTable()}
                 title="复制当前页签为表格（制表符分隔），可直接粘进 Excel / Numbers"
               >
-                <Copy size={13} strokeWidth={1.8} className="mr-1" aria-hidden="true" />
+                <Copy size={13} strokeWidth={1.8} aria-hidden="true" />
                 复制表格
               </button>
             </div>

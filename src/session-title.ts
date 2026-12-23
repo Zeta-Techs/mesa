@@ -79,10 +79,20 @@ export function replaceAbsFsPaths(text: string): string {
   });
 }
 
+/** Codex 带附件发送时，首句前面有一段「# Files mentioned by the user: ## 文件名: 路径 … ## My request for Codex: 正文」：
+ *  有正文就用正文；标题被截短、看不到正文时写「附件：文件名」 */
+export function unwrapAttachedFiles(text: string): string {
+  if (!/^#?\s*Files mentioned by the user:/i.test(text)) return text;
+  const request = /##\s*My request[^:]*:\s*([\s\S]+)$/i.exec(text)?.[1]?.trim();
+  if (request) return request;
+  const file = /##\s*([^:#]+)/.exec(text)?.[1]?.trim();
+  return file ? `附件：${file}` : text;
+}
+
 /** 去掉噪声后的首句；不够成标题则返回 null。 */
 export function tidySessionText(raw: string | null | undefined): string | null {
   if (!raw) return null;
-  let text = unwrapPromptTags(raw);
+  let text = unwrapAttachedFiles(unwrapPromptTags(raw));
   text = text.replace(urlRe(), " ").replace(interruptedRe(), " ");
   text = replaceAbsFsPaths(text);
   text = text.replace(/\s+/g, " ").trim();

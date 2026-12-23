@@ -2240,7 +2240,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                 onClick={() => setTreeOpen((v) => !v)}
                 aria-expanded={treeOpen}
                 title="按项目 / Agent 筛选范围"
-                className={`inline-flex h-7 min-w-[5.5rem] flex-[1_1_5.5rem] items-center gap-1 rounded-lg border border-field px-2 text-xs transition-colors ${
+                className={`inline-flex h-7 min-w-[6.5rem] flex-[1_1_6.5rem] items-center gap-1 rounded-lg border border-field px-2 text-xs transition-colors ${
                   filterChipLabel || treeOpen
                     ? "bg-seg-sel font-medium text-l1"
                     : "bg-strip/60 text-l2 hover:bg-hover hover:text-l1"
@@ -2767,7 +2767,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                     )}
                     {/* 右侧：平时相对时间，悬停换成操作（同一槽，不留空） */}
                     <span
-                      className={`shrink-0 font-mono text-micro text-l4 ${
+                      className={`shrink-0 tabular-nums text-micro text-l4 ${
                         selecting
                           ? ""
                           : "group-hover:hidden group-focus-within:hidden"
@@ -3197,7 +3197,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
                   </span>
                 )}
                 <span
-                  className="min-w-0 truncate font-mono text-l4"
+                  className="min-w-0 truncate tabular-nums text-l4"
                   title={
                     selected.tokenUsage
                       ? `${absTime(selected.updatedAt)} · ${fmtTokens(selected.tokenUsage)}`

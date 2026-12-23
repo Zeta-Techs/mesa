@@ -443,7 +443,7 @@ export default function ArtifactChecklist({
                 <OpenExternalHandle path={f.path} root={root} onError={setOpenError} />
                 <DragOutHandle path={f.path} />
               </span>
-              <span className="flex shrink-0 items-center gap-2 font-mono text-micro tabular-nums text-l4">
+              <span className="flex shrink-0 items-center gap-2 tabular-nums text-micro tabular-nums text-l4">
                 <span
                   className="md:group-hover/file:hidden group-focus-within/file:hidden"
                   title={absTime(f.modified)}

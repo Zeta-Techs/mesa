@@ -516,7 +516,7 @@ function RouteRow({
         {actions}
         {!blocked && latency && (
           <span
-            className={`w-12 shrink-0 text-right font-mono text-micro tabular-nums ${
+            className={`w-12 shrink-0 text-right text-micro tabular-nums ${
               (check.latencyMs ?? 0) >= 2500 ? "text-l3" : "text-l4"
             }`}
           >

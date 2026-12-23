@@ -5499,7 +5499,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                         className={`${ghostActionClass} gap-1`}
                       >
                         <Plus size={12} strokeWidth={2} aria-hidden="true" />
-                        <span>添加官方号</span>
+                        <span>官方账号</span>
                       </button>
                     ) : agent.id === "agy" ? (
                       // agy 官方只有一个登录位、没有多账号功能；Mesa 不代管它的登录令牌（2026-12-01 红线），在这说明白免得以为按钮丢了

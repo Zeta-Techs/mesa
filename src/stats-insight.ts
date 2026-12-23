@@ -1,6 +1,7 @@
 /** 统计页「花得快不快 / 钱花在哪」纯逻辑。
  *  环比、会话标题回落都走这里；SVG 与跳转留在 StatsPage。 */
 import { groupedMoney } from "./money-format.ts";
+import { replaceAbsFsPaths, stripTitleMarkdown, unwrapAttachedFiles } from "./session-title.ts";
 
 export interface TrendDay {
   day: string;
@@ -70,7 +71,7 @@ export function sessionDisplayTitle(opts: {
   const custom = opts.customTitle?.trim();
   if (custom) return custom;
   const scanned = opts.scannedTitle?.trim();
-  if (scanned) return scanned;
+  if (scanned) return replaceAbsFsPaths(stripTitleMarkdown(unwrapAttachedFiles(scanned)));
   return shortSessionId(opts.sessionId);
 }
 
