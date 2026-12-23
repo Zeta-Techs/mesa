@@ -5964,7 +5964,7 @@ select:focus-visible {
     radial-gradient(44% 36% at 74% 90%, rgb(139 92 246 / 0.13) 0%, transparent 68%);
   filter: blur(18px);
   opacity: 0.92;
-  animation: ccode-horizon-breathe 12s ease-in-out infinite alternate;
+  /* 保持静态：整屏 blur 叠无限缩放动画，会让 WebView2 丢掉整块画面、对话区反复变白 */
 }
 [data-theme$="-light"] .ccode-new-chat-horizon::before {
   background:
@@ -5972,10 +5972,6 @@ select:focus-visible {
     radial-gradient(42% 34% at 26% 92%, color-mix(in srgb, var(--color-mesa-amber) 10%, transparent) 0%, transparent 66%),
     radial-gradient(44% 36% at 74% 90%, rgb(124 58 237 / 0.08) 0%, transparent 68%);
   opacity: 0.85;
-}
-@keyframes ccode-horizon-breathe {
-  0% { transform: translate3d(0, 0, 0) scale(1); }
-  100% { transform: translate3d(0, -1.5%, 0) scale(1.03); }
 }
 
 /* 2. 新对话居中科研概览与热力图卡片（实底免叠重毛玻璃滤镜，切新会话首帧流畅不掉帧） */

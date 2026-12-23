@@ -318,6 +318,7 @@
   局部块要统一字号的做法：给容器定字号、让按钮继承（不要再给按钮单独标 `text-*`）。
 - **动效口径**：弹层入场 `ccode-pop`（150ms 只淡入，已绑在 `.ccode-float-surface` 上，弹层零额外接入；**2026-10-26 起不再缩放**——原 scale .98→1 以中心缩放，WKWebView 实测聊天「＋」菜单右侧提示字 150ms 里内缩 2.6px 再滑回，用户看到「后面的字符缩进一下」；退场 `ccode-pop-out` 同改只淡出。**文字浮层禁缩放入场**，要位移只平移整数像素外层；同日追加：Mac 上 `.ccode-float-surface` 设 `scrollbar-width: thin` 走系统原生浮层滚动条——自绘 6px 滚动条会在打开后才占宽，右侧字内缩 6px、截断多吃一个字）；
   遮罩入场 `ccode-fade`（120ms 透明度）；统一 `--ccode-motion-ease`，UI 反馈都在 200ms 内；`prefers-reduced-motion` 全局关闭。
+  **大面积 `filter: blur` 只能静止，禁叠常驻动画（2026-12-23）**：新对话光晕曾带 12s 呼吸缩放，Windows（WebView2）实测画面层反复丢失、整块对话区变白（内容其实还在），停掉动画即消失。
   **阅读区侧栏收起滑动（2026-10-14）**：`ccode-reader-panel`（200ms 负 margin 滑出 + visibility 参与过渡）——
   栏块常挂载、栏宽不变，Monaco/xterm 宿主零重排；重排类面板动画一律先问「内容是否逐帧重排」，
   重内容（编辑器/终端/canvas）只动外层占位、内容定宽，停稳后一次收口（PDF 侧配套停稳防抖）。
