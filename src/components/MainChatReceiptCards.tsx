@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { IS_WINDOWS } from "../hotkeys";
 import {
+  foldSettledReceipts,
   FOLLOWUP_ACTIVE_RECHECK_MS,
   FOLLOWUP_EVENT_DEBOUNCE_MS,
   deriveMainChatFollowupEvents,
@@ -833,7 +834,8 @@ export default function MainChatReceiptCards({
   );
 
   const visibleReceipts = useMemo(
-    () => receipts.filter((r) => !dismissedSeqs.has(r.seq)),
+    // 先收再过滤：关掉「已保存」这张卡时，收在里面的旧回执不会又冒出来
+    () => foldSettledReceipts(receipts, IS_WINDOWS).filter(({ entry }) => !dismissedSeqs.has(entry.seq)),
     [receipts, dismissedSeqs],
   );
 
@@ -904,7 +906,7 @@ export default function MainChatReceiptCards({
               onClick={() =>
                 setDismissedSeqs((prev) => {
                   const next = new Set(prev);
-                  for (const r of visibleReceipts) next.add(r.seq);
+                  for (const { entry } of visibleReceipts) next.add(entry.seq);
                   return next;
                 })
               }
@@ -916,7 +918,7 @@ export default function MainChatReceiptCards({
         )}
 
         {!listCollapsed &&
-          visibleReceipts.map((entry) => {
+          visibleReceipts.map(({ entry, earlier }) => {
             const cardCollapsed = collapsedSeqs.has(entry.seq);
             const verifyNote = verifyNotesBySeq[entry.seq];
             const badge = receiptBadgeLabel(entry);
@@ -1042,6 +1044,23 @@ export default function MainChatReceiptCards({
                         </span>
                       )}
                     </div>
+                    {earlier.length > 0 && (
+                      <details data-receipt-earlier={String(earlier.length)} className="text-micro text-l3">
+                        <summary className="w-fit cursor-pointer hover:text-l1">之前 {earlier.length} 条</summary>
+                        <ul className="mt-1 divide-y divide-hairline">
+                          {earlier.map((old) => (
+                            <li key={old.idempotencyKey} className="space-y-0.5 py-1.5">
+                              <p className="text-l2">
+                                <span className="tabular-nums text-l3">{formatReceiptClock(old.occurredAt)}</span>
+                                {" · "}
+                                {old.title}
+                              </p>
+                              {old.summary && <p className="break-words">{displayReceiptSummary(old.summary)}</p>}
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
                   </div>
                 )}
               </section>

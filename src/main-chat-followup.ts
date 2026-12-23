@@ -93,6 +93,46 @@ export interface MainChatReceiptDto {
   notifiedAt: string | null;
 }
 
+/** 保存成功后不用再处理的旧回执；等你回答、状态未知的仍要你看，不收 */
+const SETTLED_BY_SAVE: ReadonlySet<MainChatReceiptKind> = new Set([
+  "completed",
+  "review_ready",
+  "failed",
+  "conflict",
+  "adopted",
+  "adopt_partial",
+  "adopt_failed",
+]);
+
+export interface FoldedMainChatReceipt {
+  entry: MainChatReceiptDto;
+  /** 同一工作区里排在这次保存之前、已经了结的回执，按先后排列 */
+  earlier: MainChatReceiptDto[];
+}
+
+/** 同一工作区保存成功后，把它之前的回执收进最近一次「已保存」；保存之后新来的照常单列 */
+export function foldSettledReceipts(
+  receipts: readonly MainChatReceiptDto[],
+  isWindows = false,
+): FoldedMainChatReceipt[] {
+  const lastSaved = new Map<string, number>();
+  const keyOf = (r: MainChatReceiptDto) => (r.worktreePath ? pathKey(r.worktreePath, isWindows) : "");
+  for (const r of receipts) {
+    const key = keyOf(r);
+    if (r.kind === "adopted" && key) lastSaved.set(key, Math.max(lastSaved.get(key) ?? 0, r.seq));
+  }
+  const settledBy = (r: MainChatReceiptDto): number | null => {
+    const saved = lastSaved.get(keyOf(r));
+    return saved !== undefined && r.seq < saved && SETTLED_BY_SAVE.has(r.kind) ? saved : null;
+  };
+  return receipts
+    .filter((r) => settledBy(r) === null)
+    .map((entry) => ({
+      entry,
+      earlier: entry.kind === "adopted" ? receipts.filter((r) => settledBy(r) === entry.seq) : [],
+    }));
+}
+
 export interface MainChatReceiptListDto {
   entries: MainChatReceiptDto[];
   latestSeq: number;
