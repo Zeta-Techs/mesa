@@ -159,6 +159,7 @@
   0.5px**（App.css 覆写 border/divide；focus outline 不动）。**侧栏只保留全高竖分界 + 底部管理区一根横线**。**共享控件集中
   `PageFrame.tsx`**（primary/secondary/rowAction/ghostAction/field/searchField/hoverReveal + SegTabs + FoldMark），禁各页复制本地类；
   这组按钮样式自带图标与文字的间距（`gap-1`），调用处不再给图标补 `mr-*`；
+  原生 `<details>` 的折叠箭头由 App.css 统一画成 FoldMark 同款（`summary` 自带 `list-none` / `flex` 的除外），不再各处另画；
   一律用通用语义令牌。编辑器面走 `--color-editor-bg/fg/line`，Monaco 经 MutationObserver 随主题换肤。
 - **去线条化（v3.85，用户反馈「工作区界面有点线条化」）**：v3.35/v3.37 拆掉了描边与横线，但没解决**「带太多」这个结构问题**——
   拆完变成一堆等高细条，反而更像线。补三条硬规则：

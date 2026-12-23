@@ -2381,6 +2381,32 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   }
 }
 
+/* 原生折叠的实心三角换成 FoldMark 同款细箭头；自带箭头的（list-none / flex 布局）不动 */
+summary:not(.list-none, .flex, .inline-flex) {
+  list-style: none;
+}
+summary:not(.list-none, .flex, .inline-flex)::-webkit-details-marker {
+  display: none;
+}
+summary:not(.list-none, .flex, .inline-flex)::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
+  background: currentColor;
+  -webkit-mask: var(--ccode-fold-mark) center / 10px no-repeat;
+  mask: var(--ccode-fold-mark) center / 10px no-repeat;
+  transform: rotate(-90deg);
+  transition: transform 150ms;
+}
+details[open] > summary:not(.list-none, .flex, .inline-flex)::before {
+  transform: none;
+}
+summary {
+  --ccode-fold-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='%23000' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.75 4.25 6 8l3.25-3.75'/%3E%3C/svg%3E");
+}
+
 button {
   -webkit-tap-highlight-color: transparent;
 }
@@ -4141,8 +4167,7 @@ select:focus-visible {
 @container chat-host (max-width: 420px) {
   [data-composer-footer] { --composer-meta-rest: 12rem; gap: 4px; }
   [data-composer-footer] .ccode-meta-perm { display: none; }
-}
-/* 左缘问答刻度轨：栏宽够时圆点落在正文左侧留白里（起点 7px）；正文贴边时整条左移，圆点改走 16px 内边距，不压正文首字。
+}/* 左缘问答刻度轨：栏宽够时圆点落在正文左侧留白里（起点 7px）；正文贴边时整条左移，圆点改走 16px 内边距，不压正文首字。
    算式里的栏宽与下方 .ccode-chat-column 的基准档一致 */
 .ccode-outline-rail {
   margin-left: clamp(

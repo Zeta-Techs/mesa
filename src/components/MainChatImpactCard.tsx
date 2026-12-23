@@ -659,16 +659,13 @@ export default function MainChatImpactCard({
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro font-medium text-l2">
-                  Mesa
-                </span>
                 {(provenanceAudit.affectedAnchorIds.length > 0 || pendingVerifyCount > 0) && (
                   <span
                     data-testid="r27-provenance-audit-badge"
                     className="rounded bg-warn/45 px-1.5 py-0.5 text-micro text-warn-text"
-                    title="新材料到达仅生成待复核提示，已交付/已采纳正式稿件字节未被自动改写"
+                    title="有新材料，这些引用要重新核对出处；稿件没有自动改动"
                   >
-                    证据溯源：{pendingVerifyCount > 0 ? `${pendingVerifyCount} 处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处锚点受影响`}（原稿零自动改写）
+                    {pendingVerifyCount > 0 ? `${pendingVerifyCount} 处出处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处出处受影响`}
                   </span>
                 )}
                 <span className="rounded bg-warn/45 px-1.5 py-0.5 text-micro font-medium text-warn-text">
@@ -747,16 +744,13 @@ export default function MainChatImpactCard({
           >
             <div className="flex items-start justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro font-medium text-l2">
-                  Mesa
-                </span>
                 {(provenanceAudit.affectedAnchorIds.length > 0 || pendingVerifyCount > 0) && (
                   <span
                     data-testid="r27-provenance-audit-badge"
                     className="rounded bg-warn/45 px-1.5 py-0.5 text-micro text-warn-text"
-                    title="新材料到达仅生成待复核提示，已交付/已采纳正式稿件字节未被自动改写"
+                    title="有新材料，这些引用要重新核对出处；稿件没有自动改动"
                   >
-                    证据溯源：{pendingVerifyCount > 0 ? `${pendingVerifyCount} 处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处锚点受影响`}（原稿零自动改写）
+                    {pendingVerifyCount > 0 ? `${pendingVerifyCount} 处出处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处出处受影响`}
                   </span>
                 )}
                 <span className="inline-flex items-center gap-1 rounded bg-warn/50 px-1.5 py-0.5 text-micro font-medium text-warn-text">
@@ -808,25 +802,22 @@ export default function MainChatImpactCard({
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro font-medium text-l2">
-                  Mesa
-                </span>
                 {(provenanceAudit.affectedAnchorIds.length > 0 || pendingVerifyCount > 0) && (
                   <span
                     data-testid="r27-provenance-audit-badge"
                     className="rounded bg-warn/45 px-1.5 py-0.5 text-micro text-warn-text"
-                    title="新材料到达仅生成待复核提示，已交付/已采纳正式稿件字节未被自动改写"
+                    title="有新材料，这些引用要重新核对出处；稿件没有自动改动"
                   >
-                    证据溯源：{pendingVerifyCount > 0 ? `${pendingVerifyCount} 处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处锚点受影响`}（原稿零自动改写）
+                    {pendingVerifyCount > 0 ? `${pendingVerifyCount} 处出处待核对` : `${provenanceAudit.affectedAnchorIds.length} 处出处受影响`}
                   </span>
                 )}
-                <span className="inline-flex items-center gap-1 rounded bg-ok/40 px-1.5 py-0.5 text-micro font-medium text-ok-text">
+                <span
+                  className="inline-flex items-center gap-1 rounded bg-ok/40 px-1.5 py-0.5 text-micro font-medium text-ok-text"
+                  title={shortVer ? `对应版本 ${shortVer}` : undefined}
+                >
                   <GitCompareArrows size={11} aria-hidden="true" />
                   补料影响清单
                 </span>
-                {shortVer && (
-                  <span className="font-mono text-micro text-l3">· {shortVer}</span>
-                )}
               </div>
               <p
                 data-impact-headline="1"

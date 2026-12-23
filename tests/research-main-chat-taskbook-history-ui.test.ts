@@ -986,11 +986,13 @@ test("【T08b · A19】2 条模型额外边界采用 1 条忽略 1 条 → 撤�
     await ui.flush(5);
 
     const startedSec = ui.host.querySelector("[data-right-pane-taskbook='1']") as HTMLElement;
-    const stepSelect = startedSec.querySelector("select") as HTMLSelectElement;
-    if (stepSelect.value !== outlineStep.name) {
-      await ui.act(async () => {
-        setNativeInputValue(ui.w, stepSelect, outlineStep.name);
-      });
+    const stepSelect = startedSec.querySelector("[aria-label='选择任务书步骤']") as HTMLButtonElement;
+    if (stepSelect.textContent?.trim() !== outlineStep.name) {
+      await ui.act(async () => stepSelect.click());
+      const option = [...ui.w.document.querySelectorAll("[role='option']")].find(
+        (el) => el.textContent?.trim() === outlineStep.name,
+      ) as HTMLButtonElement;
+      await ui.act(async () => option.click());
       await ui.flush(5);
     }
 

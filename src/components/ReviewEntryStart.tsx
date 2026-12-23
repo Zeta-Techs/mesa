@@ -2,7 +2,7 @@ import { REVIEW_STAGE_LABEL, type ReviewEntryPlan, type ReviewEntryTask } from "
 import { joinRepoPath } from "../path-utils";
 import { MAX_MATERIALS } from "../consult";
 import type { ComposerSeed } from "./ChatComposer";
-import { primaryActionClass, quietActionClass } from "./PageFrame";
+import { MenuSelect, primaryActionClass, quietActionClass } from "./PageFrame";
 
 export default function ReviewEntryStart({
   plan,
@@ -52,14 +52,19 @@ export default function ReviewEntryStart({
         <div className="mt-2 rounded-lg border border-hairline bg-strip px-3 py-2 text-xs text-l2">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             {reviewTasks.length > 1 && (
-              <label className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 items-center gap-2">
                 <span className="shrink-0">接续任务</span>
-                <select className="min-w-0 rounded border border-field bg-raised px-1.5 py-0.5"
-                  value={selectedTaskId} onChange={(event) => onSelectTask(event.target.value)}>
-                  <option value="">按项目进度</option>
-                  {reviewTasks.map((task) => <option key={task.id} value={task.id}>{task.name}</option>)}
-                </select>
-              </label>
+                <MenuSelect
+                  aria-label="接续任务"
+                  className="w-40"
+                  value={selectedTaskId}
+                  onChange={onSelectTask}
+                  options={[
+                    { value: "", label: "按项目进度" },
+                    ...reviewTasks.map((task) => ({ value: task.id, label: task.name })),
+                  ]}
+                />
+              </div>
             )}
             <p className="min-w-0 flex-1 basis-40">
               {/* 下拉框已经写着选中的任务名，不再重复一遍 */}

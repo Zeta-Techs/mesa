@@ -612,7 +612,8 @@ export default function RightPaneOverview({
     if (activeDir.length <= 28) return activeDir;
     const sep = activeDir.includes("\\") ? "\\" : "/";
     const parts = activeDir.split(/[\\/]/).filter(Boolean);
-    return parts.length <= 2 ? activeDir : `${parts[0]}${sep}…${sep}${parts[parts.length - 1]}`;
+    // 留末两级：只留盘符和末级时，窄栏里会截成「C:\\…\\…」，看不出是哪个目录
+    return parts.length <= 2 ? activeDir : `…${sep}${parts.slice(-2).join(sep)}`;
   })();
 
   const showGitChanges = Boolean(

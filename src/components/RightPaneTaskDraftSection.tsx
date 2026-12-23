@@ -32,7 +32,14 @@ import { useStepKickoff } from "../use-step-kickoff";
 import ChatMarkdown from "./ChatMarkdown";
 import { confirmDialog } from "./ConfirmDialog";
 import KickoffHost from "./KickoffHost";
-import { primaryActionClass, secondaryActionClass } from "./PageFrame";
+import {
+  compactPrimaryActionClass,
+  iconActionClass,
+  inlineActionClass,
+  MenuSelect,
+  primaryActionClass,
+  secondaryActionClass,
+} from "./PageFrame";
 import TaskDraftConflictCompare from "./TaskDraftConflictCompare";
 import {
   TaskDraftProposalsHistoryPanel,
@@ -837,20 +844,15 @@ export default function RightPaneTaskDraftSection({
       <div className="flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex min-w-0 items-center gap-1.5">
           <FileText size={12} className="shrink-0 text-l3" aria-hidden="true" />
-          <span className="text-micro font-medium text-l2">任务书</span>
+          <span className="shrink-0 text-xs font-medium text-l2">任务书</span>
           {steps.length > 1 ? (
-            <select
+            <MenuSelect
               aria-label="选择任务书步骤"
               value={focusStep.name}
-              onChange={(e) => void handleStepSelect(e.target.value)}
-              className="max-w-[10.5rem] truncate rounded border border-field bg-canvas px-1.5 py-0.5 text-micro text-l1 focus:outline-none"
-            >
-              {steps.map((s) => (
-                <option key={s.name} value={s.name}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+              onChange={(name) => void handleStepSelect(name)}
+              className="w-44"
+              options={steps.map((s) => ({ value: s.name, label: s.name }))}
+            />
           ) : (
             <span className="truncate text-micro font-medium text-l1">{focusStep.name}</span>
           )}
@@ -864,7 +866,7 @@ export default function RightPaneTaskDraftSection({
             <button
               type="button"
               onClick={() => setExecutingExpanded((v) => !v)}
-              className="rounded border border-field bg-canvas px-1.5 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1"
+              className={inlineActionClass}
             >
               {executingExpanded ? "收起全文" : "展开全文"}
             </button>
@@ -872,42 +874,31 @@ export default function RightPaneTaskDraftSection({
         )}
 
         {!editSnap && effectiveTab === "draft" && (
-          <div className="flex flex-wrap items-center gap-1">
-            {canKickoffFocusStep && (
-              <button
-                type="button"
-                disabled={kickoff.startingIndex !== null}
-                onClick={() => void kickoff.openS07Choice({ stepName: focusStep.name })}
-                className="inline-flex items-center gap-1 rounded border border-cta-bd bg-cta/15 px-1.5 py-0.5 text-micro font-medium text-l1 hover:bg-cta/25 disabled:opacity-50"
-              >
-                <Play size={10} aria-hidden="true" />
-                开工
-              </button>
-            )}
+          <div className="ml-auto flex flex-wrap items-center gap-1">
             {onPrefillPrompt && (
               <button
                 type="button"
                 disabled={discussBusy}
                 onClick={() => void handleDiscussInMainChat()}
-                className="inline-flex items-center gap-1 rounded border border-field bg-canvas px-1.5 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1 disabled:opacity-50"
+                className={inlineActionClass}
               >
-                <MessageCircle size={10} aria-hidden="true" />
+                <MessageCircle size={12} aria-hidden="true" />
                 {discussBusy ? "准备中…" : "一起讨论"}
               </button>
             )}
             <button
               type="button"
               onClick={() => setExpanded((v) => !v)}
-              className="rounded border border-field bg-canvas px-1.5 py-0.5 text-micro text-l2 hover:bg-hover hover:text-l1"
+              className={inlineActionClass}
             >
               {expanded ? "收起全文" : "展开全文"}
             </button>
             <button
               type="button"
               onClick={() => void handleEnterEdit()}
-              className="inline-flex items-center gap-1 rounded border border-field bg-canvas px-1.5 py-0.5 text-micro font-medium text-l1 hover:bg-hover"
+              className={inlineActionClass}
             >
-              <Pencil size={10} aria-hidden="true" />
+              <Pencil size={12} aria-hidden="true" />
               编辑
             </button>
             <button
@@ -916,10 +907,21 @@ export default function RightPaneTaskDraftSection({
               title="刷新任务书与提议状态"
               disabled={loading}
               onClick={() => void loadDraftReadState(focusStep.name)}
-              className="inline-flex items-center rounded border border-field bg-canvas p-1 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
+              className={iconActionClass}
             >
-              <RefreshCw size={10} aria-hidden="true" />
+              <RefreshCw size={12} aria-hidden="true" />
             </button>
+            {canKickoffFocusStep && (
+              <button
+                type="button"
+                disabled={kickoff.startingIndex !== null}
+                onClick={() => void kickoff.openS07Choice({ stepName: focusStep.name })}
+                className={compactPrimaryActionClass}
+              >
+                <Play size={12} aria-hidden="true" />
+                开工
+              </button>
+            )}
           </div>
         )}
       </div>

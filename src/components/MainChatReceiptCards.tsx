@@ -188,7 +188,8 @@ function displayReceiptTitle(entry: MainChatReceiptDto, badge: string): string {
   if (shortTask && (title === exactBracketDup || title === `「${shortTask}」 ${badge}`)) {
     return shortTask;
   }
-  return title;
+  // 有版本号就不再跟短码；悬浮提示仍是完整标题
+  return title.replace(/( · v\d+) · [0-9a-f]{7,}$/, "$1");
 }
 
 function displayReceiptSummary(summary: string): string {

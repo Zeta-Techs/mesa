@@ -688,8 +688,8 @@ test("【T08a · A18】F1 右栏任务书阅读与两编辑器并发保存冲突
 
     const taskbookSec = ui.host.querySelector("[data-right-pane-taskbook='1']") as HTMLElement | null;
     assert.ok(taskbookSec, "右栏 tasks 内页必须挂载「任务书」区块");
-    const stepSelect = taskbookSec!.querySelector("select") as HTMLSelectElement;
-    assert.equal(stepSelect.value, outlineStep.name, "应自动聚焦第一个未开工步骤「综述大纲」");
+    const stepSelect = taskbookSec!.querySelector("[aria-label='选择任务书步骤']") as HTMLButtonElement;
+    assert.equal(stepSelect.textContent?.trim(), outlineStep.name, "应自动聚焦第一个未开工步骤「综述大纲」");
     assert.match(
       taskbookSec!.textContent ?? "",
       /尚未生成，点一起讨论或编辑时生成/,

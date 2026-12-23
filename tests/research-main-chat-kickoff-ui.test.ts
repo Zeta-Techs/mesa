@@ -1615,15 +1615,14 @@ test("【T09 · A21】同 tick 双击确认仅调 1 次 create_workspace；TASK.
       "开工成功后自动触发 T03 清单与右栏状态刷新",
     );
     // 右栏默认焦点自动推进到下一个未开工步骤（文献精读与笔记），切回已开工的「文献检索与筛选」即可见双版本标签且无「开工」按钮
-    const stepSel = ui.body.querySelector(
-      "[data-right-pane-taskbook='1'] select",
-    ) as HTMLSelectElement;
+    const stepSel = ui.body.querySelector("[aria-label='选择任务书步骤']") as HTMLButtonElement;
     assert.ok(stepSel);
-    assert.equal(stepSel.value, "文献精读与笔记", "第 1 步开工后右栏任务书焦点自动推进到第 2 步");
-    await ui.act(async () => {
-      stepSel.value = "文献检索与筛选";
-      stepSel.dispatchEvent(new ui.w.Event("change", { bubbles: true }));
-    });
+    assert.equal(stepSel.textContent?.trim(), "文献精读与笔记", "第 1 步开工后右栏任务书焦点自动推进到第 2 步");
+    await ui.act(async () => stepSel.click());
+    const searchOption = [...ui.w.document.querySelectorAll("[role='option']")].find(
+      (el) => el.textContent?.trim() === "文献检索与筛选",
+    ) as HTMLButtonElement;
+    await ui.act(async () => searchOption.click());
     await ui.flush();
     assert.ok(
       ui.body.querySelector("[data-taskbook-tabs='1']"),
