@@ -14,6 +14,7 @@ import { AGENTS } from "../types";
 import type { ImportPreviewDto, ImportReportDto } from "../types";
 import { Checkbox, fieldClass, primaryActionClass, rowActionClass, InlineNotice } from "./PageFrame";
 import { Modal } from "./Modal";
+import Select from "./Select";
 
 function agentLabel(id: string): string {
   return AGENTS.find((a) => a.id === id)?.label ?? id;
@@ -247,7 +248,7 @@ export default function SessionImportModal({
                     会话记的是另一台机器的渠道名。勾选后用本机连接写同名定义，桌面客户端才能打开。
                   </p>
                   {registerToClient && (
-                    <select
+                    <Select
                       className={`mt-1.5 w-full ${fieldClass}`}
                       value={registerBindingId}
                       onChange={(ev) => setRegisterBindingId(ev.target.value)}
@@ -258,7 +259,7 @@ export default function SessionImportModal({
                           {b.hasKey ? "" : "（无密钥）"}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   )}
                   {bindings.length === 0 && (
                     <p className="mt-1 text-micro text-l4">

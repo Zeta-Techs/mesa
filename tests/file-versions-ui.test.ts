@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { pickOption } from "./select-menu.ts";
 
 async function mount() {
   const calls: Array<{ command: string; args: Record<string, any> }> = [];
@@ -111,9 +112,9 @@ async function mount() {
     setExportError: (value: string | null) => { exportError = value; },
     body: () => document.body.textContent ?? "",
     button: (label: string) => [...document.querySelectorAll("button")].find((button) => button.textContent?.trim() === label)!,
-    setValue(element: HTMLInputElement | HTMLSelectElement, value: string) {
+    setValue(element: HTMLInputElement, value: string) {
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(element), "value")!.set!.call(element, value);
-      element.dispatchEvent(new dom.window.Event(element instanceof dom.window.HTMLSelectElement ? "change" : "input", { bubbles: true }));
+      element.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     },
     async cleanup() {
       await act(async () => root.unmount()); dom.window.close();
@@ -139,15 +140,15 @@ test("步骤卡只显示短入口并打开已有文件侧栏；不创建弹窗�
     await mounted.act(async () => mounted.root.render(mounted.createElement(mounted.FileVersionsPanel, { root: "/project", workspaceId: "step" })));
     assert.ok(mounted.document.querySelector('[data-preview="/project/outline.md"]'));
     assert.ok(!mounted.calls.some((call) => call.command === "file_version_update"));
-    const selected = mounted.document.querySelector<HTMLSelectElement>('select[aria-label="查看的版本"]')!;
-    await mounted.act(async () => mounted.setValue(selected, "new"));
+    const selected = mounted.document.querySelector<HTMLButtonElement>('button[aria-label="查看的版本"]')!;
+    await pickOption(mounted.act, selected, "new");
     assert.ok(mounted.document.querySelector('[data-preview="/cache/new/outline.md"]'));
     await mounted.act(async () => mounted.button("更多").click());
     await mounted.act(async () => mounted.button("保留后续版本").click());
     assert.equal(mounted.calls.find((call) => call.command === "file_version_update")?.args.action, "track");
-    await mounted.act(async () => mounted.setValue(mounted.document.querySelector<HTMLSelectElement>('select[aria-label="查看的版本"]')!, "new"));
-    const compare = mounted.document.querySelector<HTMLSelectElement>('select[aria-label="比较的版本"]')!;
-    await mounted.act(async () => mounted.setValue(compare, "old"));
+    await pickOption(mounted.act, mounted.document.querySelector<HTMLButtonElement>('button[aria-label="查看的版本"]')!, "new");
+    const compare = mounted.document.querySelector<HTMLButtonElement>('button[aria-label="比较的版本"]')!;
+    await pickOption(mounted.act, compare, "old");
     assert.match(mounted.body(), /- old paragraph/); assert.match(mounted.body(), /\+ new paragraph/);
     await mounted.act(async () => mounted.button("另存为副本…").click());
     assert.equal(mounted.document.querySelector('input[aria-label="副本路径"]'), null);
@@ -165,7 +166,7 @@ test("文件选择复用聊天文件树，按目录展开且只显示文件名�
   mounted.files.push({ path: "manuscript/draft.md", exists: true, tracked: false, versions: [] });
   try {
     await mounted.act(async () => mounted.root.render(mounted.createElement(mounted.FileVersionsPanel, { root: "/project", workspaceId: "step" })));
-    assert.equal(mounted.document.querySelector('select[aria-label="选择文件"]'), null);
+    assert.equal(mounted.document.querySelector('button[aria-label="选择文件"]'), null);
     const tree = mounted.document.querySelector('[role="tree"][aria-label="版本文件树"]')!;
     assert.ok(tree);
     assert.ok(tree.querySelector('[role="treeitem"][aria-label="notes"]'));
@@ -221,8 +222,8 @@ test("版本工具栏仅保留版本选择与主要操作，菜单脱离裁切�
     assert.equal(mounted.document.querySelector('[role="menu"]'), null);
     assert.ok(mounted.document.querySelector('input[aria-label="版本备注"]'));
     await mounted.act(async () => mounted.button("取消").click());
-    const selected = mounted.document.querySelector<HTMLSelectElement>('select[aria-label="查看的版本"]')!;
-    await mounted.act(async () => mounted.setValue(selected, "old"));
+    const selected = mounted.document.querySelector<HTMLButtonElement>('button[aria-label="查看的版本"]')!;
+    await pickOption(mounted.act, selected, "old");
     const exportButton = mounted.button("另存为副本…");
     assert.ok(exportButton && !exportButton.disabled);
     assert.equal(exportButton.closest('[role="menu"]'), null);
@@ -237,7 +238,7 @@ test("系统另存取消不报成功、不写版本或触发流程，失败保�
   const mounted = await mount(); mounted.setExportTarget(null);
   try {
     await mounted.act(async () => mounted.root.render(mounted.createElement(mounted.FileVersionsPanel, { root: "/project", path: "/project/outline.md" })));
-    await mounted.act(async () => mounted.setValue(mounted.document.querySelector<HTMLSelectElement>('select[aria-label="查看的版本"]')!, "old"));
+    await pickOption(mounted.act, mounted.document.querySelector<HTMLButtonElement>('button[aria-label="查看的版本"]')!, "old");
     await mounted.act(async () => mounted.button("另存为副本…").click());
     assert.doesNotMatch(mounted.body(), /已另存/);
     assert.ok(mounted.document.querySelector('[data-preview="/cache/old/outline.md"]'));
@@ -259,7 +260,7 @@ test("一份旧版即可和现稿比较，左右标清，可刷新或退出，�
   const mounted = await mount(); mounted.file.versions = mounted.file.versions.slice(0, 1);
   try {
     await mounted.act(async () => mounted.root.render(mounted.createElement(mounted.FileVersionsPanel, { root: "/project", path: "/project/outline.md" })));
-    await mounted.act(async () => mounted.setValue(mounted.document.querySelector<HTMLSelectElement>('select[aria-label="查看的版本"]')!, "new"));
+    await pickOption(mounted.act, mounted.document.querySelector<HTMLButtonElement>('button[aria-label="查看的版本"]')!, "new");
     assert.ok(mounted.button("和现稿比较"));
     await mounted.act(async () => mounted.button("和现稿比较").click());
     assert.deepEqual(mounted.calls.find((call) => call.command === "file_version_compare")?.args, { root: "/project", from: "new", to: null, image: false });
@@ -277,7 +278,7 @@ test("图片比较使用成对冻结图片，不把现稿写成新版本", async
   for (const version of mounted.file.versions) version.path = "figure.png";
   try {
     await mounted.act(async () => mounted.root.render(mounted.createElement(mounted.FileVersionsPanel, { root: "/project", path: "/project/figure.png" })));
-    await mounted.act(async () => mounted.setValue(mounted.document.querySelector<HTMLSelectElement>('select[aria-label="查看的版本"]')!, "old"));
+    await pickOption(mounted.act, mounted.document.querySelector<HTMLButtonElement>('button[aria-label="查看的版本"]')!, "old");
     await mounted.act(async () => mounted.button("和现稿比较").click());
     assert.ok(mounted.document.querySelector('[data-image-before="/cache/before.png"][data-image-after="/cache/after.png"]'));
     assert.deepEqual(mounted.calls.find((call) => call.command === "file_version_compare")?.args, { root: "/project", from: "old", to: null, image: true });
@@ -288,10 +289,10 @@ test("切换保留或修改备注刷新索引时保留正在查看与对照的�
   const mounted = await mount();
   try {
     await mounted.act(async () => mounted.root.render(mounted.createElement(mounted.FileVersionsPanel, { root: "/project", path: "/project/outline.md" })));
-    const selected = () => mounted.document.querySelector<HTMLSelectElement>('select[aria-label="查看的版本"]')!;
-    await mounted.act(async () => mounted.setValue(selected(), "new"));
-    const compare = () => mounted.document.querySelector<HTMLSelectElement>('select[aria-label="比较的版本"]')!;
-    await mounted.act(async () => mounted.setValue(compare(), "old"));
+    const selected = () => mounted.document.querySelector<HTMLButtonElement>('button[aria-label="查看的版本"]')!;
+    await pickOption(mounted.act, selected(), "new");
+    const compare = () => mounted.document.querySelector<HTMLButtonElement>('button[aria-label="比较的版本"]')!;
+    await pickOption(mounted.act, compare(), "old");
     assert.equal(selected().value, "new");
     assert.equal(compare().value, "old");
     await mounted.act(async () => mounted.button("更多").click());

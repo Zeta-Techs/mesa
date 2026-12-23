@@ -37,6 +37,7 @@ import {
   NoticeBar,
   secondaryActionClass,
 } from "./PageFrame";
+import Select from "./Select";
 
 export interface TeamActionModalProps {
   action: TeamIndependentActionKind;
@@ -231,7 +232,7 @@ function TemporaryTeamUseModal({
           <>
             <label className="block space-y-1">
               <span className="text-micro font-medium text-l3">用于哪个已有项目</span>
-              <select
+              <Select
                 data-testid="temp-use-project-select"
                 aria-label="选择临时使用的目标项目"
                 value={selectedPath}
@@ -244,7 +245,7 @@ function TemporaryTeamUseModal({
                     {p.name}（{p.path}）
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
 
             {inventoryError && <InlineNotice tone="warn">{inventoryError}</InlineNotice>}
@@ -484,7 +485,7 @@ function SaveRolesToProjectModal({
             <div className="flex flex-wrap items-end justify-between gap-2">
               <label className="min-w-0 flex-1 space-y-1">
                 <span className="text-micro font-medium text-l3">保存到哪个项目</span>
-                <select
+                <Select
                   data-testid="save-roles-project-select"
                   aria-label="选择保存岗位的目标项目"
                   value={selectedPath}
@@ -496,7 +497,7 @@ function SaveRolesToProjectModal({
                       {p.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               <span className="pb-1.5 text-micro text-l3">
                 当前项目席位：{existingExperts.length} / {MAX_PROJECT_EXPERTS}
@@ -688,7 +689,7 @@ function FlowTemplateCompareModal({
             {projects.length > 0 && (
               <label className="block space-y-1">
                 <span className="text-micro font-medium text-l3">目标项目</span>
-                <select
+                <Select
                   data-testid="change-flow-project-select"
                   aria-label="选择要变更研究流程的项目"
                   value={selectedPath}
@@ -700,7 +701,7 @@ function FlowTemplateCompareModal({
                       {p.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
 

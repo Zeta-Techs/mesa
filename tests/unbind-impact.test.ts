@@ -117,6 +117,7 @@ test("R15 UI（V15A / V15B）：协作桌费用拆账浮层与网关删除影响
               export const dangerActionClass = "btn-danger";
               export const primaryActionClass = "btn-primary";
               export const quietActionClass = "btn-quiet";
+              export const MenuSelect = () => null;
             `,
           };
           b.onResolve({ filter: /.*/ }, (args) =>

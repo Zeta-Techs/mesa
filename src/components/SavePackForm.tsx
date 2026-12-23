@@ -10,6 +10,7 @@ import {
 import { mergeStepParams, nextParamKey, PARAM_KIND_LABEL, paramValueProblem, parameterize } from "../task-packs";
 import { issueLine, splitIssues } from "../task-pack-author";
 import type { PackIssueDto, ProjectStepDto, StepParamDto, TaskPackDto } from "../types";
+import Select from "./Select";
 
 /**
  * 另存为我的任务（任务包第一期，2026-11-03）：选这条流程里的一步或几步，把每次会变的值（期刊名、阈值、数据目录）改成参数，
@@ -208,7 +209,7 @@ export default function SavePackForm({
               onChange={(e) => setParam(i, { value: e.target.value })}
               placeholder="简报里的原文，如 Nature"
             />
-            <select
+            <Select
               className={`${compactFieldClass} w-20 shrink-0`}
               value={p.kind ?? ""}
               aria-label="参数类型"
@@ -220,7 +221,7 @@ export default function SavePackForm({
                   {label}
                 </option>
               ))}
-            </select>
+            </Select>
             <span
               className={`w-20 shrink-0 ${p.value.trim() && !preview.hits[p.key] && !(chosen.some((s) => (s.params ?? []).some((x) => x.key === p.key))) ? "text-warn-text" : "text-l4"}`}
             >

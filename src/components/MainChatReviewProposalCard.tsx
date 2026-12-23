@@ -20,6 +20,7 @@ import type { ManualReviewPreviewDto } from "../review-launch-guard";
 import { selectHiddenProfiles, useAppStore } from "../store";
 import AutoCollabAuthorizationForm from "./AutoCollabAuthorizationForm";
 import { InlineNotice, primaryActionClass, quietActionClass } from "./PageFrame";
+import Select from "./Select";
 
 export default function MainChatReviewProposalCard({
   card,
@@ -188,7 +189,7 @@ export default function MainChatReviewProposalCard({
           >
             <span className="truncate font-medium text-l1">{seat.alias}</span>
             {usableProfiles.length > 0 ? (
-              <select
+              <Select
                 aria-label={`选择 ${seat.alias} 连接`}
                 value={profile ? profile.id : ""}
                 onChange={(e) => handleSeatProfileChange(seat.id, e.target.value)}
@@ -200,19 +201,19 @@ export default function MainChatReviewProposalCard({
                     {p.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             ) : (
               <span className="truncate font-mono text-l3">
                 待选择连接
               </span>
             )}
             {profile && models.length > 0 && (
-              <select aria-label={`选择 ${seat.alias} 模型`} value={models.includes(seat.model) ? seat.model : ""}
+              <Select aria-label={`选择 ${seat.alias} 模型`} value={models.includes(seat.model) ? seat.model : ""}
                 onChange={(event) => handleSeatProfileChange(seat.id, profile.id, event.target.value)}
                 className="max-w-[10rem] truncate rounded border border-field bg-canvas px-1.5 py-0.5 text-micro text-l2 outline-none">
                 <option value="" disabled>选择模型</option>
                 {models.map((model) => <option key={model} value={model}>{model}</option>)}
-              </select>
+              </Select>
             )}
           </div>
           );

@@ -5,6 +5,7 @@ import { formatRuleTargetLine, type RememberRuleResultDto } from "../reviewer";
 import type { TaskPackDto } from "../types";
 import { toast } from "../toast";
 import { compactPrimaryActionClass, fieldClass, ghostActionClass } from "./PageFrame";
+import Select from "./Select";
 
 /**
  * §7.7「记住你的口径」长期要求沉淀卡（含拍板第 63 条「也记进我的任务」）：
@@ -125,7 +126,7 @@ export default function RememberRuleCard({
               <span>也记进我的任务</span>
             </label>
             {alsoPack && (
-              <select
+              <Select
                 aria-label="选择要同步写入的我的任务"
                 value={selectedPackId}
                 onChange={(e) => setSelectedPackId(e.target.value)}
@@ -136,7 +137,7 @@ export default function RememberRuleCard({
                     {p.name} · {stepName}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
           </>
         ) : (

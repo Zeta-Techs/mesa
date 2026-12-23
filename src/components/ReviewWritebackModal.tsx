@@ -27,6 +27,7 @@ import { useAppStore } from "../store";
 import { notifyTaskDraftChanged } from "../task-draft-ops";
 import { Modal } from "./Modal";
 import { TaskDraftSideBySideTable } from "./TaskDraftConflictCompare";
+import Select from "./Select";
 
 function opLabel(op: string): string {
   if (op === "add") return "新增";
@@ -573,7 +574,7 @@ export default function ReviewWritebackModal({
                             </label>
                             <label className="space-y-0.5 sm:col-span-4">
                               <span className="block text-micro text-l3">操作方式</span>
-                              <select
+                              <Select
                                 data-writeback-edit-op={item.suggestionId}
                                 value={draft.op}
                                 onChange={(e) =>
@@ -588,7 +589,7 @@ export default function ReviewWritebackModal({
                                 <option value="replace">替换（replace）</option>
                                 <option value="add">新增（add）</option>
                                 <option value="remove">删除（remove）</option>
-                              </select>
+                              </Select>
                             </label>
                           </div>
 

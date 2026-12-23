@@ -22,6 +22,7 @@ import {
   type DeskPendingDelivery,
   type DeskPendingQuestion,
 } from "../collab-desk";
+import Select from "./Select";
 
 export interface DeskPeerOption {
   tabId: string;
@@ -249,7 +250,7 @@ export default function CollabDeskPaneHead({
 
         {/* 切换该栏承载哪段已开对话（与昵称同名且无可切标签时隐藏，告别「Agy Agy」） */}
         {showTabSelect ? (
-          <select
+          <Select
             value={tabId}
             onChange={(e) => onSelectTab(e.target.value)}
             aria-label={`切换第 ${paneIndex + 1} 栏对话`}
@@ -263,7 +264,7 @@ export default function CollabDeskPaneHead({
                 {other.id === tabId && !titleDiffers ? "切换对话…" : other.title}
               </option>
             ))}
-          </select>
+          </Select>
         ) : (
           <div className="min-w-0 flex-1" />
         )}

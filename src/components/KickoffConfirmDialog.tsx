@@ -88,6 +88,7 @@ import type {
   SkillDto,
   WorkspaceDto,
 } from "../types";
+import Select from "./Select";
 
 /** 弹层一行「标签 | 内容」：读入、产出、执行、思考档、技能、权限、任务书同列对齐
  *  （2026-10-17 用户截图：原先每块标签各占一行、间距各异，读不出结构）。
@@ -1141,7 +1142,7 @@ export default function KickoffConfirmDialog({
         {(() => {
           const effortSelect =
             launch && effortInjectable ? (
-              <select
+              <Select
                 className="h-6 shrink-0 rounded-md border border-field bg-canvas px-1 text-micro text-l2 outline-none focus:border-l4"
                 value={kickEffort}
                 onChange={(e) => { effortTouchedRef.current = true; setKickEffort(e.target.value); }}
@@ -1154,7 +1155,7 @@ export default function KickoffConfirmDialog({
                     思考档 {lv}
                   </option>
                 ))}
-              </select>
+              </Select>
             ) : null;
           return (
         <KickoffRow label="执行" title="这一步用哪家 AI、哪条连接、哪个模型、什么思考档">
@@ -1201,7 +1202,7 @@ export default function KickoffConfirmDialog({
             <div className="grid grid-cols-3 gap-1.5">
               <label className="min-w-0 text-micro text-l4">
                 Agent
-                <select
+                <Select
                   className={`${compactFieldClass} mt-0.5 w-full`}
                   value={agentId}
                   onChange={(e) => { launchTouchedRef.current = true; setAgentId(e.target.value); }}
@@ -1218,11 +1219,11 @@ export default function KickoffConfirmDialog({
                         {!installed.has(a.id) ? "（未安装）" : ""}
                       </option>
                     ))}
-                </select>
+                </Select>
               </label>
               <label className="min-w-0 text-micro text-l4">
                 连接
-                <select
+                <Select
                   className={`${compactFieldClass} mt-0.5 w-full`}
                   value={profileId}
                   onChange={(e) => { launchTouchedRef.current = true; setProfileId(e.target.value); }}
@@ -1236,11 +1237,11 @@ export default function KickoffConfirmDialog({
                       </option>
                     ))
                   )}
-                </select>
+                </Select>
               </label>
               <label className="min-w-0 text-micro text-l4">
                 模型
-                <select
+                <Select
                   className={`${compactFieldClass} mt-0.5 w-full`}
                   value={model}
                   onChange={(e) => { launchTouchedRef.current = true; setModel(e.target.value); }}
@@ -1256,7 +1257,7 @@ export default function KickoffConfirmDialog({
                       {m || "默认"}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">

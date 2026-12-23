@@ -1,5 +1,6 @@
 import { paramValueProblem } from "../task-packs";
 import type { StepParamDto } from "../types";
+import Select from "./Select";
 
 /**
  * 任务包参数的一格（2026-11-04 补齐类型）：按类型给控件——下拉 / 数字 / 是否 / 项目内文件夹或文件（相对路径），
@@ -24,22 +25,22 @@ export default function PackParamInput({
   let control;
   if (!kind && param.options.length > 0) {
     control = (
-      <select className={`${fieldClass} w-full`} value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select className={`${fieldClass} w-full`} value={value} onChange={(e) => onChange(e.target.value)}>
         {allowUnlisted && !param.options.includes(value) && <option value={value}>{value || "（未填）"}</option>}
         {param.options.map((o) => (
           <option key={o} value={o}>
             {o}
           </option>
         ))}
-      </select>
+      </Select>
     );
   } else if (kind === "bool") {
     control = (
-      <select className={`${fieldClass} w-full`} value={value} onChange={(e) => onChange(e.target.value)}>
+      <Select className={`${fieldClass} w-full`} value={value} onChange={(e) => onChange(e.target.value)}>
         <option value="">（未填）</option>
         <option value="是">是</option>
         <option value="否">否</option>
-      </select>
+      </Select>
     );
   } else {
     control = (

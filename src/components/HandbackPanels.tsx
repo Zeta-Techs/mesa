@@ -26,6 +26,7 @@ import {
   type PermissionsSummary,
 } from "../handback-files";
 import { InlineNotice } from "./PageFrame";
+import Select from "./Select";
 
 export type { PermissionsSummary, DeclarationsSummary };
 
@@ -414,7 +415,7 @@ export function FigurePermissionsPanel({
                     {group.selfDrawn ? (
                       <span className="shrink-0 px-1.5 py-0.5 text-micro text-l4">无需申请</span>
                     ) : (
-                      <select
+                      <Select
                         value={status}
                         disabled={file.saving}
                         onChange={(event) => void setStatus(group, event.target.value)}
@@ -427,7 +428,7 @@ export function FigurePermissionsPanel({
                             {s}
                           </option>
                         ))}
-                      </select>
+                      </Select>
                     )}
                   </div>
                 </div>

@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
 import { decisionGate, formatDecisionAnswer, parseDecisions } from "../src/step-decisions.ts";
+import { SELECT, pickOption } from "./select-menu.ts";
 
 // Render the actual decision UI; stub host boundaries, not decision controls or persistence logic.
 test("手写依据 UI：不提供默认批准，保存原文与依据后才满足开工决定", async () => {
@@ -79,11 +80,7 @@ test("手写依据 UI：不提供默认批准，保存原文与依据后才满�
     await act(async () => buttons().find((b) => b.textContent?.startsWith("直接选择"))!.click());
     await act(async () => button("写一句…").click());
     assert.ok(button("记下").disabled, "没有填写不得提交空答案");
-    const status = host.querySelector<HTMLSelectElement>("select")!;
-    await act(async () => {
-      status.value = "approve";
-      status.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-    });
+    await pickOption(act, host.querySelector(SELECT)!, "approve");
     const input = host.querySelector<HTMLInputElement>('input[placeholder="例如：按已精读笔记写，没全文的只写到摘要"]')!;
     const answer = "批准 design-v3 的范围 A；伦理许可 E-1，证据见人工评阅记录";
     await act(async () => {

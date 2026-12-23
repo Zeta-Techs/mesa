@@ -11,6 +11,7 @@ import {
   type SkillTargetReceiptDto,
 } from "../skill-install";
 import { AGENTS } from "../types";
+import Select from "./Select";
 
 function agentLabelOf(agentId: string): string {
   return AGENTS.find((a) => a.id === agentId)?.label ?? agentId;
@@ -153,7 +154,7 @@ export function SkillImportPreviewPanel({
                 {cand.conflictKind === "library_conflict" && (
                   <div className="flex flex-wrap items-center gap-2 border-t border-hairline pt-1.5 text-micro">
                     <span className="text-l3">同名处理：</span>
-                    <select
+                    <Select
                       aria-label={`${cand.name} 同名冲突策略`}
                       value={choice}
                       onChange={(e) =>
@@ -164,7 +165,7 @@ export function SkillImportPreviewPanel({
                       <option value="skip">保留库内现有内容（跳过）</option>
                       <option value="rename">另存为新名称</option>
                       <option value="overwrite">备份旧版后覆盖库内受管项</option>
-                    </select>
+                    </Select>
                     {choice === "rename" && (
                       <input
                         aria-label={`${cand.name} 另存名称`}

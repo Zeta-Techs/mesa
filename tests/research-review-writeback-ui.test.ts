@@ -38,6 +38,7 @@ import {
   type ReviewWritebackItemPreviewDto,
   type ReviewWritebackPreviewDto,
 } from "../src/independent-review.ts";
+import { pickOption } from "./select-menu.ts";
 
 const TAURI_STUB = `
   export async function invoke(cmd, args = {}) {
@@ -1167,15 +1168,13 @@ async function withDom(
 
 function setControlValue(
   w: Window & typeof globalThis,
-  el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement,
+  el: HTMLInputElement | HTMLTextAreaElement,
   val: string,
 ) {
   const proto =
     el instanceof w.HTMLTextAreaElement
       ? w.HTMLTextAreaElement.prototype
-      : el instanceof w.HTMLSelectElement
-        ? w.HTMLSelectElement.prototype
-        : w.HTMLInputElement.prototype;
+      : w.HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
   setter?.call(el, val);
   el.dispatchEvent(new w.Event("input", { bubbles: true }));
@@ -1313,7 +1312,7 @@ test("A36 + 预览后被改 + 非正式意见不解析 + 不针对任务书 + �
       });
       await flush(4);
 
-      const targetSelect = doc.querySelector("[data-review-target-step-select='1']") as HTMLSelectElement;
+      const targetSelect = doc.querySelector("[data-review-target-step-select='1']") as HTMLButtonElement;
       assert.ok(targetSelect, "独立会审弹窗应展示目标任务书选择器");
       assert.equal(targetSelect.value, "文献检索", "默认绑定当前步骤「文献检索」任务书");
 
@@ -1655,10 +1654,8 @@ test("A36 + 预览后被改 + 非正式意见不解析 + 不针对任务书 + �
 
       const targetSelect2 = doc.querySelector(
         "[data-review-target-step-select='1']",
-      ) as HTMLSelectElement;
-      await act(async () => {
-        setControlValue(w, targetSelect2, "");
-      });
+      ) as HTMLButtonElement;
+      await pickOption(act, targetSelect2, "");
       const qInput2 = doc.querySelector("[data-review-question-input='1']") as HTMLTextAreaElement;
       await act(async () => {
         setControlValue(w, qInput2, "自由讨论综述引言的叙事切入角度（不针对具体任务书）");

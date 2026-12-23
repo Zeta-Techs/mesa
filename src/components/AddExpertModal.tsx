@@ -39,6 +39,7 @@ import {
   rowActionClass,
   secondaryActionClass,
 } from "./PageFrame";
+import Select from "./Select";
 
 type TabMode = "builtin" | "draft" | "import";
 
@@ -744,7 +745,7 @@ export default function AddExpertModal({
                     <div className="flex flex-wrap items-center gap-2">
                       <label className="flex items-center gap-1.5 text-l3">
                         <span>预览 Agent</span>
-                        <select
+                        <Select
                           data-testid="dual-role-agent-select"
                           value={previewAgentId}
                           onChange={(e) => setPreviewAgentId(e.target.value)}
@@ -755,11 +756,11 @@ export default function AddExpertModal({
                               {a.label}
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                       <label className="flex items-center gap-1.5 text-l3">
                         <span>对照职责</span>
-                        <select
+                        <Select
                           data-testid="dual-role-compare-select"
                           value={secondaryRole.id}
                           onChange={(e) => setCompareRoleId(e.target.value)}
@@ -770,7 +771,7 @@ export default function AddExpertModal({
                               {c.name}（{c.role === "specialist" ? "隔离写入" : "只读"}）
                             </option>
                           ))}
-                        </select>
+                        </Select>
                       </label>
                     </div>
                     {dualRolePreview.correlationNotice && (
@@ -886,7 +887,7 @@ export default function AddExpertModal({
                       为导入角色指定本机连接（预设不携带原连接与授权 · 版本{" "}
                       <code className="font-mono">{importBindingPlan.versionDigest}</code>）
                     </span>
-                    <select
+                    <Select
                       data-testid="import-expert-local-profile-select"
                       aria-label="选择导入角色的本机连接"
                       value={importPickedProfileId}
@@ -900,7 +901,7 @@ export default function AddExpertModal({
                           {conn.models[0] ? ` · ${conn.models[0]}` : ""}）
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                 )}
                 <div className="flex justify-end">

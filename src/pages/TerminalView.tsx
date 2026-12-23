@@ -356,6 +356,7 @@ import { watchDevicePixelRatio } from "../device-pixel-ratio";
 import { pollEvery } from "../polling";
 import { memoWithLatestFunctions } from "../stable-props";
 import { petSpeaksInstead, readPetDnd } from "../desk-pet";
+import Select from "../components/Select";
 
 // 每个标签的聊天层 / 状态栏都在本页一起画，回调是内联闭包：换成转发到最新闭包的固定函数后，
 // 别的标签实时预览出一行字不再带着这个标签的整段对话重画（stable-props.ts）
@@ -9147,7 +9148,7 @@ export const TerminalView = memo(function TerminalView({
             </span>
             {connIssue.alternatives.length > 0 ? (
               <span className="flex shrink-0 items-center gap-1">
-                <select
+                <Select
                   aria-label="换到哪条连接"
                   value={
                     connIssue.alternatives.some((a) => a.profileId === connPick)
@@ -9162,7 +9163,7 @@ export const TerminalView = memo(function TerminalView({
                       {a.label}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <button
                   type="button"
                   onClick={() =>

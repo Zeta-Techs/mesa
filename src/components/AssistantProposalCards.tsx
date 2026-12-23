@@ -6,6 +6,7 @@ import { expertRoleLabel, type ExpertDto } from "../experts";
 import type { AssistantAction, ProposedDraftApplyDto, ProposedExpertDto } from "../project-assistant";
 import type { ProjectConfigReadDto } from "../types";
 import { toast } from "../toast";
+import Select from "./Select";
 
 /**
  * 项目助手 MCP 起草、等你点了才落盘的两张卡（P4 propose_expert / P5 apply_draft）：
@@ -199,7 +200,7 @@ export function DraftApplyCard({
           <span className="text-xs text-ok-text">已应用</span>
         ) : needsStep ? (
           <>
-            <select
+            <Select
               className={`${compactFieldClass} max-w-56`}
               value={stepIndex}
               aria-label="落到哪一步"
@@ -211,7 +212,7 @@ export function DraftApplyCard({
                   第 {i + 1} 步 · {name}
                 </option>
               ))}
-            </select>
+            </Select>
             <button
               type="button"
               className={primaryActionClass}

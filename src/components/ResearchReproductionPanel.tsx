@@ -16,6 +16,7 @@ import { summarizeReproductionTriad } from "../research-delivery-quality";
 import { isReviewSubmissionStep } from "../step-kind";
 import { InlineNotice } from "./PageFrame";
 import SubmissionReviewPanel from "./SubmissionReviewPanel";
+import Select from "./Select";
 
 interface Choice {
   key: string;
@@ -159,7 +160,7 @@ export default function ResearchReproductionPanel({ workspace, step, onLaunched,
     <div className="flex items-center justify-between"><h3 className="font-medium text-l1">复现运行</h3><button type="button" onClick={() => setReload((n) => n + 1)} disabled={busy} className="text-l3">刷新入口</button></div>
     {!current ? <p className="mt-2 text-l3">正在读取脚本…</p> : <>
       {!current.choices.length ? <p className="mt-2 text-l3">尚无可用复现入口。请按任务书交付带约定的脚本，或在项目 run 配置中声明。</p> : <>
-        <label className="my-2 block text-l2">运行入口<select value={selected} disabled={busy} onChange={(e) => { setSelected(e.target.value); setResult(null); }} className="mt-1 w-full rounded border border-field bg-canvas p-1 text-xs">{current.choices.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</select></label>
+        <label className="my-2 block text-l2">运行入口<Select value={selected} disabled={busy} onChange={(e) => { setSelected(e.target.value); setResult(null); }} className="mt-1 w-full rounded border border-field bg-canvas p-1 text-xs">{current.choices.map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}</Select></label>
         {choice?.contract && <p className="my-2 break-all text-micro text-l4">入口 {choice.contract.entry} · 子命令 {choice.contract.subcommand ?? "（无）"} · 工作目录=输入项目 · 输出=独立目录 · 结果 {choice.contract.resultFile}。项目内配置的脚本仍只在终端执行，不走这条闭环。</p>}
         {choice?.configured && <p className="my-2 break-all font-mono text-micro text-l3">{choice.command}</p>}
         <button type="button" onClick={() => void execute()} disabled={busy || !!running || !choice?.contract || !current?.source} className="rounded border border-field px-2 py-1 text-l2 disabled:opacity-50">{busy ? "正在运行…" : running ? "已有脚本运行中" : "运行这次复现"}</button>

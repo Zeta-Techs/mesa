@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { SELECT, pickOption } from "./select-menu.ts";
 
 const PERMS = `# 换原图与转载许可
 
@@ -111,11 +112,7 @@ test("许可清单一篇一行、下拉改状态即存；声明一节一框、�
     await act(async () => {
       onlyPendingBtn.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true }));
     });
-    const select = host.querySelector<HTMLSelectElement>("select")!;
-    await act(async () => {
-      select.value = "已申请";
-      select.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-    });
+    await pickOption(act, host.querySelector(SELECT)!, "已申请");
     assert.equal((files["submission/figure-permissions.md"].match(/\| 已申请 \|/g) ?? []).length, 2);
 
     await act(async () => {

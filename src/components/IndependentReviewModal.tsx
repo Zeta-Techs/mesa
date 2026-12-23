@@ -22,6 +22,7 @@ import {
   chatEligibleModelsForProfile,
   explainNoChatCandidate,
 } from "../chat-model-eligibility";
+import Select from "./Select";
 
 export type CollabPrimaryAction = "join-existing" | "invite-model" | "independent-review";
 
@@ -623,7 +624,7 @@ export default function IndependentReviewModal({
                 <span className="block text-xs font-medium text-l1">
                   {action === "independent-review" ? "主持对话（默认当前主对话）" : "锚定对话"}
                 </span>
-                <select
+                <Select
                   data-review-host-select="1"
                   value={hostTabId}
                   onChange={(e) => setHostTabId(e.target.value)}
@@ -635,12 +636,12 @@ export default function IndependentReviewModal({
                       {idx === 0 ? "（当前主对话）" : ""}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
 
               <label className="space-y-1">
                 <span className="block text-xs font-medium text-l1">呈现方式</span>
-                <select
+                <Select
                   data-review-layout-select="1"
                   value={backgroundListMode ? "background" : "multi"}
                   onChange={(e) => setBackgroundListMode(e.target.value === "background")}
@@ -648,7 +649,7 @@ export default function IndependentReviewModal({
                 >
                   <option value="multi">并排查看（多栏同屏）</option>
                   <option value="background">后台运行（留在主对话列表视图）</option>
-                </select>
+                </Select>
               </label>
             </div>
 
@@ -658,7 +659,7 @@ export default function IndependentReviewModal({
                 <span className="block text-xs font-medium text-l1">
                   针对任务书（默认取当前步骤，也可改为不针对任务书）
                 </span>
-                <select
+                <Select
                   data-review-target-step-select="1"
                   value={targetStep}
                   onChange={(e) => {
@@ -686,7 +687,7 @@ export default function IndependentReviewModal({
                       {step.name} 任务书
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             )}
 
@@ -812,7 +813,7 @@ export default function IndependentReviewModal({
                         </label>
                         <label className="space-y-0.5 sm:col-span-5">
                           <span className="block text-micro text-l4">Agent 与连接</span>
-                          <select
+                          <Select
                             data-review-profile-select={key}
                             value={state.profileId}
                             onChange={(e) => applyReviewerProfile(key, e.target.value)}
@@ -826,7 +827,7 @@ export default function IndependentReviewModal({
                                 {agentLabel(p.agent)} · {p.name}
                               </option>
                             ))}
-                          </select>
+                          </Select>
                         </label>
                         <label className="space-y-0.5 sm:col-span-4">
                           <span className="block text-micro text-l4">评审模型</span>
@@ -868,7 +869,7 @@ export default function IndependentReviewModal({
                   </label>
                   <label className="space-y-1 sm:col-span-5">
                     <span className="block text-micro text-l3">模型连接</span>
-                    <select
+                    <Select
                       value={inviteProfileId}
                       onChange={(e) => {
                         const prof = usableProfiles.find((p) => p.id === e.target.value);
@@ -884,11 +885,11 @@ export default function IndependentReviewModal({
                           {agentLabel(p.agent)} · {p.name}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </label>
                   <label className="space-y-1 sm:col-span-4">
                     <span className="block text-micro text-l3">读写范围</span>
-                    <select
+                    <Select
                       data-invite-permission-select="1"
                       value={inviteReadonly ? "readonly" : "writable"}
                       onChange={(e) => setInviteReadonly(e.target.value === "readonly")}
@@ -896,7 +897,7 @@ export default function IndependentReviewModal({
                     >
                       <option value="readonly">只读审阅（不改项目文件）</option>
                       <option value="writable">请求批准后可协助修改</option>
-                    </select>
+                    </Select>
                   </label>
                 </div>
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
@@ -942,7 +943,7 @@ export default function IndependentReviewModal({
 
               <label className="space-y-1">
                 <span className="block text-micro font-medium text-l2">花费上限（美元）</span>
-                <select
+                <Select
                   data-review-budget-select="1"
                   value={budgetUsd ?? 0}
                   onChange={(e) => {
@@ -955,7 +956,7 @@ export default function IndependentReviewModal({
                   <option value={5}>$5 上限</option>
                   <option value={10}>$10 上限</option>
                   <option value={0}>不限花费（仍受 20 轮约束）</option>
-                </select>
+                </Select>
               </label>
             </div>
           </>

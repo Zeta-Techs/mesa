@@ -11,6 +11,7 @@ import {
   type UpgradeFieldDiff,
 } from "../pipeline-upgrade";
 import type { ProjectStepDto } from "../types";
+import Select from "./Select";
 
 /**
  * 研究流程编辑器里的「内置模板更新」（综述回路三期 §13-6：提示升级，人点了才改）。
@@ -70,7 +71,7 @@ export default function TemplateUpgradePanel({
       </p>
       <label className="mt-2.5 flex items-center gap-2">
         <span className="shrink-0 text-l3">对照模板</span>
-        <select
+        <Select
           className={compactFieldClass}
           value={templateId}
           onChange={(e) => {
@@ -86,7 +87,7 @@ export default function TemplateUpgradePanel({
               {t.name}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
 
       {loaded.length > 0 && (

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { skillChainWarnings, skillOutputConflicts, unresolvedSkillRefs } from "../skill-conflicts";
 import type { SkillDto } from "../types";
+import Select from "./Select";
 
 /**
  * 步骤「推荐技能」chip 区（v3.67）：步骤级 TASK.md 预览弹层（只读）与开工确认弹层（可编辑）共用。
@@ -178,7 +179,7 @@ export default function StepSkillsChips({
           );
         })}
         {editable && candidates.length > 0 && (
-          <select
+          <Select
             value=""
             onChange={(e) => {
               const name = e.target.value;
@@ -193,7 +194,7 @@ export default function StepSkillsChips({
                 {name}
               </option>
             ))}
-          </select>
+          </Select>
         )}
       </div>
       {skills

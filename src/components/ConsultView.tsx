@@ -65,6 +65,7 @@ import {
   resolveTargetedFollowupPlan,
   verifyTargetDraftBeforeLocalAdopt,
 } from "../review-return-routing";
+import Select from "./Select";
 
 const agentLabel = (id: string) => AGENTS.find((a) => a.id === id)?.label ?? id;
 
@@ -1785,7 +1786,7 @@ function PromoteCard({ text, reason, projectRoot, consultId }: { text: string; r
         <>
           <div className="mb-1.5 flex items-center gap-2 text-xs">
             <span className="text-l4">分类</span>
-            <select
+            <Select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
               className="h-7 rounded-lg border border-field bg-canvas px-2 text-xs text-l2 outline-none"
@@ -1795,7 +1796,7 @@ function PromoteCard({ text, reason, projectRoot, consultId }: { text: string; r
                   {c}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
           <textarea
             value={draft}

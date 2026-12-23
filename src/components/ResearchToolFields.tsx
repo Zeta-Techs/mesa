@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { compactFieldClass, fieldClass } from "./PageFrame";
 import { RESEARCH_TOOL_FIELDS, type ResearchToolField, type ResearchTools } from "../research-tools";
+import Select from "./Select";
 
 export default function ResearchToolFields({
   value, onChange, disabled = false, fields = RESEARCH_TOOL_FIELDS, collapsible = true, defaultOpen = false,
@@ -15,9 +16,9 @@ export default function ResearchToolFields({
   const selects = fields.map((field) =>
     <label key={field.key} className="block">
       <span className={collapsible ? "text-l3" : "mb-1 block text-xs text-l2"}>{field.label}</span>
-      <select disabled={disabled} value={value[field.key]} onChange={(e) => onChange({ ...value, [field.key]: e.target.value })} className={collapsible ? `mt-1 w-full ${compactFieldClass}` : fieldClass}>
+      <Select disabled={disabled} value={value[field.key]} onChange={(e) => onChange({ ...value, [field.key]: e.target.value })} className={collapsible ? `mt-1 w-full ${compactFieldClass}` : fieldClass}>
         {field.options.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
-      </select>
+      </Select>
     </label>);
   if (!collapsible) return <>{selects}</>;
   const hasManuscript = fields.some((field) => field.key === "manuscript");

@@ -32,6 +32,7 @@ import { confirmDialog } from "./ConfirmDialog";
 import type { DirEntryDto } from "./FileTree";
 import { Modal } from "./Modal";
 import { Toggle } from "./PageFrame";
+import Select from "./Select";
 
 export type OverviewQuickModalKind = "instructions" | "memory";
 
@@ -926,7 +927,7 @@ function MemoryQuickModal({
           </div>
 
           <div className="flex items-center gap-1.5">
-            <select
+            <Select
               value={profileCat}
               onChange={(e) => setProfileCat(e.target.value)}
               aria-label="档案分类"
@@ -937,7 +938,7 @@ function MemoryQuickModal({
                   {cat}
                 </option>
               ))}
-            </select>
+            </Select>
             <input
               value={profileDraft}
               disabled={busy || loading}

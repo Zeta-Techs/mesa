@@ -24,6 +24,7 @@ import {
   type McpTargetDiffPreviewDto,
 } from "../mcp-args";
 import { AGENTS, type McpServerDto } from "../types";
+import Select from "./Select";
 
 function agentLabelOf(agentId: string): string {
   return AGENTS.find((a) => a.id === agentId)?.label ?? agentId;
@@ -308,7 +309,7 @@ export function McpConfigSafetyDrawer({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className="flex items-center gap-1.5 text-micro text-l2">
               <span>目标 Agent：</span>
-              <select
+              <Select
                 aria-label="预览目标 Agent"
                 value={targetAgent}
                 onChange={(e) => setTargetAgent(e.target.value)}
@@ -319,7 +320,7 @@ export function McpConfigSafetyDrawer({
                     {a.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
             {diff && (
               <span className="font-mono text-micro text-l4">{diff.targetPath}</span>

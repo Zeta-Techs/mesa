@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { JSDOM } from "jsdom";
 import type { ProjectAgentProfile, ProjectAgentTaskRef } from "../src/project-agents.ts";
 import type { ProjectDto } from "../src/types.ts";
+import { pickOption } from "./select-menu.ts";
 
 const bundle = await build({
   stdin: {
@@ -848,14 +849,11 @@ test("R23（V23A）：专家编辑器支持输入/停止条件/依赖技能、�
     });
     await view.act(async () => new Promise((r) => setTimeout(r, 20)));
 
-    const connSelect = doc.querySelector<HTMLSelectElement>(
+    const connSelect = doc.querySelector<HTMLButtonElement>(
       '[data-testid="import-expert-local-profile-select"]',
     )!;
     assert.ok(connSelect, "导入角色预览应提供本机连接重选下拉框");
-    await view.act(async () => {
-      connSelect.value = "codex-b";
-      connSelect.dispatchEvent(new view.dom.window.Event("change", { bubbles: true }));
-    });
+    await pickOption(view.act, connSelect, "codex-b");
     await view.act(async () => {
       Array.from(doc.querySelectorAll("button"))
         .find((b) => b.textContent?.trim() === "添加")!

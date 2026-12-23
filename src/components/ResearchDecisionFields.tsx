@@ -10,6 +10,7 @@ import {
 } from "../step-decisions";
 import type { StepDecisionDto } from "../types";
 import { InlineNotice } from "./PageFrame";
+import Select from "./Select";
 
 const STATUSES = Object.keys(DECISION_STATUS) as DecisionStatus[];
 
@@ -59,11 +60,11 @@ export default function ResearchDecisionFields({ decisions, text, disabled, evid
       return <div key={decision.q} className="space-y-1 text-l2">
         <span className="mb-1 block" title={decision.q}>{decisionAsk(decision.q)}</span>
         <label className="block">能不能写
-          <select value={draft.status} onChange={(e) => commit(decision.q, e.target.value as DecisionStatus | "", draft.note)}
+          <Select value={draft.status} onChange={(e) => commit(decision.q, e.target.value as DecisionStatus | "", draft.note)}
             className="mt-1 w-full rounded border border-field bg-canvas px-2 py-1 text-xs text-l1 disabled:opacity-50">
             <option value="">未选择</option>
             {STATUSES.map((key) => <option key={key} value={key}>{DECISION_STATUS_ASK[key]}</option>)}
-          </select>
+          </Select>
         </label>
         <label className="block">范围
           <input value={draft.note} onChange={(e) => commit(decision.q, draft.status, e.target.value, false)}

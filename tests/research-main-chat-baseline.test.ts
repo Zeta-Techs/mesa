@@ -19,6 +19,7 @@ import { parseIncludedRecords } from "../src/screening-review.ts";
 import { missingToFetchCount, readToFetchSkipped, stepDataRoots } from "../src/step-flow.ts";
 import { buildGuidanceCard, resolveProjectEntryRoute } from "../src/workspace-flow.ts";
 import { createF1ReviewFixture, createF3WorkspacesFixture, hashLedgerFiles, sha256File, type F3WorkspaceStateKey } from "./research-main-chat-fixtures.ts";
+import { SELECT, pickOption } from "./select-menu.ts";
 
 const TAURI_STUB = `
   export async function invoke(cmd, args = {}) {
@@ -1591,11 +1592,8 @@ test("【T04b · A07】主对话原地打开待获取全文大窗并拖入 PDF�
     );
 
     // 2. 切换按影响因子从高到低排序，并点击一篇聚焦记录行位置
-    const sortSelect = activeDialog().querySelector("select") as HTMLSelectElement;
-    await ui.act(async () => {
-      sortSelect.value = "if-desc";
-      sortSelect.dispatchEvent(new ui.w.Event("change", { bubbles: true }));
-    });
+    const sortSelect = activeDialog().querySelector(SELECT)!;
+    await pickOption(ui.act, sortSelect, "if-desc");
     await ui.flush(2);
     const orderedRows = [...activeDialog().querySelectorAll("li[data-to-fetch-line]")];
     assert.match(
@@ -1672,7 +1670,7 @@ test("【T04b · A07】主对话原地打开待获取全文大窗并拖入 PDF�
     // 重新打开待获取全文大窗：原排序（if-desc）与刚才点开的焦点行（088）完整保留
     await ui.act(async () => paywallBtn().click());
     await ui.flush(5);
-    const reopenedSelect = activeDialog().querySelector("select") as HTMLSelectElement;
+    const reopenedSelect = activeDialog().querySelector(SELECT) as HTMLButtonElement;
     assert.equal(reopenedSelect.value, "if-desc", "返回重开后应保留原影响因子降序排序");
     const reopenedRows = [...activeDialog().querySelectorAll("li[data-to-fetch-line]")];
     assert.match(reopenedRows[0]?.textContent ?? "", /Stability Study 096/);

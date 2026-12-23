@@ -4,6 +4,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { decisionGate, parseDecisions } from "../src/step-decisions.ts";
+import { SELECT, pickOption } from "./select-menu.ts";
 
 // Real React controls and Tauri calling code; only host IPC/store are replaced.
 test("科研界面：摘要来源/缺失/截断、决定编辑撤回、复现确认与结果读取", async () => {
@@ -98,8 +99,7 @@ test("科研界面：摘要来源/缺失/截断、决定编辑撤回、复现确
     let task='## 已定方向\n\n- A：旧答案\n\n保留正文';
     function Form(){const [text,setText]=useState(task);return h(Decisions,{decisions:[{q:'A',options:[]}],text,onChange:(next:string)=>{task=next;setText(next);}});}
     await act(async()=>root.render(h(Form)));
-    const status=host.querySelector('select')!;
-    await act(async()=>{status.value='approve';status.dispatchEvent(new dom.window.Event('change',{bubbles:true}));});
+    await pickOption(act,host.querySelector(SELECT)!,'approve');
     const answer=host.querySelector('input')!;
     await input(answer,'方案 A ');assert.equal(answer.value,'方案 A ');
     assert.match(parseDecisions(task).get('A')!,/批准指定范围/);

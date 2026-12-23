@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
 import { parseDecisions } from "../src/step-decisions.ts";
+import { SELECT, pickOption, readOptions } from "./select-menu.ts";
 
 test("实际开工确认：上游摘要可见，决定可填写/撤回，最终任务书带人工答案", async () => {
   const bundle = await build({
@@ -49,10 +50,10 @@ test("实际开工确认：上游摘要可见，决定可填写/撤回，最终�
     assert.match(host.textContent!,/查看原文：design.md/);
     const confirm=()=>button('确认开始');
     assert.ok(confirm().disabled);
-    const status=host.querySelector<HTMLSelectElement>('fieldset select')!;
+    const status=host.querySelector(`fieldset ${SELECT}`)!;
     const input=host.querySelector<HTMLInputElement>('fieldset input:not([type="checkbox"])');
     assert.ok(input instanceof dom.window.HTMLInputElement, '决定说明输入框必须可填写');
-    const choose=async(value:string)=>act(async()=>{status.value=value;status.dispatchEvent(new dom.window.Event('change',{bubbles:true}));});
+    const choose=async(value:string)=>pickOption(act,status,value);
     await choose('wait');
     await enter(input,'待补证据，暂不批准');
     assert.ok(confirm().disabled,'待补不能开工');
@@ -106,21 +107,23 @@ test("开工弹层手选守卫：异步 profiles 引用替换不再顶回用户�
   const host=dom.window.document.getElementById('root')!, root=createRoot(host);
   const template=PIPELINE_TEMPLATES.find(t=>t.id==='research-paper')!, step=template.steps.find(s=>s.workspaceName==='exp-run')!;
   const props=()=>({projectPath:'/project',step,cfg:{steps:template.steps,resources:[],artifactDir:'artifacts'},originCardId:null,busy:false,onCancel(){},onConfirm(){}});
-  const selectOf=(needle:string)=>host.querySelector<HTMLSelectElement>('select')!
-    ? Array.from(host.querySelectorAll('select')).find(s=>Array.from(s.options).some(o=>o.value===needle))! : null!;
+  const selectOf=async(needle:string)=>{
+    for(const s of Array.from(host.querySelectorAll<HTMLButtonElement>(SELECT)))if((await readOptions(act,s)).some(o=>o.value===needle))return s;
+    return null;
+  };
   try{
     await act(async()=>root.render(h(Kickoff,props())));
     // 初始预选 = profiles[0]（codex p1）
-    const agentSel=selectOf('claude-code')!;
+    const agentSel=(await selectOf('claude-code'))!;
     assert.equal(agentSel.value,'codex');
     // 用户手选换到 claude-code（对应连接 p2）
-    await act(async()=>{agentSel.value='claude-code';agentSel.dispatchEvent(new dom.window.Event('change',{bubbles:true}));});
+    await pickOption(act,agentSel,'claude-code');
     assert.equal(agentSel.value,'claude-code');
-    assert.equal(selectOf('p2')!.value,'p2','换 Agent 后连接跟随');
+    assert.equal((await selectOf('p2'))!.value,'p2','换 Agent 后连接跟随');
     // 窗口聚焦→loadAll→profiles 数组引用替换（内容不变）：守卫生效则手选保留
     state.profiles=[...state.profiles];
     await act(async()=>root.render(h(Kickoff,props())));
     assert.equal(agentSel.value,'claude-code','手选不被异步刷新顶回（本次手选永远最高）');
-    assert.equal(selectOf('p2')!.value,'p2','连接与模型一并保留');
+    assert.equal((await selectOf('p2'))!.value,'p2','连接与模型一并保留');
   }finally{await act(async()=>root.unmount());dom.window.close();for(const[key,d]of restore){if(d)Object.defineProperty(globalThis,key,d);else Reflect.deleteProperty(globalThis,key);}}
 });

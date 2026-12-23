@@ -31,6 +31,7 @@ import {
 import { absoluteResourcePath } from "./ArtifactChecklist";
 import { Modal } from "./Modal";
 import { ghostActionClass, inlineActionClass, primaryActionClass } from "./PageFrame";
+import Select from "./Select";
 
 export { loadPaywallTarget };
 
@@ -544,7 +545,7 @@ export function PaywallListBody({
                   </div>
                   <label className="flex items-center gap-1 text-micro text-l3">
                     排序
-                    <select
+                    <Select
                       value={paywallSort}
                       onChange={(e) =>
                         setPaywallSort(e.target.value as "listed" | "if-desc" | "added-desc")
@@ -554,7 +555,7 @@ export function PaywallListBody({
                       <option value="listed">清单原序</option>
                       <option value="if-desc">影响因子从高到低</option>
                       {hasAddedNotes && <option value="added-desc">新加优先</option>}
-                    </select>
+                    </Select>
                   </label>
                 </div>
               </div>

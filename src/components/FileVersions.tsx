@@ -11,6 +11,7 @@ import type { FileVersionsDto, VersionFile, VersionComparison } from "../types";
 import { FileSelectionTree } from "./FileTree";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import { VersionScopeSummaryCard } from "./PathMoveImpactModal";
+import Select from "./Select";
 
 const ProjectFilePreview = lazy(() => import("./ProjectFilePreview"));
 const TextVersionCompare = lazy(() => import("./TextVersionCompare"));
@@ -305,10 +306,10 @@ export function FileVersionsPanel({ root, path, initialPath, workspaceId, onClos
     <div className="shrink-0 space-y-2 px-3 pt-2.5">
       {file && <>
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <select aria-label="查看的版本" className={`${fieldClass} h-7 min-w-0 flex-1`} value={versionId} onChange={(event) => { const next = event.target.value; setVersionId(next); setCompareId((current) => !next || current === next ? "" : current); setForm(null); }}>
+          <Select aria-label="查看的版本" className={`${fieldClass} h-7 min-w-0 flex-1`} value={versionId} onChange={(event) => { const next = event.target.value; setVersionId(next); setCompareId((current) => !next || current === next ? "" : current); setForm(null); }}>
             {file.exists && <option value="">当前文件</option>}
             {file.versions.map((item) => <option key={item.id} value={item.id}>{item.note || roundTime(item.savedAt)} · {item.source}</option>)}
-          </select>
+          </Select>
           <button
             type="button"
             disabled={busy || (!file.exists && !file.tracked)}
@@ -402,11 +403,11 @@ export function FileVersionsPanel({ root, path, initialPath, workspaceId, onClos
           )}
           {version && (kind === "text" || kind === "image") && <>
             {file.exists && !compareId && <button type="button" className="rounded-md px-1.5 py-0.5 text-micro font-medium text-l2 transition-colors hover:bg-hover hover:text-l1" onClick={() => setCompareId("current")}>和现稿比较</button>}
-            {(compareId || file.versions.length > 1) && <select aria-label="比较的版本" className={`${fieldClass} h-6 min-w-0 max-w-full text-micro`} value={compareId} onChange={(event) => setCompareId(event.target.value)}>
+            {(compareId || file.versions.length > 1) && <Select aria-label="比较的版本" className={`${fieldClass} h-6 min-w-0 max-w-full text-micro`} value={compareId} onChange={(event) => setCompareId(event.target.value)}>
             <option value="">选择其他版本比较…</option>
             {file.exists && <option value="current">当前文件（磁盘已保存）</option>}
             {file.versions.filter((item) => item.id !== versionId).map((item) => <option key={item.id} value={item.id}>对比：{item.note || roundTime(item.savedAt)}</option>)}
-            </select>}
+            </Select>}
             {compareId && <button type="button" className="rounded-md px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1" onClick={() => setCompareId("")}>结束比较</button>}
             {compareId === "current" && <button type="button" className="rounded-md px-1.5 py-0.5 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1" onClick={() => setCompareRefresh((current) => current + 1)}>刷新对照</button>}
           </>}

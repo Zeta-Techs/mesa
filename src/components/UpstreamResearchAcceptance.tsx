@@ -4,6 +4,7 @@ import { upstreamAcceptanceNote, upstreamAcceptanceState, upstreamAcceptanceUsab
 import { formatDecisionAnswer, setDecisionAnswer } from "../step-decisions";
 import type { StepDecisionDto } from "../types";
 import { InlineNotice } from "./PageFrame";
+import Select from "./Select";
 
 export default function UpstreamResearchAcceptance({ projectRoot, stepName, decisions, text, evidenceRevision, onChange }: {
   projectRoot: string; stepName: string; decisions: StepDecisionDto[]; text: string;
@@ -24,7 +25,7 @@ export default function UpstreamResearchAcceptance({ projectRoot, stepName, deci
     <h3 className="font-medium text-l2">上游验收状态与结论范围</h3>
     <p className="text-l3">引用既有依据，不自动批准本步。</p>
     {error && <InlineNotice tone="warn">{error}</InlineNotice>}
-    {decisions.length > 1 && <select value={question} onChange={(e) => setQuestion(e.target.value)} className="mt-1 max-w-full rounded border border-field bg-canvas p-1">{decisions.map((d) => <option key={d.q} value={d.q}>{d.q}</option>)}</select>}
+    {decisions.length > 1 && <Select value={question} onChange={(e) => setQuestion(e.target.value)} className="mt-1 max-w-full rounded border border-field bg-canvas p-1">{decisions.map((d) => <option key={d.q} value={d.q}>{d.q}</option>)}</Select>}
     {rows.map((row) => <div key={`${row.stepName}:${row.createdAt}`} className="mt-2">
       <p className={upstreamAcceptanceUsable(row) ? "text-l2" : "text-warn-text"}><span className="font-medium">{upstreamAcceptanceState(row)}</span>：{upstreamAcceptanceNote(row)}{row.changedFiles.length ? `；变化：${row.changedFiles.join("、")}` : ""}</p>
       {upstreamPendingReturnNote(row) && <p className="text-warn-text">{upstreamPendingReturnNote(row)}</p>}

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { pickOption } from "./select-menu.ts";
 
 const bundle = await build({
   stdin: {
@@ -223,11 +224,8 @@ test("综述定稿逐条裁决提交当前版本，复现清单显示实际待�
     assert.ok(container.querySelector('button[aria-label="查看受影响引用 manuscript/review-final.md:5"]'));
     assert.match(container.textContent!, /方法/);
     assert.doesNotMatch(container.textContent!, /可投稿/);
-    const decision = container.querySelector<HTMLSelectElement>('select[aria-label="本条意见的作者裁决"]')!;
-    await act(async () => {
-      decision.value = "requestEvidence";
-      decision.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-    });
+    const decision = container.querySelector<HTMLButtonElement>('button[aria-label="本条意见的作者裁决"]')!;
+    await pickOption(act, decision, "requestEvidence");
     await act(async () => {
       container.querySelector<HTMLButtonElement>('button[aria-label="保存本条作者裁决"]')!.click();
       container.querySelector<HTMLButtonElement>('button[aria-label="回看原文 manuscript/review-final.md:2"]')!.click();

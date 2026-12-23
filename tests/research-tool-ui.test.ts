@@ -4,6 +4,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
+import { SELECT, pickOption } from "./select-menu.ts";
 
 async function harness(contents: string) {
   const result = await build({ stdin: { contents: `export {createElement,act} from 'react'; export {createRoot} from 'react-dom/client'; ${contents}`, resolveDir: process.cwd(), loader: "tsx" }, bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic", external: ["react", "react-dom/client", "react/jsx-runtime"] });
@@ -30,8 +31,7 @@ test("流程编辑器选择 Origin 后交付技能、工程、图和项目偏好
     const steps = PIPELINE_TEMPLATES.find((t) => t.id === "research-paper")!.steps;
     await ui.act(async () => ui.root.render(ui.createElement(ui.Editor, { projectName: "Fixture", projectPath: "/fixture", config: { steps, resources: [], settings: ["原始数据只读"], artifactDir: "artifacts" }, warnings: [], saving: false, onSave: (...args: any[]) => { saved = args; }, onClose() {}, onConfigReload() {} })));
     const label = [...ui.host.querySelectorAll("label")].find((l: any) => l.textContent.startsWith("数值图")) as HTMLLabelElement;
-    const select = label.querySelector("select")!;
-    await ui.act(async () => { select.value = "origin"; select.dispatchEvent(new ui.dom.window.Event("change", { bubbles: true })); });
+    await pickOption(ui.act, label.querySelector(SELECT)!, "origin");
     const button = [...ui.host.querySelectorAll("button")].find((b: any) => b.textContent === "保存") as HTMLButtonElement;
     await ui.act(async () => button.click());
     const analysis = saved[0].find((s: any) => s.name === "结果分析");

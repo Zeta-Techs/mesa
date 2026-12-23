@@ -6,6 +6,7 @@ import { REVIEWER_INSPECT_AGENTS } from "../reviewer";
 import { useAppStore } from "../store";
 import { confirmDialog } from "./ConfirmDialog";
 import { compactFieldClass, InlineNotice, primaryActionClass, quietActionClass } from "./PageFrame";
+import Select from "./Select";
 
 type Seat = "argument" | "evidence";
 type Action = "accept" | "modify" | "requestEvidence" | "retain" | "defer";
@@ -134,9 +135,9 @@ function FindingDecision({ finding, decision, busy, onDecide, onJump }: {
     <p className="break-words text-l2">{finding.priority && <strong className="mr-1 text-l1">{finding.priority}</strong>}{finding.note}</p>
     {finding.location && <button type="button" className={quietActionClass} aria-label={"回看原文 " + finding.location} onClick={() => onJump(finding.location!)}>{finding.location}</button>}
     <label className="block">作者裁决
-      <select className={compactFieldClass} aria-label="本条意见的作者裁决" disabled={busy} value={action} onChange={(event) => setAction(event.target.value as Action)}>
+      <Select className={compactFieldClass} aria-label="本条意见的作者裁决" disabled={busy} value={action} onChange={(event) => setAction(event.target.value as Action)}>
         {ACTIONS.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
-      </select>
+      </Select>
     </label>
     <label className="block">{needsNote ? "理由或改写内容" : "补充说明"}
       <textarea className="block w-full rounded border border-field bg-canvas px-2 py-1 text-l2" aria-label="本条裁决说明" rows={2} maxLength={5000} value={note} onChange={(event) => setNote(event.target.value)} />
@@ -332,10 +333,10 @@ export default function SubmissionReviewPanel({ projectRoot, worktreePath, works
             </> : null}
             {(!report || retry || replace) && <>
               <label className="block">连接与模型
-                <select className={compactFieldClass} aria-label={label + "连接与模型"} value={chosen[id] ?? ""} disabled={busy || ownerRunning} onChange={(event) => setChosen((last) => ({ ...last, [id]: event.target.value }))}>
+                <Select className={compactFieldClass} aria-label={label + "连接与模型"} value={chosen[id] ?? ""} disabled={busy || ownerRunning} onChange={(event) => setChosen((last) => ({ ...last, [id]: event.target.value }))}>
                   <option value="">请选择</option>
                   {choices.map(({ profile, model, key }) => <option key={key} value={key}>{profile.name + " · " + model}</option>)}
-                </select>
+                </Select>
               </label>
               <button type="button" className={primaryActionClass} aria-label={(replace ? "换不同模型复核" : retry ? "重试" : "启动") + label} disabled={!chosen[id] || busy || ownerRunning} onClick={() => void run(id)}>{launchLabel}</button>
               {ownerRunning && <p className="text-l3">等当前写作停止后再开始复核。</p>}

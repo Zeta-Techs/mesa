@@ -12,6 +12,7 @@ import {
   type OutlineChapterChoice,
   type PendingFulltextChoice,
 } from "../step-loop";
+import Select from "./Select";
 
 export interface ReworkFields {
   target: string;
@@ -379,14 +380,14 @@ export function ReworkDialog({
         {options.length > 1 && (
           <label className="block space-y-1">
             <span className="text-l2">退回到</span>
-            <select className={fieldClass} value={mode} onChange={(e) => pickMode(e.target.value)}>
+            <Select className={fieldClass} value={mode} onChange={(e) => pickMode(e.target.value)}>
               {options.map((t) => (
                 <option key={t} value={t}>
                   {t === LIT ? "补文献（找新文献 / 精读已有的）" : t}
                   {(t === LIT ? litPrefill : prefill[t]) ? "（有待补项）" : ""}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
         {lit && hasBothLit && (

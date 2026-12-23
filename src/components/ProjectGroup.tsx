@@ -104,6 +104,7 @@ import type {
   WorkspaceHealthDto,
   GitFileDto,
 } from "../types";
+import Select from "./Select";
 
 const actionBtn = inlineActionClass;
 const ctaSm = compactPrimaryActionClass;
@@ -2513,7 +2514,7 @@ export default function ProjectGroup({
                     <label htmlFor="lit-source-select" className="text-micro text-l4">
                       文献来源
                     </label>
-                    <select
+                    <Select
                       id="lit-source-select"
                       aria-label="文献来源"
                       disabled={litBusy}
@@ -2526,7 +2527,7 @@ export default function ProjectGroup({
                           {choice.label}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                   {(cfg.litSource?.trim() || "search") !== "search" && (
                     <p className="text-micro leading-5 text-l4">

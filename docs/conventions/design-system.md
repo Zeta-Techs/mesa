@@ -674,8 +674,8 @@
   **项目页深色阶梯（2026-09-09，学 Linear）**：应用栏 `rail` 最深；项目列表与项目内容同底 `rail2`（一块工作面，不要内容比列表更黑）；
   目标卡 / 工作树 / 当前步骤 / 文件预览按全局 `.ccode-well` 规则浮起一档。文件列表、Agents 名册直接铺在 rail2 上，不套整页井。
   禁止 canvas 井里再套 inset 卡（套层）。
-  **浮层/卡片禁用原生 `<select>`**：系统菜单在 macOS 上是蓝条，和主题脱节。用 `MenuSelect`（portal +
-  `.ccode-float-surface`）。浮层输入用 `surfaceFieldClass`（strip 底），不要 `fieldClass` 的 canvas 底在 raised 上挖黑块。
+  **全站禁用原生 `<select>`（2026-12-23 由「浮层/卡片」扩到全站）**：系统菜单在 macOS 上是蓝条，和主题脱节。带图标、短名用 `MenuSelect`（portal +
+  `.ccode-float-surface`），其余用 `components/Select.tsx`（写法同原生，直接换标签）；唯一例外是桌宠小窗。浮层输入用 `surfaceFieldClass`（strip 底），不要 `fieldClass` 的 canvas 底在 raised 上挖黑块。
   未勾选 Checkbox 用透明底，不用 canvas。流程线命中计数用 `text-l4`，不用 `text-done` 绿字。
   **`sr-only` 输入的外层 label 必须 `relative`**（2026-10-19 实证）：绝对定位的隐藏复选框若找不到更近的定位祖先，既不被外层 `overflow-auto` 列表裁剪、也不随它滚动，会按「列表内容坐标」撑高更外层的滚动容器——科研任务页待确认 214 篇时多出约 17000px 空白页。共用 `Checkbox` 与待确认行复选框已加 `relative`；新写 sr-only 输入同口径。
 - **对话页三栏固定（P1a）**：应用导航 ｜ 会话列表栏（375px，rail2 底：标题+「当前 N · 总计 M」副题 + 深色次按钮 + 搜索框 +

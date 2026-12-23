@@ -26,6 +26,7 @@ import { goalReviewCopy } from "../goal-review";
 import { invoke } from "@tauri-apps/api/core";
 import type { TaskDto } from "../types";
 import { goalRunTerminalFields, prepareGoalRun } from "../goal-run";
+import Select from "./Select";
 
 export function beginAskAi(
   file: AskAiFile,
@@ -238,7 +239,7 @@ export default function AskAiModal() {
         >
           <label className="mb-2 block">
             <span className="mb-1 block text-xs text-l3">Agent</span>
-            <select
+            <Select
               className={fieldClass}
               value={agentId}
               onChange={(e) => {
@@ -252,11 +253,11 @@ export default function AskAiModal() {
                   {installed.has(a.id) ? "" : "（未检测到）"}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="mb-2 block">
             <span className="mb-1 block text-xs text-l3">配置</span>
-            <select
+            <Select
               className={fieldClass}
               value={profileId}
               onChange={(e) => setProfileId(e.target.value)}
@@ -271,7 +272,7 @@ export default function AskAiModal() {
                   </option>
                 ))
               )}
-            </select>
+            </Select>
           </label>
           <label className="mb-3 block">
             <span className="mb-1 block text-xs text-l3">模型</span>

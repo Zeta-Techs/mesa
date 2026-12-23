@@ -45,6 +45,7 @@ import { useAppStore } from "../store";
 import { importedScriptsNote, packMcpNote, triggerDefaultOn, triggerSummary } from "../task-packs";
 import { addPackToProject } from "../pack-add";
 import PackParamInput from "./PackParamInput";
+import Select from "./Select";
 
 const actionBtn = inlineActionClass;
 const ctaSm = compactPrimaryActionClass;
@@ -585,11 +586,11 @@ export default function PipelineEditor({
 
         <label className="mb-2 block">
           <span className="mb-1 block text-xs text-l3">决策暂停策略</span>
-          <select className={field} value={d.decisionMode} onChange={(e) => patch(i, { decisionMode: e.target.value })}>
+          <Select className={field} value={d.decisionMode} onChange={(e) => patch(i, { decisionMode: e.target.value })}>
             <option value="auto_continue">一般问题可按可逆兜底继续</option>
             <option value="soft_pause">软暂停：未答需二次确认，只推进无依赖工作</option>
             <option value="hard_pause">硬暂停：结构化决策全部回答后开工</option>
-          </select>
+          </Select>
         </label>
         <label className="mb-2 block">
           <span className="mb-1 block text-xs text-l3">
@@ -776,7 +777,7 @@ export default function PipelineEditor({
                   placeholder="落点，如 papers/ 或 papers/*.pdf"
                   title="交付落点：目录（结尾 /）、精确文件或「目录/通配」；留空 = 纯脑力事项"
                 />
-                <select
+                <Select
                   className={`${field} w-24 shrink-0`}
                   value={t.timing}
                   onChange={(e) =>
@@ -793,7 +794,7 @@ export default function PipelineEditor({
                       {o.label}
                     </option>
                   ))}
-                </select>
+                </Select>
                 <button
                   type="button"
                   className={`${actionBtn} shrink-0`}
@@ -834,7 +835,7 @@ export default function PipelineEditor({
                     }
                   />
                 </span>
-                <select
+                <Select
                   className={`${field} w-36 shrink-0 text-xs`}
                   value={t.completion ?? "exists"}
                   onChange={(e) =>
@@ -860,7 +861,7 @@ export default function PipelineEditor({
                       {option.label}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
               {(t.completion ?? "exists") === "all" && (
                 <div className="mt-1 flex items-center gap-2">

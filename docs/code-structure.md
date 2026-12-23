@@ -483,6 +483,7 @@ components/TemplatePicker.tsx  # 研究流程模板选择器（内联面板；Pr
                              # 「交给 Agent 继续」先 help_delivery_prepare 存问答快照，再按原 Run/Agent/会话接回；不明发送只能人核对后确认重发
   components/PackDraftsDialog.tsx # 跟 AI 写我的任务：new 起头表单（建草稿 + beginAskAi 开对话）；list 草稿检查（拦下 / 提醒）、按默认参数预览每一步任务书、
                              # 回对话接着改、装进我的任务、装进并加到这个项目试跑、丢弃
+  components/Select.tsx # 全站下拉框：写法与原生 `<select>/<option>/<optgroup>` 一致，点开是 PageFrame `MenuSelect` 的统一菜单；桌宠小窗例外（菜单会被窗口裁掉）。测试 tests/select-ui.test.ts，操作助手 tests/select-menu.ts
   components/SavePackForm.tsx # 另存为我的任务（项目设置 → 研究流程）：选步骤、加参数（显示命中几处、选类型，原文不合类型不让存）、同名覆盖先确认，保存走 save_task_pack
   components/PackParamInput.tsx # 任务包参数的一格（2026-11-04）：按 kind 给下拉 / 数字 / 是否 / 相对路径输入，不合规就地红字；流程编辑器两处共用
   components/ReviewDecisionList.tsx # 步骤上的审查/待核实清单：逐条接受、拒绝、修改，写回报告后再接回对话

@@ -14,6 +14,7 @@ import { parseOrderPaths, workOrderGoalText, type WorkOrder } from "../project-a
 import { branchNameProblem, suggestOrderBranch } from "../coding-team";
 import { toast } from "../toast";
 import type { SkillDto, TaskPackDto } from "../types";
+import Select from "./Select";
 
 /** 可省的几栏（派活单 v2）：看的时候没写就不显示，改的时候都给框 */
 const TEXT_FIELDS: { key: "deliver" | "done" | "assumptions" | "mustAsk"; label: string }[] = [
@@ -247,7 +248,7 @@ export default function WorkOrderCard({
           {(steps?.length ?? 0) > 0 && (
             <label className="block">
               <span className="mb-1 block text-xs text-l3">交给</span>
-              <select
+              <Select
                 className={`${compactFieldClass} w-full`}
                 aria-label="交给"
                 value={draft.target === "step" && draft.step ? `step:${draft.step}` : "goal"}
@@ -266,7 +267,7 @@ export default function WorkOrderCard({
                     第 {idx + 1} 步「{s.name}」的 AI
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           <input
@@ -330,7 +331,7 @@ export default function WorkOrderCard({
                     ))}
                     <label className="block">
                       <span className="mb-1 block text-xs text-l3">按任务（可省）</span>
-                      <select
+                      <Select
                         className={`${compactFieldClass} w-full`}
                         aria-label="按任务"
                         value={draft.basedOn ?? ""}
@@ -358,7 +359,7 @@ export default function WorkOrderCard({
                             ))}
                           </optgroup>
                         )}
-                      </select>
+                      </Select>
                     </label>
                     <div className="block">
                       <span className="mb-1 block text-xs text-l3">用到的技能（可省）</span>
@@ -385,7 +386,7 @@ export default function WorkOrderCard({
                           ))}
                         </div>
                       )}
-                      <select
+                      <Select
                         className={`${compactFieldClass} w-full`}
                         aria-label="添加技能"
                         value=""
@@ -406,7 +407,7 @@ export default function WorkOrderCard({
                               {sk}
                             </option>
                           ))}
-                      </select>
+                      </Select>
                     </div>
                   </div>
                 )}

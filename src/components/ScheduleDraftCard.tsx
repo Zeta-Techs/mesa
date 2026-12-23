@@ -60,6 +60,7 @@ import {
   quietActionClass,
   secondaryActionClass,
 } from "./PageFrame";
+import Select from "./Select";
 
 const WEEKDAY_OPTIONS = [
   { value: 1, label: "周一" },
@@ -594,7 +595,7 @@ export default function ScheduleDraftCard({
               </label>
               <label className="block">
                 <span className="mb-1 block text-micro text-l3">重复规则</span>
-                <select
+                <Select
                   data-testid="schedule-edit-frequency"
                   className={fieldClass}
                   value={editValues.frequency}
@@ -605,12 +606,12 @@ export default function ScheduleDraftCard({
                       {f.label}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
               {editValues.frequency === "weekly" && (
                 <label className="block">
                   <span className="mb-1 block text-micro text-l3">星期</span>
-                  <select
+                  <Select
                     data-testid="schedule-edit-weekday"
                     className={fieldClass}
                     value={editValues.weekday}
@@ -623,13 +624,13 @@ export default function ScheduleDraftCard({
                         {w.label}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
               {editValues.frequency === "hourly" && (
                 <label className="block">
                   <span className="mb-1 block text-micro text-l3">间隔小时</span>
-                  <select
+                  <Select
                     data-testid="schedule-edit-interval"
                     className={fieldClass}
                     value={editValues.intervalHours}
@@ -642,7 +643,7 @@ export default function ScheduleDraftCard({
                         每 {n} 小时
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </label>
               )}
               {editValues.frequency !== "manual" && (
@@ -784,7 +785,7 @@ export default function ScheduleDraftCard({
 
         <label className="block">
           <span className="mb-1 block text-micro text-l3">重复规则</span>
-          <select
+          <Select
             data-testid="schedule-draft-frequency"
             className={fieldClass}
             value={draft.frequency}
@@ -795,14 +796,14 @@ export default function ScheduleDraftCard({
                 {f.label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
 
         <div className="flex gap-2">
           {draft.frequency === "weekly" && (
             <label className="block flex-1">
               <span className="mb-1 block text-micro text-l3">星期</span>
-              <select
+              <Select
                 data-testid="schedule-draft-weekday"
                 className={fieldClass}
                 value={draft.weekday}
@@ -813,13 +814,13 @@ export default function ScheduleDraftCard({
                     {w.label}
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           {draft.frequency === "hourly" && (
             <label className="block flex-1">
               <span className="mb-1 block text-micro text-l3">间隔</span>
-              <select
+              <Select
                 data-testid="schedule-draft-interval"
                 className={fieldClass}
                 value={draft.intervalHours}
@@ -830,7 +831,7 @@ export default function ScheduleDraftCard({
                     每 {n} 小时
                   </option>
                 ))}
-              </select>
+              </Select>
             </label>
           )}
           {draft.frequency !== "manual" && (
@@ -849,7 +850,7 @@ export default function ScheduleDraftCard({
 
         <label className="block">
           <span className="mb-1 block text-micro text-l3">是否使用 AI</span>
-          <select
+          <Select
             data-testid="schedule-draft-use-ai"
             className={fieldClass}
             value={draft.useAi ? "ai" : "record_only"}
@@ -857,13 +858,13 @@ export default function ScheduleDraftCard({
           >
             <option value="ai">使用 AI 自动检索与去重筛选</option>
             <option value="record_only">仅记录本地新文件事件（不调模型、不花钱）</option>
-          </select>
+          </Select>
         </label>
 
         <label className="block">
           <span className="mb-1 block text-micro text-l3">运行连接与模型</span>
           <div className="flex gap-1.5">
-            <select
+            <Select
               data-testid="schedule-draft-profile"
               className={fieldClass}
               disabled={!draft.useAi}
@@ -876,9 +877,9 @@ export default function ScheduleDraftCard({
                   {p.name}（{p.agent}）
                 </option>
               ))}
-            </select>
+            </Select>
             {draft.profileId && (selectedProfile?.models?.length ?? 0) > 0 && (
-              <select
+              <Select
                 data-testid="schedule-draft-model"
                 className={fieldClass}
                 disabled={!draft.useAi}
@@ -891,7 +892,7 @@ export default function ScheduleDraftCard({
                     {m}
                   </option>
                 ))}
-              </select>
+              </Select>
             )}
           </div>
         </label>

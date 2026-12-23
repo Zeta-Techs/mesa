@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { SELECT, pickOption, readOptions } from "./select-menu.ts";
 
 /** 下拉里「补文献」那一项的值（StepLoop.tsx LIT） */
 const LIT = "\u0000lit";
@@ -40,9 +41,9 @@ async function mount() {
     areas: () => [...doc.querySelectorAll("textarea")],
     boxes: () => [...doc.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')],
     reasonInput: () => doc.querySelector<HTMLInputElement>("input:not([inputmode]):not([type=checkbox])")!,
-    setValue: (el: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) => {
+    setValue: (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
       Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, value);
-      el.dispatchEvent(new dom.window.Event(el instanceof dom.window.HTMLSelectElement ? "change" : "input", { bubbles: true }));
+      el.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     },
     async cleanup() {
       await act(async () => root.unmount());
@@ -70,12 +71,12 @@ test("退回弹层：退回大纲叫修改不问篇数；补文献两栏，找�
     assert.match(m.body(), /要改的地方/);
     assert.doesNotMatch(m.body(), /大致补多少篇/);
     // 检索、精读在下拉里并成一项
-    assert.deepEqual([...m.doc.querySelectorAll("option")].map((o) => o.textContent), ["综述大纲", "补文献（找新文献 / 精读已有的）"]);
+    assert.deepEqual((await readOptions(m.act, m.doc.querySelector(SELECT)!)).map((o) => o.label), ["综述大纲", "补文献（找新文献 / 精读已有的）"]);
     await m.act(async () => { m.setValue(m.areas()[0], "§3 先讲机理"); m.setValue(m.reasonInput(), "读者看不出取舍"); });
     await m.act(async () => m.button("退回去改")!.click());
     assert.deepEqual(sent.at(-1), { target: "综述大纲", topics: ["§3 先讲机理"], reason: "读者看不出取舍", clues: "", scale: null, chain: [], reads: [] });
     // 换到补文献：分段切换（找新文献 / 精读已有的 / 两样一起补），默认停在「找新文献」
-    await m.act(async () => m.setValue(m.doc.querySelector("select")!, LIT));
+    await pickOption(m.act, m.doc.querySelector(SELECT)!, LIT);
     assert.match(m.body(), /^补文献/);
     assert.match(m.body(), /找什么新文献/);
     assert.ok(m.button("找新文献"));
@@ -104,7 +105,7 @@ test("补文献：切「精读已有的」退回精读；切「两样一起补�
       chainOptions: { "文献精读与笔记": ["综述大纲"], "文献检索与筛选": ["文献精读与笔记", "综述大纲"] },
       busy: false, error: null, onCancel() {}, onSend: (f: Record<string, unknown>) => sent.push(f),
     })));
-    assert.equal(m.doc.querySelector("select"), null, "只有检索、精读两个上游时没有下拉");
+    assert.equal(m.doc.querySelector(SELECT), null, "只有检索、精读两个上游时没有下拉");
     assert.match(m.body(), /执行路径/);
     // 默认停在「找新文献」：执行路径含检索 → 精读、大纲
     assert.deepEqual(m.boxes().map((b) => b.checked), [true, true]);
@@ -156,7 +157,7 @@ test("补文献：覆盖检查双栏预填自动停在「两样一起补」；�
       initial: { target: "文献检索与筛选", topics: "更新检索：11-01 以来", reason: "投稿前", clues: "", scale: null },
       busy: false, error: null, onCancel() {}, onSend() {},
     })));
-    assert.equal((m.doc.querySelector("select") as HTMLSelectElement).value, LIT);
+    assert.equal((m.doc.querySelector(SELECT) as HTMLButtonElement).value, LIT);
     assert.equal(m.areas()[0].value, "更新检索：11-01 以来");
   } finally {
     await m.cleanup();

@@ -160,6 +160,7 @@ import {
 import type { ProjectStepDto, WorkspaceDto } from "../types";
 import type { StepRunStatus } from "../step-flow";
 import { pollEvery } from "../polling";
+import Select from "./Select";
 
 /** 步骤内协同流程线（v3.71，聚焦视图顶部）：把这一步里人和 Agent 的动作按先后排成有序节点链
  * （种子 → before 事项 → agent 执行 → during 事项 → after 事项 → 评审合并），当前节点高亮。
@@ -3724,7 +3725,7 @@ export default function StepFlow({
                           ]).then(() => setWriteOwn(null));
                         }}
                       >
-                        <select
+                        <Select
                           value={writeOwn.status}
                           onChange={(e) => setWriteOwn({ ...writeOwn, status: e.target.value as DecisionStatus | "" })}
                           className="rounded-sm border border-field bg-canvas px-1.5 py-0.5 text-xs text-l1"
@@ -3734,7 +3735,7 @@ export default function StepFlow({
                           {(Object.keys(DECISION_STATUS) as DecisionStatus[]).map((key) => (
                             <option key={key} value={key}>{DECISION_STATUS_ASK[key]}</option>
                           ))}
-                        </select>
+                        </Select>
                         <input
                           autoFocus
                           value={writeOwn.text}

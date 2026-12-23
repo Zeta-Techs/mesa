@@ -42,6 +42,7 @@ import {
   type ReviewReconciliationReportDto,
 } from "../review-reconciliation";
 import { createReviewOriginReturnRouter } from "../review-return-routing";
+import Select from "./Select";
 
 const panelOriginReturnRouter = createReviewOriginReturnRouter();
 
@@ -331,7 +332,7 @@ export default function IndependentReviewPanel({
           {records.length > 1 && (
             <div className="flex items-center gap-2">
               <span className="text-micro text-l3">切换会审场次：</span>
-              <select
+              <Select
                 data-review-history-select="1"
                 value={active.reviewId}
                 onChange={(e) => onSelectReview(e.target.value)}
@@ -342,7 +343,7 @@ export default function IndependentReviewPanel({
                     {r.question.slice(0, 42)} · {reviewStageLabel(r.stage)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
 

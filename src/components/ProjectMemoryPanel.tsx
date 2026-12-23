@@ -30,6 +30,7 @@ import {
   surfaceFieldClass,
   InlineNotice,
 } from "./PageFrame";
+import Select from "./Select";
 
 type Entry = {
   meta: {
@@ -456,12 +457,12 @@ export default function ProjectMemoryPanel({
 
                     {!onTurnOnlyDecision && <label className="mt-2 flex flex-wrap items-center gap-1.5 text-micro text-l3">
                       <span>本轮例外接收对话</span>
-                      <select value={turnOnlyTabId} onChange={(event) => setTurnOnlyTabId(event.target.value)}
+                      <Select value={turnOnlyTabId} onChange={(event) => setTurnOnlyTabId(event.target.value)}
                         className="rounded border border-field bg-raised px-1.5 py-0.5" disabled={busy}>
                         <option value="">选择对话</option>
                         <option value="__project_main__">本项目主对话（下次发言带入）</option>
                         {turnOnlyTabs.map((session) => <option key={session.tabId} value={session.tabId}>{session.title || session.agentId}</option>)}
-                      </select>
+                      </Select>
                     </label>}
                     <div className="mt-2 flex flex-wrap items-center gap-1.5">
                       {cand.conflict ? (
@@ -597,7 +598,7 @@ export default function ProjectMemoryPanel({
                 {isResearch && promoting === entry.meta.id && (
                   <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs">
                     <span className="text-l3">放进个人偏好分类</span>
-                    <select
+                    <Select
                       aria-label="研究档案分类"
                       value={promoteCategory}
                       onChange={(e) => setPromoteCategory(e.target.value)}
@@ -606,7 +607,7 @@ export default function ProjectMemoryPanel({
                       {RESEARCH_PROFILE_CATEGORIES.map((c) => (
                         <option key={c}>{c}</option>
                       ))}
-                    </select>
+                    </Select>
                     <button
                       type="button"
                       className={secondaryActionClass}

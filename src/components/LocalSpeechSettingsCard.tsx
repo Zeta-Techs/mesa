@@ -13,6 +13,7 @@ import {
 import { safeListen } from "../safe-listen";
 import { confirmDialog } from "./ConfirmDialog";
 import { toast } from "../toast";
+import Select from "./Select";
 
 /** 设置页「通用 → 本地语音识别」卡片：轻量 / 标准两档模型自选与语言偏好。 */
 export default function LocalSpeechSettingsCard() {
@@ -123,7 +124,7 @@ export default function LocalSpeechSettingsCard() {
         </p>
         <label className="flex shrink-0 items-center gap-1.5 text-micro text-l2">
           <span>识别语言</span>
-          <select
+          <Select
             aria-label="识别语言"
             value={status?.language ?? "auto"}
             onChange={(e) => void selectLanguage(e.target.value)}
@@ -134,7 +135,7 @@ export default function LocalSpeechSettingsCard() {
                 {opt.label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       </div>
 

@@ -96,6 +96,7 @@ import { absTime, relTime } from "../rel-time";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import { usePolling } from "../polling";
+import Select from "./Select";
 
 function agentLabel(id: string): string {
   return AGENTS.find((agent) => agent.id === id)?.label ?? id;
@@ -1695,7 +1696,7 @@ function CreateTaskModal({
           <div className="space-y-2 text-xs">
             <label className="flex min-w-0 items-center gap-2 text-l3">
               <span className="shrink-0">{builtinTasks.length ? "用任务当模板" : "用我的任务当模板"}</span>
-              <select
+              <Select
                 className="h-7 min-w-0 flex-1 rounded-md border border-field bg-canvas px-2 text-xs text-l1"
                 value={packId}
                 onChange={(e) => void choosePack(e.target.value)}
@@ -1726,7 +1727,7 @@ function CreateTaskModal({
                       </option>
                     ))
                   ))}
-              </select>
+              </Select>
             </label>
             {pickedPack && pickedPack.params.length > 0 && (
               <div className="grid gap-1.5 sm:grid-cols-2">

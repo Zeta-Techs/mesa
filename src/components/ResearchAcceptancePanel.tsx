@@ -5,6 +5,7 @@ import { researchReportPatterns } from "../research-report";
 import { intendedUseLabel } from "../research-acceptance";
 import type { ProjectStepDto, ResearchAcceptanceDto, ResearchAcceptedFile, ResearchSourceDto, ResearchWorkspaceRef } from "../types";
 import { InlineNotice } from "./PageFrame";
+import Select from "./Select";
 
 const VERDICTS = [
   { value: "accept", label: "接受" },
@@ -124,10 +125,10 @@ export default function ResearchAcceptancePanel({ workspace, step, runId = null,
         {saved && <p className="mt-1 text-l2">上次：{SCREENING_VERDICTS.find((v) => v.value === saved.verdict)?.label ?? saved.verdict}</p>}
         {stale.length > 0 && <p className="text-warn-text">清单文件已变，若要留备注请重写。</p>}
         <label className="mt-2 block text-l2">清单
-          <select value={verdict} onChange={(e) => setVerdict(e.target.value as typeof verdict)} className="mt-1 w-full rounded border border-field bg-canvas p-1">
+          <Select value={verdict} onChange={(e) => setVerdict(e.target.value as typeof verdict)} className="mt-1 w-full rounded border border-field bg-canvas p-1">
             <option value="">不留</option>
             {verdicts.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-          </select>
+          </Select>
         </label>
         <label className="mt-2 block text-l2">备注
           <textarea value={scope} onChange={(e) => setScope(e.target.value)} rows={2} className="mt-1 w-full rounded border border-field bg-canvas p-1" placeholder="例如：纳入的可以精读；缺全文的先按摘要。" />
@@ -149,19 +150,19 @@ export default function ResearchAcceptancePanel({ workspace, step, runId = null,
     {saved && <p className="text-l2">上次：{VERDICTS.find((v) => v.value === saved.verdict)?.label ?? saved.verdict} · {saved.createdAt}{saved.runId ? ` · 运行 ${saved.runId}` : ""}</p>}
     {stale.length > 0 && <p className="text-warn-text">以下文件版本已变，需要重新确认：{stale.join("、")}</p>}
     <label className="mt-2 block text-l2">决定
-      <select value={verdict} onChange={(e) => setVerdict(e.target.value as typeof verdict)} className="mt-1 w-full rounded border border-field bg-canvas p-1">
+      <Select value={verdict} onChange={(e) => setVerdict(e.target.value as typeof verdict)} className="mt-1 w-full rounded border border-field bg-canvas p-1">
         {verdicts.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
-      </select>
+      </Select>
     </label>
     <label className="mt-2 block text-l2">接受的结论范围
       <textarea value={scope} onChange={(e) => setScope(e.target.value)} rows={2} className="mt-1 w-full rounded border border-field bg-canvas p-1" placeholder="例如：仅接受合成演示范围内的描述性差值，不外推真实任务。" />
     </label>
     {verdict !== "return" && <label className="mt-2 block text-l2">后面能怎么用（可不选）
-      <select value={use} onChange={(e) => setUse(e.target.value)} className="mt-1 w-full rounded border border-field bg-canvas p-1">
+      <Select value={use} onChange={(e) => setUse(e.target.value)} className="mt-1 w-full rounded border border-field bg-canvas p-1">
         <option value="">不限定</option>
         <option value="primary">{intendedUseLabel("primary")}</option>
         <option value="background">{intendedUseLabel("background")}</option>
-      </select>
+      </Select>
     </label>}
     <label className="mt-2 block text-l2">未关闭的阻塞项
       <textarea value={blockers} onChange={(e) => setBlockers(e.target.value)} rows={2} className="mt-1 w-full rounded border border-field bg-canvas p-1" placeholder="一行一项；没有则留空" />

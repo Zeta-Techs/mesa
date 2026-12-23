@@ -9,6 +9,7 @@ import {
   primaryActionClass,
   quietActionClass,
 } from "./PageFrame";
+import Select from "./Select";
 
 export default function GatewayDeleteImpactModal({
   report,
@@ -117,7 +118,7 @@ export default function GatewayDeleteImpactModal({
                   <label className="block font-medium text-l1">
                     迁移或清理方式
                   </label>
-                  <select
+                  <Select
                     data-gateway-migrate-select="1"
                     value={migrateToId}
                     onChange={(e) => setMigrateToId(e.target.value)}
@@ -131,7 +132,7 @@ export default function GatewayDeleteImpactModal({
                     <option value="">
                       不迁移：直接解绑清理（定时任务将在下次触发时停下提示重选）
                     </option>
-                  </select>
+                  </Select>
                 </div>
               ) : (
                 <p className="rounded-lg bg-warn/35 p-2.5 text-micro leading-5 text-warn-text">

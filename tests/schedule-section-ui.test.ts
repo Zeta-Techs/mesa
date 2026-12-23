@@ -4,6 +4,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import type { ScheduleDto } from "../src/types.ts";
+import { SELECT, pickOption, readOptions } from "./select-menu.ts";
 
 /**
  * 定时任务列表（ScheduleSection）真实组件测试。
@@ -129,6 +130,14 @@ test("定时任务列表：桥、空串清除、删除确认与创建提示", as
     onSchedulesChanged: () => { data.changed++; },
   })));
   const allButtons = () => Array.from(dom.window.document.querySelectorAll("button"));
+  /** 含某个选项的下拉触发钮（选项在点开后的菜单里） */
+  const selectsWith = async (value: string) => {
+    const hits: HTMLButtonElement[] = [];
+    for (const s of Array.from(dom.window.document.body.querySelectorAll<HTMLButtonElement>(SELECT))) {
+      if ((await readOptions(act, s)).some((o) => o.value === value)) hits.push(s);
+    }
+    return hits;
+  };
   const byText = (text: string) => {
     const b = allButtons().find((x) => x.textContent?.trim() === text);
     assert.ok(b, `缺少按钮：${text}`);
@@ -185,15 +194,9 @@ test("定时任务列表：桥、空串清除、删除确认与创建提示", as
     await click(allButtons().find((b) => b.getAttribute("aria-label") === "任务操作：文献雷达")! as HTMLButtonElement);
     await click(byText("编辑任务"));
     // 弹层 portal 在 body；行内也有运行配置下拉（在 #root），必须只认弹层里的那个
-    const selects = Array.from(dom.window.document.body.querySelectorAll<HTMLSelectElement>("select"));
-    const profile = selects.filter((s) =>
-      Array.from(s.options).some((o) => o.value === "p1"),
-    ).pop();
+    const profile = (await selectsWith("p1")).pop();
     assert.ok(profile, "编辑弹层应有运行配置下拉");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(dom.window.HTMLSelectElement.prototype, "value")!.set!.call(profile, "");
-      profile.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-    });
+    await pickOption(act, profile, "");
     await click(byText("保存"));
     const patch = commands.filter((c) => c.command === "update_schedule").at(-1)!.args.patch;
     assert.equal(patch.profileId, "", "清空运行配置必须发空串，不是 null");
@@ -324,11 +327,9 @@ test("定时任务列表：桥、空串清除、删除确认与创建提示", as
     assert.match(host.textContent!, /让 AI 按周期替你跑/);
     await click(byText("每周汇总代码改动"));
     const body = dom.window.document.body;
-    const kind = Array.from(body.querySelectorAll<HTMLSelectElement>("select")).find((s) =>
-      Array.from(s.options).some((o) => o.value === "__new__"),
-    )!;
+    const kind = (await selectsWith("__new__"))[0]!;
     assert.equal(kind.value, "__new__", "编程项目默认新建巡检技能");
-    assert.ok(!Array.from(kind.options).some((o) => o.value === "lit-watch"), "非科研项目不列文献雷达");
+    assert.ok(!(await readOptions(act, kind)).some((o) => o.value === "lit-watch"), "非科研项目不列文献雷达");
     const intentBox = Array.from(body.querySelectorAll<HTMLTextAreaElement>("textarea")).at(-1)!;
     assert.match(intentBox.value, /上一周的提交和改动/);
   } finally {

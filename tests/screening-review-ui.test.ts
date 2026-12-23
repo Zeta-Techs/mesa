@@ -4,6 +4,7 @@ import test from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
+import { SELECT, pickOption } from "./select-menu.ts";
 
 const INCLUDED = JSON.stringify([
   { id: "doi:1", title: "Solvating magnesium polysulfide", decision: "included", reason: "题目针对可充电 Mg-S" },
@@ -57,7 +58,7 @@ test("审阅摘要只出示计数和筛选决定，不摊纳入表", async () =>
     const tools = excludePicked?.parentElement?.querySelector(":scope > .ml-auto");
     assert.ok(tools, "指标表状态和排序跟在排除所选右侧");
     assert.match(tools!.textContent ?? "", /排序/);
-    assert.equal(tools!.querySelector("select")?.value, "listed");
+    assert.equal(tools!.querySelector<HTMLButtonElement>(SELECT)?.value, "listed");
     assert.doesNotMatch(host.textContent!, /验收摘要与未决项/);
   } finally {
     await act(async () => root.unmount());
@@ -443,14 +444,9 @@ test("评审面板里移出 / 恢复：清单不重装，影响因子排序、�
   const lists = () => [...host.querySelectorAll("ul")].map((ul) => [...ul.children].map((li) => li.textContent ?? ""));
   try {
     await act(async () => root.render(h(Panel, { root: "/tree", projectRoot: "/project", pane: "list" })));
-    const select = host.querySelector("select") as HTMLSelectElement | null;
+    const select = host.querySelector(SELECT);
     assert.ok(select, "有排序下拉");
-    {
-      await act(async () => {
-        select!.value = "if-desc";
-        select!.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
-      });
-    }
+    await pickOption(act, select, "if-desc");
     const excludedToggle = [...host.querySelectorAll("button")].find((b) => /展开已排除/.test(b.textContent ?? ""))!;
     await act(async () => excludedToggle.click());
     const before = lists();
@@ -465,7 +461,7 @@ test("评审面板里移出 / 恢复：清单不重装，影响因子排序、�
     assert.equal(afterRemove[0]!.length, 3, "清单没被重装：移出的那篇还在原位");
     assert.match(afterRemove[0]![1]!, /已移出/);
     assert.deepEqual(afterRemove[0]!.map((t) => t.replace(/已移出.*/, "").slice(0, 12)), includedBefore.map((t) => t.slice(0, 12)), "顺序不变");
-    assert.equal((host.querySelector("select") as HTMLSelectElement).value, "if-desc", "排序还在");
+    assert.equal((host.querySelector(SELECT) as HTMLButtonElement).value, "if-desc", "排序还在");
     assert.ok([...host.querySelectorAll("button")].some((b) => /收起已排除/.test(b.textContent ?? "")), "已排除还展开着");
     // 在已排除里恢复一篇
     const excludedList = host.querySelectorAll("ul")[host.querySelectorAll("ul").length - 1]!;

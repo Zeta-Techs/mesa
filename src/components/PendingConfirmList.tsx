@@ -65,6 +65,7 @@ import {
 } from "../research-checklist";
 import { notifyProjectChecklistChanged } from "../use-research-checklist";
 import { InlineNotice } from "./PageFrame";
+import Select from "./Select";
 
 class StalePendingWriteAbort extends Error {
   constructor() {
@@ -1153,7 +1154,7 @@ export default forwardRef<PendingConfirmHandle, {
       {metricsStatus}
       <label className="flex items-center gap-1 text-micro text-l3">
         排序
-        <select
+        <Select
           value={sortMode}
           onChange={(e) => setSortMode(e.target.value as ScreeningSort)}
           className="rounded-sm border border-field bg-canvas px-1 py-0.5 text-l2"
@@ -1161,7 +1162,7 @@ export default forwardRef<PendingConfirmHandle, {
           <option value="listed">清单原序</option>
           <option value="if-desc">影响因子从高到低</option>
           <option value="if-asc">影响因子从低到高</option>
-        </select>
+        </Select>
       </label>
     </>
   );

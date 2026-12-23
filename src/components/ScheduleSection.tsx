@@ -84,6 +84,7 @@ import { headlessWriteBlocked, headlessWriteCaution, headlessWriteNote } from ".
 import CodexWinSandboxNotice from "./CodexWinSandboxNotice";
 import { toast } from "../toast";
 import { pollEvery, usePolling } from "../polling";
+import Select from "./Select";
 
 const NEW_WATCH = "__new__";
 
@@ -196,7 +197,7 @@ function CadenceFields({
     <div className="mb-3 flex flex-wrap gap-2">
       <label className="block min-w-40 flex-1 text-sm">
         <span className="mb-1 block text-xs text-l3">周期</span>
-        <select
+        <Select
           className={fieldClass}
           value={value.frequency}
           onChange={(e) => set({ frequency: e.target.value })}
@@ -206,12 +207,12 @@ function CadenceFields({
               {f.label}
             </option>
           ))}
-        </select>
+        </Select>
       </label>
       {value.frequency === "weekly" && (
         <label className="block flex-1 text-sm">
           <span className="mb-1 block text-xs text-l3">星期</span>
-          <select
+          <Select
             className={fieldClass}
             value={value.weekday}
             onChange={(e) => set({ weekday: Number(e.target.value) })}
@@ -221,14 +222,14 @@ function CadenceFields({
                 周{d}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       )}
       {value.frequency === "hourly" && (
         <>
           <label className="block flex-1 text-sm">
             <span className="mb-1 block text-xs text-l3">间隔</span>
-            <select
+            <Select
               className={fieldClass}
               value={value.intervalHours}
               onChange={(e) => set({ intervalHours: Number(e.target.value) })}
@@ -238,7 +239,7 @@ function CadenceFields({
                   {n === 1 ? "每小时" : `每 ${n} 小时`}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
           <label className="block flex-1 text-sm">
             <span className="mb-1 block text-xs text-l3">在第几分</span>
@@ -607,7 +608,7 @@ function CreateScheduleModal({
         )}
         <label className="mb-3 block text-sm">
           <span className="mb-1 block text-xs text-l3">种类</span>
-          <select
+          <Select
             className={fieldClass}
             value={skill}
             onChange={(e) => onSkillChange(e.target.value)}
@@ -617,7 +618,7 @@ function CreateScheduleModal({
                 {o.name}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         <label className="mb-3 block text-sm">
           <span className="mb-1 block text-xs text-l3">任务名</span>
@@ -643,7 +644,7 @@ function CreateScheduleModal({
         {!isNew && projectSteps.length > 0 && (
           <label className="mb-3 block text-sm">
             <span className="mb-1 block text-xs text-l3">交给谁（定时职责归属）</span>
-            <select
+            <Select
               aria-label="交给哪位步骤负责人"
               className={fieldClass}
               value={linkedStep}
@@ -655,7 +656,7 @@ function CreateScheduleModal({
                   {st.name}
                 </option>
               ))}
-            </select>
+            </Select>
             <span className="mt-1 block text-micro text-l4">
               跑完有新内容时，结果会自动记进这位负责人的待办箱，并在项目群里开一条动态。
             </span>
@@ -664,13 +665,13 @@ function CreateScheduleModal({
         {canEvent && (
           <label className="mb-3 block text-sm">
             <span className="mb-1 block text-xs text-l3">什么时候跑</span>
-            <select className={fieldClass} value={trigger} onChange={(e) => setTrigger(e.target.value)}>
+            <Select className={fieldClass} value={trigger} onChange={(e) => setTrigger(e.target.value)}>
               {triggerOptions(research).map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.label}
                 </option>
               ))}
-            </select>
+            </Select>
           </label>
         )}
         {byEvent && trigger === "folder" && (
@@ -776,7 +777,7 @@ function CreateScheduleModal({
             <span className="mb-1 block text-micro text-l4">
               文献雷达选 Codex。没有后缀的只在课题目录里写。写着「会批准全部操作」的不要用于定时任务。
             </span>
-            <select
+            <Select
               className={fieldClass}
               value={profileId}
               onChange={(e) => {
@@ -793,11 +794,11 @@ function CreateScheduleModal({
                   </option>
                 );
               })}
-            </select>
+            </Select>
           </label>
           <label className="mb-4 block text-sm">
             <span className="mb-1 block text-xs text-l3">模型（可选）</span>
-            <select
+            <Select
               className={fieldClass}
               value={modelId}
               disabled={!profileId}
@@ -812,7 +813,7 @@ function CreateScheduleModal({
                     {m}
                   </option>
                 ))}
-            </select>
+            </Select>
           </label>
           {profileId &&
             (() => {
@@ -1128,17 +1129,17 @@ function EditScheduleModal({
     <FloatLayer>
     <Modal open title="编辑定时任务" onClose={onClose} size="md">
       <form onSubmit={submit}>
-        <label className="mb-3 block text-sm"><span className="mb-1 block text-xs text-l3">技能</span><select className={fieldClass} value={skill} onChange={(e) => setSkill(e.target.value)}>{scheduleSkillOptionsForEdit(skills, skill).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</select></label>
+        <label className="mb-3 block text-sm"><span className="mb-1 block text-xs text-l3">技能</span><Select className={fieldClass} value={skill} onChange={(e) => setSkill(e.target.value)}>{scheduleSkillOptionsForEdit(skills, skill).map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}</Select></label>
         <label className="mb-3 block text-sm"><span className="mb-1 block text-xs text-l3">任务名</span><input className={fieldClass} required value={name} onChange={(e) => setName(e.target.value)} /></label>
         {schedule.event ? (
           <label className="mb-3 block text-sm">
             <span className="mb-1 block text-xs text-l3">
               事件：{eventRuleLabel({ ...schedule.event, mode: eventMode }).split(" · ")[0]}
             </span>
-            <select className={fieldClass} value={eventMode} onChange={(e) => setEventMode(e.target.value)}>
+            <Select className={fieldClass} value={eventMode} onChange={(e) => setEventMode(e.target.value)}>
               <option value="record">只记录（不叫 AI、不花钱）</option>
               <option value="run">直接跑（结果要你评审才进项目）</option>
-            </select>
+            </Select>
           </label>
         ) : (
           <CadenceFields value={cadence} onChange={setCadence} />
@@ -1159,8 +1160,8 @@ function EditScheduleModal({
             />
           </label>
         )}
-        <label className="mb-3 block text-sm"><span className="mb-1 block text-xs text-l3">运行配置</span><span className="mb-1 block text-micro text-l4">文献雷达选 Codex。没有后缀的只在课题目录里写。</span><select className={fieldClass} value={profileId} onChange={(e) => { setProfileId(e.target.value); setModelId(""); }}><option value="">跟随项目默认</option>{profiles.map((p) => { const meta = profileScheduleMeta(p, caps); return <option key={p.id} value={p.id} disabled={meta.disabled}>{meta.label}</option>; })}</select></label>
-        <label className="mb-3 block text-sm"><span className="mb-1 block text-xs text-l3">模型</span><select className={fieldClass} value={modelId} disabled={!profileId} onChange={(e) => setModelId(e.target.value)}><option value="">{profileId ? "默认（名单第一个）" : "跟随执行时解析"}</option>{profileId && (profiles.find((p) => p.id === profileId)?.models ?? []).map((m) => <option key={m} value={m}>{m}</option>)}</select></label>
+        <label className="mb-3 block text-sm"><span className="mb-1 block text-xs text-l3">运行配置</span><span className="mb-1 block text-micro text-l4">文献雷达选 Codex。没有后缀的只在课题目录里写。</span><Select className={fieldClass} value={profileId} onChange={(e) => { setProfileId(e.target.value); setModelId(""); }}><option value="">跟随项目默认</option>{profiles.map((p) => { const meta = profileScheduleMeta(p, caps); return <option key={p.id} value={p.id} disabled={meta.disabled}>{meta.label}</option>; })}</Select></label>
+        <label className="mb-3 block text-sm"><span className="mb-1 block text-xs text-l3">模型</span><Select className={fieldClass} value={modelId} disabled={!profileId} onChange={(e) => setModelId(e.target.value)}><option value="">{profileId ? "默认（名单第一个）" : "跟随执行时解析"}</option>{profileId && (profiles.find((p) => p.id === profileId)?.models ?? []).map((m) => <option key={m} value={m}>{m}</option>)}</Select></label>
         {profileId && (() => { const p = profiles.find((x) => x.id === profileId); const caution = p ? headlessWriteCaution(caps[p.agent]?.headlessWrite) : null; if (p?.agent === "codex") return <CodexWinSandboxNotice agent={p.agent} fallback={caution} />; return caution ? <InlineNotice tone="warn" className="mb-3">{caution}</InlineNotice> : null; })()}
         <label className="mb-3 flex items-start gap-2 text-sm">
           <input
@@ -1178,7 +1179,7 @@ function EditScheduleModal({
         </label>
         <label className="mb-3 block text-sm">
           <span className="mb-1 block text-xs text-l3">单次上限</span>
-          <select
+          <Select
             className={fieldClass}
             value={timeoutMinutes}
             onChange={(e) => setTimeoutMinutes(Number(e.target.value))}
@@ -1188,7 +1189,7 @@ function EditScheduleModal({
                 {m} 分钟{m === 30 ? "（默认）" : ""}
               </option>
             ))}
-          </select>
+          </Select>
           <span className="mt-1 block text-micro text-l4">
             跑到上限就停下记「超时」。连续 3 次没跑成（失败或超时）会自动暂停。
           </span>
@@ -1205,7 +1206,7 @@ function EditScheduleModal({
         </div>}
         <div className="mb-3 block text-sm">
           <span className="mb-1 block text-xs text-l3">能访问的网站</span>
-          <select
+          <Select
             className={fieldClass}
             value={grantNetwork}
             onChange={(e) => setGrantNetwork(e.target.value as GrantNetwork)}
@@ -1213,7 +1214,7 @@ function EditScheduleModal({
             <option value="academic">只访问学术网站（默认）</option>
             <option value="mesa_only">不联网</option>
             <option value="open">不限制</option>
-          </select>
+          </Select>
           <span
             className="mt-1 block text-micro text-l4"
             title="学术网站：OpenAlex、Crossref、arXiv、PubMed、Unpaywall 等检索与开放获取站点。付费墙全文由你在待获取清单里点「官网」下。"

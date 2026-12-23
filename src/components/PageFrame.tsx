@@ -255,6 +255,7 @@ export function MenuSelect({
   className = "",
   title,
   menuMinWidth,
+  trigger,
   "aria-label": ariaLabel,
 }: {
   value: string;
@@ -266,10 +267,14 @@ export function MenuSelect({
   className?: string;
   title?: string;
   menuMinWidth?: number;
+  /** 自带尺寸与样式的触发钮（Select 用）：不套外层，菜单按最长选项撑开 */
+  trigger?: { className: string } & Record<string, unknown>;
   "aria-label"?: string;
 }) {
   const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const wrapRef: RefObject<HTMLElement | null> = trigger ? triggerRef : boxRef;
   const menuRef = useRef<HTMLUListElement>(null);
   const [pos, setPos] = useState<{ top: number; left: number; width: number; flipUp: boolean } | null>(
     null,
@@ -304,6 +309,7 @@ export function MenuSelect({
         event.stopPropagation();
         event.stopImmediatePropagation();
         setOpen(false);
+        triggerRef.current?.focus({ preventScroll: true });
       }
     };
     document.addEventListener("mousedown", onDoc);
@@ -317,6 +323,13 @@ export function MenuSelect({
       window.removeEventListener("scroll", place, true);
     };
   }, [open, options.length]);
+
+  // 菜单按内容撑开时可能比触发钮宽：量过实际宽度再往左收，不伸出窗口右边
+  useLayoutEffect(() => {
+    if (!open || !trigger || !pos || !menuRef.current) return;
+    const left = Math.max(8, Math.min(pos.left, window.innerWidth - menuRef.current.offsetWidth - 8));
+    if (Math.abs(left - pos.left) > 1) setPos((prev) => (prev ? { ...prev, left } : prev));
+  }, [open, trigger, pos]);
 
   useLayoutEffect(() => {
     if (!open || !pos?.flipUp || !menuRef.current || !wrapRef.current) return;
@@ -344,13 +357,25 @@ export function MenuSelect({
   }, [open]);
 
   function onListKeyDown(event: ReactKeyboardEvent<HTMLUListElement>) {
-    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-    event.preventDefault();
     const items = Array.from(
       event.currentTarget.querySelectorAll<HTMLElement>('[role="option"]:not(:disabled)'),
     );
     if (!items.length) return;
     const idx = items.indexOf(document.activeElement as HTMLElement);
+    // 按首字符跳到下一个匹配项（系统下拉的习惯）
+    if (event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      const key = event.key.toLowerCase();
+      const hit = [...items.slice(idx + 1), ...items.slice(0, idx + 1)].find((item) =>
+        (item.textContent ?? "").trim().toLowerCase().startsWith(key),
+      );
+      if (hit) {
+        event.preventDefault();
+        hit.focus();
+      }
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
     const next =
       event.key === "Home"
         ? items[0]
@@ -362,18 +387,29 @@ export function MenuSelect({
     next.focus();
   }
 
-  return (
-    <div ref={wrapRef} className={`relative ${className}`}>
+  const content = (
+    <>
       <button
+        {...trigger}
+        ref={triggerRef}
         type="button"
+        value={trigger ? value : undefined}
         disabled={disabled}
         title={title}
         aria-expanded={open}
         aria-haspopup="listbox"
         aria-label={ariaLabel}
-        className={`${surfaceFieldClass} flex h-8 items-center justify-between gap-2 py-0 text-left disabled:opacity-50 ${
-          current ? "text-l1" : "text-l4"
-        }`}
+        className={
+          trigger?.className ??
+          `${surfaceFieldClass} flex h-8 items-center justify-between gap-2 py-0 text-left disabled:opacity-50 ${
+            current ? "text-l1" : "text-l4"
+          }`
+        }
+        onKeyDown={(event) => {
+          if (open || (event.key !== "ArrowDown" && event.key !== "ArrowUp")) return;
+          event.preventDefault();
+          setOpen(true);
+        }}
         onClick={() => setOpen((next) => !next)}
       >
         <span className="flex min-w-0 items-center gap-2 truncate">
@@ -383,7 +419,7 @@ export function MenuSelect({
           </span>
         </span>
         <ChevronDown
-          size={14}
+          size={trigger ? 12 : 14}
           strokeWidth={1.8}
           className={`shrink-0 text-l4 transition-transform duration-150 ${open ? "rotate-180" : ""}`}
           aria-hidden="true"
@@ -398,7 +434,12 @@ export function MenuSelect({
             ref={menuRef}
             role="listbox"
             onKeyDown={onListKeyDown}
-            style={{ top: pos.top, left: pos.left, width: pos.width }}
+            onClick={(event) => event.stopPropagation()}
+            style={
+              trigger
+                ? { top: pos.top, left: pos.left, minWidth: pos.width, maxWidth: "min(26rem, calc(100vw - 16px))" }
+                : { top: pos.top, left: pos.left, width: pos.width }
+            }
             className={`${pos.flipUp ? "ccode-anchor-bottomleft" : "ccode-anchor-topleft"} ccode-float-surface ccode-menu-surface fixed z-60 max-h-64 overflow-auto rounded-lg border border-field p-1${exiting ? " ccode-exiting" : ""}`}
           >
             {options.map((item, idx) => {
@@ -406,7 +447,7 @@ export function MenuSelect({
               const prevGroup = idx > 0 ? options[idx - 1]?.group : undefined;
               const showGroupHeader = Boolean(item.group && item.group !== prevGroup);
               return (
-                <Fragment key={item.value}>
+                <Fragment key={`${item.value}:${idx}`}>
                   {showGroupHeader && (
                     <li
                       role="presentation"
@@ -419,8 +460,10 @@ export function MenuSelect({
                     <button
                       type="button"
                       role="option"
+                      value={item.value}
                       aria-selected={selected}
                       disabled={item.disabled}
+                      title={trigger ? item.label : undefined}
                       className={`ccode-menu-item flex h-8 w-full items-center gap-2 rounded-sm px-2 text-left text-xs transition-colors disabled:opacity-40 ${
                         selected
                           ? "bg-hover font-medium text-l1"
@@ -430,6 +473,7 @@ export function MenuSelect({
                         onChange(item.value);
                         closeNow();
                         setOpen(false);
+                        triggerRef.current?.focus({ preventScroll: true });
                       }}
                     >
                       {item.icon}
@@ -445,6 +489,13 @@ export function MenuSelect({
           </ul>,
           document.body,
         )}
+    </>
+  );
+  return trigger ? (
+    content
+  ) : (
+    <div ref={boxRef} className={`relative ${className}`}>
+      {content}
     </div>
   );
 }

@@ -37,6 +37,7 @@ import {
   type UnifiedMessageRecordDto,
 } from "../src/independent-review.ts";
 import { computeSpaceLayout } from "../src/space-layout.ts";
+import { readOptions } from "./select-menu.ts";
 
 const TAURI_STUB = `
   export async function invoke(cmd, args = {}) {
@@ -1030,10 +1031,10 @@ test("A35 与统一送达 UI 完整验收：协作菜单三主动作、盲审隔
         (doc.querySelector("[data-collab-tab='independent-review']") as HTMLButtonElement).click();
       });
       await flush();
-      const hostSelect = doc.querySelector("[data-review-host-select='1']") as HTMLSelectElement;
+      const hostSelect = doc.querySelector("[data-review-host-select='1']") as HTMLButtonElement;
       assert.equal(hostSelect.value, "t-main", "默认主持必须锚定当前主对话");
       assert.deepEqual(
-        Array.from(hostSelect.options).map((o) => o.value),
+        (await readOptions(act, hostSelect)).map((o) => o.value),
         ["t-main", "t-step"],
         "主持下拉框只列本项目对话",
       );

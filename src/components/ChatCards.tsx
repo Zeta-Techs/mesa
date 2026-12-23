@@ -41,6 +41,7 @@ import {
   type StepsCardSpec,
   type TimelineCardSpec,
 } from "../chat-cards";
+import Select from "./Select";
 
 /**
  * 聊天层交互卡片回传回调（由 ChatSurface 提供）：
@@ -997,7 +998,7 @@ function FormCard({ spec }: { spec: FormCardSpec }) {
             return (
               <label key={field.id} className="block">
                 <span className="mb-1 block text-micro text-l3">{field.label}</span>
-                <select
+                <Select
                   value={cur}
                   disabled={Boolean(submitted)}
                   onChange={(e) => setValues((prev) => ({ ...prev, [field.id]: e.target.value }))}
@@ -1008,7 +1009,7 @@ function FormCard({ spec }: { spec: FormCardSpec }) {
                       {opt}
                     </option>
                   ))}
-                </select>
+                </Select>
               </label>
             );
           }
