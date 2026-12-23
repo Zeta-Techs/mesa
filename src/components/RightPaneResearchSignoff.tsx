@@ -897,9 +897,11 @@ export default function RightPaneResearchSignoff({
                 </button>
               ) : (
                 <div className="flex items-center gap-1.5">
-                  <span className="rounded-full bg-cta-pill px-2 py-0.5 text-micro font-medium text-cta-pill-text">
-                    {checklist.groupCount} 组
-                  </span>
+                  {checklist.groupCount > 0 && (
+                    <span className="rounded-full bg-cta-pill px-2 py-0.5 text-micro font-medium text-cta-pill-text">
+                      {checklist.groupCount} 组
+                    </span>
+                  )}
                   <button
                     type="button"
                     onClick={() => void refreshChecklist()}

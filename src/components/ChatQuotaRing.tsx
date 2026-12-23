@@ -646,12 +646,12 @@ export default function ChatQuotaRing({
                         {isPlan ? `${titleText} 用量` : titleText}
                       </span>
                     </div>
-                    {/* 第二行淡字：网关标题未含域名时先写域名，再写更新时间，避免标题与副标重复域名 */}
+                    {/* 第二行淡字：先写更新时间；网关标题未含域名时再写域名，放不下就省略域名，不吃掉时间 */}
                     {(() => {
                       const showHost =
                         Boolean(walletDetail?.host) &&
                         !titleText.toLowerCase().includes(walletDetail!.host!.toLowerCase());
-                      const sub = [showHost ? walletDetail?.host : null, updatedText]
+                      const sub = [updatedText, showHost ? walletDetail?.host : null]
                         .filter(Boolean)
                         .join(" · ");
                       return sub ? (

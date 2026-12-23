@@ -337,7 +337,7 @@ export default function ChatBranchPicker({
         ) : (
           <GitBranch size={12} strokeWidth={1.8} aria-hidden="true" className="shrink-0" />
         )}
-        <span className="truncate">{model.activeLabel}</span>
+        <span className="ccode-meta-num truncate">{model.activeLabel}</span>
         {currentWt?.dirty && (
           <span
             aria-hidden="true"

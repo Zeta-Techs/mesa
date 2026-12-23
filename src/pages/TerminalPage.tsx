@@ -64,7 +64,7 @@ import { noteMouseCloseChat, noteMouseToggleSurface } from "../components/shortc
 import ContextMenu from "../components/ContextMenu";
 import { draftKeyFor, readComposerDraft } from "../composer-drafts";
 import { planScratchToProjectConversion } from "../first-use-discovery";
-import { isBlankChatTab, isProjectMainKeyFor, isScratchCwd, isThrowawayTab } from "../quick-chat";
+import { PROJECT_MAIN_KEY_PREFIX, isBlankChatTab, isProjectMainKeyFor, isScratchCwd, isThrowawayTab } from "../quick-chat";
 import { planReviewEntry, projectReviewParagraphPath } from "../review-entry-routing";
 import { openProjectMain } from "../quick-chat-launch";
 import FileTree, { type DirEntryDto, type PathMutationEvent } from "../components/FileTree";
@@ -4968,7 +4968,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           const title = meta
             ? sidebarChatTitle(tidySessionTitle(meta).title)
             : s && !s.shell && !s.running && !s.sessionId
-              ? "新对话"
+              ? // 项目主对话还没发第一句时，和侧栏那一行同名
+                tabs.find((x) => x.id === focusedId)?.reuseKey?.startsWith(PROJECT_MAIN_KEY_PREFIX)
+                ? "主对话"
+                : "新对话"
               : fallback;
           const p = tabProgress[focusedId];
           const portaledHead = Boolean(visible && titlebarSlots.title && titlebarSlots.actions);

@@ -732,7 +732,7 @@ export default function RailQuotaStrip({
         : null;
     const showHost =
       Boolean(host) && !focusedSingleItem.title.toLowerCase().includes(host!.toLowerCase());
-    return [showHost ? host : null, updated].filter(Boolean).join(" · ");
+    return [updated, showHost ? host : null].filter(Boolean).join(" · ");
   })();
 
   const pinPopover = () =>

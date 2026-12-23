@@ -934,7 +934,7 @@ export default function MainChatReceiptCards({
                 aria-label={`回执：${shownTitle}`}
                 className="rounded-xl border border-hairline ccode-well px-3 py-2 text-xs text-l2"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
                     <button
                       type="button"
@@ -992,7 +992,7 @@ export default function MainChatReceiptCards({
                       }
                     >
                       {entry.kind === "unknown_status" && (
-                        <RefreshCw size={11} className="mr-1" aria-hidden="true" />
+                        <RefreshCw size={11} aria-hidden="true" />
                       )}
                       {primaryActionLabel(entry)}
                     </button>

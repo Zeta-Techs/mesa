@@ -657,8 +657,8 @@ export default function MainChatImpactCard({
             aria-label="补料候选与正式版本差异"
             className="space-y-2 rounded-xl border border-hairline ccode-well px-3.5 py-2.5 text-xs text-l2"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro font-medium text-l2">
                   Mesa
                 </span>
@@ -687,7 +687,7 @@ export default function MainChatImpactCard({
               <button
                 type="button"
                 onClick={() => setCardCollapsed((v) => !v)}
-                className={quietActionClass}
+                className={`${quietActionClass} shrink-0`}
               >
                 {cardCollapsed ? "展开" : "收起"}
               </button>
@@ -745,8 +745,8 @@ export default function MainChatImpactCard({
             aria-label="版本状态无法判断是否最新"
             className="space-y-2 rounded-xl border border-warn-text/30 ccode-well px-3.5 py-2.5 text-xs text-l2"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                 <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro font-medium text-l2">
                   Mesa
                 </span>
@@ -770,7 +770,7 @@ export default function MainChatImpactCard({
               <button
                 type="button"
                 onClick={() => setCardCollapsed((v) => !v)}
-                className={quietActionClass}
+                className={`${quietActionClass} shrink-0`}
               >
                 {cardCollapsed ? "展开" : "收起"}
               </button>
@@ -805,8 +805,8 @@ export default function MainChatImpactCard({
           aria-label="补料版本差异与下游影响清单"
           className="space-y-2.5 rounded-xl border border-hairline ccode-well px-3.5 py-3 text-xs text-l2"
         >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="space-y-1">
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-1">
               <div className="flex flex-wrap items-center gap-1.5">
                 <span className="rounded bg-inset px-1.5 py-0.5 font-mono text-micro font-medium text-l2">
                   Mesa
@@ -843,7 +843,7 @@ export default function MainChatImpactCard({
             <button
               type="button"
               onClick={() => setCardCollapsed((v) => !v)}
-              className={quietActionClass}
+              className={`${quietActionClass} shrink-0`}
             >
               {cardCollapsed ? "展开" : "收起"}
             </button>
