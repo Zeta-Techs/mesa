@@ -297,6 +297,15 @@ fn parse_f64(v: &serde_json::Value) -> Option<f64> {
 /// 密钥失效的统一文案（智谱业务码 1001 / MiniMax 1004 / HTTP 401·403 三条路都归到这里）
 const KEY_INVALID_MSG: &str = "密钥失效，请到连接页更新这个网关的密钥";
 
+/// 智谱业务报错转成用户看得懂的话：没开通套餐时接口回「当前用户不存在coding plan」
+fn zhipu_error_text(msg: &str) -> String {
+    let lower = msg.to_lowercase();
+    if lower.contains("不存在") && lower.contains("coding plan") {
+        return "这个密钥没有开通智谱 Coding Plan，查不到套餐额度".into();
+    }
+    format!("智谱接口错误：{msg}")
+}
+
 fn parse_zhipu_quota(
     body: &serde_json::Value,
 ) -> Result<(Option<String>, Vec<PlanWindow>), String> {
@@ -309,7 +318,7 @@ fn parse_zhipu_quota(
             .get("msg")
             .and_then(|v| v.as_str())
             .unwrap_or("未知错误");
-        return Err(format!("智谱接口错误: {msg}"));
+        return Err(zhipu_error_text(msg));
     }
     let data = body
         .get("data")
@@ -695,7 +704,7 @@ fn envelope_error(body: &serde_json::Value) -> String {
     if body.get("code").and_then(|v| v.as_i64()) == Some(1001) {
         return KEY_INVALID_MSG.into();
     }
-    format!("智谱接口错误: {msg}")
+    zhipu_error_text(msg)
 }
 
 fn parse_card_entry(
@@ -1525,6 +1534,12 @@ mod tests {
             "code": 1001, "msg": "Header中未收到Authorization参数，无法进行身份验证。", "success": false
         });
         assert!(parse_zhipu_quota(&no_key).unwrap_err().contains("密钥失效"));
+        // 没开通套餐：说人话，不把接口原文甩给用户
+        let no_plan = serde_json::json!({"code": 500, "msg": "当前用户不存在coding plan", "success": false});
+        assert_eq!(
+            parse_zhipu_quota(&no_plan).unwrap_err(),
+            "这个密钥没有开通智谱 Coding Plan，查不到套餐额度"
+        );
     }
 
     #[test]

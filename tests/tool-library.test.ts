@@ -37,6 +37,7 @@ async function bundleToolLibraryHarness(
     format: "cjs",
     platform: "node",
     jsx: "automatic",
+    loader: { ".svg": "text" },
     external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime", "lucide-react"],
     plugins: [
       {

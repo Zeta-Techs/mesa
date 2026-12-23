@@ -13,6 +13,8 @@ import {
   type ToolLibrarySharedFilter,
 } from "../tool-library";
 import { AGENTS, type ProjectDto } from "../types";
+import AgentIcon from "./AgentIcon";
+import { MenuSelect } from "./PageFrame";
 
 export default function ToolLibraryHeaderBar({
   activeTab,
@@ -113,55 +115,48 @@ export default function ToolLibraryHeaderBar({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <MenuSelect
             aria-label="工具库目标 Agent 筛选"
+            className="w-40"
             value={filter.targetAgent}
-            onChange={(e) =>
-              updateToolLibrarySharedFilter({ targetAgent: e.target.value })
-            }
-            className="rounded-md border border-field bg-canvas px-2 py-1 text-micro text-l2"
-          >
-            <option value="all">全部目标 Agent</option>
-            {AGENTS.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.label}
-              </option>
-            ))}
-          </select>
-
-          <select
+            onChange={(v) => updateToolLibrarySharedFilter({ targetAgent: v })}
+            options={[
+              { value: "all", label: "全部 Agent" },
+              ...AGENTS.map((a) => ({
+                value: a.id,
+                label: a.label,
+                icon: <AgentIcon agent={a.id} label={a.label} size={14} />,
+              })),
+            ]}
+          />
+          <MenuSelect
             aria-label="工具库来源筛选"
+            className="w-28"
             value={filter.sourceFilter}
-            onChange={(e) =>
+            onChange={(v) =>
               updateToolLibrarySharedFilter({
-                sourceFilter: e.target.value as ToolLibrarySharedFilter["sourceFilter"],
+                sourceFilter: v as ToolLibrarySharedFilter["sourceFilter"],
               })
             }
-            className="rounded-md border border-field bg-canvas px-2 py-1 text-micro text-l2"
-          >
-            <option value="all">全部来源</option>
-            <option value="builtin">内置</option>
-            <option value="self_created">Mesa 自建</option>
-            <option value="imported">外部导入</option>
-            <option value="adopted">发现收编</option>
-          </select>
-
+            options={[
+              { value: "all", label: "全部来源" },
+              { value: "builtin", label: "内置" },
+              { value: "self_created", label: "Mesa 自建" },
+              { value: "imported", label: "外部导入" },
+              { value: "adopted", label: "发现收编" },
+            ]}
+          />
           {activeTab === "skills" && projects.length > 0 && (
-            <select
+            <MenuSelect
               aria-label="工具库当前项目筛选"
+              className="w-40"
               value={filter.projectPath}
-              onChange={(e) =>
-                updateToolLibrarySharedFilter({ projectPath: e.target.value })
-              }
-              className="max-w-44 truncate rounded-md border border-field bg-canvas px-2 py-1 text-micro text-l2"
-            >
-              <option value="all">全部项目</option>
-              {projects.map((p) => (
-                <option key={p.path} value={p.path}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+              onChange={(v) => updateToolLibrarySharedFilter({ projectPath: v })}
+              options={[
+                { value: "all", label: "全部项目" },
+                ...projects.map((p) => ({ value: p.path, label: p.name })),
+              ]}
+            />
           )}
 
           {(filter.query.trim() !== "" ||

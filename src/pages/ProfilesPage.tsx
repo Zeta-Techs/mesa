@@ -5163,7 +5163,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
             <PaneNavItem
               icon={<FileCode size={15} strokeWidth={1.8} aria-hidden="true" />}
               label="Agent 指令"
-              title="十家 Agent 独立指令编辑、版本管理与通道投递预览"
+              title="给每家 Agent 写长期指令，看实际会怎么发出去"
               selected={activePane === "instructions"}
               onClick={() => selectPane("instructions")}
             />
@@ -5511,36 +5511,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       </span>
                     ) : null)}
                   <div className="ml-auto flex items-center gap-1">
-                    <button
-                      type="button"
-                      onPointerDown={(e) => e.stopPropagation()}
-                      onClick={() => {
-                        setInstructionAgent(agent.id);
-                        selectPane("instructions");
-                      }}
-                      title={`编辑 ${agent.label} 的独立指令、版本与通道投递预览`}
-                      className={ghostActionClass}
-                    >
-                      指令
-                    </button>
-                    <button
-                      type="button"
-                      aria-haspopup="menu"
-                      aria-expanded={groupMenu?.agentId === agent.id}
-                      onClick={(event) => {
-                        const rect = event.currentTarget.getBoundingClientRect();
-                        setGroupMenu({
-                          x: rect.right,
-                          y: rect.bottom + 4,
-                          agentId: agent.id,
-                        });
-                      }}
-                      aria-label={`${agent.label} 更多操作`}
-                      title="更多操作（登录、配置文件、备份与排序）"
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-l2 hover:bg-hover hover:text-l1"
-                    >
-                      <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
-                    </button>
+                    {/* 更新按钮时有时无，放在最左，右边「指令 / ⋯」逐组对齐 */}
                     {(() => {
                       const info = updateInfo[agent.id];
                       const headerState = agentHeaderUpdateState({
@@ -5647,6 +5618,36 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                       }
                       return null;
                     })()}
+                    <button
+                      type="button"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={() => {
+                        setInstructionAgent(agent.id);
+                        selectPane("instructions");
+                      }}
+                      title={`编辑写给 ${agent.label} 的指令`}
+                      className={ghostActionClass}
+                    >
+                      指令
+                    </button>
+                    <button
+                      type="button"
+                      aria-haspopup="menu"
+                      aria-expanded={groupMenu?.agentId === agent.id}
+                      onClick={(event) => {
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        setGroupMenu({
+                          x: rect.right,
+                          y: rect.bottom + 4,
+                          agentId: agent.id,
+                        });
+                      }}
+                      aria-label={`${agent.label} 更多操作`}
+                      title="更多操作（登录、配置文件、备份与排序）"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-l2 hover:bg-hover hover:text-l1"
+                    >
+                      <MoreHorizontal size={15} strokeWidth={1.8} aria-hidden="true" />
+                    </button>
                   </div>
                 </div>
 
