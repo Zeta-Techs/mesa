@@ -2532,7 +2532,7 @@ export function ProfileModal({
                 <p className="mb-2 text-micro text-l3">思考档 / 温度 / 输出上限在网关库里按模型编辑，这里改了也不会覆盖已有逐模型策略。</p>
               )}
               {showGatewayFields && (
-              <label className="mt-2 block text-xs text-l3">自定义 Header（Header 名=环境变量名）<span className="ml-1 text-micro text-l3">{channelLabel(agentCapabilities?.requestPolicy.customHeaders)}</span><textarea className={`${fieldClass} h-16 font-mono text-xs`} placeholder="X-Provider-Region=MODEL_REGION\nX-Trace-Id=TRACE_ID" value={headerEnvText} onChange={(e) => setHeaderEnvText(e.target.value)} /></label>
+              <label className="mt-2 block text-xs text-l3">自定义 Header（Header 名=环境变量名）<span className="ml-1 text-micro text-l3">{channelLabel(agentCapabilities?.requestPolicy.customHeaders)}</span><textarea className={`${fieldClass} h-16 font-mono text-xs`} placeholder={"X-Provider-Region=MODEL_REGION\nX-Trace-Id=TRACE_ID"} value={headerEnvText} onChange={(e) => setHeaderEnvText(e.target.value)} /></label>
               )}
               {showGatewayFields && (
                 <p className="mt-1 text-micro text-l3">思考档、温度这些存到网关里这次选的每个模型上，以后在网关库按模型改。Header 的值只写环境变量名，Mesa 不保存明文。</p>
@@ -2734,8 +2734,8 @@ const OFFICIAL_LOGOUT_HINT: Record<string, string> = {
 
 const displayHost = endpointHost;
 
-/** 连接行网格（2026-10-29 起）：窄 = 图标 | 名称 / 端点 · 模型 / 说明 | 状态 | 操作；
- *  容器宽 ≥60rem = 图标 | 名称 / 说明 | 端点 · 模型 | 状态 | 操作。出图模型行共用，上下对齐、不出横向滚动 */
+/** 连接行网格（2026-10-29 起）：窄 = 图标 | 名称 / 端点 · 模型 | 状态 | 操作；
+ *  容器宽 ≥60rem = 图标 | 名称 | 端点 · 模型 | 状态 | 操作。出图模型行共用，上下对齐、不出横向滚动 */
 export const PROFILE_ROW_GRID =
   "grid min-h-16 grid-cols-[auto_minmax(0,1fr)_auto_auto] content-center items-center gap-x-3 px-3 py-2.5 text-sm @min-[60rem]/rows:grid-cols-[auto_minmax(12rem,14.5rem)_minmax(0,1fr)_auto_auto] @min-[60rem]/rows:gap-x-4";
 
@@ -4550,7 +4550,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
     const usageWarn = usageWarnText(refs);
     if (
       !(await confirmDialog(
-        `解绑「${p.name}」？\n\n网关和密钥保留。${usageWarn}${warn}`,
+        `删除连接「${p.name}」？\n\n网关和密钥保留。${usageWarn}${warn}`,
         {
           danger: true,
         },
@@ -5852,7 +5852,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                 <GripVertical size={14} strokeWidth={1.8} />
                               </span>
                             )}
-                            {/* 格子摆放：窄 = 图标 | 名称 / 端点 · 模型 / 说明（三行） | 状态 | 操作；宽 = 图标 | 名称 / 说明 | 端点 · 模型 | 状态 | 操作 */}
+                            {/* 格子摆放：窄 = 图标 | 名称 / 端点 · 模型 | 状态 | 操作；宽 = 图标 | 名称 | 端点 · 模型 | 状态 | 操作 */}
                             <span className="col-start-1 row-span-3 row-start-1 flex self-center">
                               <VendorIcon
                                 vendor={
@@ -5918,9 +5918,9 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                 })()}
                               </span>
                               {/* 第二行（宽屏中间列）：统一格式「端点或认证说明 ｜ 启动默认模型徽章 + 备选」，不夹带冗余网关名；端点栏宽窄屏都定宽，模型列左对齐、中间不加点 */}
-                              <span className="col-start-2 row-start-2 mt-0.5 flex min-w-0 items-center gap-2 text-xs @min-[60rem]/rows:col-start-3 @min-[60rem]/rows:row-span-2 @min-[60rem]/rows:row-start-1 @min-[60rem]/rows:mt-0 @min-[60rem]/rows:self-center">
+                              <span className="col-start-2 row-start-2 mt-0.5 flex min-h-6 min-w-0 items-center gap-2 text-xs @min-[60rem]/rows:col-start-3 @min-[60rem]/rows:row-span-2 @min-[60rem]/rows:row-start-1 @min-[60rem]/rows:mt-0 @min-[60rem]/rows:self-center">
                                   <span
-                                    className={`w-40 min-w-0 max-w-[44%] shrink-0 truncate @min-[60rem]/rows:max-w-none ${
+                                    className={`w-34 min-w-0 max-w-[50%] shrink-0 truncate @min-[60rem]/rows:w-40 @min-[60rem]/rows:max-w-none ${
                                       profile.accountType !== "official" && profile.baseUrl
                                         ? "font-mono text-micro text-l3"
                                         : "text-xs text-l3"
@@ -6012,16 +6012,6 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                     )}
                                   </span>
                               </span>
-                              {/* 第三行：只在启动不了、状态列又没写时出现；四态全文在名称悬停里 */}
-                              {launchIssue && (
-                                <span
-                                  data-row-launch-issue="1"
-                                  title={launchIssue.tip}
-                                  className="col-start-2 row-start-3 mt-1 min-w-0 truncate text-micro text-warn-text @min-[60rem]/rows:col-span-2"
-                                >
-                                  {launchIssue.text}
-                                </span>
-                              )}
                             {/* 状态列：只说要人处理的例外（2026-10-31）。测试通过 / 未测试不写字，悬停出「测试」，点了就地测，
                                 通过亮 3 秒收起、失败留着，点一下重测 */}
                             <span className="col-start-3 row-span-3 row-start-1 flex min-w-0 items-center self-center text-xs @min-[60rem]/rows:col-start-4">
@@ -6060,6 +6050,19 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                 // 官方账号的后端状态只是固定的「官方账号」：测过就以这次结果为准，否则它会把结果盖住
                                 const shown: ProfileStatus | null =
                                   profile.accountType === "official" ? (localShown ?? status) : (status ?? localShown);
+                                // 本机没装 CLI、官方账号没登录：和其他例外写在同一列，不另起一行撑高这条连接；明确的失败优先
+                                if (launchIssue && shown?.tone !== "err") {
+                                  return (
+                                    <span
+                                      data-row-launch-issue="1"
+                                      title={launchIssue.tip}
+                                      className="flex min-w-0 items-center gap-1 text-warn-text"
+                                    >
+                                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-warn-text" />
+                                      <span className="truncate">{launchIssue.text}</span>
+                                    </span>
+                                  );
+                                }
                                 if (shown) {
                                   const why =
                                     local && !local.running && !local.ok && local.message
@@ -6264,6 +6267,15 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                                 className={ghostActionClass}
                               >
                                 编辑
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void onDelete(profile)}
+                                title="删除这条连接：先确认再删，网关和密钥保留"
+                                aria-label={`删除连接：${profile.name}`}
+                                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-l3 transition-colors hover:bg-hover hover:text-err-text"
+                              >
+                                <Trash2 size={14} strokeWidth={1.8} aria-hidden="true" />
                               </button>
                               <button
                                 type="button"
@@ -6712,7 +6724,7 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
             { separator: true },
             {
               icon: Trash2,
-              label: "解绑",
+              label: "删除连接",
               danger: true,
               onSelect: () => void onDelete(rowMenu.profile),
             },

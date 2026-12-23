@@ -18,13 +18,13 @@ export function scheduleWarnText(affected: { name: string }[]): string {
   return (
     `\n\n注意：有 ${affected.length} 条定时任务正在用这个配置` +
     `（${names}${affected.length > 3 ? " 等" : ""}）。` +
-    `解绑后它们不会自动改用别的配置，会在下次运行时停下并提示重选连接。`
+    `删除后它们不会自动改用别的配置，会在下次运行时停下并提示重选连接。`
   );
 }
 
 export function usageWarnText(refs: UnbindRefs | null): string {
   if (!refs) {
-    return "\n\n依赖扫描结果：未知（无法核实项目与目标引用范围，建议修复后再解绑）。";
+    return "\n\n依赖扫描结果：未知（无法核实项目与目标引用范围，建议修复后再删除）。";
   }
   if (refs.projects + refs.goals === 0) return "";
   return (
