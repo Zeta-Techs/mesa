@@ -193,6 +193,12 @@ test("R13 UI（V13A / V13B）：修改 Agent A 不影响 B、本地预览零网�
         persisted.personalDefault = String(args?.body ?? "");
         return structuredClone(persisted);
       }
+      if (cmd === "reset_agent_instruction_prev") {
+        const rec = persisted.agents[String(args?.agent)]!;
+        const target = rec.versions.find((v) => v.id === args?.targetVersionId)!;
+        persisted.agents[rec.agent] = { ...rec, body: target.body, activeVersionId: target.id };
+        return structuredClone(persisted.agents[rec.agent]);
+      }
       throw new Error(`unexpected cmd: ${cmd}`);
     },
   };
@@ -250,6 +256,17 @@ test("R13 UI（V13A / V13B）：修改 Agent A 不影响 B、本地预览零网�
     });
     assert.deepEqual(invokeCalls, ["get_agent_instructions"], "本地实时预览不发任何后端或模型请求");
     assert.ok(host.querySelector("[data-unsaved-draft-badge]"));
+
+    // 默认只露两个输入框和「保存」：设置与预览都收着
+    assert.equal(host.querySelectorAll("textarea").length, 2);
+    assert.equal(host.querySelector("[data-strict-system-toggle]"), null);
+    assert.equal(host.querySelector("[data-combined-preview-text]"), null);
+    const toggleFold = async (mark: string) => {
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>(`[data-instruction-fold="${mark}"]`)!.click();
+      });
+    };
+    await toggleFold("check");
     assert.match(host.querySelector("[data-combined-preview-text]")!.textContent!, /修改分析脚本前先列出输入数据表/);
 
     // 没保存就切到别家再切回来，草稿还在
@@ -266,11 +283,26 @@ test("R13 UI（V13A / V13B）：修改 Agent A 不影响 B、本地预览零网�
     });
     assert.equal(trials.length, 0, "未保存草稿阻止直接试跑");
 
+    // 共用那段和别家的草稿一起存：写完共用再切去写 Codex，不会漏掉一份
+    const sharedArea = host.querySelector<HTMLTextAreaElement>("[data-personal-instruction-input]")!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(
+        sharedArea,
+        "回答优先用中文",
+      );
+      sharedArea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await pickAgent("Claude Code");
+
     // 保存 Codex 版本后，切到 Claude Code 验证 Claude 原指令纹丝未动（修改 A 不影响 B）
     await act(async () => {
       host.querySelector<HTMLButtonElement>("[data-save-instruction-btn]")!.click();
     });
-    await pickAgent("Claude Code");
+    assert.equal(persisted.personalDefault, "回答优先用中文");
+    assert.equal(persisted.agents.codex!.body, "修改分析脚本前先列出输入数据表");
+    assert.equal(persisted.agents["claude-code"]!.versions.length, 1, "没改过的 Claude 不多出版本");
+    assert.equal(host.querySelector("[data-unsaved-draft-badge]"), null);
+    assert.equal(host.querySelector<HTMLButtonElement>("[data-save-instruction-btn]")!.disabled, true);
     assert.equal(
       host.querySelector<HTMLTextAreaElement>("[data-agent-instruction-input]")!.value,
       "Claude 原始学术规范",
@@ -278,27 +310,67 @@ test("R13 UI（V13A / V13B）：修改 Agent A 不影响 B、本地预览零网�
 
     // 切回 Codex 开启「严格要求系统级投递」：普通对话仅支持随首条消息附带，立即出现阻断警告并禁用试跑（V13B）
     await pickAgent("Codex");
+    await toggleFold("more");
     await act(async () => {
       host.querySelector<HTMLButtonElement>("[data-strict-system-toggle] button")!.click();
     });
+    assert.match(host.querySelector('[data-fold-summary="more"]')!.textContent!, /只按系统级发送/);
     assert.ok(host.querySelector("[data-strict-block-alert]"), "严格系统级不支持时显式告警阻断");
     assert.equal(
       host.querySelector<HTMLButtonElement>("[data-run-sample-trial]")!.disabled,
       true,
     );
-    // 核对细节默认收着，展开「按场景核对」才渲染四种场景与来源（R14）
+    // 场景只影响预览：Codex API 直连的只读场景支持系统级，但新开对话仍会被拦，提示与试跑不放行
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>("[data-instruction-scene] button")!.click();
+    });
+    const scenes = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="option"]')];
+    assert.equal(scenes.length, 4);
+    await act(async () => scenes.find((el) => el.textContent?.startsWith("项目助手"))!.click());
+    assert.equal(
+      host.querySelector("[data-delivery-mode]")!.getAttribute("data-delivery-mode"),
+      "system_append",
+    );
+    assert.ok(host.querySelector("[data-strict-block-alert]"));
+    assert.equal(host.querySelector<HTMLButtonElement>("[data-run-sample-trial]")!.disabled, true);
+
+    // 没带项目和角色时不逐层列来源（R14）
     assert.equal(host.querySelector("[data-instruction-layer-preview]"), null);
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-instruction-fold="check"]')!.click();
+      host.querySelector<HTMLButtonElement>('button[aria-label="预览角色职责"]')!.click();
     });
-    assert.equal(host.querySelectorAll("[data-matrix-path]").length, 4);
+    await act(async () =>
+      [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="option"]')]
+        .find((el) => el.textContent?.startsWith("主表与单位整理"))!
+        .click(),
+    );
     assert.ok(host.querySelector("[data-instruction-layer-preview]"));
     assert.ok(host.querySelector("[data-effective-runtime-scope]"));
-    // 点场景直接切换落点：Codex API 直连的只读场景支持系统级，阻断提示随之消失
+
+    // 提示里直接关掉，不用去找开关
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-matrix-path="headless_inspect"]')!.click();
+      host.querySelector<HTMLButtonElement>("[data-strict-off]")!.click();
     });
     assert.equal(host.querySelector("[data-strict-block-alert]"), null);
+    assert.equal(host.querySelector<HTMLButtonElement>("[data-run-sample-trial]")!.disabled, false);
+
+    // 再存一版后，默认就对着前一版，点一下恢复
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(
+        agentArea,
+        "第二版",
+      );
+      agentArea.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>("[data-save-instruction-btn]")!.click();
+    });
+    await toggleFold("versions");
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>("[data-restore-version-btn]")!.click();
+    });
+    assert.equal(agentArea.value, "修改分析脚本前先列出输入数据表");
+    assert.equal(host.querySelector("[data-unsaved-draft-badge]"), null);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

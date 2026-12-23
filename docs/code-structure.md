@@ -423,7 +423,7 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
   instruction-layering.ts    # 七层指令叠加（个人→Agent→连接→项目→角色→任务→本轮）、结构化偏好优先级与本轮忽略、必需规则冲突与越权零扩权核查、双项目同角色差异对比及任务冻结快照/断线重试核查客户端（R14；tests/project-agents.test.ts）
   main-chat-capability.ts    # 主对话真实运行能力探查客户端、换 Agent 能力差异解释、项目身份会话生命周期状态机与跨项目上下文隔离守卫（R47 · V47A/V47B，全程 0 隐形分类模型调用；tests/project-context-load.test.ts）
   components/InstructionLayerPreviewCard.tsx # 七层指令叠加、结构化偏好勾选忽略、运行中任务冻结快照/下一轮补充说明与双项目同角色差异预览卡片（R14，复用于 Agent 指令页与发送前预览）
-  components/AgentInstructionEditorPanel.tsx # 连接页「Agent 指令」单栏页（R13 / R14）：顶上下拉选 Agent，依次是专属指令与三项设置、所有 Agent 共用、保存版本、实际发出去的内容与计费试跑；历史版本、按场景核对（四类场景落点、项目 / 角色 / 双项目对照、来源叠加、技术细节）默认折叠
+  components/AgentInstructionEditorPanel.tsx # 连接页「Agent 指令」单栏页（R13 / R14）：默认只露「所有 Agent 共用」「只给某一家」两个输入框和一个保存（一次存完所有改过的 Agent 与连接）；更多设置（共用 / 系统级 / 按连接）、实际发出去的内容（场景 / 项目 / 角色 / 双项目对照、计费试跑、技术细节）、历史版本默认折叠；新开对话会被拦时在输入框下直接提示
   prompt-store.ts            # 常用提示词界面状态（独立 zustand，全应用一份）：首次用到才 list_prompts、增删改排走后端再替换；管理弹窗开关 + 带输入框原文的 draft
   components/PromptManager.tsx # 常用提示词管理弹窗（App 全局一处；入口：聊天输入框「+」组头「管理」/「把输入框存成提示词」）：列表 ↑↓/编辑/删除，编辑就地换表单
   components/PhoneDropDialog.tsx # 从手机添加弹层（App 全局一处；入口：聊天输入框「+」/ ⌘K / 收件箱「手机」）：二维码（后端 SVG，
