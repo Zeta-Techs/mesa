@@ -1767,6 +1767,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     if (rightWidth >= maxW - 12) {
       // 用户已手动拖到最宽：再点一次直接还原到默认宽度，而不是点击无反应
       const fallback = clampRightWidth(RIGHT_PANEL_DEFAULT_WIDTH);
+      if (fallback >= maxW - 12) toast("窗口太窄，右栏已经是最宽了", "info");
       normalRightWidthRef.current = fallback;
       setRightExpanded(false);
       setRightWidth(fallback);
