@@ -694,7 +694,7 @@ export function Toggle({
       onClick={() => {
         if (!disabled) onChange(!checked);
       }}
-      className={`ccode-toggle relative h-5 w-9 shrink-0 rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+      className={`ccode-toggle relative shrink-0 rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
         checked ? "border-cta-bd bg-cta" : "border-field bg-switch-off"
       }`}
     >

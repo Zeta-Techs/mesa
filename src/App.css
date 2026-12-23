@@ -1533,6 +1533,11 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
 }
 
 /* 开关滑块：GPU transform 位移 + 临界阻尼弹簧 + 按压微延展（Apple HIG 触感） */
+/* 轨道与滑块都按像素定：根字号是 14px，轨道用 rem 会缩到 31.5px，打开时滑块伸出右边 */
+.ccode-toggle {
+  width: 36px;
+  height: 20px;
+}
 .ccode-toggle-knob {
   position: absolute;
   top: 2px;
