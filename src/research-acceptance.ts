@@ -46,13 +46,18 @@ export function upstreamAcceptanceNote(row: UpstreamAcceptance): string {
   const use = intendedUseLabel(row.intendedUse);
   return `${row.stepName}（${row.createdAt}；${row.resultVersion ?? "未记录版本"}）：${row.conclusionScope}${use ? `；用途：${use}` : ""}${row.openBlockers.length ? `；未关闭：${row.openBlockers.join("；")}` : ""}`;
 }
+const UPSTREAM_HEADING = "## 上游科研验收（非本步自动授权）";
+const UPSTREAM_TAIL = "以上只带入既有人的决定与证据版本，不替代本步的问题、权限或正式执行批准。";
+/** 旧版任务书在这两段外包了一层内部标记，会露在编辑框里；现在按标题认段落，旧标记顺手去掉 */
+export function dropSectionMarkers(text: string): string {
+  return text.replace(/^<!-- \/?mesa-(?:upstream-acceptance|adoption-input-boundary) -->(?:\r?\n|$)/gm, "");
+}
 export function appendUpstreamAcceptance(text: string, rows: UpstreamAcceptance[]): string {
-  const start = "<!-- mesa-upstream-acceptance -->";
-  const end = "<!-- /mesa-upstream-acceptance -->";
-  const at = text.indexOf(start), tail = text.indexOf(end, at);
-  if (at >= 0 && tail >= at) text = text.slice(0, at).trimEnd() + text.slice(tail + end.length);
+  text = dropSectionMarkers(text);
+  const at = text.indexOf(UPSTREAM_HEADING), tail = text.lastIndexOf(UPSTREAM_TAIL);
+  if (at >= 0 && tail >= at) text = text.slice(0, at).trimEnd() + text.slice(tail + UPSTREAM_TAIL.length);
   if (!rows.length) return text;
-  return `${text.trimEnd()}\n\n${start}\n## 上游科研验收（非本步自动授权）\n` + rows.map((r) =>
+  return `${text.trimEnd()}\n\n${UPSTREAM_HEADING}\n` + rows.map((r) =>
     `- ${upstreamAcceptanceState(r)}：${upstreamAcceptanceNote(r)}${r.changedFiles.length ? `；变化：${r.changedFiles.join("、")}` : ""}${upstreamPendingReturnNote(r) ? `；${upstreamPendingReturnNote(r)}` : ""}`
-  ).join("\n") + `\n以上只带入既有人的决定与证据版本，不替代本步的问题、权限或正式执行批准。\n${end}\n`;
+  ).join("\n") + `\n${UPSTREAM_TAIL}\n`;
 }

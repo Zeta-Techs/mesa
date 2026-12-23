@@ -20,7 +20,7 @@ import {
 } from "./main-chat-followup.ts";
 import { searchPdfProbes, searchProgress } from "./notes-progress.ts";
 import { samePath } from "./path-utils.ts";
-import type { UpstreamAcceptance } from "./research-acceptance.ts";
+import { dropSectionMarkers, type UpstreamAcceptance } from "./research-acceptance.ts";
 import {
   findLiteratureSearchStep,
   isBenignMissingLedgerError,
@@ -683,14 +683,8 @@ export function buildAdoptionUpstreamAcceptance(invite: AdoptionInviteDto): Upst
  * 明列上游正式版本、成果计数与仅摘要篇目的引用边界，与底部 `appendUpstreamAcceptance` 的 `resultVersion` 互相印证。
  */
 export function injectUpstreamAdoptionSection(markdown: string, invite: AdoptionInviteDto): string {
-  const start = "<!-- mesa-adoption-input-boundary -->";
-  const end = "<!-- /mesa-adoption-input-boundary -->";
-  let base = markdown;
-  const at = base.indexOf(start);
-  const tail = base.indexOf(end, at);
-  if (at >= 0 && tail >= at) {
-    base = `${base.slice(0, at).trimEnd()}${base.slice(tail + end.length)}`;
-  }
+  // 只去掉标题和它下面的列表，人写在后面的文字留着
+  const base = dropSectionMarkers(markdown).replace(/\s*^## 上游正式输入与可用边界\r?\n(?:[ ]*- .*(?:\n|$))*/m, "\n\n");
 
   const badge = formatFormalVersionBadge({
     versionId: invite.versionId,
@@ -698,7 +692,6 @@ export function injectUpstreamAdoptionSection(markdown: string, invite: Adoption
     savedAt: invite.savedAt,
   });
   const lines: string[] = [
-    start,
     "## 上游正式输入与可用边界",
     `- 上游步骤：${invite.savedStepName}（正式版本：${badge || shortVersionId(invite.versionId)}；完整版本标识：${invite.versionId}）`,
   ];
@@ -720,7 +713,6 @@ export function injectUpstreamAdoptionSection(markdown: string, invite: Adoption
     }
   }
 
-  lines.push(end);
   return `${base.trimEnd()}\n\n${lines.join("\n")}\n`;
 }
 

@@ -296,6 +296,21 @@ test("buildAdoptionReceiptInput、resolveNextWorkflowStep、compareAdoptionLiveF
   assert.ok(seeded.includes("104"));
   assert.ok(seeded.includes(formatAbstractOnlyBoundaryLead(2)));
   assert.ok(seeded.includes("Operando NiFe LDH reconstruction at 500 mA cm-2"));
+
+  // 编辑框里不露内部标记；旧草稿带标记的重写一遍后也干净，两段都不重复，人写在后面的字还在
+  assert.doesNotMatch(seeded, /<!-- mesa-/);
+  const legacy = seeded
+    .replace("## 上游正式输入与可用边界", "<!-- mesa-adoption-input-boundary -->\n## 上游正式输入与可用边界")
+    .replace("\n\n## 上游科研验收", "\n<!-- /mesa-adoption-input-boundary -->\n\n人补的一句\n\n<!-- mesa-upstream-acceptance -->\n## 上游科研验收")
+    + "<!-- /mesa-upstream-acceptance -->\n\n末尾人写的话\n";
+  assert.equal(legacy.match(/<!-- \/?mesa-/g)?.length, 4);
+  const again = appendUpstreamAcceptance(injectUpstreamAdoptionSection(legacy, invite), [upstreamRow]);
+  assert.doesNotMatch(again, /<!-- /);
+  assert.equal(again.split("## 上游科研验收").length, 2);
+  assert.equal(again.split("## 上游正式输入与可用边界").length, 2);
+  assert.match(again, /人补的一句/);
+  assert.match(again, /末尾人写的话/);
+  assert.equal(appendUpstreamAcceptance(again, [upstreamRow]), again, "重复写入不再变化");
 });
 
 // ============================================================================
@@ -1426,7 +1441,8 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
     assert.ok(seededDraft.includes(fx.mergedVersionId), "播种草稿应引用完整正式版本 ID");
     assert.ok(seededDraft.includes("v2 · a1b2c3d4"), "播种草稿应包含正式版本短标识与 v 号");
     assert.ok(
-      seededDraft.includes("<!-- mesa-upstream-acceptance -->") &&
+      seededDraft.includes("## 上游科研验收（非本步自动授权）") &&
+        !seededDraft.includes("<!-- mesa-") &&
         seededDraft.includes(`v2 · ${fx.mergedVersionId}`),
       "正式版本号必须接入 appendUpstreamAcceptance 的 resultVersion 段",
     );
