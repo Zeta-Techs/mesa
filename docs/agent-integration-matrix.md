@@ -749,3 +749,20 @@ Agent 闲着时到的后台通知（后台命令 / 子 Agent 跑完、2.1.310 �
 - **Gemini 0.65 hook 显示名**：转圈行写「Executing Hook: <name>」，`name` 缺省时取 `command` 原文（`getHookName`）——Mesa 写 `name`。
 - **Grok 1.0.62 内置 web_search 经第三方网关必 401**（2026-10-21 用户实测）：它是 xAI 服务端搜索，另用 `models.web_search`（缺省 grok-4.x）、拿 `XAI_API_KEY` 去 xAI 鉴权；网关钥匙不认。顶层 `--disable-web-search` 摘掉它（连带 web_fetch，后者 `features.web_fetch` 缺省本就关），假网关核对请求里的工具从 26 个变 25 个。Mesa：API 连接且地址不是 `*.x.ai` 时加这个参数（`agents.rs`）。
 - **Grok 1.0.70 本地有过期官方登录时，API 连接也先去续期**（2026-10-26 用户实测「发消息没反应」）：`auth.json` 里的 OIDC 登录 6 小时过期，每条消息前先刷新；连不上 auth.x.ai 时日志 `unified.jsonl` 反复记 `oidc refresh failed`（带 `network_unreachable: true`），每次约 32 秒，多标签轮流抢 `auth.json.lock`，屏上无报错。Mesa：`grok_login.rs` 判出后提示，人点了才 `grok logout` 并接回会话。
+
+## 15. 各家自己的全局指令文件（2026-12-23；实现 = `src-tauri/src/agent_instructions/global_sync.rs`）
+
+临时家目录里每份候选文件各放一个记号，用假网关收请求体，看哪些记号真的发了出去。除注明外均为实测；目录都认各家自己的搬迁变量（`agent_specs::agent_config_root_with`）。
+
+| Agent（实测版本） | 文件 | 发送位置 | 要留意 |
+|---|---|---|---|
+| Claude Code 2.1.357 | `~/.claude/CLAUDE.md` | 用户消息 | |
+| Codex 0.180.0 | `~/.codex/AGENTS.md` | 用户消息 | 同目录有非空 `AGENTS.override.md` 时只读它（官方文档）；Codex App 的自定义指令就是这份 |
+| Gemini CLI 0.74.1 | `~/.gemini/GEMINI.md` | 系统指令 | 不读 `~/.gemini/AGENTS.md` 与 `~/.gemini/config/` |
+| Qwen Code 0.31.0 | `~/.qwen/QWEN.md` | 系统指令 | 同目录 `AGENTS.md` 也读 |
+| OpenCode 1.19.6 | `~/.config/opencode/AGENTS.md` | 系统指令 | 没有这份时借用 `~/.claude/CLAUDE.md`，建了就不再借：撤走后不能留空文件 |
+| Kimi Code 2.10.2 | `~/.kimi-code/AGENTS.md` | 系统指令 | `~/.agents/AGENTS.md` 也读；旧版 kimi-cli 不支持 |
+| CodeBuddy 2.191.5 | `~/.codebuddy/CODEBUDDY.md` | 用户消息 | 不读同目录 `AGENTS.md` |
+| Grok Build 1.0.116 | `~/.grok/AGENTS.md` | 用户消息 | 默认还读 `~/.claude/CLAUDE.md` |
+| Antigravity 1.6.2 | `~/.gemini/config/AGENTS.md` | 未实测（走不了假网关） | 按官方文档：`~/.gemini/` 与 `~/.gemini/config/` 下的 `AGENTS.md`、`GEMINI.md` 全部叠加；单文件上限 24 KB |
+| Cursor | 无 | — | 全局规则只在应用设置里 |

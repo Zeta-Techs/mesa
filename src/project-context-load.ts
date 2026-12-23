@@ -409,6 +409,13 @@ export async function loadLaunchPackForTurn(input: {
     if (store) {
       const rec = store.agents[input.agentId] ?? emptyAgentInstructionRecord(input.agentId);
       const conn = input.profileId ? store.connections[input.profileId] : undefined;
+      // 开了同步也要读盘核对：文件里确实是当前内容才不附带，问不到就照旧附带
+      const syncedGlobally = rec.syncGlobal
+        ? await invoke<boolean>("instruction_sync_covers", {
+            agent: input.agentId,
+            profileId: input.profileId ?? null,
+          }).catch(() => false)
+        : false;
       const preview = buildLocalInstructionPreview({
         personalDraft: store.personalDefault ?? "",
         agentDraft: rec.body ?? "",
@@ -424,6 +431,7 @@ export async function loadLaunchPackForTurn(input: {
         cliVersion: input.cliVersion ?? null,
         directApiEligible: false,
         hasRepoRules: false,
+        syncedGlobally,
       });
       if (preview.delivery.mode === "first_message" && preview.combinedText.trim()) {
         parts.push(`## 个人与 Agent 指令\n\n${preview.combinedText.trim()}`);

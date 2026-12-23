@@ -215,6 +215,10 @@
      读出时密钥在 Rust 层换成 `«已隐藏密钥 ···末4位 #哈希8位»` 占位，前端拿不到原值、不给「显示密钥」；保存时重读磁盘按哈希还原，认不出的占位拒存；
      先核版本（读时的磁盘哈希）、再校验格式（JSON 根是对象 / TOML 可解析 / .env 每行 KEY=VALUE），持 `GLOBAL_CONFIG_MUTEX` + `config_lock("global-config")`
      再核一次版本后走 `transact`（批次备份、原子替换、失败回滚、首次写入落原始快照），「撤销上次写入」「恢复初始状态」可回退；
+  1b. **「同步到它自己的全局指令」**（2026-12-23 用户拍板，`agent_instructions/global_sync.rs`）：默认关，逐家打开才写。只写带 `mesa:instructions` 标记的一段，
+     标记外逐字节不动，关掉后文件恢复原样（Mesa 建的空文件才删）；这段和上次写的对不上、标记不完整、非 UTF-8、超过 1 MB 一律不写，由用户选留哪份；
+     与设为全局同锁同事务，备份单独放 `backups/<agent>-instructions/`，**不得混进「设为全局」的还原链**；软链接写到真实文件，不冲掉链接；
+     隔离账号目录里的拷贝只更新仍是 Mesa 写的那段。Mesa 要不要再附带由 `covers_*` 读盘核对，拿不准就照旧附带；项目助手与直连 API 不读这些文件，始终附带；
   2. **精确注意力标记开关**（2026-10-20 起其余家改为在 Mesa 里启动时用启动参数 / CLI 自带通道
      注入、不写用户配置，以前写过的由 `hooks::migrate_launch_injected` 启动时收回（同一套「只删 marker 条目 + 写前备份」）；2026-11-14 加入 Antigravity CLI 后，设置页仅对 Gemini / Kimi / Grok / Antigravity 四家给全局 hooks 开关；
      开着 Gemini 开关、Mesa 条目还没有 `name` 的，`hooks::refresh_gemini_hook_name` 启动时按当前写法重写一次（同口径写前备份，

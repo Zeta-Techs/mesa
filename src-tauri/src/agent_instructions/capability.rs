@@ -142,6 +142,8 @@ pub struct CapabilityProbeEnv<'a> {
     pub is_resume_or_fork: bool,
     pub helper_available: bool,
     pub project_root: Option<&'a Path>,
+    /// 这家 CLI 会从自己的全局指令文件里读到当前内容（见 `global_sync::covers_live`）
+    pub synced_globally: bool,
 }
 
 /// 纯数据探查内核（0 网络、0 模型调用；单测可注入缺 `mesa_helper`、未知版本、过期记忆与不同 Agent 连接）。
@@ -162,7 +164,7 @@ pub fn inspect_main_chat_capability_from(env: CapabilityProbeEnv<'_>) -> MainCha
             .any(|rel| root.join(rel).exists())
     });
 
-    let eff = compose_effective_instruction_in(
+    let mut eff = compose_effective_instruction_in(
         env.store,
         env.agent_id,
         env.profile_id,
@@ -173,6 +175,9 @@ pub fn inspect_main_chat_capability_from(env: CapabilityProbeEnv<'_>) -> MainCha
         env.direct_api_eligible,
         has_repo_rules,
     );
+    if env.synced_globally {
+        super::global_sync::settle(&mut eff);
+    }
 
     let (mcp_mode, version_mcp_eligible) = cli_version_supports_main_chat_mcp(
         env.agent_id,
@@ -381,6 +386,11 @@ pub async fn inspect_main_chat_runtime_capability(
             is_resume_or_fork: input.is_resume_or_fork,
             helper_available,
             project_root: root_buf.as_deref(),
+            synced_globally: super::global_sync::covers_live(
+                &store,
+                &agent,
+                input.profile_id.as_deref(),
+            ),
         }))
     })
     .await
@@ -422,6 +432,7 @@ mod tests {
             is_resume_or_fork: false,
             helper_available: true,
             project_root: Some(&proj_root),
+            synced_globally: false,
         });
         assert_eq!(cap_claude.instruction_delivery.mode, InstructionDeliveryMode::SystemAppend);
         assert_eq!(cap_claude.builtin_tool_state, "loaded_mcp");
@@ -443,6 +454,7 @@ mod tests {
             is_resume_or_fork: true,
             helper_available: true,
             project_root: Some(&proj_root),
+            synced_globally: false,
         });
         assert_eq!(cap_codex_resume.instruction_delivery.mode, InstructionDeliveryMode::FirstMessage);
         assert_eq!(cap_codex_resume.builtin_tool_state, "loaded_mcp");
@@ -462,6 +474,7 @@ mod tests {
             is_resume_or_fork: false,
             helper_available: false,
             project_root: Some(&proj_root),
+            synced_globally: false,
         });
         assert_eq!(cap_no_helper.builtin_tool_state, "missing_helper");
         assert!(cap_no_helper
@@ -482,6 +495,7 @@ mod tests {
             is_resume_or_fork: false,
             helper_available: true,
             project_root: Some(&proj_root),
+            synced_globally: false,
         });
         assert_eq!(cap_unknown.instruction_delivery.mode, InstructionDeliveryMode::Unverified);
         assert_eq!(cap_unknown.builtin_tool_state, "unknown_channel");
@@ -507,6 +521,7 @@ mod tests {
             is_resume_or_fork: false,
             helper_available: true,
             project_root: Some(&proj_root),
+            synced_globally: false,
         });
         assert_eq!(cap_stale.background_freshness, "stale_items_excluded");
         assert_eq!(cap_stale.stale_memory_count, 1);

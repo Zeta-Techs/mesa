@@ -46,10 +46,10 @@ struct BackupManifest {
 }
 
 #[derive(Debug, Clone)]
-struct TxAction {
-    tag: String,
-    path: PathBuf,
-    content: Option<Vec<u8>>,
+pub(crate) struct TxAction {
+    pub(crate) tag: String,
+    pub(crate) path: PathBuf,
+    pub(crate) content: Option<Vec<u8>>,
 }
 
 // MCP 分发写同几份 CLI 配置（~/.codex/config.toml 等），借用这把锁（mcp::agent_config_guard）
@@ -212,7 +212,7 @@ pub async fn set_global_conflict(agent: String) -> Option<String> {
 }
 
 /// 搬迁变量读进程环境；测试只看传入的 home，绝不按本机环境写到真实目录
-fn relocation_env(var: &str) -> Option<PathBuf> {
+pub(crate) fn relocation_env(var: &str) -> Option<PathBuf> {
     if cfg!(test) {
         return None;
     }
@@ -220,7 +220,7 @@ fn relocation_env(var: &str) -> Option<PathBuf> {
 }
 
 /// 该 Agent 的用户级配置目录（认 CLI 自己的搬迁变量，与 MCP / 技能同源）
-fn cli_dir(home: &Path, agent: &str) -> PathBuf {
+pub(crate) fn cli_dir(home: &Path, agent: &str) -> PathBuf {
     crate::agent_specs::agent_config_root_with(agent, home, &relocation_env)
         .unwrap_or_else(|| home.to_path_buf())
 }
@@ -4061,7 +4061,7 @@ fn prune_manifests(dir: &Path) {
     }
 }
 
-fn transact(
+pub(crate) fn transact(
     backups_dir: &Path,
     home: &Path,
     actions: &[TxAction],

@@ -1,6 +1,7 @@
 //! 十家 Agent 独立指令库、版本历史与通道投递分级（R13 · V13A / V13B）：
-//! - 独立落盘于 Mesa 配置根 `agent-instructions.json`（持 `config_lock` + 原子写），**零触碰**任何 CLI 原生配置目录
-//!   （`~/.claude`、`~/.codex`、`~/.gemini` 等），也不改写 `CODEX_BASE_INSTRUCTIONS`；
+//! - 独立落盘于 Mesa 配置根 `agent-instructions.json`（持 `config_lock` + 原子写），不改写 `CODEX_BASE_INSTRUCTIONS`；
+//!   各家 CLI 自己的全局指令文件（`~/.codex/AGENTS.md` 等）默认不碰，只有用户打开「同步到它自己的全局指令」才由
+//!   `global_sync` 写其中带标记的一段；
 //! - 十家 Agent（`claude-code`、`codex`、`gemini`、`qwen`、`opencode`、`kimi`、`codebuddy`、`cursor`、`grok`、`agy`）
 //!   各自独立维护指令正文、版本历史（保存、比较、复制为新版本、重置到上一版）、是否继承个人默认及「严格要求系统级」开关；
 //! - 支持连接级覆写（`inherit` / `append` / `disable`）；
@@ -14,6 +15,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 pub mod capability;
+pub mod global_sync;
 pub mod layering;
 
 pub const KNOWN_INSTRUCTION_AGENTS: [&str; 10] = [
@@ -63,6 +65,18 @@ pub struct AgentInstructionRecordDto {
     pub updated_at: i64,
     #[serde(default)]
     pub versions: Vec<InstructionVersionDto>,
+    /// 同步到这家自己的全局指令文件（默认关；读写全在 `global_sync`）
+    #[serde(default)]
+    pub sync_global: bool,
+    /// 上次写进文件的内容：和文件里现在的对不上，就是别处改过
+    #[serde(default)]
+    pub synced_block: Option<String>,
+    /// 那份文件原本没有、是 Mesa 建的：撤走后不留空文件
+    #[serde(default)]
+    pub sync_created_file: bool,
+    /// 上次没写成的原因
+    #[serde(default)]
+    pub sync_error: Option<String>,
 }
 
 impl AgentInstructionRecordDto {
@@ -75,6 +89,10 @@ impl AgentInstructionRecordDto {
             active_version_id: None,
             updated_at: 0,
             versions: Vec::new(),
+            sync_global: false,
+            synced_block: None,
+            sync_created_file: false,
+            sync_error: None,
         }
     }
 }
@@ -261,6 +279,9 @@ pub(crate) fn save_agent_in(
         .agents
         .entry(agent_id.clone())
         .or_insert_with(|| AgentInstructionRecordDto::empty_for(&agent_id));
+    if rec.sync_global && require_system_level {
+        return Err("已经同步到这家自己的全局指令，不能再「只按系统级发送」，请先关掉同步".into());
+    }
     let prev_vid = rec.active_version_id.clone();
     rec.inherit_personal = inherit_personal;
     rec.require_system_level = require_system_level;
@@ -770,7 +791,7 @@ pub(crate) fn resolve_effective_for_runtime(
             .iter()
             .any(|rel| root.join(rel).exists())
     });
-    let eff = compose_effective_instruction_in(
+    let mut eff = compose_effective_instruction_in(
         &store,
         agent,
         profile_id,
@@ -783,6 +804,10 @@ pub(crate) fn resolve_effective_for_runtime(
     );
     if let Some(ref reason) = eff.delivery.strict_block_reason {
         return Err(reason.clone());
+    }
+    // 项目助手与直连 API 不读这份文件，照旧附带
+    if path_kind != InstructionPathKind::HeadlessInspect && global_sync::covers_live(&store, agent, profile_id) {
+        global_sync::settle(&mut eff);
     }
     Ok(eff)
 }
@@ -835,6 +860,16 @@ pub(crate) fn resolve_claude_native_system_for_pty(
     .then_some(eff.combined_text))
 }
 
+/// 保存后重写开着同步的全局指令，返回带最新同步信息的记录
+fn synced_record(root: &Path, agent: &str) -> Result<AgentInstructionRecordDto, String> {
+    global_sync::resync_live(root, Some(agent));
+    let agent_id = validate_agent_id(agent)?;
+    read_store_in(root)?
+        .agents
+        .remove(&agent_id)
+        .ok_or_else(|| format!("未知的 Agent 标识：{agent_id}"))
+}
+
 // ===== Tauri 命令 =====
 
 #[tauri::command]
@@ -850,7 +885,9 @@ pub async fn save_personal_instruction(body: String) -> Result<AgentInstructionS
         let _lock = crate::storage::config_lock("agent-instructions")?;
         let path = default_store_path()?;
         let root = path.parent().ok_or("无效配置目录")?;
-        save_personal_in(root, &body)
+        save_personal_in(root, &body)?;
+        global_sync::resync_live(root, None);
+        read_store_in(root)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -875,7 +912,8 @@ pub async fn save_agent_instruction(
             inherit_personal,
             require_system_level,
             version_label.as_deref(),
-        )
+        )?;
+        synced_record(root, &agent)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -898,7 +936,8 @@ pub async fn fork_agent_instruction_version(
             source_version_id.as_deref(),
             &new_label,
             override_body.as_deref(),
-        )
+        )?;
+        synced_record(root, &agent)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -913,7 +952,8 @@ pub async fn reset_agent_instruction_prev(
         let _lock = crate::storage::config_lock("agent-instructions")?;
         let path = default_store_path()?;
         let root = path.parent().ok_or("无效配置目录")?;
-        reset_agent_prev_in(root, &agent, target_version_id.as_deref())
+        reset_agent_prev_in(root, &agent, target_version_id.as_deref())?;
+        synced_record(root, &agent)
     })
     .await
     .map_err(|e| e.to_string())?

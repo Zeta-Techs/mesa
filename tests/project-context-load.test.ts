@@ -715,6 +715,53 @@ test("A15 普通项目会话与目标包接入已核验的项目固定技能，�
   }
 });
 
+test("开了同步且全局指令里确实是当前内容才不附带；问不到或对不上照旧附带", async () => {
+  const { loadLaunchPackForTurn } = await bundleLoader();
+  const original = host.invoke;
+  let covers: boolean | Error = true;
+  let syncGlobal = true;
+  const asked: Record<string, unknown>[] = [];
+  host.invoke = async (cmd, args = {}) => {
+    if (cmd === "get_agent_instructions") {
+      return {
+        personalDefault: "回答用中文",
+        personalUpdatedAt: 1,
+        agents: {
+          codex: { agent: "codex", inheritPersonal: true, requireSystemLevel: false, body: "先跑测试", activeVersionId: null, updatedAt: 1, versions: [], syncGlobal },
+        },
+        connections: { "p-add": { profileId: "p-add", mode: "append", body: "只用公开术语", updatedAt: 1 } },
+      };
+    }
+    if (cmd === "instruction_sync_covers") {
+      asked.push(args);
+      if (covers instanceof Error) throw covers;
+      return covers;
+    }
+    return original(cmd, args);
+  };
+  const pack = (profileId: string) =>
+    loadLaunchPackForTurn({ cwd: "/not/a/project", agentId: "codex", profileId, native: true, cliVersion: "0.180.0" });
+  try {
+    assert.doesNotMatch(await pack("p1"), /回答用中文|先跑测试/);
+    assert.deepEqual(asked, [{ agent: "codex", profileId: "p1" }]);
+    const appended = await pack("p-add");
+    assert.match(appended, /只用公开术语/);
+    assert.doesNotMatch(appended, /回答用中文/);
+
+    covers = false;
+    assert.match(await pack("p1"), /回答用中文\n\n先跑测试/);
+    covers = new Error("读不到");
+    assert.match(await pack("p1"), /回答用中文/);
+
+    syncGlobal = false;
+    asked.length = 0;
+    assert.match(await pack("p1"), /回答用中文/);
+    assert.deepEqual(asked, [], "没开同步不多问一次");
+  } finally {
+    host.invoke = original;
+  }
+});
+
 test("B09 从项目子目录、嵌套独立子项目与已登记工作树打开普通会话仍加载所属项目固定技能，兄弟前缀目录绝不误匹配", async () => {
   const { loadLaunchPackForTurn } = await bundleLoader();
   state.failConfig = false;

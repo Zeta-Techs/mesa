@@ -71,6 +71,8 @@ export interface AgentInstructionRecordDto {
   activeVersionId: string | null;
   updatedAt: number;
   versions: InstructionVersionDto[];
+  /** 同步到这家自己的全局指令文件；状态另由 `get_instruction_sync_status` 读盘给出 */
+  syncGlobal: boolean;
 }
 
 export type ConnectionInstructionMode = "inherit" | "append" | "disable";
@@ -125,6 +127,7 @@ export function emptyAgentInstructionRecord(agent: string): AgentInstructionReco
     activeVersionId: null,
     updatedAt: 0,
     versions: [],
+    syncGlobal: false,
   };
 }
 
@@ -460,6 +463,8 @@ export function buildLocalInstructionPreview(input: {
   cliVersion?: string | null;
   directApiEligible: boolean;
   hasRepoRules: boolean;
+  /** CLI 已能从自己的全局指令文件里读到共用与专属两段：Mesa 不再附带（Rust `global_sync::settle` 同口径） */
+  syncedGlobally?: boolean;
 }): EffectiveAgentInstructionDto & { projectSegment: string | null } {
   const connDisabled = input.connectionMode === "disable";
   const personalSegment =
@@ -474,9 +479,14 @@ export function buildLocalInstructionPreview(input: {
       : null;
   const projectSegment = input.projectInstruction?.trim() || null;
 
+  // 项目助手与直连 API 不读那份文件，照旧附带
+  const settled =
+    Boolean(input.syncedGlobally) &&
+    input.pathKind !== "headless_inspect" &&
+    Boolean(personalSegment || agentSegment);
   const blocks = [
-    personalSegment,
-    agentSegment,
+    settled ? null : personalSegment,
+    settled ? null : agentSegment,
     connectionSegment,
     projectSegment,
   ].filter((x): x is string => Boolean(x));
@@ -493,6 +503,12 @@ export function buildLocalInstructionPreview(input: {
     hasRepoRules: input.hasRepoRules,
     requireSystemLevel: input.requireSystemLevel,
   });
+  if (settled && !combinedText && delivery.mode !== "unverified") {
+    delivery.mode = "cli_managed";
+    delivery.modeLabel = deliveryModeLabel("cli_managed");
+    delivery.mesaSentLayer = "已同步到这家自己的全局指令，Mesa 不再重复附带";
+    delivery.wireAcceptedAs = "由 CLI 自行读取全局指令文件";
+  }
 
   return {
     agent: input.agent,

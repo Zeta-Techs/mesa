@@ -424,6 +424,8 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
   main-chat-capability.ts    # 主对话真实运行能力探查客户端、换 Agent 能力差异解释、项目身份会话生命周期状态机与跨项目上下文隔离守卫（R47 · V47A/V47B，全程 0 隐形分类模型调用；tests/project-context-load.test.ts）
   components/InstructionLayerPreviewCard.tsx # 七层指令叠加、结构化偏好勾选忽略、运行中任务冻结快照/下一轮补充说明与双项目同角色差异预览卡片（R14，复用于 Agent 指令页与发送前预览）
   components/AgentInstructionEditorPanel.tsx # 连接页「Agent 指令」单栏页（R13 / R14）：默认只露「所有 Agent 共用」「只给某一家」两个输入框和一个保存（一次存完所有改过的 Agent 与连接）；更多设置（共用 / 系统级 / 按连接）、实际发出去的内容（场景 / 项目 / 角色 / 双项目对照、计费试跑、技术细节）、历史版本默认折叠；新开对话会被拦时在输入框下直接提示
+  components/InstructionGlobalSync.tsx # 「同步到它自己的全局指令」的界面：这家原有全局指令（只看）、没对上时的提示与留哪份、「更多设置」里的开关行、行级对照（历史版本共用）；写盘全在后端
+  instruction-sync.ts        # 全局指令同步的状态类型（镜像 agent_instructions/global_sync.rs）与 `useInstructionSync`：读各家文件现状、问选中连接是否已能读到，窗口重新聚焦时重读
   prompt-store.ts            # 常用提示词界面状态（独立 zustand，全应用一份）：首次用到才 list_prompts、增删改排走后端再替换；管理弹窗开关 + 带输入框原文的 draft
   components/PromptManager.tsx # 常用提示词管理弹窗（App 全局一处；入口：聊天输入框「+」组头「管理」/「把输入框存成提示词」）：列表 ↑↓/编辑/删除，编辑就地换表单
   components/PhoneDropDialog.tsx # 从手机添加弹层（App 全局一处；入口：聊天输入框「+」/ ⌘K / 收件箱「手机」）：二维码（后端 SVG，
@@ -2634,9 +2636,11 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   前端传来的路径不登记（红线）
   prompts.rs                 # 常用提示词（2026-10-30）：配置根 prompts.json 的增删改排（storage::atomic_write + config_lock("prompts")）；正文只去首尾空行、
                              #   上限 20000 字 / 名称 60 字 / 500 条；不写任何 CLI 配置目录
-  agent_instructions.rs      # 十家 Agent 独立指令库、版本历史与通道投递分级（R13）：独立落盘配置根 agent-instructions.json（零触碰 CLI 原生配置目录、不改写 CODEX_BASE_INSTRUCTIONS），支持个人默认、十家独立指令与版本管理、连接级继承/追加/停用、十家×四路径落点诚实分类（system_append / first_message / cli_managed / unverified）及严格系统级启动门禁
+  agent_instructions.rs      # 十家 Agent 独立指令库、版本历史与通道投递分级（R13）：独立落盘配置根 agent-instructions.json（不改写 CODEX_BASE_INSTRUCTIONS；各家全局指令文件只经 global_sync 写），支持个人默认、十家独立指令与版本管理、连接级继承/追加/停用、十家×四路径落点诚实分类（system_append / first_message / cli_managed / unverified）及严格系统级启动门禁
   agent_instructions/layering.rs # 七层指令快照冻结、单次「下一轮补充说明」生命周期与断线恢复前原生会话送达核查（R14）：独立落盘配置根 instruction-runtime-ledger.json（零触碰 CLI 目录），按 run_id 冻结任务启动有效指令版本、按 session_id 及 session_forks 继承链去重，断线 unknown 先查原生会话记录防重发与防重复付费启动，必需规则冲突或越权诉求不扩大运行时能力
   agent_instructions/capability.rs # 主对话真实运行能力只读探查（R47）：结合 CLI 安装版本、账号类型、原生/终端通道、随包 mesa_helper 可达性、项目稳定身份与长期知识新鲜度判定指令落点、内置工具真实挂载状态与未提供项（0 隐形分类模型调用），供 main_chat_actions 与发送前预览共用
+  agent_instructions/global_sync.rs # 「同步到它自己的全局指令」：九家文件位置、带标记段落的写入 / 替换 / 撤走（标记外逐字节不动）、别处改过不覆盖、独立备份、隔离账号拷贝跟随；`covers_*` 读盘判定 Mesa 要不要再附带，`settle` 与前端 buildLocalInstructionPreview 共读 tests/fixtures/agent-instruction-sync.json
+  agent_instructions/global_sync_tests.rs # global_sync 单测（临时目录）与真实文件副本干跑 `dry_run_on_copied_home`（--ignored）
   phone_drop.rs              # 从手机添加（2026-10-20，docs/archive/design/design-phone-drop.md；安全口径 safety.md 同名条）：人点了才在各张局域网
                              #   网卡的私网 IPv4 上同端口起 tiny_http 收件服务（单线程轮询；令牌在路径、Host 校验、错令牌/未知路径同一个 404、只收不出），
                              #   2026-10-21 记住这台手机：/p/<配对令牌>/ 扫码即配对（pair）→ /d/<设备令牌>/ 主屏网页；配对簿

@@ -1,0 +1,10 @@
+{
+  "_doc": "同步到全局指令之后 Mesa 还附带什么：Rust global_sync::settle 与前端 buildLocalInstructionPreview(syncedGlobally) 共读。",
+  "cases": [
+    { "name": "全都在全局指令里：不再附带", "personal": "共用", "agentBody": "专属", "connection": "", "cliInstalled": true, "expectedText": "", "expectedMode": "cli_managed" },
+    { "name": "只剩这条连接追加的一段", "personal": "共用", "agentBody": "专属", "connection": "连接追加", "cliInstalled": true, "expectedText": "连接追加", "expectedMode": "first_message" },
+    { "name": "只写了共用", "personal": "共用", "agentBody": "", "connection": "", "cliInstalled": true, "expectedText": "", "expectedMode": "cli_managed" },
+    { "name": "什么都没写：和没同步一样", "personal": "", "agentBody": "", "connection": "", "cliInstalled": true, "expectedText": "", "expectedMode": "first_message" },
+    { "name": "没装 CLI 仍如实说未验证", "personal": "共用", "agentBody": "", "connection": "", "cliInstalled": false, "expectedText": "", "expectedMode": "unverified" }
+  ]
+}

@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 899 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 903 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -295,6 +295,7 @@ export type MesaCommandName =
   | "get_active_adoption_invite"
   | "get_agent_instructions"
   | "get_app_log"
+  | "get_instruction_sync_status"
   | "get_project_agent_binding"
   | "get_project_auto_collab_state"
   | "get_project_default_presets"
@@ -408,6 +409,7 @@ export type MesaCommandName =
   | "install_method_preview"
   | "install_task_pack_draft"
   | "install_task_pack_import"
+  | "instruction_sync_covers"
   | "internal_sessions_stats"
   | "journal_metrics_status"
   | "kill_port_process"
@@ -679,6 +681,7 @@ export type MesaCommandName =
   | "reset_agent_instruction_prev"
   | "resolve_adoption_invite"
   | "resolve_independent_review_followup"
+  | "resolve_instruction_sync"
   | "resolve_mcp_command_fix"
   | "resolve_task_proposal"
   | "restore_global_backup"
@@ -767,6 +770,7 @@ export type MesaCommandName =
   | "set_global_conflict"
   | "set_hooks_attention"
   | "set_human_task_check"
+  | "set_instruction_sync"
   | "set_mcp_server_app"
   | "set_mcp_server_enabled"
   | "set_model_capability_override"

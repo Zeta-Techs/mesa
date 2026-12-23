@@ -23,7 +23,18 @@ import {
   type InstructionPathKind,
 } from "../agent-instructions";
 import { shortWhen } from "../rel-time";
+import {
+  syncNeedsAttention,
+  useInstructionSync,
+  type InstructionSyncKeep,
+} from "../instruction-sync";
 import AgentIcon from "./AgentIcon";
+import {
+  InstructionDiffLines,
+  InstructionSyncNotice,
+  InstructionSyncRow,
+  OwnGlobalInstruction,
+} from "./InstructionGlobalSync";
 import InstructionLayerPreviewCard, {
   type RoleOptionForPreview,
 } from "./InstructionLayerPreviewCard";
@@ -71,7 +82,10 @@ const DELIVERY_PLAIN: Record<InstructionDeliveryMode, string> = {
 };
 
 type AgentDraft = Partial<
-  Pick<AgentInstructionRecordDto, "body" | "inheritPersonal" | "requireSystemLevel">
+  Pick<
+    AgentInstructionRecordDto,
+    "body" | "inheritPersonal" | "requireSystemLevel" | "syncGlobal"
+  >
 >;
 type ConnectionDraft = { mode: ConnectionInstructionMode; body: string };
 
@@ -265,6 +279,10 @@ export function AgentInstructionEditorPanel({
   const inheritPersonal = draft?.inheritPersonal ?? currentRecord.inheritPersonal !== false;
   const requireSystemLevel = draft?.requireSystemLevel ?? Boolean(currentRecord.requireSystemLevel);
   const personalDraft = personalEdit ?? storeDto.personalDefault ?? "";
+  const savedSync = Boolean(currentRecord.syncGlobal);
+  const syncGlobal = draft?.syncGlobal ?? savedSync;
+  const sync = useInstructionSync(selectedAgent, selectedProfileId, savedSync);
+  const syncStatus = sync.statuses[selectedAgent];
 
   function editAgent(patch: AgentDraft) {
     setAgentEdits((prev) => ({ ...prev, [selectedAgent]: { ...prev[selectedAgent], ...patch } }));
@@ -306,7 +324,8 @@ export function AgentInstructionEditorPanel({
           (d.inheritPersonal !== undefined &&
             d.inheritPersonal !== (rec.inheritPersonal !== false)) ||
           (d.requireSystemLevel !== undefined &&
-            d.requireSystemLevel !== Boolean(rec.requireSystemLevel))
+            d.requireSystemLevel !== Boolean(rec.requireSystemLevel)) ||
+          (d.syncGlobal !== undefined && d.syncGlobal !== Boolean(rec.syncGlobal))
         );
       }),
     [agentEdits, storeDto.agents],
@@ -353,7 +372,10 @@ export function AgentInstructionEditorPanel({
         id,
         label: meta?.label ?? id,
         note:
-          hasBrokenProfile || strictConflict || (!installed && ownProfiles.length > 0)
+          hasBrokenProfile ||
+          strictConflict ||
+          syncNeedsAttention(sync.statuses[id]?.state) ||
+          (!installed && ownProfiles.length > 0)
             ? "需处理"
             : dirtyAgents.includes(id) || ownProfiles.some((p) => dirtyConnections.includes(p.id))
               ? "未保存"
@@ -364,7 +386,7 @@ export function AgentInstructionEditorPanel({
                   : "",
       };
     });
-  }, [agents, profiles, storeDto.agents, dirtyAgents, dirtyConnections]);
+  }, [agents, profiles, storeDto.agents, sync.statuses, dirtyAgents, dirtyConnections]);
 
   const selectedDet = useMemo(
     () => agents.find((a) => a.id === selectedAgent),
@@ -394,27 +416,23 @@ export function AgentInstructionEditorPanel({
   }, [selectedProfile, selectedAgent]);
 
   // 纯本地零费用组合预览（0 网络请求、0 模型计费）
-  const preview = useMemo(
-    () =>
-      buildLocalInstructionPreview({
-        personalDraft,
-        agentDraft,
-        inheritPersonal,
-        requireSystemLevel,
-        connectionMode: connMode,
-        connectionDraft: connDraft,
-        projectInstruction: selectedProject
-          ? `（发送时再附上项目「${selectedProject.name}」的规则与长期知识）`
-          : null,
-        agent: selectedAgent,
-        profileId: selectedProfile?.id ?? null,
-        pathKind: selectedPathKind,
-        accountType: selectedProfile?.accountType ?? "api",
-        cliInstalled: Boolean(selectedDet?.binaryPath),
-        cliVersion: selectedDet?.version ?? null,
-        directApiEligible,
-        hasRepoRules: Boolean(selectedProject),
-      }),
+  const previewInput = useMemo(
+    () => ({
+      personalDraft,
+      agentDraft,
+      inheritPersonal,
+      requireSystemLevel,
+      connectionMode: connMode,
+      connectionDraft: connDraft,
+      agent: selectedAgent,
+      profileId: selectedProfile?.id ?? null,
+      accountType: selectedProfile?.accountType ?? "api",
+      cliInstalled: Boolean(selectedDet?.binaryPath),
+      cliVersion: selectedDet?.version ?? null,
+      directApiEligible,
+      // 刚打开还没保存的，按保存后的样子预览
+      syncedGlobally: syncGlobal && (!savedSync || sync.covers),
+    }),
     [
       personalDraft,
       agentDraft,
@@ -422,42 +440,38 @@ export function AgentInstructionEditorPanel({
       requireSystemLevel,
       connMode,
       connDraft,
-      selectedProject,
       selectedAgent,
       selectedProfile,
-      selectedPathKind,
       selectedDet,
       directApiEligible,
+      syncGlobal,
+      savedSync,
+      sync.covers,
     ],
   );
-
-  // 该家在全部四类路径下的投递表现矩阵（供用户一眼核对普通/恢复/终端/无头差异）
+  // 该家在全部四类场景下的投递表现（供用户核对普通/恢复/终端/无头差异）
   const fourPathMatrix = useMemo(
     () =>
       INSTRUCTION_PATH_OPTIONS.map((opt) => ({
         ...opt,
-        report: classifyInstructionDelivery({
-          agent: selectedAgent,
+        preview: buildLocalInstructionPreview({
+          ...previewInput,
+          projectInstruction: selectedProject
+            ? `（发送时再附上项目「${selectedProject.name}」的规则与长期知识）`
+            : null,
           pathKind: opt.id,
-          accountType: selectedProfile?.accountType ?? "api",
-          cliInstalled: Boolean(selectedDet?.binaryPath),
-          cliVersion: selectedDet?.version ?? null,
-          directApiEligible,
-          hasInstructionText: preview.combinedText.trim().length > 0,
           hasRepoRules: Boolean(selectedProject),
-          requireSystemLevel,
         }),
       })),
-    [
-      selectedAgent,
-      selectedProfile,
-      selectedDet,
-      directApiEligible,
-      preview.combinedText,
-      selectedProject,
-      requireSystemLevel,
-    ],
+    [previewInput, selectedProject],
   );
+  const preview = (fourPathMatrix.find((row) => row.id === selectedPathKind) ?? fourPathMatrix[0]!)
+    .preview;
+  // 这个场景下共用与专属两段是 CLI 从全局指令里读的，不在 Mesa 发的内容里
+  const readFromGlobal =
+    previewInput.syncedGlobally && selectedPathKind !== "headless_inspect"
+      ? [preview.personalSegment, preview.agentSegment].filter(Boolean).join("\n\n")
+      : "";
 
   const privilegeWarnings = useMemo(
     () =>
@@ -471,17 +485,11 @@ export function AgentInstructionEditorPanel({
   const hasOwnText = Boolean(
     preview.personalSegment || preview.agentSegment || preview.connectionSegment,
   );
-  const newChatReport = classifyInstructionDelivery({
-    agent: selectedAgent,
+  const newChatReport = buildLocalInstructionPreview({
+    ...previewInput,
     pathKind: "new_chat",
-    accountType: selectedProfile?.accountType ?? "api",
-    cliInstalled: Boolean(selectedDet?.binaryPath),
-    cliVersion: selectedDet?.version ?? null,
-    directApiEligible,
-    hasInstructionText: hasOwnText,
     hasRepoRules: false,
-    requireSystemLevel,
-  });
+  }).delivery;
 
   const versions = currentRecord.versions;
   const activeIndex = versions.findIndex((v) => v.id === currentRecord.activeVersionId);
@@ -512,14 +520,27 @@ export function AgentInstructionEditorPanel({
       for (const id of dirtyAgents) {
         const saved = storeDto.agents[id] ?? emptyAgentInstructionRecord(id);
         const d = agentEdits[id]!;
-        const rec = await invoke<AgentInstructionRecordDto>("save_agent_instruction", {
-          agent: id,
-          body: d.body ?? saved.body ?? "",
-          inheritPersonal: d.inheritPersonal ?? saved.inheritPersonal !== false,
-          requireSystemLevel: d.requireSystemLevel ?? Boolean(saved.requireSystemLevel),
-          versionLabel: null,
-        });
-        setStoreDto((prev) => ({ ...prev, agents: { ...prev.agents, [id]: rec } }));
+        const adopt = (rec: AgentInstructionRecordDto) =>
+          setStoreDto((prev) => ({ ...prev, agents: { ...prev.agents, [id]: rec } }));
+        const setSync = (enabled: boolean) =>
+          invoke<AgentInstructionRecordDto>("set_instruction_sync", { agent: id, enabled });
+        const wantSync = d.syncGlobal ?? Boolean(saved.syncGlobal);
+        // 先撤后存、先存后写：关同步不受新正文影响，开同步写的就是刚存的这份
+        if (saved.syncGlobal && !wantSync) adopt(await setSync(false));
+        const { syncGlobal: _sync, ...textEdits } = d;
+        if (Object.keys(textEdits).length > 0) {
+          adopt(
+            await invoke<AgentInstructionRecordDto>("save_agent_instruction", {
+              agent: id,
+              body: d.body ?? saved.body ?? "",
+              inheritPersonal: d.inheritPersonal ?? saved.inheritPersonal !== false,
+              requireSystemLevel: d.requireSystemLevel ?? Boolean(saved.requireSystemLevel),
+              versionLabel: null,
+            }),
+          );
+          setAgentEdits((prev) => ({ ...prev, [id]: { syncGlobal: wantSync } }));
+        }
+        if (!saved.syncGlobal && wantSync) adopt(await setSync(true));
         setAgentEdits((prev) => omitKey(prev, id));
       }
       for (const id of dirtyConnections) {
@@ -541,6 +562,27 @@ export function AgentInstructionEditorPanel({
       toast(`保存指令失败：${String(e)}`, "error");
     } finally {
       setSaving(false);
+      sync.refresh();
+    }
+  }
+
+  async function handleResolveSync(keep: InstructionSyncKeep) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const rec = await invoke<AgentInstructionRecordDto>("resolve_instruction_sync", {
+        agent: selectedAgent,
+        keep,
+      });
+      setStoreDto((prev) => ({ ...prev, agents: { ...prev.agents, [selectedAgent]: rec } }));
+      // 选了文件里的，这家没保存的改动就不要了
+      if (keep === "file") setAgentEdits((prev) => omitKey(prev, selectedAgent));
+      toast(rec.syncGlobal ? "已同步" : "已关掉同步", "success");
+    } catch (e) {
+      toast(`同步没做成：${String(e)}`, "error");
+    } finally {
+      setSaving(false);
+      sync.refresh();
     }
   }
 
@@ -552,6 +594,7 @@ export function AgentInstructionEditorPanel({
       return { ...prev, [selectedAgent]: rest };
     });
     setPickedVersionId("");
+    sync.refresh();
   }
 
   async function handleForkVersion() {
@@ -640,6 +683,7 @@ export function AgentInstructionEditorPanel({
   const moreSummary = [
     !inheritPersonal && "不带共用指令",
     requireSystemLevel && "只按系统级发送",
+    syncGlobal && "同步到全局指令",
     customConnectionCount > 0 && `${customConnectionCount} 个连接单独设置`,
   ]
     .filter(Boolean)
@@ -647,7 +691,7 @@ export function AgentInstructionEditorPanel({
 
   return (
     <div data-agent-instruction-editor="1" className="max-w-3xl">
-      <Card title="所有 Agent 共用" hint="每家都会收到。存在 Mesa 里，不改各家自己的配置文件。">
+      <Card title="所有 Agent 共用" hint="每家都会收到。存在 Mesa 里，打开了同步的才会写进它自己的全局指令。">
         <textarea
           rows={4}
           aria-label="所有 Agent 共用的指令"
@@ -710,6 +754,18 @@ export function AgentInstructionEditorPanel({
             </InlineNotice>
           </div>
         )}
+        <InstructionSyncNotice
+          status={syncStatus}
+          mesaText={[
+            currentRecord.inheritPersonal !== false ? storeDto.personalDefault.trim() : "",
+            currentRecord.body.trim(),
+          ]
+            .filter(Boolean)
+            .join("\n\n")}
+          busy={saving}
+          onResolve={(keep) => void handleResolveSync(keep)}
+        />
+        <OwnGlobalInstruction agentLabel={agentLabel} status={syncStatus} />
         <FoldSection
           title="更多设置"
           summary={moreSummary || undefined}
@@ -729,11 +785,27 @@ export function AgentInstructionEditorPanel({
                 />
               </span>
             </Row>
-            <Row label="只按系统级发送" hint="当前连接做不到时直接拦下，不会退成附在第一句话前面。">
+            <InstructionSyncRow
+              agentLabel={agentLabel}
+              status={syncStatus}
+              checked={syncGlobal}
+              strict={requireSystemLevel}
+              busy={saving}
+              onChange={(v) => editAgent({ syncGlobal: v })}
+            />
+            <Row
+              label="只按系统级发送"
+              hint={
+                syncGlobal
+                  ? "已选同步到全局指令，这一项用不上。"
+                  : "当前连接做不到时直接拦下，不会退成附在第一句话前面。"
+              }
+              disabled={syncGlobal}
+            >
               <span data-strict-system-toggle="1" className="inline-flex">
                 <Toggle
                   checked={requireSystemLevel}
-                  disabled={saving}
+                  disabled={saving || syncGlobal}
                   onChange={(v) => editAgent({ requireSystemLevel: v })}
                   label="只按系统级发送"
                 />
@@ -742,7 +814,11 @@ export function AgentInstructionEditorPanel({
             {agentProfiles.length > 0 && (
               <Row
                 label="按连接单独设置"
-                hint="某个连接要多说几句，或者不带指令时用。"
+                hint={
+                  syncGlobal
+                    ? "同步的那段每个连接都会读到，选「不带指令」也拦不住。"
+                    : "某个连接要多说几句，或者不带指令时用。"
+                }
                 extra={
                   connMode === "append" ? (
                     <textarea
@@ -825,7 +901,7 @@ export function AgentInstructionEditorPanel({
                   menuMinWidth={320}
                   options={fourPathMatrix.map((row) => ({
                     value: row.id,
-                    label: `${row.label} · ${row.report.modeLabel}`,
+                    label: `${row.label} · ${row.preview.delivery.modeLabel}`,
                     short: row.label,
                   }))}
                 />
@@ -876,15 +952,18 @@ export function AgentInstructionEditorPanel({
               <p data-delivery-mode={preview.delivery.mode} className="leading-5 text-l3">
                 {preview.delivery.strictBlocked
                   ? `这个场景只能${preview.delivery.modeLabel}，「只按系统级发送」开着，会被拦下。`
-                  : `${preview.delivery.modeLabel}：${DELIVERY_PLAIN[preview.delivery.mode]}`}
+                  : readFromGlobal
+                    ? `已同步：${agentLabel} 从自己的全局指令里读到${preview.combinedText ? "前面的内容，Mesa 再附上最后这段" : "这些，Mesa 不重复附带"}。`
+                    : `${preview.delivery.modeLabel}：${DELIVERY_PLAIN[preview.delivery.mode]}`}
               </p>
               <pre
                 data-combined-preview-text="1"
                 className={`mt-2 max-h-56 overflow-y-auto whitespace-pre-wrap break-words font-sans text-sm leading-6 ${
-                  preview.combinedText ? "text-l2" : "text-l4"
+                  preview.combinedText || readFromGlobal ? "text-l2" : "text-l4"
                 }`}
               >
-                {preview.combinedText || "还没写指令，发送时不附带任何内容。"}
+                {[readFromGlobal, preview.combinedText].filter(Boolean).join("\n\n") ||
+                  "还没写指令，发送时不附带任何内容。"}
               </pre>
             </div>
 
@@ -1050,21 +1129,7 @@ export function AgentInstructionEditorPanel({
                     {diffLines.every((l) => l.kind === "same") ? (
                       <p className="font-sans text-l3">和「{compareVersion.label}」内容一致</p>
                     ) : (
-                      diffLines.map((line, idx) => (
-                        <div
-                          key={idx}
-                          className={
-                            line.kind === "add"
-                              ? "bg-ok/25 px-1 text-ok-text"
-                              : line.kind === "del"
-                                ? "bg-err/20 px-1 text-err-text line-through"
-                                : "px-1 text-l3"
-                          }
-                        >
-                          {line.kind === "add" ? "+ " : line.kind === "del" ? "- " : "  "}
-                          {line.text || " "}
-                        </div>
-                      ))
+                      <InstructionDiffLines lines={diffLines} />
                     )}
                   </div>
                 </>
