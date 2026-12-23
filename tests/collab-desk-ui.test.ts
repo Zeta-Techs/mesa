@@ -24,7 +24,7 @@ const bundle = await build({
   format: "cjs",
   platform: "node",
   jsx: "automatic",
-  loader: { ".css": "empty", ".png": "dataurl", ".svg": "empty" },
+  loader: { ".css": "empty", ".png": "dataurl", ".svg": "text" },
   external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
   plugins: [
     {

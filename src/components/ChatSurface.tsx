@@ -274,6 +274,7 @@ export default function ChatSurface({
   asideSlot = null,
   asideToggleRequest = 0,
   asideEmbedded = false,
+  splitPane = false,
   asideEmbeddedOpen = false,
   asideAskRequest = null,
   onAsideRequestOpen,
@@ -516,6 +517,7 @@ export default function ChatSurface({
   asideToggleRequest?: number;
   /** 侧边提问是否嵌入统一右侧工作栏 */
   asideEmbedded?: boolean;
+  splitPane?: boolean; // 多栏并排里的一栏：新对话不摆用量概览
   /** 嵌入模式下统一右栏当前是否处于「侧边对话」页签 */
   asideEmbeddedOpen?: boolean;
   /** 外部发往侧边对话的提问或带来源选段预填请求 */
@@ -889,16 +891,14 @@ export default function ChatSurface({
   useEffect(() => {
     onEmptySlideChange?.(slidingFromEmpty);
     if (!slidingFromEmpty) return;
-    // 兜底：标签切走或无布局环境下也能确保收回滑动标志
-    const t = window.setTimeout(() => setSlidingFromEmpty(false), 450);
+    const t = window.setTimeout(() => setSlidingFromEmpty(false), 450); // 兜底：标签切走时也收回滑动标志
     return () => window.clearTimeout(t);
   }, [slidingFromEmpty, onEmptySlideChange]);
 
   const newChatHorizonOn = useAppStore((s) => s.settings?.newChatHorizon ?? true);
   const newChatOverviewOn = useAppStore((s) => s.settings?.newChatOverview ?? true);
   // 开聊那一帧问候语和起手提示是被整块卸掉的：空态时记下它们的位置和一份克隆，切出空态时把克隆
-  // 垫在原位上淡出 150ms，让位而不是闪没（2026-10-29 用户）。克隆是纯展示，不挂事件、不吃点击
-  // 仅在空态 / 概览开关变化时快照一次，避免每次悬停/打字/点热力图都深拷贝整张概览卡 DOM 导致顿挫
+  // 垫在原位上淡出 150ms，让位而不是闪没（2026-10-29 用户）；只在空态 / 概览开关变化时快照一次，避免反复深拷贝顿挫
   const greetRef = useRef<HTMLDivElement>(null);
   const startRef = useRef<HTMLDivElement>(null);
   const emptyGhostRef = useRef<{ el: HTMLElement; top: number; left: number; width: number; height: number }[]>([]);
@@ -2305,7 +2305,7 @@ export default function ChatSurface({
     </>
   );
 
-  const showOverviewCard = emptyLayout && newChatOverviewOn && !launchPick?.resumeSessionId;
+  const showOverviewCard = emptyLayout && newChatOverviewOn && !splitPane && !launchPick?.resumeSessionId;
   const activeEffortValue =
     (launchPickOpen || resumePickOpen || launching) && launchPick
       ? launchPick.effort
@@ -2369,7 +2369,7 @@ export default function ChatSurface({
         onEmptyHasCardChange={setEmptyTimelineCard}
         theme={theme}
         launchPick={launchPick}
-        newChatOverviewOn={newChatOverviewOn}
+        newChatOverviewOn={splitPane ? null : newChatOverviewOn}
         state={state}
         messages={messages}
         shownMessages={shownMessages}

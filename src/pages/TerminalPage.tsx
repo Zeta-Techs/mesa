@@ -5575,6 +5575,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         }
                         asideToggleRequest={chatAsideToggleByTab[t.id] ?? 0}
                         asideEmbedded={!inReader && !splitActive}
+                        splitPane={splitActive}
                         asideEmbeddedOpen={
                           !inReader &&
                           !splitActive &&

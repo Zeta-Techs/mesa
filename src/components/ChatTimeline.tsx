@@ -189,7 +189,8 @@ interface ChatTimelineProps {
   onEmptyHasCardChange?: (active: boolean) => void;
   theme?: string;
   launchPick?: LaunchPickState | null;
-  newChatOverviewOn: boolean;
+  /** null＝这里不摆概览（多栏并排），连开关也不显示 */
+  newChatOverviewOn: boolean | null;
   state: string;
   messages: ChatMessageDto[];
   shownMessages: ChatMessageDto[];
@@ -582,7 +583,7 @@ export default function ChatTimeline({
                     />
                     <span>{chatGreeting(new Date().getHours())}</span>
                   </div>
-                  {!launchPick?.resumeSessionId && (
+                  {!launchPick?.resumeSessionId && newChatOverviewOn !== null && (
                     <button
                       type="button"
                       onClick={() => {

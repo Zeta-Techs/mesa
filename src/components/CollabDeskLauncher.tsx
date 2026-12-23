@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Bookmark, Columns2, Columns3, Crown, GitBranch, Layers, ShieldCheck, Users, X, Zap } from "lucide-react";
+import AgentIcon from "./AgentIcon";
 import { Modal } from "./Modal";
+import { MenuSelect } from "./PageFrame";
 import { IS_WINDOWS } from "../hotkeys";
 import { filterProjectCandidateTabs } from "../independent-review";
 import { useAppStore } from "../store";
@@ -352,14 +354,14 @@ export default function CollabDeskLauncher({
       title={
         <span className="inline-flex items-center gap-2">
           <Columns3 size={15} strokeWidth={1.8} aria-hidden="true" className="text-cta" />
-          <span>多栏协作桌（真多输入框 + 跨栏指挥）</span>
+          <span>多栏协作桌</span>
         </span>
       }
-      description="每栏都是完整独立的真对话（官方 Antigravity / Claude / Codex 均可满血运行），指挥栏可直接调同伴商讨方案或派活施工并同步拿到结果。"
+      description="每栏是一段独立对话，有指挥权的栏可以给其他栏派活并收回结果。"
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-micro text-l4">
-            默认跨栏上限 20 次（顶条可随时切 50 次或不限）；开桌后每栏右下角仍可随时换模型
+            跨栏互发默认最多 20 次，开桌后可以在顶条改
           </span>
           <div className="flex items-center gap-2">
             <button
@@ -441,7 +443,7 @@ export default function CollabDeskLauncher({
         {/* 现场攻关编队挑选区（即时协同，不含长流程专家团） */}
         {tab === "tactical" && (
           <div className="space-y-1.5">
-            <span className="block text-xs font-medium text-l1">选择一套即时攻关编队</span>
+            <span className="block text-xs font-medium text-l1">选一套编队</span>
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
               {DESK_TACTICAL_PRESETS.map((pr) => (
                 <button
@@ -549,34 +551,31 @@ export default function CollabDeskLauncher({
 
         {/* 项目目录选择（预设新开模式） */}
         {tab !== "existing" && (
-          <label className="block space-y-1">
-            <span className="text-xs font-medium text-l1">工作目录</span>
+          <div className="space-y-1">
+            <span className="block text-xs font-medium text-l1">工作目录</span>
             <div className="flex items-center gap-2">
               {projects.length > 0 ? (
-                <select
+                <MenuSelect
                   value={cwd}
-                  onChange={(e) => setCwd(e.target.value)}
-                  className="h-8 flex-1 rounded-lg border border-field bg-canvas px-2.5 text-xs text-l1 outline-none focus:border-cta"
-                >
-                  {!projects.some((p) => p.path === cwd) && (
-                    <option value={cwd}>{cwd || "~"}</option>
-                  )}
-                  {projects.map((p) => (
-                    <option key={p.path} value={p.path}>
-                      {p.name}（{p.path}）
-                    </option>
-                  ))}
-                </select>
+                  onChange={setCwd}
+                  className="min-w-0 flex-1"
+                  aria-label="工作目录"
+                  options={[
+                    ...(projects.some((p) => p.path === cwd) ? [] : [{ value: cwd, label: cwd || "~" }]),
+                    ...projects.map((p) => ({ value: p.path, label: `${p.name}（${p.path}）` })),
+                  ]}
+                />
               ) : (
                 <input
                   type="text"
                   value={cwd}
                   onChange={(e) => setCwd(e.target.value)}
+                  aria-label="工作目录"
                   className="h-8 flex-1 rounded-lg border border-field bg-canvas px-2.5 font-mono text-xs text-l1 outline-none focus:border-cta"
                 />
               )}
             </div>
-          </label>
+          </div>
         )}
 
         {/* 各栏配置卡片 */}
@@ -616,7 +615,7 @@ export default function CollabDeskLauncher({
                         className="accent-cta"
                       />
                       <GitBranch size={11} strokeWidth={1.8} aria-hidden="true" />
-                      <span>独立 Git 分支（防改文件冲突）</span>
+                      <span title="在单独的工作树里改文件，不和其他栏冲突">独立 Git 分支</span>
                     </label>
                   </div>
 
@@ -628,16 +627,22 @@ export default function CollabDeskLauncher({
                           type="text"
                           value={slot.alias}
                           onChange={(e) => updateSlot(slot.id, { alias: e.target.value })}
-                          className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none focus:border-cta"
+                          className="h-8 w-full rounded-lg border border-field bg-canvas px-2.5 text-xs text-l1 outline-none focus:border-cta"
                         />
                       </label>
 
-                      <label className="space-y-1 sm:col-span-6">
+                      <div className="min-w-0 space-y-1 sm:col-span-6">
                         <span className="block text-micro text-l3">Agent 与连接</span>
-                        <select
+                        <MenuSelect
                           value={slot.profileId}
-                          onChange={(e) => {
-                            const nextProf = usableProfiles.find((p) => p.id === e.target.value);
+                          aria-label={`第 ${idx + 1} 栏 Agent 与连接`}
+                          options={usableProfiles.map((p) => ({
+                            value: p.id,
+                            label: `${agentLabel(p.agent)} · ${p.name}`,
+                            icon: <AgentIcon agent={p.agent} label={agentLabel(p.agent)} size={14} />,
+                          }))}
+                          onChange={(id) => {
+                            const nextProf = usableProfiles.find((p) => p.id === id);
                             if (!nextProf) return;
                             updateSlot(slot.id, {
                               profileId: nextProf.id,
@@ -648,22 +653,21 @@ export default function CollabDeskLauncher({
                                 : {}),
                             });
                           }}
-                          className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1 outline-none focus:border-cta"
-                        >
-                          {usableProfiles.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {agentLabel(p.agent)} · {p.name}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
+                        />
+                      </div>
 
-                      <label className="space-y-1 sm:col-span-3">
-                        <span className="block text-micro text-l3">权限档位</span>
-                        <select
+                      <div className="min-w-0 space-y-1 sm:col-span-3">
+                        <span className="block text-micro text-l3">权限</span>
+                        <MenuSelect
                           value={slot.permission}
-                          onChange={(e) => {
-                            const nextPerm = e.target.value as "discuss" | "ask" | "auto";
+                          aria-label={`第 ${idx + 1} 栏权限`}
+                          options={[
+                            { value: "discuss", label: "只读审阅" },
+                            { value: "ask", label: "问我批准" },
+                            { value: "auto", label: "帮我批准" },
+                          ]}
+                          onChange={(value) => {
+                            const nextPerm = value as "discuss" | "ask" | "auto";
                             updateSlot(slot.id, {
                               permission: nextPerm,
                               ...(nextPerm === "discuss" && slot.agentId === "agy"
@@ -671,27 +675,21 @@ export default function CollabDeskLauncher({
                                 : {}),
                             });
                           }}
-                          aria-label="权限档位"
-                          className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l2 outline-none focus:border-cta"
-                        >
-                          <option value="discuss">只读审阅</option>
-                          <option value="ask">问我批准</option>
-                          <option value="auto">帮我批准</option>
-                        </select>
-                      </label>
+                        />
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
-                      <label className="space-y-1 sm:col-span-8">
-                        <span className="block text-micro text-l3">开局模型（可选列表或直接输入）</span>
+                      <label className="space-y-1 sm:col-span-9">
+                        <span className="block text-micro text-l3">开局模型</span>
                         <input
                           type="text"
                           list={`desk-models-${slot.id}`}
                           value={slot.model}
                           onChange={(e) => updateSlot(slot.id, { model: e.target.value })}
-                          placeholder="留空走连接默认，或输入/选择模型名"
+                          placeholder="留空用连接的默认模型"
                           aria-label={`第 ${idx + 1} 栏开局模型`}
-                          className="h-7 w-full rounded-md border border-field bg-canvas px-2 font-mono text-micro text-l1 outline-none focus:border-cta"
+                          className="h-8 w-full rounded-lg border border-field bg-canvas px-2.5 font-mono text-xs text-l1 outline-none focus:border-cta"
                         />
                         {models.length > 0 && (
                           <datalist id={`desk-models-${slot.id}`}>
@@ -702,22 +700,22 @@ export default function CollabDeskLauncher({
                         )}
                       </label>
 
-                      <label className="space-y-1 sm:col-span-4">
+                      <div className="min-w-0 space-y-1 sm:col-span-3">
                         <span className="block text-micro text-l3">思考深度</span>
-                        <select
+                        <MenuSelect
                           value={slot.effort ?? ""}
-                          onChange={(e) => updateSlot(slot.id, { effort: e.target.value })}
                           aria-label={`第 ${idx + 1} 栏思考深度`}
-                          className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-micro text-l2 outline-none focus:border-cta"
-                        >
-                          <option value="">默认</option>
-                          <option value="low">低（low）</option>
-                          <option value="medium">中（medium）</option>
-                          <option value="high">高（high）</option>
-                          <option value="xhigh">极高（xhigh）</option>
-                          <option value="max">最高（max）</option>
-                        </select>
-                      </label>
+                          options={[
+                            { value: "", label: "默认" },
+                            { value: "low", label: "低" },
+                            { value: "medium", label: "中" },
+                            { value: "high", label: "高" },
+                            { value: "xhigh", label: "极高" },
+                            { value: "max", label: "最高" },
+                          ]}
+                          onChange={(value) => updateSlot(slot.id, { effort: value })}
+                        />
+                      </div>
                     </div>
                   </div>
                   {slot.roleInstruction && (
@@ -732,7 +730,7 @@ export default function CollabDeskLauncher({
         ) : (
           <div className="space-y-2">
             <p className="text-xs text-l3">
-              勾选 2～{MAX_DESK_PANES} 段已打开的对话并排放入协作桌（保持原进程不重启，第 1 勾选的默认为主指挥）：
+              勾选 2～{MAX_DESK_PANES} 段已打开的对话，不会重启。第一个勾的有指挥权。
             </p>
             <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-hairline bg-canvas/50 p-1.5">
               {candidateExistingTabs.length < 2 ? (
@@ -823,7 +821,7 @@ export default function CollabDeskLauncher({
                 }`}
               >
                 <Crown size={12} strokeWidth={1.8} aria-hidden="true" />
-                <span>按栏皇冠（默认左栏）</span>
+                <span>只有指挥栏</span>
               </button>
               <button
                 type="button"

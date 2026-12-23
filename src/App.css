@@ -4167,7 +4167,12 @@ select:focus-visible {
 @container chat-host (max-width: 420px) {
   [data-composer-footer] { --composer-meta-rest: 12rem; gap: 4px; }
   [data-composer-footer] .ccode-meta-perm { display: none; }
-}/* 左缘问答刻度轨：栏宽够时圆点落在正文左侧留白里（起点 7px）；正文贴边时整条左移，圆点改走 16px 内边距，不压正文首字。
+}
+/* 协作桌控制条：对话栏窄时按钮只留图标，名称在悬停说明里 */
+@container chat-head (max-width: 620px) {
+  .ccode-desk-bar .ccode-desk-label { display: none; }
+}
+/* 左缘问答刻度轨：栏宽够时圆点落在正文左侧留白里（起点 7px）；正文贴边时整条左移，圆点改走 16px 内边距，不压正文首字。
    算式里的栏宽与下方 .ccode-chat-column 的基准档一致 */
 .ccode-outline-rail {
   margin-left: clamp(

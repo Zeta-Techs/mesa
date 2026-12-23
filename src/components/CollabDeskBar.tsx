@@ -165,16 +165,18 @@ export default function CollabDeskBar({
     <div
       data-collab-desk-bar="1"
       aria-label="多栏协作桌控制条"
-      className="flex min-h-9 shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-strip/90 px-3 py-1 text-xs"
+      className="ccode-desk-bar flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-b border-hairline bg-strip/90 px-3 py-1 text-xs"
     >
       <div className="flex min-w-0 items-center gap-1.5">
         <Columns3 size={13.5} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-cta" />
         <span className="font-medium text-l1">
           协作桌 · {paneCount} 栏
-          {listMode
-            ? `（协作进行中 · 第 ${roundCount} 轮${costUsd != null && costUsd > 0 ? ` · 已花费 $${costUsd.toFixed(2)}` : ""} · 列表视图）`
-            : ""}
         </span>
+        {listMode && (
+          <span className="ccode-desk-label truncate text-micro text-l3">
+            协作进行中 · 第 {roundCount} 轮
+          </span>
+        )}
         {hiddenMembers.length > 0 && (
           <div className="relative">
             <button
@@ -449,6 +451,7 @@ export default function CollabDeskBar({
         <button
           type="button"
           data-desk-pause="1"
+          aria-label={paused ? "继续" : "暂停"}
           onClick={onTogglePause}
           className={`inline-flex h-6 items-center gap-1 rounded-md border px-2 text-micro font-medium transition-colors ${
             paused
@@ -460,12 +463,12 @@ export default function CollabDeskBar({
           {paused ? (
             <>
               <Play size={10.5} strokeWidth={2} aria-hidden="true" />
-              <span>继续</span>
+              <span className="ccode-desk-label">继续</span>
             </>
           ) : (
             <>
               <Pause size={10.5} strokeWidth={2} aria-hidden="true" />
-              <span>暂停</span>
+              <span className="ccode-desk-label">暂停</span>
             </>
           )}
         </button>
@@ -487,12 +490,13 @@ export default function CollabDeskBar({
           <button
             type="button"
             data-desk-add-pane="1"
+            aria-label="加一栏"
             onClick={() => (onAddPane ? onAddPane() : onOpenLauncher())}
             className="inline-flex h-6 items-center gap-1 rounded-md border border-dashed border-hairline px-2 text-micro text-l3 transition-colors hover:border-field hover:bg-hover hover:text-l1"
             title="新建一段独立对话并加入本轮协作桌（不打断现有成员）"
           >
             <Plus size={11} strokeWidth={2} aria-hidden="true" />
-            <span>加一栏</span>
+            <span className="ccode-desk-label">加一栏</span>
           </button>
         )}
         {focusedBusy && onStopFocusedTask && (
@@ -611,6 +615,7 @@ export default function CollabDeskBar({
           <button
             type="button"
             data-desk-toggle-view="1"
+            aria-label={listMode ? "多栏视图" : "列表视图"}
             onClick={onToggleViewMode}
             title={
               listMode
@@ -624,7 +629,7 @@ export default function CollabDeskBar({
             ) : (
               <List size={11.5} strokeWidth={1.8} aria-hidden="true" />
             )}
-            <span>{listMode ? "多栏视图" : "列表视图"}</span>
+            <span className="ccode-desk-label">{listMode ? "多栏视图" : "列表视图"}</span>
           </button>
         )}
         {/* 结束协作（仅解除协作关系回到单栏，保留全部会话在侧栏继续运行，不开新分屏、不停进程） */}
@@ -637,7 +642,7 @@ export default function CollabDeskBar({
           className="inline-flex h-6 items-center gap-1 rounded-md border border-hairline bg-canvas/60 px-2 text-micro text-l3 transition-colors hover:border-warn-text/50 hover:bg-warn/30 hover:text-warn-text"
         >
           <X size={11.5} strokeWidth={1.8} aria-hidden="true" />
-          <span>结束协作</span>
+          <span className="ccode-desk-label">结束协作</span>
         </button>
       </div>
 
