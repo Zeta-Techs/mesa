@@ -237,7 +237,7 @@ export default function ResearchProfileSection() {
         <div className="mt-6 space-y-5">
           {groups.map((group) => (
             <div key={group.category}>
-              <h4 className="mb-2 px-0.5 text-xs font-semibold tracking-wide text-l2">{group.category}</h4>
+              <h4 className="mb-2 px-0.5 text-sm font-medium text-l1">{group.category}</h4>
               <ul className="ccode-well divide-y divide-hairline overflow-hidden rounded-xl border border-hairline px-4">
                 {group.entries.map((entry) => (
                   <li key={entry.meta.id} className="py-2.5">
@@ -338,7 +338,7 @@ export default function ResearchProfileSection() {
               className={foldHeadClass}
             >
               <FoldMark open={suggestOpen} />
-              <span className="text-xs font-semibold tracking-wide">建议记下</span>
+              <span className="text-sm font-medium text-l1">建议记下</span>
               <span className="ml-1 text-xs font-normal text-l4">{suggestions.length}</span>
             </button>
           </div>
@@ -390,7 +390,7 @@ export default function ResearchProfileSection() {
       {/* 新增条目卡 */}
       <div data-setting-control="记一条新习惯" className="mt-6">
         <div className="mb-2 px-0.5">
-          <h3 className="text-xs font-semibold tracking-wide text-l2">记一条新习惯</h3>
+          <h3 className="text-sm font-medium text-l1">记一条新习惯</h3>
         </div>
         <div className="ccode-well space-y-2 rounded-xl border border-hairline p-4">
           <div className="flex gap-2">
@@ -437,7 +437,7 @@ export default function ResearchProfileSection() {
             className={foldHeadClass}
           >
             <FoldMark open={papersOpen} />
-            <span className="text-xs font-semibold tracking-wide">跨项目文献总表</span>
+            <span className="text-sm font-medium text-l1">跨项目文献总表</span>
             {papers && <span className="ml-1 text-xs font-normal text-l4">{papers.length}</span>}
           </button>
           <p className="mt-0.5 text-xs leading-5 text-l3">只给你查，不附给 AI</p>

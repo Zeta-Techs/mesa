@@ -115,20 +115,20 @@ function HotkeyCapture({
       {!conflict && clashWith && !listening && (
         <span className="text-err-text">和「{clashWith}」重复</span>
       )}
-      {/* 「恢复」放在按键左侧占位，「禁用」紧贴按键右侧：既保证各行按键竖向对齐，又避免未修改行在按键与「禁用」之间裂出大段空隙 */}
-      <button
-        type="button"
-        tabIndex={value !== defaultValue ? undefined : -1}
-        aria-hidden={value !== defaultValue ? undefined : true}
-        onClick={() => {
-          setCapturing(null);
-          onSave(defaultValue);
-        }}
-        className={`${ghostActionClass} shrink-0 ${value !== defaultValue ? "" : "invisible"}`}
-        title={`恢复默认 ${comboLabel(defaultValue)}`}
-      >
-        恢复
-      </button>
+      {/* 「恢复」在按键左侧，只在改过时出现：整组靠右排，它在不在都不影响按键竖向对齐，占着位反而把功能名挤成省略号 */}
+      {value !== defaultValue && (
+        <button
+          type="button"
+          onClick={() => {
+            setCapturing(null);
+            onSave(defaultValue);
+          }}
+          className={`${ghostActionClass} shrink-0`}
+          title={`恢复默认 ${comboLabel(defaultValue)}`}
+        >
+          恢复
+        </button>
+      )}
       <button
         type="button"
         onClick={() => setCapturing(id)}
@@ -212,8 +212,8 @@ export function HotkeysSection({
         title="页面快捷键"
         hint={
           pageSwitchOn
-            ? "一键直达下面八个页面，编号同侧栏从上到下"
-            : "已关闭：下面八个绑定暂不生效，仍可先改好"
+            ? "一键直达下面这些页面"
+            : "已关闭：下面的绑定暂不生效，仍可先改好"
         }
         hintTitle="「运行」不占编号，回到对话点侧栏里那一段"
         action={
@@ -391,7 +391,6 @@ export function HotkeysSection({
             <CardRow key={k.label} label={k.label} title={k.hint}>
               {/* 只读：左右镜像「恢复 / 禁用」占位，与上方两张卡的绑定钮竖向对齐 */}
               <span className="flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs">
-                <span className={`${ghostActionClass} invisible shrink-0`} aria-hidden="true">恢复</span>
                 <kbd className="inline-flex h-7 min-w-14 items-center justify-center rounded-md border border-hairline px-2 font-mono text-l3">
                   {IS_MAC ? k.mac : k.other}
                 </kbd>

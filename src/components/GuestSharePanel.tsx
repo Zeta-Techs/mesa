@@ -303,7 +303,7 @@ export default function GuestSharePanel({
           value={updateMode}
           onChange={(v) => setUpdateMode(v === "live" ? "live" : "pinned")}
           aria-label="分享版本模式"
-          className="w-32"
+          className="w-44"
           options={[
             { value: "pinned", label: "固定版本（默认）" },
             { value: "live", label: "持续更新" },

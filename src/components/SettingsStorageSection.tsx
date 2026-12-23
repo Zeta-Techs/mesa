@@ -22,7 +22,8 @@ import { ghostActionClass, Row, RowGroup, SubHeading } from "./SettingsPrimitive
 const STORAGE_TONES = [
   "var(--color-cta)",
   "var(--color-ok-text)",
-  "var(--color-link)",
+  // 蓝色主题下链接色与强调色几乎同色，图例分不出两段：掺红成紫
+  "color-mix(in oklab, var(--color-link) 50%, var(--color-err-text))",
   "var(--color-warn-text)",
   "var(--color-err-text)",
   "var(--color-l4)",
@@ -445,7 +446,9 @@ export default function SettingsStorageSection({
                       <li key={e.path} className="group flex items-center gap-2 py-2">
                         <span className="min-w-0 flex-1 truncate text-sm text-l1" title={e.path}>
                           {e.label}
-                          <span className="ml-2 font-mono text-micro text-l4">{e.rel}</span>
+                          {!e.label.includes(e.rel) && (
+                            <span className="ml-2 font-mono text-micro text-l4">{e.rel}</span>
+                          )}
                           {e.scanError && (
                             <span className="ml-2 text-micro text-warn-text">（{e.scanError}）</span>
                           )}

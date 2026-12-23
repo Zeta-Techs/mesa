@@ -71,7 +71,7 @@ export default function InternalSessionsCard({
   return (
     <div className="mt-6">
       <div className="mb-2 px-0.5">
-        <h3 className="text-xs font-semibold tracking-wide text-l2">Mesa 内部对话</h3>
+        <h3 className="text-sm font-medium text-l1">Mesa 内部对话</h3>
       </div>
       <div className="ccode-well divide-y divide-hairline overflow-hidden rounded-xl border border-hairline px-4">
         <div className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3">

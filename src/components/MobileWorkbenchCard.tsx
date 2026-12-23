@@ -276,7 +276,7 @@ export default function MobileWorkbenchCard() {
   return (
     <div className="mt-6 first:mt-0">
       <div className="mb-2 px-0.5">
-        <h3 className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-l2">
+        <h3 className="flex items-center gap-1.5 text-sm font-medium text-l1">
           <span>手机工作台</span>
           <span className="shrink-0 rounded-full bg-warn px-1.5 py-0.5 text-micro font-medium tracking-normal text-warn-text">
             实验功能

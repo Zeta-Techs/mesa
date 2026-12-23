@@ -17,7 +17,7 @@ export default function CompactDiagnosticsPreviewPanel({
 }: {
   disabled: boolean;
   onAttachPath: (path: string) => void;
-  onExportFull: () => void;
+  onExportFull?: () => void;
 }) {
   const [preview, setPreview] = useState<CompactDiagnosticsPreviewDto | null>(null);
   const [excluded, setExcluded] = useState<string[]>([]);
@@ -81,15 +81,17 @@ export default function CompactDiagnosticsPreviewPanel({
           <FileArchive size={13} strokeWidth={1.8} aria-hidden="true" />
           {busy ? "正在准备…" : "精简诊断包"}
         </button>
-        <button
-          type="button"
-          className="rounded-md px-1.5 py-1 text-micro text-l3 underline hover:text-l1 disabled:opacity-50"
-          disabled={disabled || busy}
-          onClick={onExportFull}
-          title="另选导出含应用诊断日志与子孙进程生命周期的完整诊断包"
-        >
-          完整诊断包（另选）
-        </button>
+        {onExportFull && (
+          <button
+            type="button"
+            className="rounded-md px-1.5 py-1 text-micro text-l3 underline hover:text-l1 disabled:opacity-50"
+            disabled={disabled || busy}
+            onClick={onExportFull}
+            title="另选导出含应用诊断日志与子孙进程生命周期的完整诊断包"
+          >
+            完整诊断包（另选）
+          </button>
+        )}
       </div>
       {preview && (
         <div className="mt-1 rounded-md border border-hairline bg-strip p-2.5 text-micro text-l2">

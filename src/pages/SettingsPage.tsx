@@ -1217,7 +1217,7 @@ export default function SettingsPage({
         {/* 主题卡：内置十四套按深浅两排成对 →「我的配色」同一网格（另存色卡 + 自定义入口）→ 选中时展开调色条 */}
         <div data-setting-control="主题与配色" className="mb-4">
           <div className="mb-2 flex items-center justify-between gap-3 px-0.5">
-            <h3 className="text-xs font-semibold tracking-wide text-l2">主题与配色</h3>
+            <h3 className="text-sm font-medium text-l1">主题与配色</h3>
             <label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-l2">
               跟随系统深浅
               <Toggle
@@ -1261,7 +1261,7 @@ export default function SettingsPage({
               .map((t) => (
                 <ThemeTile
                   key={t.id}
-                  name={t.name}
+                  name={t.name.replace(/ · 浅$/, "")}
                   rail={t.rail}
                   canvas={t.canvas}
                   accent={t.accent}
@@ -2721,7 +2721,6 @@ export default function SettingsPage({
               onAttachPath={(path) => {
                 toast(`精简诊断包已保存到 ${path}`, "success");
               }}
-              onExportFull={() => void exportDiagnosticsBundle()}
             />
           }
         >
@@ -3409,7 +3408,7 @@ export default function SettingsPage({
             id="settings-content"
             role="region"
             aria-labelledby={`settings-nav-${activeSection}`}
-            className="@container/settings ccode-rail-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-10 pb-8 pt-2"
+            className="@container/settings ccode-rail-scroll min-h-0 min-w-0 flex-1 overflow-y-auto [scrollbar-gutter:stable] px-10 pb-8 pt-2"
           >
             {sectionsBody}
           </div>

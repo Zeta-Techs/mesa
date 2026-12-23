@@ -228,9 +228,11 @@ export function DepStatusLine({
   if (item.status === "ok") {
     return (
       <div className="flex items-center gap-2 py-1 text-xs">
-        <span className="text-ok-text">✓</span>
-        <span className="text-l2">{label}</span>
-        <span className="text-l4">{item.version ?? "版本未知"}</span>
+        <span className="shrink-0 text-ok-text">✓</span>
+        <span className="shrink-0 text-l2">{label}</span>
+        <span className="max-w-[45%] shrink-0 truncate text-l4" title={item.version ?? undefined}>
+          {item.version ?? "版本未知"}
+        </span>
         {item.path && (
           <span className="min-w-0 truncate font-mono text-l4" title={item.path}>
             {item.path}
@@ -436,7 +438,7 @@ export function Row({
         {hint && <p className="mt-0.5 max-w-xl text-xs leading-relaxed text-l3">{hint}</p>}
       </div>
       <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">{children}</div>
-      {extra && <div className="basis-full">{extra}</div>}
+      {extra && <div className="min-w-0 basis-full">{extra}</div>}
     </div>
   );
 }
