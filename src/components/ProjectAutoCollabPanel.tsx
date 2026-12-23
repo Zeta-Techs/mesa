@@ -90,9 +90,12 @@ export default function ProjectAutoCollabPanel({ projectRoot, snapshot }: {
   }
 
   return (
-    <div className="grid gap-2 rounded-md border border-hairline bg-strip px-3 py-2 text-xs text-l2">
-      <label className="flex flex-wrap items-center gap-2">
-        <span className="font-medium text-l1">项目协作模式</span>
+    <div className="ccode-well grid gap-2 rounded-xl border border-hairline px-4 py-3 text-xs text-l2">
+      <label className="flex items-center justify-between gap-3">
+        <span className="min-w-0">
+          <span className="block text-sm font-medium text-l1">项目协作模式</span>
+          {state && <span className="mt-0.5 block text-l3">{collaborationModeHint(state.mode)}</span>}
+        </span>
         <select aria-label="项目协作模式" className={compactFieldClass} value={state?.mode ?? "suggest"}
           disabled={!state} aria-disabled={pending || undefined}
           onChange={(event) => {
@@ -101,7 +104,6 @@ export default function ProjectAutoCollabPanel({ projectRoot, snapshot }: {
           {COLLABORATION_MODES.map((mode) => <option key={mode} value={mode}>{collaborationModeLabel(mode)}</option>)}
         </select>
       </label>
-      {state && <p className="text-l3">{collaborationModeHint(state.mode)}</p>}
       {!snapshot && <p role="status" className="text-l3">正在读取协作状态…</p>}
       {snapshot?.error && <InlineNotice>{snapshot.error}</InlineNotice>}
       {error && <InlineNotice>{error}</InlineNotice>}

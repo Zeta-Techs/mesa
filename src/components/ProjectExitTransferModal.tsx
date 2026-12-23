@@ -1085,12 +1085,12 @@ export function ProjectExitManageActions({
 }) {
   return (
     <>
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 py-3">
         <div className="min-w-0 flex-1">
-          <span className="font-medium text-l2">
+          <span className="text-sm font-medium text-l1">
             {isArchived ? "恢复已归档项目" : "归档项目"}
           </span>
-          <p className="text-micro leading-5 text-l4">
+          <p className="mt-0.5 leading-5 text-l3">
             {isArchived
               ? `将「${projectName}」放回常用列表，原已暂停的定时计划保持暂停不自动重启`
               : "从常用项目收起，保留搜索与只读查看，可选择一并暂停定时计划"}
@@ -1098,7 +1098,7 @@ export function ProjectExitManageActions({
         </div>
         <button
           type="button"
-          className={actionBtnClass}
+          className={`${actionBtnClass} shrink-0`}
           onClick={() => onOpenMode("archive")}
         >
           {isArchived ? (
@@ -1110,17 +1110,17 @@ export function ProjectExitManageActions({
         </button>
       </div>
 
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 py-3">
         <div className="min-w-0 flex-1">
-          <span className="font-medium text-l2">复制或安全移动项目</span>
-          <p className="text-micro leading-5 text-l4">
+          <span className="text-sm font-medium text-l1">复制或安全移动项目</span>
+          <p className="mt-0.5 leading-5 text-l3">
             复制生成独立新身份并排除私密记录；跨盘移动先复制并逐项校验 SHA-256 后再切换登记
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            className={actionBtnClass}
+            className={`${actionBtnClass} shrink-0`}
             onClick={() => onOpenMode("copy")}
           >
             <CopyPlus size={12.5} aria-hidden="true" />
@@ -1128,7 +1128,7 @@ export function ProjectExitManageActions({
           </button>
           <button
             type="button"
-            className={actionBtnClass}
+            className={`${actionBtnClass} shrink-0`}
             onClick={() => onOpenMode("move")}
           >
             <FolderInput size={12.5} aria-hidden="true" />
@@ -1137,17 +1137,17 @@ export function ProjectExitManageActions({
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3 py-3">
         <div className="min-w-0 flex-1">
-          <span className="font-medium text-l2">跨机移交与换机恢复</span>
-          <p className="text-micro leading-5 text-l4">
+          <span className="text-sm font-medium text-l1">跨机移交与换机恢复</span>
+          <p className="mt-0.5 leading-5 text-l3">
             导出带校验清单与依赖说明的移交包；在新电脑先只读试读并标出不可续聊项后再恢复
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
-            className={actionBtnClass}
+            className={`${actionBtnClass} shrink-0`}
             onClick={() => onOpenMode("export")}
           >
             <Download size={12.5} aria-hidden="true" />
@@ -1155,7 +1155,7 @@ export function ProjectExitManageActions({
           </button>
           <button
             type="button"
-            className={actionBtnClass}
+            className={`${actionBtnClass} shrink-0`}
             onClick={() => onOpenMode("import")}
           >
             <PackageOpen size={12.5} aria-hidden="true" />
@@ -1166,11 +1166,11 @@ export function ProjectExitManageActions({
 
       <div
         data-project-danger-zone={projectPath}
-        className="mt-2 flex items-center justify-between gap-3 border-t border-err-text/30 pt-2.5"
+        className="flex items-center justify-between gap-3 py-3"
       >
         <div className="min-w-0 flex-1">
-          <span className="font-medium text-err-text">危险区 · 移到回收站</span>
-          <p className="text-micro leading-5 text-l4">
+          <span className="text-sm font-medium text-err-text">危险区 · 移到回收站</span>
+          <p className="mt-0.5 leading-5 text-l3">
             预检真实路径、嵌套子项目、云同步目录与未交付内容；外部引用只解绑不碰原件，回收失败绝不永久删除
           </p>
         </div>

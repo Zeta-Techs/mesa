@@ -412,6 +412,7 @@ export default function ProjectSettingsHost() {
                 {activeTab === "general" && (
                   <div className="space-y-5">
                     <SettingsBasicSection
+                      hideTitle
                       projectPath={project.path}
                       projectName={liveName}
                       activeMode={activeMode}
@@ -441,6 +442,7 @@ export default function ProjectSettingsHost() {
                 {activeTab === "rules" && (
                   <div className="space-y-5">
                     <SettingsRulesSection
+                      hideTitle
                       projectPath={project.path}
                       projectName={liveName}
                       workMode={activeMode}
@@ -633,6 +635,7 @@ export default function ProjectSettingsHost() {
                 {activeTab === "manage" && (
                   <div className="space-y-5">
                     <SettingsRecordsAndManageSection
+                      hideTitle
                       projectPath={project.path}
                       projectName={liveName}
                       onClose={close}

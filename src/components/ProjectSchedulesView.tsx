@@ -100,22 +100,21 @@ export default function ProjectSchedulesView({
     <div className="space-y-5">
       {core && !core.enabled && (
         <div
-          className={`${projectWellClass} flex flex-wrap items-center gap-x-2.5 gap-y-1.5 py-2.5 text-xs`}
+          className={`${projectWellClass} flex items-center justify-between gap-3 text-xs`}
           title="电脑关机或睡眠时不运行；交互对话不在此范围，成果仍回桌面评审。"
         >
-          <span className={coreBusy ? "pointer-events-none opacity-50" : ""}>
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-l1">独立后台</div>
+            <p className="mt-0.5 leading-5 text-l3">
+              退出桌面后继续运行已授权的定时任务（关机或睡眠时不运行，成果回桌面评审）
+            </p>
+          </div>
+          <span className={`shrink-0 ${coreBusy ? "pointer-events-none opacity-50" : ""}`}>
             <Toggle
               checked={false}
               label="开启独立后台"
               onChange={() => void toggleBackgroundCore()}
             />
-          </span>
-          <span className="font-medium text-l1">独立后台</span>
-          <span className="shrink-0 rounded-full bg-inset px-2 py-0.5 text-micro text-l4">
-            已关闭
-          </span>
-          <span className="min-w-0 flex-1 text-l3">
-            退出桌面后继续运行已授权的定时任务（关机或睡眠时不运行，成果回桌面评审）。
           </span>
         </div>
       )}

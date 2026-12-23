@@ -443,7 +443,7 @@ test("项目定时任务页：独立后台开启后收进卡片顶栏右侧，�
     const stack = () => host.firstElementChild as HTMLElement;
     // 未开启：顶部说明条 + 定时任务卡 = 2 个顶层块
     assert.equal(stack().children.length, 2, "未开启时保留顶部独立后台说明栏");
-    assert.match(stack().firstElementChild!.textContent!, /独立后台.*已关闭.*退出桌面后继续运行/);
+    assert.match(stack().firstElementChild!.textContent!, /独立后台.*退出桌面后继续运行/);
 
     const onSwitch = host.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="开启独立后台"]')!;
     assert.ok(onSwitch);

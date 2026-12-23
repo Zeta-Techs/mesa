@@ -1768,7 +1768,7 @@ export default function ScheduleSection({
         <div className={isCard ? "" : "mt-1 rounded-md ccode-well p-2"}>
           {error && <InlineNotice tone="err" className="py-1">{error}</InlineNotice>}
           {schedules !== null && schedules.length === 0 && drafts.length === 0 && (
-            <div className={`${isCard ? "rounded-lg bg-canvas/45 px-3 py-3" : ""} text-xs text-l3`}>
+            <div className="text-xs text-l3">
               {/* 2026-11-05 用户：空态太复杂、说明看不懂——一句说清它做什么、结果去哪 */}
               <p>
                 {research

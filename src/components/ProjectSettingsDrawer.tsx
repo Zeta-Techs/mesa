@@ -55,6 +55,10 @@ export function teamOfKind(kind: ProjectKind | undefined, rawMode: string | null
 const rowActionClass =
   "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-field px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-45";
 
+/** 分区内容卡：一行一项、发丝线分隔，与「高级流程」页同一套 */
+const settingsCardClass =
+  "divide-y divide-hairline overflow-hidden rounded-xl border border-hairline px-4 text-xs";
+
 const dangerGhostClass =
   "inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-field px-2.5 text-xs text-l3 transition-colors hover:border-err-text/40 hover:bg-hover hover:text-err-text disabled:opacity-45";
 
@@ -308,6 +312,7 @@ export function SettingsDrawerShell({
 
 /** 分区一：基本信息（科研 / 编程 / 工作统一具备：项目名就地改、课题主题/项目简介就地改、路径复制+打开文件夹、切换工作方式） */
 export function SettingsBasicSection({
+  hideTitle = false,
   projectPath,
   projectName,
   activeMode,
@@ -320,6 +325,8 @@ export function SettingsBasicSection({
   onSaved,
   onError,
 }: {
+  /** 项目设置窗里页名已写过一遍，分区标题不再重复 */
+  hideTitle?: boolean;
   projectPath: string;
   projectName: string;
   activeMode: WorkMode;
@@ -458,9 +465,9 @@ export function SettingsBasicSection({
 
   return (
     <section aria-label="基本信息">
-      <h3 className="mb-2 text-xs font-medium text-l3">基本信息</h3>
-      <div className="space-y-2.5 rounded-lg ccode-well p-3 text-xs">
-        <div className="flex items-center gap-2">
+      {!hideTitle && <h3 className="mb-2 text-xs font-medium text-l3">基本信息</h3>}
+      <div className={`ccode-well ${settingsCardClass}`}>
+        <div className="flex min-h-12 items-center gap-2 py-2">
           <span className="w-20 shrink-0 text-xs text-l3">项目名</span>
           {renaming ? (
             <form onSubmit={submitRename} className="flex min-w-0 flex-1 items-center gap-1">
@@ -507,7 +514,7 @@ export function SettingsBasicSection({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-h-12 items-center gap-2 py-2">
           <span className="w-20 shrink-0 text-xs text-l3">{topicLabel}</span>
           {editingTopic ? (
             <form onSubmit={submitTopic} className="flex min-w-0 flex-1 items-center gap-1">
@@ -552,7 +559,7 @@ export function SettingsBasicSection({
           )}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex min-h-12 items-center gap-2 py-2">
           <span className="w-20 shrink-0 text-xs text-l3">项目路径</span>
           <span
             className="min-w-0 flex-1 truncate font-mono text-micro text-l3"
@@ -578,7 +585,7 @@ export function SettingsBasicSection({
           </button>
         </div>
 
-        <div className="flex items-center gap-2 pt-0.5">
+        <div className="flex min-h-12 items-center gap-2 py-2">
           <span className="w-20 shrink-0 text-xs text-l3">项目类型</span>
           <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-2">
             <SegTabs<TeamChoice>
@@ -593,7 +600,7 @@ export function SettingsBasicSection({
         </div>
 
         {team === "research" && !hideAdvancedFlowLink && (
-          <div className="flex items-center justify-between gap-2 border-t border-hairline pt-2.5">
+          <div className="flex min-h-12 items-center justify-between gap-2 py-2">
             <span className="text-xs text-l3">高级流程编辑（步骤模板、交付合同与副本恢复）</span>
             <button
               type="button"
@@ -622,6 +629,7 @@ export function SettingsBasicSection({
 
 /** 分区二：「AI 规则与项目记忆」——规则 + 项目长期知识 + 新对话附带项目背景，三种工作方式统一口径。 */
 export function SettingsRulesSection({
+  hideTitle = false,
   projectPath,
   projectName,
   workMode,
@@ -629,6 +637,8 @@ export function SettingsRulesSection({
   onSaved,
   onError,
 }: {
+  /** 项目设置窗里页名已写过一遍，分区标题不再重复 */
+  hideTitle?: boolean;
   projectPath: string;
   projectName: string;
   workMode?: string | null;
@@ -638,8 +648,9 @@ export function SettingsRulesSection({
 }) {
   return (
     <section aria-label="AI 规则与项目记忆">
-      <h3 className="mb-2 text-xs font-medium text-l3">AI 规则与项目记忆</h3>
-      <div className="rounded-lg ccode-well p-3">
+      {!hideTitle && <h3 className="mb-2 text-xs font-medium text-l3">AI 规则与项目记忆</h3>}
+      <div className={`ccode-well ${settingsCardClass}`}>
+      <div className="py-3">
         <ProjectRulesPanel
           projectPath={projectPath}
           workMode={workMode}
@@ -650,7 +661,7 @@ export function SettingsRulesSection({
           onError={onError}
         />
       </div>
-      <div className="mt-2 rounded-lg ccode-well p-3">
+      <div className="py-3">
         <ProjectMemoryPanel
           key={`${projectPath}:${normalizeWorkMode(workMode)}`}
           projectPath={projectPath}
@@ -658,7 +669,7 @@ export function SettingsRulesSection({
           compact
         />
       </div>
-      <div className="mt-2 rounded-lg ccode-well p-3">
+      <div className="py-3">
         <ProjectInjectionPanel
           projectPath={projectPath}
           projectName={projectName}
@@ -668,18 +679,22 @@ export function SettingsRulesSection({
           onError={onError}
         />
       </div>
+      </div>
     </section>
   );
 }
 
 /** 分区四：记录与管理（只读验收账本 + 研究记录与导出 + 低频移除项目注册） */
 export function SettingsRecordsAndManageSection({
+  hideTitle = false,
   projectPath,
   projectName,
   onClose,
   onProjectChanged,
   onError,
 }: {
+  /** 项目设置窗里页名已写过一遍，分区标题不再重复 */
+  hideTitle?: boolean;
   projectPath: string;
   projectName: string;
   onClose: () => void;
@@ -748,20 +763,20 @@ export function SettingsRecordsAndManageSection({
 
   return (
     <section aria-label="记录与管理">
-      <h3 className="mb-2 text-xs font-medium text-l3">记录与管理</h3>
-      <div className="space-y-2.5 rounded-lg ccode-well p-3 text-xs">
-        <AcceptanceLogList entries={acceptLog} className="" />
-        <ResearchRecordPanel projectPath={projectPath} className="" />
-        <div className="flex items-center justify-between gap-3">
+      {!hideTitle && <h3 className="mb-2 text-xs font-medium text-l3">记录与管理</h3>}
+      <div className={`ccode-well ${settingsCardClass}`}>
+        <AcceptanceLogList entries={acceptLog} className="py-3" />
+        <ResearchRecordPanel projectPath={projectPath} className="py-3" />
+        <div className="flex items-center justify-between gap-3 py-3">
           <div className="min-w-0 flex-1">
-            <span className="font-medium text-l2">重新定位项目文件夹</span>
-            <p className="text-micro leading-5 text-l4">
+            <span className="text-sm font-medium text-l1">重新定位项目文件夹</span>
+            <p className="mt-0.5 leading-5 text-l3">
               文件夹搬到新位置后重新绑定路径，自动校验项目身份并保留主对话与设置
             </p>
           </div>
           <button
             type="button"
-            className={ghostActionClass}
+            className={`${rowActionClass} shrink-0`}
             disabled={relocating}
             onClick={() => void handleRelocate()}
           >
@@ -769,10 +784,10 @@ export function SettingsRecordsAndManageSection({
             {relocating ? "定位中…" : "重新定位…"}
           </button>
         </div>
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex items-center justify-between gap-3 py-3">
           <div className="min-w-0 flex-1">
-            <span className="font-medium text-l2">从 Mesa 移除项目</span>
-            <p className="text-micro leading-5 text-l4">
+            <span className="text-sm font-medium text-l1">从 Mesa 移除项目</span>
+            <p className="mt-0.5 leading-5 text-l3">
               只从左侧项目列表摘掉，不删除磁盘文件夹与已有成果
             </p>
           </div>
@@ -789,7 +804,7 @@ export function SettingsRecordsAndManageSection({
         <ProjectExitManageActions
           projectPath={projectPath}
           projectName={projectName}
-          actionBtnClass={ghostActionClass}
+          actionBtnClass={rowActionClass}
           dangerBtnClass={dangerGhostClass}
           onOpenMode={setExitModalMode}
         />
