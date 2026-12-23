@@ -1428,6 +1428,7 @@ export default function ScheduleSection({
   onSchedulesChanged,
   workMode,
   headerExtra,
+  hideTitle = false,
 }: {
   projectRoot: string;
   /** 项目工作方式：决定新建时的默认种类和空态示例；不传按科研（旧调用点） */
@@ -1441,6 +1442,8 @@ export default function ScheduleSection({
   onSchedulesChanged?: () => void;
   /** card 布局下插在标题行右侧（＋ 新建定时任务左侧）的附加控件，如开启后的独立后台胶囊 */
   headerExtra?: ReactNode;
+  /** 外层页面已写「定时任务」大标题：卡片标题行只写有几个任务 */
+  hideTitle?: boolean;
 }) {
   const isCard = layout === "card";
   const mode = workMode ? normalizeWorkMode(workMode) : "research";
@@ -1735,8 +1738,8 @@ export default function ScheduleSection({
       {isCard ? (
         <div className="mb-3 flex flex-wrap items-center gap-2">
           <h2 className="flex items-center gap-1.5 text-sm font-medium text-l1">
-            <span>定时任务</span>
-            {count > 0 && (
+            <span>{!hideTitle ? "定时任务" : count > 0 ? `${count} 个任务` : "还没有任务"}</span>
+            {!hideTitle && count > 0 && (
               <>
                 <span className="sr-only">（{count}）</span>
                 <span aria-hidden="true" className="rounded-full bg-inset px-2 py-0.5 font-mono text-micro font-normal text-l3">

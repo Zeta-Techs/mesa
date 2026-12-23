@@ -882,11 +882,10 @@ test("R53 手动模式折叠相同建议，活动停止向 Rust 提交活动身�
     await ui.act(async () => stop.click());
     await ui.flush();
     assert.deepEqual(changes, [{ cmd: "revoke_or_stop_auto_collab_activity", args: { projectRoot, revoke: false, activityId: "active-53" } }]);
-    const select = ui.host.querySelector<HTMLSelectElement>('select[aria-label="项目协作模式"]')!;
-    await ui.act(async () => {
-      select.value = "suggest";
-      select.dispatchEvent(new ui.w.Event("change", { bubbles: true }));
-    });
+    await ui.act(async () => ui.host.querySelector<HTMLButtonElement>('button[aria-label="项目协作模式"]')!.click());
+    const suggest = [...ui.w.document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find((el) => el.textContent?.trim() === "建议");
+    assert.ok(suggest);
+    await ui.act(async () => suggest.click());
     await ui.flush();
     assert.equal(store.mode, "suggest");
     assert.equal(ui.host.querySelector("[data-review-proposal-card]")?.getAttribute("data-collaboration-mode"), "suggest");

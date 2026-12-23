@@ -471,6 +471,7 @@ export default function ProjectSettingsHost() {
 
                 {activeTab === "schedules" && (
                   <ProjectSchedulesView
+                    hideTitle
                     project={project}
                     onError={onError}
                     chatOnly={chatFolder}

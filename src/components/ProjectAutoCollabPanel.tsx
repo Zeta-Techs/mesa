@@ -11,7 +11,7 @@ import {
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
 import { safeListen } from "../safe-listen";
-import { compactFieldClass, InlineNotice, quietActionClass } from "./PageFrame";
+import { InlineNotice, MenuSelect, quietActionClass } from "./PageFrame";
 
 const stateChanged = new Set<(projectRoot: string) => void>();
 const activityLabels: Record<ProjectAutoCollabState["activities"][number]["state"], string> = {
@@ -91,19 +91,18 @@ export default function ProjectAutoCollabPanel({ projectRoot, snapshot }: {
 
   return (
     <div className="ccode-well grid gap-2 rounded-xl border border-hairline px-4 py-3 text-xs text-l2">
-      <label className="flex items-center justify-between gap-3">
+      <div className="flex items-center justify-between gap-3">
         <span className="min-w-0">
           <span className="block text-sm font-medium text-l1">项目协作模式</span>
           {state && <span className="mt-0.5 block text-l3">{collaborationModeHint(state.mode)}</span>}
         </span>
-        <select aria-label="项目协作模式" className={compactFieldClass} value={state?.mode ?? "suggest"}
-          disabled={!state} aria-disabled={pending || undefined}
-          onChange={(event) => {
-            if (!pending) void change("set_project_collaboration_mode", { mode: event.target.value as CollaborationMode });
-          }}>
-          {COLLABORATION_MODES.map((mode) => <option key={mode} value={mode}>{collaborationModeLabel(mode)}</option>)}
-        </select>
-      </label>
+        <MenuSelect aria-label="项目协作模式" className="w-32 shrink-0" value={state?.mode ?? "suggest"}
+          disabled={!state}
+          options={COLLABORATION_MODES.map((mode) => ({ value: mode, label: collaborationModeLabel(mode) }))}
+          onChange={(mode) => {
+            if (!pending) void change("set_project_collaboration_mode", { mode: mode as CollaborationMode });
+          }} />
+      </div>
       {!snapshot && <p role="status" className="text-l3">正在读取协作状态…</p>}
       {snapshot?.error && <InlineNotice>{snapshot.error}</InlineNotice>}
       {error && <InlineNotice>{error}</InlineNotice>}

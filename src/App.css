@@ -812,6 +812,11 @@ body {
     border-color: color-mix(in srgb, var(--color-hairline) 65%, transparent);
     box-shadow: none;
   }
+  /* 项目设置里的内容卡底色与窗体一样，没写 border 的补上细边，否则看着只是缩进不齐；卡里的卡不重复加框 */
+  #project-settings-content .ccode-well:not(.ccode-well .ccode-well) {
+    border-width: 0.5px;
+    border-style: solid;
+  }
   [data-theme$="-light"] .ccode-settings-modal :where(.ccode-well) {
     background-color: #ffffff;
     border-color: color-mix(in srgb, var(--color-l1) 8%, transparent);

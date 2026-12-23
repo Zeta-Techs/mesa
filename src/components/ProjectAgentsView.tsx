@@ -970,6 +970,7 @@ export default function ProjectAgentsView({
           <ul className="grid grid-cols-1 items-start gap-2 md:grid-cols-2">
             <SlotCard
               label="主对话与只读诊断"
+              hideLabel
               tag={assistantBinding ? "已指定" : ""}
               marked={Boolean(assistantBinding)}
               binding={assistantBinding}
@@ -1643,7 +1644,7 @@ export default function ProjectAgentsView({
         </div>
       )}
       <p className="mt-4 px-1 text-micro text-l4">
-        新对话与沉浸阅读默认跟随项目默认，可在各自输入框右下角随时切模型 · AI 功能（翻译/摘要/雷达解读…）在设置页配置
+        新对话和沉浸阅读跟随项目默认，可在输入框右下角换模型 · 翻译、摘要等 AI 功能在设置页配置
       </p>
       {project.workMode !== "coding" &&
         roster.rows.length > 0 &&
@@ -1759,6 +1760,7 @@ function defaultEffortLevelsForAgent(agents: readonly DetectResult[], agentId: s
 /** 与名册卡同一套：标题在左，状态胶囊在右，下面是分层筛选面板与预设微标。 */
 function SlotCard({
   label,
+  hideLabel = false,
   tag,
   marked,
   stale,
@@ -1779,6 +1781,8 @@ function SlotCard({
   onAdd,
 }: {
   label: string;
+  /** 分组只有这一张卡、标题已写同名时，卡里只给读屏 */
+  hideLabel?: boolean;
   tag: string;
   marked?: boolean;
   stale?: boolean;
@@ -1814,11 +1818,11 @@ function SlotCard({
     >
       {/* 卡片不画槽位 / 步骤符号（2026-11-16 用户），只有绑定失效时留警示三角；
           标题与说明左缩 px-2，对齐下面 Agent 信息那一行（选择按钮自带 px-2 的悬停底） */}
-      <div className="flex items-center gap-2 px-2">
+      <div className={hideLabel && !tag && !stale ? "sr-only" : "flex items-center gap-2 px-2"}>
         {stale && (
           <TriangleAlert size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-warn-text" />
         )}
-        <h3 className="min-w-0 flex-1 truncate text-sm font-medium text-l1">{label}</h3>
+        <h3 className={hideLabel ? "sr-only" : "min-w-0 flex-1 truncate text-sm font-medium text-l1"}>{label}</h3>
         {tag && (
           <span
             className={`shrink-0 ${
