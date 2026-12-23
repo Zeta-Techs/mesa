@@ -252,6 +252,14 @@ test("R13 UI（V13A / V13B）：修改 Agent A 不影响 B、本地预览零网�
     assert.ok(host.querySelector("[data-unsaved-draft-badge]"));
     assert.match(host.querySelector("[data-combined-preview-text]")!.textContent!, /修改分析脚本前先列出输入数据表/);
 
+    // 没保存就切到别家再切回来，草稿还在
+    await pickAgent("Claude Code");
+    await pickAgent("Codex");
+    assert.equal(
+      host.querySelector<HTMLTextAreaElement>("[data-agent-instruction-input]")!.value,
+      "修改分析脚本前先列出输入数据表",
+    );
+
     // V13B：未保存草稿不能当作已生效系统指令试跑
     await act(async () => {
       host.querySelector<HTMLButtonElement>("[data-run-sample-trial]")!.click();

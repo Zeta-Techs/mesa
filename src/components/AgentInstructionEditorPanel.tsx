@@ -151,6 +151,8 @@ export function AgentInstructionEditorPanel({
   // 编辑草稿状态（仅在点击保存/复制版本/重置时落盘，草稿绝不当作已生效系统字段）
   const [personalDraft, setPersonalDraft] = useState("");
   const [agentDraft, setAgentDraft] = useState("");
+  // 切到别家时留住没保存的正文，切回来接着写
+  const [heldDrafts, setHeldDrafts] = useState<Record<string, string>>({});
   const [inheritPersonal, setInheritPersonal] = useState(true);
   const [requireSystemLevel, setRequireSystemLevel] = useState(false);
   const [versionLabelDraft, setVersionLabelDraft] = useState("");
@@ -262,7 +264,8 @@ export function AgentInstructionEditorPanel({
 
   // 切换 Agent 时同步该家独立存档草稿（修改 A 绝不串入 B）
   useEffect(() => {
-    setAgentDraft(currentRecord.body ?? "");
+    setAgentDraft(heldDrafts[selectedAgent] ?? currentRecord.body ?? "");
+    setHeldDrafts(({ [selectedAgent]: _restored, ...rest }) => rest);
     setInheritPersonal(currentRecord.inheritPersonal !== false);
     setRequireSystemLevel(Boolean(currentRecord.requireSystemLevel));
     setVersionLabelDraft("");
@@ -272,6 +275,14 @@ export function AgentInstructionEditorPanel({
         : (currentRecord.versions[0]?.id ?? "");
     setCompareVersionId(prevVer);
   }, [selectedAgent, currentRecord]);
+
+  function chooseAgent(id: string) {
+    if (id === selectedAgent) return;
+    if (agentDraft !== (currentRecord.body ?? "")) {
+      setHeldDrafts((prev) => ({ ...prev, [selectedAgent]: agentDraft }));
+    }
+    setSelectedAgent(id);
+  }
 
   const agentProfiles = useMemo(
     () => profiles.filter((p) => p.agent === selectedAgent),
@@ -328,14 +339,16 @@ export function AgentInstructionEditorPanel({
         note:
           hasBrokenProfile || strictConflict || (!installed && ownProfiles.length > 0)
             ? "需处理"
-            : !installed
-              ? "未安装"
-              : rec?.body?.trim()
-                ? "已写"
-                : "",
+            : heldDrafts[id] !== undefined
+              ? "未保存"
+              : !installed
+                ? "未安装"
+                : rec?.body?.trim()
+                  ? "已写"
+                  : "",
       };
     });
-  }, [agents, profiles, storeDto.agents]);
+  }, [agents, profiles, storeDto.agents, heldDrafts]);
 
   const selectedDet = useMemo(
     () => agents.find((a) => a.id === selectedAgent),
@@ -612,7 +625,7 @@ export function AgentInstructionEditorPanel({
           aria-label="选择 Agent"
           className="w-56"
           value={selectedAgent}
-          onChange={setSelectedAgent}
+          onChange={chooseAgent}
           options={navItems.map((item) => ({
             value: item.id,
             label: item.note ? `${item.label} · ${item.note}` : item.label,
