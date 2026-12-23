@@ -582,7 +582,7 @@ export default function ResearchMainStartCard({
     const showInviteNow = Boolean(invitation) && (!importStage || importCompleted);
     const inviteStepName = invitation?.firstStep?.name?.trim() || "第一步";
     return (
-      <div className="mx-auto w-full max-w-[40rem] space-y-3">
+      <div className="mx-auto w-full space-y-3">
         {importStage && (
           <ZoteroImportPanel
             projectPath={eligibleProject.path}
@@ -701,7 +701,7 @@ export default function ResearchMainStartCard({
     return (
       <div
         data-research-main-collapsed="1"
-        className="mx-auto flex w-full max-w-[40rem] items-center justify-between gap-2 px-1"
+        className="mx-auto flex w-full items-center justify-between gap-2 px-1"
       >
         <span className="text-xs text-l3">未选择研究流程模板，可直接在下方对话</span>
         <button
@@ -716,7 +716,8 @@ export default function ResearchMainStartCard({
   }
 
   // S02：原地展开所选模板的设定（主题、用途、写作语言、文献来源在前，其余折叠在「更多设定」）
-  if ((hasExistingSteps || resumeOnly) && !selectedTpl) return <div className="mx-auto w-full max-w-[40rem]">{reviewStart}</div>;
+  // 宽度由外层定（空态 45rem、开聊后对话列宽），与输入框对齐
+  if ((hasExistingSteps || resumeOnly) && !selectedTpl) return <div className="mx-auto w-full">{reviewStart}</div>;
   if (selectedTpl) {
     const activeSteps = pipelineStepsForTemplate(
       selectedTpl,
@@ -731,7 +732,7 @@ export default function ResearchMainStartCard({
       <section
         data-research-main-settings={selectedTpl.id}
         aria-label={`「${selectedTpl.name}」设定`}
-        className="mx-auto w-full max-w-[40rem] rounded-2xl ccode-well p-4"
+        className="mx-auto w-full rounded-2xl ccode-well p-4"
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2">
@@ -1057,7 +1058,7 @@ export default function ResearchMainStartCard({
     <section
       data-research-main-starter="1"
       aria-label="新项目研究设定"
-      className="mx-auto w-full max-w-[40rem] rounded-2xl ccode-well p-4"
+      className="mx-auto w-full rounded-2xl ccode-well p-4"
     >
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">

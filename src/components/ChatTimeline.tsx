@@ -568,7 +568,7 @@ export default function ChatTimeline({
               ref={greetRef}
               className={`mx-auto flex w-full flex-col gap-3 ${
                 emptyHasCard
-                  ? "max-w-[40rem] pb-8 pt-6"
+                  ? researchStartActive ? "max-w-[45rem] pb-4" : "max-w-[40rem] pb-8 pt-6"
                   : "mt-auto max-w-[45rem] pb-4"
               }`}
             >

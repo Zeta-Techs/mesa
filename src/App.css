@@ -4158,6 +4158,15 @@ select:focus-visible {
     calc(var(--ccode-chat-fs, var(--chat-base)) * 68 + 1rem)
   );
 }
+/* 还没开聊时输入框是 45rem：上方卡片跟它同宽，左右边才对得齐（2026-12-23） */
+.ccode-chat-host[data-empty-layout="1"] .ccode-chat-column {
+  max-width: 45rem;
+}
+/* 顶部卡片区自己滚动：底边淡出，免得一行字被下面的卡片拦腰切断；留白与淡出同高，滚到底时最后一行完整 */
+[data-main-chat-cards]:not(:empty) {
+  padding-bottom: 20px;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 20px), transparent);
+}
 /* 输入框空态（45rem）与开聊后（栏宽）宽度不同：仅在开聊沉底滑动那 260ms 内开启过渡，
    平时窗口缩放 / 进出全屏 / 拖侧栏时必须零延迟紧跟对话流，避免每帧重开过渡导致输入框顿挫缩放 */
 .ccode-composer-col[data-sliding="1"] {

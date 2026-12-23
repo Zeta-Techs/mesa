@@ -562,7 +562,7 @@ export default function MainChatImpactCard({
         key={item.id}
         data-impact-item={item.id}
         data-impact-change-kind={item.changeKind}
-        className="space-y-1 rounded-md border border-hairline bg-canvas/80 px-2.5 py-2"
+        className="space-y-1 py-2"
       >
         <div className="flex flex-wrap items-center gap-1.5">
           <span className={`rounded px-1.5 py-0.5 text-micro font-medium ${tag.tone}`}>
@@ -574,7 +574,7 @@ export default function MainChatImpactCard({
         {item.locations.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
             {item.locations.map((loc, idx) => {
-              const locLabel = loc.line ? `${loc.file}:${loc.line}（第 ${loc.line} 行）` : loc.file;
+              const locLabel = loc.line ? `${loc.file} 第 ${loc.line} 行` : loc.file;
               return loc.exists ? (
                 <button
                   key={`${loc.file}-${loc.line ?? 0}-${idx}`}
@@ -582,11 +582,12 @@ export default function MainChatImpactCard({
                   data-impact-file-link={loc.file}
                   data-impact-file-line={loc.line ? String(loc.line) : ""}
                   onClick={() => openImpactLocation(loc.file, loc.line)}
-                  className="inline-flex items-center gap-1 rounded border border-field bg-strip px-2 py-0.5 font-mono text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+                  className="inline-flex items-center gap-1 rounded border border-field bg-strip px-2 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
                   title={loc.snippet ? `${locLabel} — ${loc.snippet}` : `打开 ${locLabel}`}
                 >
                   <FileText size={10} aria-hidden="true" />
-                  <span>{locLabel}</span>
+                  <span className="font-mono">{loc.file}</span>
+                  {loc.line ? <span className="tabular-nums text-l3">第 {loc.line} 行</span> : null}
                 </button>
               ) : (
                 <span
@@ -611,7 +612,7 @@ export default function MainChatImpactCard({
       <div
         key={group.key}
         data-impact-group={group.key}
-        className="rounded-lg border border-hairline bg-inset/35"
+        className="overflow-hidden rounded-lg bg-inset/35"
       >
         <button
           type="button"
@@ -633,12 +634,9 @@ export default function MainChatImpactCard({
             <span className="shrink-0 font-medium text-l1">{group.label}</span>
             <span className="truncate text-micro text-l3">· {group.summary}</span>
           </div>
-          <span className="shrink-0 tabular-nums text-micro text-l3">
-            {group.items.length} 项
-          </span>
         </button>
         {expanded && group.items.length > 0 && (
-          <ul className="space-y-1.5 border-t border-hairline px-3 py-2">
+          <ul className="divide-y divide-hairline border-t border-hairline pl-8 pr-3">
             {group.items.map(renderImpactItem)}
           </ul>
         )}
@@ -905,7 +903,7 @@ export default function MainChatImpactCard({
               {report.followupOptions.length > 0 && (
                 <div
                   data-impact-followup-section="1"
-                  className="space-y-2 rounded-lg border border-hairline bg-canvas/65 p-2.5"
+                  className="space-y-2 border-t border-hairline pt-2.5"
                 >
                   <p className="text-micro font-medium text-l2">建议的跟进项（勾选要处理的范围）</p>
                   <div className="space-y-1.5">

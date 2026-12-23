@@ -574,6 +574,7 @@ test("A38：区分新增/补齐/删除与歧义记录，精确定位受影响笔
       '[data-impact-file-link="manuscript/draft.md"]',
     )!;
     assert.equal(msFileBtn.getAttribute("data-impact-file-line"), "5", "应精确指出初稿引用行号第 5 行");
+    assert.equal(msFileBtn.textContent, "manuscript/draft.md第 5 行", "行号只写一遍");
     assert.match(manuscriptGroup.textContent ?? "", /建议人工复核/);
     assert.match(manuscriptGroup.textContent ?? "", /不对文字结论的科学影响做机械判定/);
 
