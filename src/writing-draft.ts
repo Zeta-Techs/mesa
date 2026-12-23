@@ -138,7 +138,9 @@ export function prepareWritingSections(outline: string, plan: string, manuscript
     const scope = matching.get(row.id) ?? "";
     const claimIds = unique((scope.match(CLAIM) ?? []).map((claim) => claim.toUpperCase()));
     const citationKeys = unique(scope.split("\n").flatMap((line) => {
-      const writable = line.includes("拟引用") ? WRITABLE.exec(line)?.[1] : undefined;
+      // 与后端 writing_gate.rs writable_citations 同口径：先写「拟引用」，后面才分「可写 / 线索」
+      const at = line.indexOf("拟引用");
+      const writable = at >= 0 ? WRITABLE.exec(line.slice(at))?.[1] : undefined;
       return writable ? manuscriptCitations(writable).map((citation) => citation.key) : [];
     }));
     return {

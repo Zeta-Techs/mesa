@@ -88,6 +88,9 @@ test("R45 大纲只允许可写引文，单章、双语显式编号和重复标�
   assert.equal(single.candidates[0].sectionId, "S1");
   assert.deepEqual(single.candidates[0].citationKeys, ["A2024", "B2024"]);
   assert.equal(prepareWritingSections(outline, plan, "# Paper\n## [S1] Test Conditions\nA and B differ").candidates[0].sectionId, "S1");
+  const keysOf = (line: string) => prepareWritingSections(`# 测试条件\n${line}`, plan, "").sections[0].citationKeys;
+  assert.deepEqual(keysOf("- 可写正文（拟引用）：[@A2024]"), [], "写反的后端不认，这里也不先放行");
+  assert.deepEqual(keysOf("- 拟引用——可写正文：[@A2024]；仅线索：[@C2024]"), ["A2024"]);
   const duplicate = prepareWritingSections(outline, plan, "# 测试条件\n甲\n# 测试条件\n乙");
   assert.deepEqual(duplicate.candidates.map(({ sectionId, text }) => [sectionId, text]), [["S1", ""], ["S1", ""]]);
   assert.equal(prepareWritingSections(outline, plan, "# New Section\nUnexpected text").candidates[0].sectionId, "");

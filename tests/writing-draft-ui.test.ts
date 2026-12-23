@@ -132,7 +132,7 @@ test("R45 真实试写面板落盘校准、保留 A/B 条件，补 C 的换版�
     assert.match(container.textContent!, /对照条件 · 材料或稿件已换版/);
     assert.match(container.textContent!, /同时复核摘要与结论/);
     assert.match(container.textContent!, /既有基准 · 论断已确认/);
-    await assert.rejects(sealWritingDraftGate(scope), /待核验或确认论断：对照条件/);
+    await assert.rejects(sealWritingDraftGate(scope), /待核验或确认论断：对照条件。到审阅页.*「试写校准与统稿」/);
     assert.equal(files.get(draftPath), manuscript);
 
     files.set(draftPath, manuscript.replace("[@A; @B]", "[@A; @C]"));
@@ -154,6 +154,14 @@ test("R45 真实试写面板落盘校准、保留 A/B 条件，补 C 的换版�
     assert.equal(button("沿用这种写法 · 对照条件").disabled, false);
     assert.match(container.textContent!, /既有基准 · 论断已确认/);
     assert.doesNotMatch(container.textContent!, /引用不在已批准引文范围：C/);
+
+    // 大纲没按格式标可写文献：在面板里就说明怎么写，不等到保存才拦
+    files.set(projectRoot + "/outline.md", files.get(outlinePath)!.replace("拟引用（可写）：[@A; @B]", "可写正文（拟引用）：[@A; @B]"));
+    files.set(draftPath, manuscript);
+    await revision(6);
+    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    assert.match(container.textContent!, /大纲这一节没有标出哪些文献可写。请写成「- 拟引用（可写）：\[@键\]」/);
+    assert.equal(button("沿用这种写法 · 对照条件").disabled, true);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

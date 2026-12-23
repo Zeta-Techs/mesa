@@ -27,6 +27,7 @@ test("实际评审页接入本步骤摘要/未决项和复现；只读历史不�
   let skipArgs:any=null;
   const calls:string[]=[];
   const template=PIPELINE_TEMPLATES.find(t=>t.id==='research-paper')!,step=template.steps.find(s=>s.workspaceName==='exp-run')!;
+  let activeStep:any=step;
   Object.assign(dom.window,{__TAURI_INTERNALS__:{invoke:async(command:string,args:any)=>{
     calls.push(command);
     if(command==='workspace_diff')return {inWorkspace:true,workspaceId:'w',workspaceName:'exp-run',branch:'ccode/test',reviewOnly,baseBranch:'main',files:[],ahead:canMerge?1:0,totalAdd:0,totalDel:0};
@@ -37,7 +38,7 @@ test("实际评审页接入本步骤摘要/未决项和复现；只读历史不�
     if(command==='workspace_delivery_skip'){skipArgs=args;return {token:'frozen-files',workspaceId:'w',projectRoot:'/project',payloadDir:'/frozen/files',files:[{path:'papers/result.pdf',size:12,sha256:'a'.repeat(64),disposition:args.skip?'skipped':'copy'},{path:'output/report.pdf',size:20,sha256:'b'.repeat(64),disposition:'copy',required:true}]};}
     if(command==='workspace_unmerged_files')return {merging:false,files:[],staleBase:false};
     if(command==='list_workspaces')return [{id:'w',name:'exp-run',status:'active',repoPath:'/project',worktreePath:'/tree',mergedAt:null}];
-    if(command==='read_project_config')return {config:{steps:[step],resources:[]}};
+    if(command==='read_project_config')return {config:{steps:[activeStep],resources:[]}};
     if(command==='check_citation_health')return {bibFound:true,totalRefs:1,resolved:1,missing:[]};
     if(command==='research_checks_read'){assert.equal(args.path,'/tree');return {items:[{id:'Q-1',kind:'quote_in_source',status:'blocked',title:'[@a] 原文里找不到这段摘录',target:{file:'manuscript/draft.md',line:4},evidence:{quote:'编的句子'}},{id:'REF-a',kind:'citation_resolve',status:'passed',title:'[@a] 在引文库里'},{id:'Q-2',kind:'quote_in_source',status:'needs_human',title:'[@b] 只有摘要'}],files:['cite-quotes.jsonl'],skipped:1};}
     if(command==='workspace_settings')return {run:[],runMode:'nonconcurrent'};
@@ -93,6 +94,13 @@ test("实际评审页接入本步骤摘要/未决项和复现；只读历史不�
     await act(async()=>only.click());
     assert.deepEqual({path:skipArgs.path,skip:skipArgs.skip},{path:'papers/result.pdf',skip:true});
     assert.ok(!calls.some(c=>['shell_spawn','pty_write','merge_workspace'].includes(c)), '打开评审不会执行代码或保存进项目');
+    // 初稿步同时交分析报告：走验收版式，但保存前要确认的论断在「结果」页也点得到；没有初稿的步骤不出
+    const writingPanel=()=>host.querySelector('section[aria-label="试写校准与统稿"]');
+    assert.equal(writingPanel(),null);
+    activeStep={...step,name:'综述初稿',brief:'',skills:['review-writing'],inputs:[],expectedArtifacts:['manuscript/draft.md','analysis/findings.md']};
+    await act(async()=>root.render(h(Review,{key:'draft',worktreePath:'/tree',onClose(){}})));
+    assert.match(host.textContent!,/科研验收决定/);assert.ok(writingPanel());
+    activeStep=step;
     reviewOnly=true;
     await act(async()=>root.render(h(Review,{key:'history',worktreePath:'/history',onClose(){}})));
     assert.doesNotMatch(host.textContent!,/复现运行/);

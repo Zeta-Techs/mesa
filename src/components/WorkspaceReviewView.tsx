@@ -1,6 +1,7 @@
 import ResearchEvidencePanel from "./ResearchEvidencePanel";
 import ResearchReproductionPanel from "./ResearchReproductionPanel";
 import ResearchAcceptancePanel from "./ResearchAcceptancePanel";
+import WritingDraftGatePanel from "./WritingDraftGatePanel";
 import ScreeningReviewPanel from "./ScreeningReviewPanel";
 import ReviewerGroupPanel from "./ReviewerGroupPanel";
 import RememberRuleCard from "./RememberRuleCard";
@@ -3409,7 +3410,17 @@ function LiveWorkspaceReviewView({
       </section>}
       {deliveryPreview && deliveryReview && <Suspense fallback={<p className="px-3 py-2 text-xs text-l3">加载固定副本预览…</p>}><OfficePreviewModal path={`${deliveryReview.payloadDir}/${deliveryPreview}`} root={deliveryReview.payloadDir} onClose={() => setDeliveryPreview(null)} /></Suspense>}
       {!diff?.reviewOnly && researchError && <p role="alert" className="px-3 py-2 text-xs text-err-text">{researchError}</p>}
+      {error && (
+        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-inset px-3 py-1.5 text-xs text-l2">
+          <CircleX size={13} strokeWidth={1.9} className="shrink-0 text-err-text" aria-hidden="true" />
+          <span className="min-w-0 flex-1 break-words">{error}</span>
+        </div>
+      )}
       {!diff?.reviewOnly && researchContext?.root === worktreePath && reviewProfile.kind === "acceptance" && reviewPane === "content" && <div className="max-h-[42vh] shrink-0 overflow-y-auto border-b border-hairline px-3">
+        {/* 初稿步同时交分析报告时走验收版式，没有「稿件」页：保存前要确认的论断在这里也得点得到 */}
+        {diff && writingDraftReview && activeContext &&
+          <WritingDraftGatePanel key={diff.workspaceId} id={diff.workspaceId} worktreeRoot={worktreePath} projectRoot={activeContext.workspace.repoPath} isWindows={IS_WINDOWS} revision={revision + evidenceTick}
+            onFeedback={!mergeDone ? (text) => setReviewNotes((previous) => appendReviewLine(previous, text)) : undefined} />}
         {reviewProfile.evidence === "report" && (
           <ResearchEvidencePanel root={worktreePath} patterns={researchReportPatterns(researchContext.step, "acceptance")} kind="acceptance" />
         )}
@@ -3503,12 +3514,6 @@ function LiveWorkspaceReviewView({
         onCloseDistill={() => setDistillOpen(false)}
         isMac={IS_MAC}
       />
-      {error && (
-        <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline bg-inset px-3 py-1.5 text-xs text-l2">
-          <CircleX size={13} strokeWidth={1.9} className="shrink-0 text-err-text" aria-hidden="true" />
-          <span className="min-w-0 flex-1 break-words">{error}</span>
-        </div>
-      )}
 
       {loading && !diff ? (
         <div className="mx-auto w-full max-w-3xl px-8 py-8">

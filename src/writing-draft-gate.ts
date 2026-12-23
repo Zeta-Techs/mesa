@@ -202,6 +202,8 @@ export async function loadWritingDraftGate(scope: WritingGateScope) {
     const reasons = [
       ...blocked.flatMap((row) => row.reasons),
       ...(!section.scope ? ["大纲章节身份未能唯一对应。"] : []),
+      ...(candidate.citationKeys.length && !section.citationKeys.length && /拟引用.*@|@.*拟引用/.test(section.scope)
+        ? ["大纲这一节没有标出哪些文献可写。请写成「- 拟引用（可写）：[@键]」。"] : []),
       ...(matches.length > 1 ? ["稿件重复使用了这一节的编号或标题。"] : []),
       ...(section.citationKeys.length && !candidate.citationKeys.length ? ["候选未引用这节获准的一手证据。"] : []),
       ...(missing.length ? ["缺口仍有未核实的拟引用：" + missing.join("、")] : []),
@@ -238,7 +240,7 @@ export async function sealWritingDraftGate(scope: WritingGateScope) {
   const snapshot = await loadWritingDraftGate(scope);
   const blockers = snapshot.rows.filter((row) => !row.ready || !row.approved).map((row) => row.title);
   if (snapshot.blockers.length || blockers.length) {
-    throw new Error(["试写与统稿尚未通过。", ...snapshot.blockers, ...(blockers.length ? ["待核验或确认论断：" + blockers.join("、")] : [])].join(" "));
+    throw new Error(["试写与统稿尚未通过。", ...snapshot.blockers, ...(blockers.length ? ["待核验或确认论断：" + blockers.join("、") + "。到审阅页（右栏点「宽屏审阅」）打开「试写校准与统稿」，逐节核对后再保存。"] : [])].join(" "));
   }
   await saveWritingDraftGate(scope.id, {
     kind: "seal", sections: snapshot.rows.map(({ id, fingerprint }) => ({ sectionId: id, fingerprint })), sources: snapshot.sources,
