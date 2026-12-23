@@ -4652,6 +4652,50 @@ fn resolve_live_session_file_follows_codex_zst_decompression_and_recompression()
     let _ = fs::remove_dir_all(&dir);
 }
 
+/// Codex 把旧会话压成 .zst 后，仍能一页页翻到开头，首页也不缺最后一轮的提问
+#[test]
+fn compressed_codex_session_pages_back_to_start() {
+    let dir = std::env::temp_dir().join(format!("mesa-zst-page-{}", uuid::Uuid::new_v4()));
+    fs::create_dir_all(&dir).unwrap();
+    let mut body = String::new();
+    // 每条 6KB、共 240 条：远超一页 192KB
+    let pad = "长".repeat(2000);
+    for i in 0..120 {
+        for (role, kind, text) in [
+            ("user", "input_text", format!("提问{i}")),
+            ("assistant", "output_text", format!("回答{i} {pad}")),
+        ] {
+            let line = serde_json::json!({
+                "timestamp": "2026-12-02T01:15:20.965Z", "type": "response_item",
+                "payload": { "type": "message", "role": role, "content": [{ "type": kind, "text": text }] }
+            });
+            body.push_str(&line.to_string());
+            body.push('\n');
+        }
+    }
+    let plain = dir.join("plain.jsonl");
+    let zst = dir.join("rollout-s1.jsonl.zst");
+    fs::write(&plain, &body).unwrap();
+    fs::write(&zst, zstd::stream::encode_all(body.as_bytes(), 0).unwrap()).unwrap();
+    let zst_str = zst.to_string_lossy().to_string();
+
+    let first = conversation_page_impl("codex", &zst_str, None, None).unwrap();
+    let same = conversation_page_impl("codex", &plain.to_string_lossy(), None, None).unwrap();
+    assert_eq!(first.cursor, same.cursor, "压缩与未压缩的分页位置一致");
+    let before = first.cursor.expect("还有更早的内容");
+    let rest = conversation_rest_impl("codex", &zst_str, before).unwrap();
+    let asked: Vec<String> = rest
+        .messages
+        .iter()
+        .chain(first.messages.iter())
+        .filter(|m| m.role == "user")
+        .map(|m| m.blocks[0].text.clone())
+        .collect();
+    assert_eq!(asked, (0..120).map(|i| format!("提问{i}")).collect::<Vec<_>>());
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn inline_base64_images_materialize_across_claude_codex_opencode_gemini_qwen_kimi() {
     use base64::Engine;

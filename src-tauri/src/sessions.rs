@@ -3146,8 +3146,36 @@ pub(crate) fn parse_session_lines(agent: &str, lines: &[String]) -> Vec<ChatMess
     }
 }
 
+trait ReadSeek: Read + Seek {}
+impl<T: Read + Seek> ReadSeek for T {}
+
+/// 打开会话正文供分页：普通 jsonl 直接按文件偏移读；Codex 压缩的 `.zst` 不能 seek，整份解到内存再读。
+/// 两种情况的分页位置都是解压后的字节偏移，中途换成另一种格式也接得上。
+fn open_session_body(path: &Path) -> Result<(Box<dyn ReadSeek>, u64), String> {
+    let mut file = fs::File::open(path).map_err(|e| format!("读取会话失败: {e}"))?;
+    let len = file
+        .metadata()
+        .map_err(|e| format!("读取会话信息失败: {e}"))?
+        .len();
+    let mut magic = [0u8; 4];
+    let compressed = file.read_exact(&mut magic).is_ok() && magic == ZSTD_MAGIC;
+    file.seek(SeekFrom::Start(0))
+        .map_err(|e| format!("定位会话失败: {e}"))?;
+    if !compressed {
+        return Ok((Box::new(file), len));
+    }
+    let mut body = Vec::new();
+    let read = zstd::stream::read::Decoder::new(file).and_then(|mut dec| dec.read_to_end(&mut body));
+    // 尾帧不完整时用已解出的部分；一点都没解出来才算失败
+    if let (Err(e), true) = (read, body.is_empty()) {
+        return Err(format!("解压会话失败: {e}"));
+    }
+    let len = body.len() as u64;
+    Ok((Box::new(std::io::Cursor::new(body)), len))
+}
+
 /// `[0, pos)` 里最后一个换行的偏移；没有则 None。
-fn jsonl_last_newline_before(file: &mut fs::File, pos: u64) -> Result<Option<u64>, String> {
+fn jsonl_last_newline_before(file: &mut impl ReadSeek, pos: u64) -> Result<Option<u64>, String> {
     if pos == 0 {
         return Ok(None);
     }
@@ -3172,14 +3200,14 @@ fn jsonl_last_newline_before(file: &mut fs::File, pos: u64) -> Result<Option<u64
 }
 
 /// 含 `pos` 的那条 JSONL 的起点（`pos` 为行界时即 `pos` 本身）。
-fn jsonl_line_start(file: &mut fs::File, pos: u64) -> Result<u64, String> {
+fn jsonl_line_start(file: &mut impl ReadSeek, pos: u64) -> Result<u64, String> {
     Ok(jsonl_last_newline_before(file, pos)?
         .map(|offset| offset + 1)
         .unwrap_or(0))
 }
 
 /// 以 `end` 为排他终点的上一条 JSONL 起点。用来整行跳过超过窗口的记录。
-fn jsonl_prev_record_start(file: &mut fs::File, end: u64) -> Result<u64, String> {
+fn jsonl_prev_record_start(file: &mut impl ReadSeek, end: u64) -> Result<u64, String> {
     if end == 0 {
         return Ok(0);
     }
@@ -3192,7 +3220,7 @@ struct JsonlWindow {
     cursor: Option<u64>,
 }
 
-fn read_jsonl_window(file: &mut fs::File, start: u64, end: u64) -> Result<JsonlWindow, String> {
+fn read_jsonl_window(file: &mut impl ReadSeek, start: u64, end: u64) -> Result<JsonlWindow, String> {
     let end = end.max(start);
     if end == 0 || start == end {
         return Ok(JsonlWindow {
@@ -3260,11 +3288,7 @@ fn plain_conversation_page(
     before: Option<u64>,
     around: Option<u64>,
 ) -> Result<ConversationPageDto, String> {
-    let mut file = fs::File::open(path).map_err(|e| format!("读取会话失败: {e}"))?;
-    let len = file
-        .metadata()
-        .map_err(|e| format!("读取会话信息失败: {e}"))?
-        .len();
+    let (mut file, len) = open_session_body(path)?;
     if let Some(at) = around {
         let half = CONVERSATION_PAGE_BYTES / 2;
         let mut start = at.saturating_sub(half);
@@ -3449,82 +3473,7 @@ pub(crate) fn conversation_page_impl(
             return Ok(page);
         }
     }
-    let mut magic = [0u8; 4];
-    let compressed = fs::File::open(&path)
-        .and_then(|mut file| file.read_exact(&mut magic))
-        .is_ok()
-        && magic == ZSTD_MAGIC;
-    if compressed {
-        if let Some(at) = around {
-            return zstd_conversation_window(agent, &path, at);
-        }
-        let (head, tail) =
-            read_head_tail(&path, CONVERSATION_PAGE_BYTES as usize).ok_or("压缩会话不可读")?;
-        let lines = if tail.is_empty() { head } else { tail };
-        let mut messages = parse_session_lines(agent, &lines);
-        let from = messages.len().saturating_sub(OPENCODE_PAGE_MESSAGES);
-        messages.drain(..from);
-        redact_conversation(&mut messages);
-        return Ok(ConversationPageDto {
-            messages,
-            cursor: None,
-        });
-    }
     plain_conversation_page(agent, &path, before, around)
-}
-
-/// zstd 不能按压缩文件偏移 seek；从流开头解到目标附近，取出一窗。不可再向前翻页。
-fn zstd_conversation_window(
-    agent: &str,
-    path: &Path,
-    around: u64,
-) -> Result<ConversationPageDto, String> {
-    use std::io::Read;
-    let file = fs::File::open(path).map_err(|e| format!("读取会话失败: {e}"))?;
-    let mut dec =
-        zstd::stream::read::Decoder::new(file).map_err(|e| format!("解压会话失败: {e}"))?;
-    let half = CONVERSATION_PAGE_BYTES as u64 / 2;
-    let win_start = around.saturating_sub(half);
-    let win_end = around.saturating_add(half);
-    let mut buf = [0u8; 65536];
-    let mut total = 0u64;
-    let mut window = Vec::new();
-    loop {
-        match dec.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                let chunk_start = total;
-                let chunk_end = total + n as u64;
-                total = chunk_end;
-                if chunk_end <= win_start {
-                    continue;
-                }
-                if chunk_start >= win_end && !window.is_empty() {
-                    break;
-                }
-                let from = if chunk_start < win_start {
-                    (win_start - chunk_start) as usize
-                } else {
-                    0
-                };
-                let to = if chunk_end > win_end {
-                    (win_end - chunk_start) as usize
-                } else {
-                    n
-                };
-                let from = from.min(n);
-                let to = to.min(n).max(from);
-                window.extend_from_slice(&buf[from..to]);
-            }
-        }
-    }
-    let lines = to_lines(&String::from_utf8_lossy(&window));
-    let mut messages = parse_session_lines(agent, &lines);
-    redact_conversation(&mut messages);
-    Ok(ConversationPageDto {
-        messages,
-        cursor: None,
-    })
 }
 
 /// 长会话按尾部窗口分页读取；终端只取最近消息，会话页可按 cursor 向前加载。
@@ -3580,20 +3529,7 @@ pub(crate) fn conversation_rest_impl(
         } else {
             find_snapshot(agent, &source).ok_or("会话文件已不存在，且没有可用快照")?
         };
-        let mut magic = [0u8; 4];
-        let compressed = fs::File::open(&path)
-            .and_then(|mut file| file.read_exact(&mut magic))
-            .is_ok()
-            && magic == ZSTD_MAGIC;
-        // 压缩会话没有更早一页（首屏 cursor 就是 None），走不到这里；到了也不读
-        if compressed {
-            return Ok(ConversationPageDto { messages: Vec::new(), cursor: None });
-        }
-        let mut file = fs::File::open(&path).map_err(|e| format!("读取会话失败: {e}"))?;
-        let len = file
-            .metadata()
-            .map_err(|e| format!("读取会话信息失败: {e}"))?
-            .len();
+        let (mut file, len) = open_session_body(&path)?;
         let win = read_jsonl_window(&mut file, 0, before.min(len))?;
         let mut messages = parse_session_lines(agent, &win.lines);
         redact_conversation(&mut messages);
