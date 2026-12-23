@@ -12,7 +12,8 @@ import { resolveProjectEntryRoute } from "../workspace-flow";
  * 科研项目主对话顶栏「清单 n」入口按钮（T03，对应 docs/design-research-main-chat.md §03、§06.C，验收 A04、A05）：
  * - 仅在已登记科研流程项目的对话中渲染，普通对话文件夹（chat）、编程项目、日常项目与随手聊一律不显示；
  * - 无待处理事项组且无已纳入正式文献（且未在查看该面板 / 无读取错误）时自动隐藏，绝不在顶栏常驻「清单 0」噪音；
- * - 数字按事项组计（1..3），若待处理为 0 但已有正式纳入库则温和呈现「清单 · N 篇」；读取失败显式展示「清单 · 读取失败」；
+ * - 数字只算文献事项组（待确认 / 缺全文，0..2）；待审成果由旁边的「待处理」计数，这里不重复计、也不高亮；
+ * - 没有文献事项但已有正式纳入库则温和呈现「清单 · N 篇」；读取失败显式展示「清单 · 读取失败」；
  * - 点击展开右栏「科研签字」并强制落到「任务与清单」子页签。
  */
 export default function ResearchChecklistButton({
@@ -74,6 +75,12 @@ export default function ResearchChecklistButton({
     return null;
   }
 
+  const literatureTodoCount =
+    (snapshot.pendingConfirmCount > 0 ? 1 : 0) + (snapshot.missingFulltextCount > 0 ? 1 : 0);
+  const reviewHint =
+    snapshot.reviewCandidateCount > 0
+      ? `；另有 ${snapshot.reviewCandidateCount} 份成果待审，计在「待处理」里`
+      : "";
   const diffSuffix = candDiff
     ? ` · 正式纳入 ${snapshot.includedCount} 篇（${candDiff.summaryText}）`
     : "";
@@ -81,15 +88,15 @@ export default function ResearchChecklistButton({
     ? `读取科研清单失败：${snapshot.error ?? "点击打开任务与清单重试"}`
     : isLoading
       ? "正在读取科研项目待处理清单…"
-      : snapshot.groupCount > 0
-        ? `待处理清单共 ${snapshot.groupCount} 组（待确认 ${snapshot.pendingConfirmCount} 篇 · 缺全文 ${snapshot.missingFulltextCount} 篇 · 待审 ${snapshot.reviewCandidateCount} 份）${diffSuffix}`
-        : `科研任务与清单（正式纳入 ${snapshot.includedCount} 篇，当前无待处理事项组）${diffSuffix}`;
+      : literatureTodoCount > 0
+        ? `任务与清单：文献待确认 ${snapshot.pendingConfirmCount} 篇 · 缺全文 ${snapshot.missingFulltextCount} 篇${reviewHint}${diffSuffix}`
+        : `任务与清单：正式纳入 ${snapshot.includedCount} 篇，没有要补的文献${reviewHint}${diffSuffix}`;
   const label = isError
     ? "清单 · 读取失败"
     : isLoading
       ? "清单 …"
-      : snapshot.groupCount > 0
-        ? `清单 ${snapshot.groupCount}`
+      : literatureTodoCount > 0
+        ? `清单 ${literatureTodoCount}`
         : snapshot.includedCount > 0
           ? `清单 · ${snapshot.includedCount} 篇`
           : "清单";
@@ -111,7 +118,7 @@ export default function ResearchChecklistButton({
           ? "bg-err/50 text-err-text hover:bg-err/80"
           : active
             ? "bg-seg-sel font-medium text-l1"
-            : snapshot.groupCount > 0
+            : literatureTodoCount > 0
               ? "bg-cta-pill/80 font-medium text-cta-pill-text hover:bg-cta-pill"
               : "text-l2 hover:bg-hover hover:text-l1"
       }`}

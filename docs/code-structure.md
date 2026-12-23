@@ -273,7 +273,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/TaskDraftProposalsHistory.tsx # 右栏任务书的最近一次改动行级轻微高亮条（TaskDraftRecentDiffStrip）、模型提议列表（原文与建议左右对照、逐条采用/忽略/撤回及损坏 JSON 报错重试）与可展开改动历史面板（显示来源、时间、提议理由并支持连续 CAS 撤销，T08b）
   components/TaskDraftConflictCompare.tsx # 任务书多窗口并发编辑冲突提示与左右按行差异对照组件（T08a / T08b，导出 TaskDraftSideBySideTable 供冲突对照与模型提议「原文 / 建议」对照共用）：复用 tool-activity.ts 的 lineDiff 并排标出差异，仅提供「用我的版本覆盖」（带最新磁盘 revision 走 CAS，再变则重进对照）与「放弃我的改动，载入磁盘版」，杜绝静默覆盖
   components/TaskDraftInlineModal.tsx # 步骤任务书（TASK.md）原地只读预览与内联编辑弹层（自 StepFlow 外抽，ResearchMainStartCard S04 只读预览与 StepFlow 内联编辑共用，T08a / T08b）：支持 Markdown/公式渲染、未保存关闭确认，并复用 use-task-draft-editor 共用保存与冲突对照状态机
-  components/ResearchChecklistButton.tsx # 科研项目对话顶栏「清单 n」事项组按钮（T03，2026-12-15）：仅在科研项目对话出现，与右栏「任务与清单」共享 useResearchChecklist 快照（读取失败显式提示），点击展开右栏并直达「任务与清单」页签
+  components/ResearchChecklistButton.tsx # 科研项目对话顶栏「清单 n」文献事项按钮（T03，2026-12-15；数字不含待审成果，那部分归「待处理」）：仅在科研项目对话出现，与右栏「任务与清单」共享 useResearchChecklist 快照（读取失败显式提示），点击展开右栏并直达「任务与清单」页签
   components/HostJobsPanel.tsx # 本机长跑托管、隔离体检、暂存清理、静态 SSH 节点导入体检、CLI 路径漂移自检及可选限流恢复票据面板（T03 自 WorkspaceFlowStrip 外抽，2026-12-15）：非科研项目挂在顶部工作指引展开区，科研项目挂在右栏「后台任务」
   components/WorkspaceFlowStrip.tsx # 运行页顶部工作空间指引与受控限流恢复条（M2a-2 / M2a-3，2026-12-14；T03 收起科研常驻条）：编程与日常目标项目保留折叠式工作指引、智能新开建议、限流恢复票据与 HostJobsPanel；科研项目常态不渲染，仅在存在限流票据、运行/异常长作业或边算边写隔离需确认时显示单行提示直达右栏「后台任务」
                              #   （宽屏经 asideSlot portal 挂进 pane-body 右列与左侧主对话+主状态栏平级并排，可拖宽记 localStorage，窄容器自动叠加）；

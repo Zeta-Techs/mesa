@@ -927,7 +927,7 @@ test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票�
     await ui.flush(4);
     const stripBox = ui.host.querySelector("[data-testid='top-strip']")!;
     assert.equal(stripBox.textContent ?? "", "", "科研主对话常态不得展示顶部工作指引条或续聊建议");
-    assert.equal((ui.host.querySelector("[data-testid='top-actions']")!.textContent ?? "").trim(), "清单 3");
+    assert.equal((ui.host.querySelector("[data-testid='top-actions']")!.textContent ?? "").trim(), "清单 2");
 
     // 2. 限流恢复票据、运行中长作业、隔离需确认三种情形分别出现单行提示，点击直达右栏「后台任务」
     tickets = [{
@@ -1084,7 +1084,7 @@ test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票�
   }
 });
 
-test("【T03 · A05】F1 清单关闭与展开各查看一次：顶栏「清单 3」直达「任务与清单」页，侧栏同源展示 12 篇待确认、8 篇缺全文、1 份待审报告，重复打开不重复统计，读取失败不误报 0", async () => {
+test("【T03 · A05】F1 清单关闭与展开各查看一次：顶栏「清单 2」直达「任务与清单」页，侧栏同源展示 12 篇待确认、8 篇缺全文、1 份待审报告，重复打开不重复统计，读取失败不误报 0", async () => {
   const f1 = createF1ReviewFixture();
   let progressCalls = 0;
   let mutatingProgressCalls = 0;
@@ -1128,7 +1128,7 @@ test("【T03 · A05】F1 清单关闭与展开各查看一次：顶栏「清单 
 
     const topBtnText = (ui.host.querySelector("[data-testid='topbar-btn']")!.textContent ?? "").trim();
     const paneText = ui.host.querySelector("[data-testid='right-pane']")!.textContent ?? "";
-    assert.equal(topBtnText, "清单 3", "顶栏按钮应按事项组显示「清单 3」");
+    assert.equal(topBtnText, "清单 2", "顶栏只算待确认与缺全文两组，待审报告计在「待处理」里");
     assert.match(paneText, /等你处理.*3\s*组/, "侧栏默认落在「任务与清单」并展示 3 组待处理事项");
     assert.match(paneText, /12\s*篇/, "待确认文献应展示 12 篇");
     assert.match(paneText, /还缺\s*8\s*篇/, "待获取全文应按真实缺全文口径展示 8 篇而非 11 篇");
@@ -1136,7 +1136,7 @@ test("【T03 · A05】F1 清单关闭与展开各查看一次：顶栏「清单 
     assert.equal(progressCalls, 1, "顶栏与侧栏关闭再展开共用同源快照，不重复统计");
     assert.equal(mutatingProgressCalls, 0, "清单计数严禁调用会改文件名与写配置的 to_fetch_progress");
 
-    // 用户先切到「审阅与签字」，再点顶栏「清单 3」：必须直接切回「任务与清单」页签而不是停在签字页
+    // 用户先切到「审阅与签字」，再点顶栏「清单 2」：必须直接切回「任务与清单」页签而不是停在签字页
     const signoffTab = [...ui.host.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("审阅与签字"),
     )!;
@@ -1146,7 +1146,7 @@ test("【T03 · A05】F1 清单关闭与展开各查看一次：顶栏「清单 
     const topBtn = ui.host.querySelector("[data-testid='topbar-btn'] button") as HTMLButtonElement;
     await ui.act(async () => topBtn.click());
     assert.equal(openCalled, 1);
-    assert.match(ui.host.textContent ?? "", /等你处理/, "点击顶栏「清单 3」必须直接落回「任务与清单」页");
+    assert.match(ui.host.textContent ?? "", /等你处理/, "点击顶栏「清单 2」必须直接落回「任务与清单」页");
 
     // 读取失败时显式呈现「读取失败」状态，绝不静默显示 0；点「重试」恢复后回到 3 组
     failLedger = true;
@@ -1168,7 +1168,7 @@ test("【T03 · A05】F1 清单关闭与展开各查看一次：顶栏「清单 
     await ui.flush(4);
     assert.equal(
       (ui.host.querySelector("[data-testid='topbar-btn']")!.textContent ?? "").trim(),
-      "清单 3",
+      "清单 2",
     );
   } finally {
     await ui.cleanup();
@@ -1217,9 +1217,9 @@ test("【T04a · A06】主对话输入半句话后点待确认文献：原地开
     const composer = ui.host.querySelector("textarea") as HTMLTextAreaElement;
     ui.host.scrollTop = 240;
 
-    // 1. 先经顶栏「清单 3」定位到「任务与清单」，再点「待确认文献」原地打开大窗
+    // 1. 先经顶栏「清单 2」定位到「任务与清单」，再点「待确认文献」原地打开大窗
     const topChecklistBtn = ui.host.querySelector("[data-testid='topbar'] button") as HTMLButtonElement;
-    assert.equal((topChecklistBtn.textContent ?? "").trim(), "清单 3");
+    assert.equal((topChecklistBtn.textContent ?? "").trim(), "清单 2");
     await ui.act(async () => topChecklistBtn.click());
 
     const pendingBtn = [...ui.host.querySelectorAll("button")].find((b) =>
@@ -1310,7 +1310,7 @@ test("【T04a · A06】主对话输入半句话后点待确认文献：原地开
     assert.equal(ui.useAppStore.getState().page, "terminals");
     assert.equal(composer.value, "帮我先核对工业电流密度下的");
     assert.equal(ui.host.scrollTop, 240);
-    assert.equal((topChecklistBtn.textContent ?? "").trim(), "清单 3");
+    assert.equal((topChecklistBtn.textContent ?? "").trim(), "清单 2");
     assert.match(ui.host.textContent ?? "", /待确认文献11\s*篇/);
     assert.match(ui.host.textContent ?? "", /还缺\s*9\s*篇/);
   } finally {
@@ -1532,7 +1532,7 @@ test("【T04b · A07】主对话原地打开待获取全文大窗并拖入 PDF�
       projectFilePane: null,
     });
 
-    // 同屏挂载顶栏「清单 3」、主聊天 ChatSurface 与右栏 RightPaneResearchSignoff，复现整窗 onDragDropEvent 多监听场景
+    // 同屏挂载顶栏「清单 2」、主聊天 ChatSurface 与右栏 RightPaneResearchSignoff，复现整窗 onDragDropEvent 多监听场景
     await ui.act(async () => {
       ui.root.render(
         ui.createElement(
@@ -1564,9 +1564,9 @@ test("【T04b · A07】主对话原地打开待获取全文大窗并拖入 PDF�
     });
     await ui.flush(5);
 
-    // 1. 经顶栏「清单 3」落到「任务与清单」，再点「待获取全文」原地打开大窗
+    // 1. 经顶栏「清单 2」落到「任务与清单」，再点「待获取全文」原地打开大窗
     const topChecklistBtn = ui.host.querySelector("[data-testid='topbar'] button") as HTMLButtonElement;
-    assert.equal((topChecklistBtn.textContent ?? "").trim(), "清单 3");
+    assert.equal((topChecklistBtn.textContent ?? "").trim(), "清单 2");
     await ui.act(async () => topChecklistBtn.click());
 
     const paywallBtn = () =>
@@ -2108,7 +2108,8 @@ test("【T05 · A10】F1→F2 完成 8 纳入、4 排除、6 份全文、2 份�
     assert.equal(readToFetchSkipped(f1.projectRoot).size, 0, "不得再向 localStorage 写入仅摘要标记");
 
     const topBtnText = (ui.host.querySelector("[data-testid='a10-topbar']")!.textContent ?? "").trim();
-    assert.equal(topBtnText, "清单 1", "待确认与缺全文均清零、检索报告未审时顶栏应显示「清单 1」");
+    assert.doesNotMatch(topBtnText, /^清单 \d/, "只剩检索报告待审时，清单不再重复计数");
+    assert.match(topBtnText, /^清单/, "入口仍在，点开能看到步骤与任务书");
 
     const text = ui.host.textContent ?? "";
     assert.doesNotMatch(text, /还缺\s*[1-9]\d*\s*篇/, "缺全文应已清零");
@@ -2166,8 +2167,8 @@ test("【T05 · A10】F1→F2 完成 8 纳入、4 排除、6 份全文、2 份�
     await ui.flush(5);
     assert.equal(
       (ui.host.querySelector("[data-testid='a10-topbar']")!.textContent ?? "").trim(),
-      "清单 2",
-      "对话运行结束后应自动重算清单并识别新增的 1 篇缺全文（事项组 1 → 2）",
+      "清单 1",
+      "对话运行结束后应自动重算清单并识别新增的 1 篇缺全文（文献事项 0 → 1）",
     );
     assert.match(ui.host.textContent ?? "", /还缺\s*1\s*篇/);
   } finally {

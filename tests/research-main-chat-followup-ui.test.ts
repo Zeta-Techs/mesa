@@ -1176,9 +1176,9 @@ test("【T11 · A24】后台任务运行→提问→完成：重复事件各只�
       "没有活跃任务后 15 秒后台复核定时器必须立即停表",
     );
 
-    // T03 顶栏「清单 n」必须同步刷新出 3 组事项（待确认 2 篇 + 缺全文 1 篇 + 待审报告 1 份）
-    const checklistBtn = findButton(ui.body, /清单\s*3/);
-    assert.ok(checklistBtn, "完成回执到达后 T03 顶栏清单计数必须同步刷新为「清单 3」");
+    // T03 顶栏「清单 n」必须同步刷新出 2 组文献事项（待确认 2 篇 + 缺全文 1 篇；待审报告计在「待处理」里）
+    const checklistBtn = findButton(ui.body, /清单\s*2/);
+    assert.ok(checklistBtn, "完成回执到达后 T03 顶栏清单计数必须同步刷新为「清单 2」");
 
     // 断言全程单纯跟进中：Agent 启动、CLI 写入、模型调用、新建工作区全部为 0 次，且主对话 .jsonl 一字节未改
     const forbiddenDuringFollowup = sb.calls.filter((c) =>
