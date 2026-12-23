@@ -748,3 +748,53 @@ test("离开期间文件变了：窗口重新获得焦点、卡片重新出现�
     f2.cleanup();
   }
 });
+
+test("大纲还引用已移出的文献：勾选只改几段时提醒先改大纲并能跳过去；不拦建链，大纲改好后提醒消失", async () => {
+  const f2 = createF2SupplementFixture({ scenario: "a38" });
+  f2.adoptSearchCandidate();
+  const stub = f2.createTauriInvokeStub();
+  let outlineFixed = false;
+  const ui = mountUiHarness(async (cmd, args) => {
+    const res = await stub.invoke(cmd, args);
+    if (cmd !== "research_downstream_impact") return res;
+    const report = structuredClone(res) as Record<string, any>;
+    report.followupOptions.push({
+      id: "revise_affected_passages", label: "只改受影响的 2 段", description: "", defaultChecked: false, targetStepName: null,
+    });
+    if (outlineFixed) {
+      for (const g of report.groups) {
+        if (g.key === "outline") g.items = g.items.filter((i: { changeKind: string }) => i.changeKind !== "removed_citation");
+      }
+    }
+    return report;
+  });
+  const opened: Array<{ path: string; line: number | null }> = [];
+  try {
+    await ui.act(async () => {
+      ui.root.render(ui.createElement(ui.ChatSurface, makeChatSurfaceProps({
+        cwd: f2.projectRoot, tabId: "tab-f2-outline", reuseKey: f2.mainRun.reuseKey,
+        onOpenFile: (t: { path: string; line: number | null }) => opened.push(t),
+      })));
+    });
+    await ui.flush(8);
+    const notice = () => ui.host.querySelector('[data-impact-outline-first="1"]');
+    assert.equal(notice(), null, "没勾这一项时不提醒");
+
+    await ui.act(async () => ui.host.querySelector<HTMLInputElement>('[data-impact-option="revise_affected_passages"]')!.click());
+    await ui.flush(2);
+    assert.match(notice()?.textContent ?? "", /大纲还引用着已移出的文献：@\S+（第 \d+ 行）.*建议先改大纲/);
+    assert.equal(ui.host.querySelector<HTMLButtonElement>('[data-impact-create-chain="1"]')!.disabled, false, "只提醒，不拦");
+
+    await ui.act(async () => ui.host.querySelector<HTMLButtonElement>('[data-impact-open-outline="1"]')!.click());
+    assert.match(opened[0]?.path ?? "", /outline\.md$/);
+    assert.ok((opened[0]?.line ?? 0) > 0);
+
+    outlineFixed = true;
+    await ui.act(async () => ui.notifyResearchImpactChanged(f2.projectRoot));
+    await ui.flush(8);
+    assert.equal(notice(), null);
+  } finally {
+    await ui.cleanup();
+    f2.cleanup();
+  }
+});

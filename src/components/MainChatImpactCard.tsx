@@ -39,6 +39,7 @@ import {
 } from "../research-followup";
 import {
   fetchResearchDownstreamImpact,
+  outlineRemovedCitations,
   readImpactFollowupSelection,
   resolveInitialCheckedOptionIds,
   subscribeResearchImpactChanged,
@@ -787,6 +788,13 @@ export default function MainChatImpactCard({
     );
   }
 
+  // 选了「只改受影响的几段」、初稿这一项还没验收时，提醒先改大纲
+  const revisionStep = followupChain?.steps.find((s) => s.scopeMode === "draft_local_revision");
+  const outlineFirst =
+    checkedOptionIds.includes("revise_affected_passages") && revisionStep?.status !== "done"
+      ? outlineRemovedCitations(report)
+      : [];
+
   // 3. 采纳后：正式版本差异 + 需你确认歧义 + 按笔记/大纲/稿件分组影响清单 + 跟进范围勾选
   return (
     <div ref={setCardEl} data-research-impact-wrap="1" className="relative z-10 shrink-0 px-4 pt-2">
@@ -926,6 +934,34 @@ export default function MainChatImpactCard({
                       );
                     })}
                   </div>
+
+                  {outlineFirst.length > 0 && (
+                    <div
+                      data-impact-outline-first="1"
+                      className="space-y-1.5 rounded border border-warn-text/30 bg-warn/30 px-2.5 py-1.5 text-micro text-warn-text"
+                    >
+                      <p className="flex items-start gap-1.5">
+                        <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          大纲还引用着已移出的文献：
+                          {outlineFirst
+                            .slice(0, 3)
+                            .map((c) => (c.line ? `${c.key}（第 ${c.line} 行）` : c.key))
+                            .join("、")}
+                          {outlineFirst.length > 3 ? ` 等 ${outlineFirst.length} 篇` : ""}
+                          。初稿保存前会按大纲核对拟引用的文献，只改初稿可能存不进项目，建议先改大纲。
+                        </span>
+                      </p>
+                      <button
+                        type="button"
+                        data-impact-open-outline="1"
+                        onClick={() => openImpactLocation(outlineFirst[0]!.file, outlineFirst[0]!.line)}
+                        className={secondaryActionClass}
+                      >
+                        先改大纲
+                      </button>
+                    </div>
+                  )}
 
                   {selectionSavedNotice && (
                     <div

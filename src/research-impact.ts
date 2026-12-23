@@ -129,6 +129,28 @@ export interface ResearchImpactReportDto {
   stateDeltaSummary: string;
 }
 
+export interface OutlineRemovedCitation {
+  key: string;
+  file: string;
+  line: number | null;
+}
+
+/**
+ * 大纲里还引用着的、已移出清单的文献。初稿保存前（writing-draft-gate.ts）按大纲核对拟引用，
+ * 这些键核不到一手材料会拦下，所以只改初稿之前要先提醒改大纲。
+ */
+export function outlineRemovedCitations(report: ResearchImpactReportDto): OutlineRemovedCitation[] {
+  return report.groups
+    .filter((g) => g.key === "outline")
+    .flatMap((g) => g.items)
+    .filter((i) => i.changeKind === "removed_citation" && i.locations.length > 0)
+    .map((i) => ({
+      key: i.bibKey ? `@${i.bibKey}` : (i.recordKey ?? i.title),
+      file: i.locations[0]!.file,
+      line: i.locations[0]!.line ?? null,
+    }));
+}
+
 export interface NormalizedIncludedRecord {
   id: string;
   doi: string;

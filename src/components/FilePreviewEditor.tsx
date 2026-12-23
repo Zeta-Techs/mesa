@@ -80,6 +80,7 @@ import { renderMarkdownDocument, splitMdFrontmatter } from "../md-render";
 import { citeTipFor, decorateCitations } from "../chat-inline-refs";
 import { useCitationEvidence } from "./CitationEvidenceCard";
 import { parentDir } from "../path-utils";
+import { notifyResearchImpactChanged } from "../research-impact";
 import {
   continueListItem,
   toggleInlineMark,
@@ -2244,6 +2245,7 @@ function TextFilePreviewEditor({
       const revision = await invoke<string>("save_file_preview", {
         path, root, text: submitted, expectedRevision: baseline.revision, encoding,
       });
+      if (!autoSaveRef.current) notifyResearchImpactChanged(root); // 主对话的影响清单按新内容重读
       if (editorRef.current !== ed || textPathRef.current !== path) return;
       const completion = previewSaveCompletion(submitted, ed.getValue(), revision, encoding);
       setFileEncoding(encoding);
@@ -2335,6 +2337,7 @@ function TextFilePreviewEditor({
       const revision = await invoke<string>("save_file_preview", {
         path, root, text: merged, expectedRevision: base.revision, encoding,
       });
+      notifyResearchImpactChanged(root);
       adoptSnapshot({ text: merged, truncated: false, revision, readOnlyReason: null, encoding });
       return null;
     } catch (e) {
