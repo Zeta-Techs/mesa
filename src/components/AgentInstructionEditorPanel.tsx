@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { AlertTriangle, CopyPlus, Eye, Play, RotateCcw, Save, ShieldAlert } from "lucide-react";
+import { Play } from "lucide-react";
 import { useAppStore } from "../store";
 import { AGENTS, type DetectResult, type Profile, type ProjectDto } from "../types";
 import { toast } from "../toast";
@@ -13,14 +13,12 @@ import {
   diffInstructionLines,
   emptyAgentInstructionRecord,
   emptyInstructionStore,
-  filterAgentsForInstructionNav,
   INSTRUCTION_PATH_OPTIONS,
   KNOWN_INSTRUCTION_AGENTS,
   type AgentInstructionRecordDto,
   type AgentInstructionStoreDto,
   type ConnectionInstructionMode,
   type InstructionDeliveryMode,
-  type InstructionNavFilter,
   type InstructionPathKind,
 } from "../agent-instructions";
 import AgentIcon from "./AgentIcon";
@@ -31,12 +29,16 @@ import type { ExpertDto } from "../experts";
 import type { StructuredPreferenceKey } from "../instruction-layering";
 import type { ProjectConfigReadDto } from "../types";
 import {
+  Collapse,
+  FoldMark,
   InlineNotice,
+  MenuSelect,
   primaryActionClass,
-  quietActionClass,
   secondaryActionClass,
   surfaceFieldClass,
+  Toggle,
 } from "./PageFrame";
+import { Card, Row } from "./SettingsPrimitives";
 
 const FALLBACK_PREVIEW_ROLES: readonly RoleOptionForPreview[] = [
   {
@@ -71,6 +73,49 @@ function modeBadgeClass(mode: InstructionDeliveryMode): string {
   }
 }
 
+/** 落点的白话说明，写在「实际发出去的内容」标题下 */
+const DELIVERY_PLAIN: Record<InstructionDeliveryMode, string> = {
+  system_append: "作为系统指令发送。",
+  first_message: "附在第一句话前面，只发一次。",
+  cli_managed: "Mesa 不附带内容，由 CLI 自己读项目里的规则文件。",
+  unverified: "还不能确认这个版本收不收得到。",
+};
+
+function FoldSection({
+  title,
+  count,
+  open,
+  onToggle,
+  mark,
+  children,
+}: {
+  title: string;
+  count?: string;
+  open: boolean;
+  onToggle: () => void;
+  mark: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="mt-4">
+      <button
+        type="button"
+        data-instruction-fold={mark}
+        aria-expanded={open}
+        onClick={onToggle}
+        className="flex h-8 items-center gap-1 rounded-md pr-2 text-sm font-medium text-l1 hover:bg-hover"
+      >
+        <FoldMark open={open} />
+        <span>{title}</span>
+        {count && <span className="ml-1 text-xs font-normal text-l3">{count}</span>}
+      </button>
+      <Collapse open={open}>
+        <div className="ccode-well mt-2 rounded-xl border border-hairline px-4 py-3">{children}</div>
+      </Collapse>
+    </section>
+  );
+}
+
 export function AgentInstructionEditorPanel({
   initialAgent,
   agents,
@@ -89,7 +134,8 @@ export function AgentInstructionEditorPanel({
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  const [navFilter, setNavFilter] = useState<InstructionNavFilter>("all");
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  const [checkOpen, setCheckOpen] = useState(false);
   const [selectedAgent, setSelectedAgent] = useState<string>(() =>
     initialAgent && (KNOWN_INSTRUCTION_AGENTS as readonly string[]).includes(initialAgent)
       ? initialAgent
@@ -257,8 +303,6 @@ export function AgentInstructionEditorPanel({
       const rec = storeDto.agents[id];
       const ownProfiles = profiles.filter((p) => p.agent === id);
       const installed = Boolean(det?.binaryPath);
-      const configured =
-        Boolean(rec?.body?.trim()) || ownProfiles.length > 0;
       const hasBrokenProfile = ownProfiles.some(
         (p) =>
           p.slotMissing ||
@@ -281,17 +325,17 @@ export function AgentInstructionEditorPanel({
       return {
         id,
         label: meta?.label ?? id,
-        installed,
-        configured,
-        needsRepair: hasBrokenProfile || strictConflict || (!installed && ownProfiles.length > 0),
+        note:
+          hasBrokenProfile || strictConflict || (!installed && ownProfiles.length > 0)
+            ? "需处理"
+            : !installed
+              ? "未安装"
+              : rec?.body?.trim()
+                ? "已写"
+                : "",
       };
     });
   }, [agents, profiles, storeDto.agents]);
-
-  const visibleNavItems = useMemo(
-    () => filterAgentsForInstructionNav(navItems, navFilter),
-    [navItems, navFilter],
-  );
 
   const selectedDet = useMemo(
     () => agents.find((a) => a.id === selectedAgent),
@@ -331,7 +375,7 @@ export function AgentInstructionEditorPanel({
         connectionMode: connMode,
         connectionDraft: connDraft,
         projectInstruction: selectedProject
-          ? `项目目录：${selectedProject.name}（项目规则与长期知识将在发送前按 R10/R14 分层合并）`
+          ? `（发送时再附上项目「${selectedProject.name}」的规则与长期知识）`
           : null,
         agent: selectedAgent,
         profileId: selectedProfile?.id ?? null,
@@ -394,11 +438,14 @@ export function AgentInstructionEditorPanel({
     [personalDraft, agentDraft, connDraft],
   );
 
+  const savedConnection = storeDto.connections[selectedProfileId];
   const hasUnsavedDraft =
     personalDraft !== (storeDto.personalDefault ?? "") ||
     agentDraft !== (currentRecord.body ?? "") ||
     inheritPersonal !== (currentRecord.inheritPersonal !== false) ||
-    requireSystemLevel !== Boolean(currentRecord.requireSystemLevel);
+    requireSystemLevel !== Boolean(currentRecord.requireSystemLevel) ||
+    connMode !== (savedConnection?.mode ?? "inherit") ||
+    connDraft !== (savedConnection?.body ?? "");
 
   const compareVersion = useMemo(
     () => currentRecord.versions.find((v) => v.id === compareVersionId) ?? null,
@@ -537,11 +584,11 @@ export function AgentInstructionEditorPanel({
   function handleRunTrial() {
     if (!selectedProfile || !trialMeta) return;
     if (preview.delivery.strictBlocked) {
-      toast(preview.delivery.strictBlockReason ?? "严格系统级要求阻断了当前通道", "error");
+      toast(preview.delivery.strictBlockReason ?? "「只按系统级发送」开着，当前连接做不到", "error");
       return;
     }
     if (hasUnsavedDraft) {
-      toast("当前有未保存的编辑草稿；草稿不会自动写入运行会话，请先点「保存版本」再试跑", "warning");
+      toast("有改动没保存，先点「保存版本」再试跑", "warning");
       return;
     }
     void openQuickChat(SAMPLE_TRIAL_PROMPT, {
@@ -554,301 +601,189 @@ export function AgentInstructionEditorPanel({
   const agentLabel =
     AGENTS.find((a) => a.id === selectedAgent)?.label ?? selectedAgent;
 
+  const sceneLabel =
+    INSTRUCTION_PATH_OPTIONS.find((o) => o.id === selectedPathKind)?.label ?? "";
+
   return (
-    <div
-      data-agent-instruction-editor="1"
-      className="grid grid-cols-1 gap-4 lg:grid-cols-12"
-    >
-      {/* 左列：按已安装 / 已配置 / 需修复 / 全部筛选十家 Agent */}
-      <aside className="space-y-2.5 rounded-xl border border-hairline bg-canvas/70 p-3 lg:col-span-3">
-        <div className="space-y-1.5">
-          <p className="text-xs font-medium text-l1">选择 Agent</p>
-          <div
-            role="group"
-            aria-label="筛选 Agent"
-            className="flex flex-wrap gap-1 text-micro"
-          >
-            {(
-              [
-                ["all", "全部"],
-                ["installed", "已安装"],
-                ["configured", "已配置"],
-                ["needs_repair", "需修复"],
-              ] as const
-            ).map(([id, label]) => (
-              <button
-                key={id}
-                type="button"
-                data-agent-filter={id}
-                aria-pressed={navFilter === id}
-                onClick={() => setNavFilter(id)}
-                className={`rounded-full px-2 py-0.5 transition-colors ${
-                  navFilter === id
-                    ? "bg-cta font-medium text-cta-text"
-                    : "bg-inset text-l3 hover:bg-hover hover:text-l1"
-                }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
+    <div data-agent-instruction-editor="1" className="max-w-3xl">
+      <div data-instruction-agent-select="1" className="mb-6 flex items-center gap-3">
+        <span className="text-sm text-l2">写给</span>
+        <MenuSelect
+          aria-label="选择 Agent"
+          className="w-56"
+          value={selectedAgent}
+          onChange={setSelectedAgent}
+          options={navItems.map((item) => ({
+            value: item.id,
+            label: item.note ? `${item.label} · ${item.note}` : item.label,
+            short: item.label,
+            icon: <AgentIcon agent={item.id} label={item.label} size={15} />,
+          }))}
+        />
+      </div>
 
-        <ul className="space-y-1 text-xs" data-instruction-agent-list="1">
-          {visibleNavItems.map((item) => {
-            const active = item.id === selectedAgent;
-            return (
-              <li key={item.id}>
-                <button
-                  type="button"
-                  data-instruction-agent={item.id}
-                  aria-pressed={active}
-                  onClick={() => setSelectedAgent(item.id)}
-                  className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left transition-colors ${
-                    active
-                      ? "bg-cta/12 font-medium text-l1"
-                      : "text-l2 hover:bg-hover hover:text-l1"
-                  }`}
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <AgentIcon agent={item.id} label={item.label} size={15} />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-1 text-micro">
-                    {item.needsRepair ? (
-                      <span className="rounded-full bg-warn/80 px-1.5 py-px text-warn-text">
-                        需修复
-                      </span>
-                    ) : item.installed ? (
-                      <span className="rounded-full bg-ok/70 px-1.5 py-px text-ok-text">
-                        已装
-                      </span>
-                    ) : (
-                      <span className="text-l4">未装</span>
-                    )}
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-          {visibleNavItems.length === 0 && (
-            <li className="px-2 py-4 text-center text-micro text-l4">
-              当前筛选条件下无匹配 Agent
-            </li>
-          )}
-        </ul>
-      </aside>
-
-      {/* 中列：个人默认 + 指定 Agent 独立指令编辑 + 版本比较/复制/重置 + 连接级增补 */}
-      <section className="space-y-4 rounded-xl border border-hairline bg-canvas/70 p-4 lg:col-span-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <AgentIcon agent={selectedAgent} label={agentLabel} size={18} />
-            <div>
-              <h3 className="text-sm font-semibold text-l1">
-                {agentLabel} 独立指令
-              </h3>
-              <p className="text-micro text-l3">
-                仅保存在 Mesa 自有指令库，不改写 {agentLabel} 原生配置目录，也不影响其他九家 Agent
-              </p>
-            </div>
-          </div>
-          {hasUnsavedDraft && (
-            <span
-              data-unsaved-draft-badge="1"
-              className="rounded-full bg-warn/80 px-2 py-0.5 text-micro text-warn-text"
-            >
-              未保存草稿（仅本地预览，尚未生效）
+      <Card
+        title={`只给 ${agentLabel}`}
+        hint={`存在 Mesa 里，不改 ${agentLabel} 自己的配置文件。`}
+        action={
+          hasUnsavedDraft ? (
+            <span data-unsaved-draft-badge="1" className="pt-0.5 text-xs text-warn-text">
+              有改动未保存
             </span>
-          )}
-        </div>
-
-        <label className="block space-y-1 text-xs">
-          <span className="font-medium text-l2">
-            个人默认指令（所有勾选继承的 Agent 共用）
-          </span>
-          <textarea
-            rows={2}
-            aria-label="个人默认指令"
-            data-personal-instruction-input="1"
-            disabled={loading || saving}
-            value={personalDraft}
-            onChange={(e) => setPersonalDraft(e.target.value)}
-            placeholder="例如：回答优先用中文，保留关键英文学术术语与单位"
-            className={`${surfaceFieldClass} w-full resize-y px-2.5 py-1.5 text-xs leading-5 text-l1`}
-          />
-        </label>
-
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span className="font-medium text-l1">{agentLabel} 专属指令</span>
-            <label className="inline-flex cursor-pointer items-center gap-1.5 text-micro text-l2">
-              <input
-                type="checkbox"
-                data-inherit-personal-toggle="1"
-                checked={inheritPersonal}
-                onChange={(e) => setInheritPersonal(e.target.checked)}
-                className="accent-cta"
-              />
-              <span>继承个人默认</span>
-            </label>
-          </div>
-          <textarea
-            rows={5}
-            aria-label={`${agentLabel} 专属指令`}
-            data-agent-instruction-input="1"
-            disabled={loading || saving}
-            value={agentDraft}
-            onChange={(e) => setAgentDraft(e.target.value)}
-            placeholder={`例如：在 ${agentLabel} 中修改代码或脚本前先说明涉及哪些文件，完成后列出执行过的验证命令`}
-            className={`${surfaceFieldClass} w-full resize-y px-2.5 py-2 text-xs leading-5 text-l1`}
-          />
-        </div>
-
-        <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-hairline bg-inset/45 p-2.5 text-xs">
-          <input
-            type="checkbox"
-            data-strict-system-toggle="1"
-            checked={requireSystemLevel}
-            onChange={(e) => setRequireSystemLevel(e.target.checked)}
-            className="mt-0.5 accent-cta"
-          />
-          <span className="space-y-0.5">
-            <span className="block font-medium text-l1">
-              严格要求系统级投递（通道不支持时阻止误发）
-            </span>
-            <span className="block text-micro leading-4 text-l3">
-              开启后，若当前连接与通道只能「随首条消息附带」「由 CLI 管理」或「尚未验证」，Mesa 将直接阻断启动与发送，绝不静默降级为用户首句。
-            </span>
-          </span>
-        </label>
-
+          ) : null
+        }
+      >
+        <textarea
+          rows={5}
+          aria-label={`${agentLabel} 专属指令`}
+          data-agent-instruction-input="1"
+          disabled={loading || saving}
+          value={agentDraft}
+          onChange={(e) => setAgentDraft(e.target.value)}
+          placeholder="例如：修改代码或脚本前先说明涉及哪些文件，完成后列出执行过的验证命令"
+          className={`${surfaceFieldClass} my-2.5 block resize-y leading-6 text-l1`}
+        />
         {privilegeWarnings.length > 0 && (
-          <InlineNotice tone="warn">
-            <span className="inline-flex items-center gap-1 font-medium">
-              <ShieldAlert size={13} aria-hidden="true" />
-              指令编辑不能提权：
-            </span>{" "}
-            检测到「{privilegeWarnings.join("、")}」表述。运行时的账号、目录读写范围、审批档位与联网能力仅由执行层权限控制，写入提示词不会扩大真实授权。
+          <InlineNotice tone="warn" className="pb-2.5">
+            写了「{privilegeWarnings.join("、")}」，但指令改不了权限。账号、可写目录、审批和联网仍按对话里选的权限执行。
           </InlineNotice>
         )}
-
-        {/* 指定连接级增补 / 停用 */}
-        {agentProfiles.length > 0 && (
-          <div className="space-y-2 rounded-lg border border-hairline bg-inset/30 p-2.5 text-xs">
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              <label className="space-y-0.5">
-                <span className="block text-micro text-l3">针对指定连接</span>
-                <select
-                  data-instruction-profile-select="1"
-                  value={selectedProfileId}
-                  onChange={(e) => setSelectedProfileId(e.target.value)}
-                  className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1"
-                >
-                  {agentProfiles.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="space-y-0.5">
-                <span className="block text-micro text-l3">连接级策略</span>
-                <select
-                  data-connection-instruction-mode="1"
-                  value={connMode}
-                  onChange={(e) =>
-                    setConnMode(e.target.value as ConnectionInstructionMode)
-                  }
-                  className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1"
-                >
-                  <option value="inherit">仅继承上级指令</option>
-                  <option value="append">继承并追加本连接说明</option>
-                  <option value="disable">停用本连接的所有 Mesa 指令</option>
-                </select>
-              </label>
-            </div>
-            {connMode === "append" && (
-              <textarea
-                rows={2}
-                data-connection-instruction-input="1"
-                value={connDraft}
-                onChange={(e) => setConnDraft(e.target.value)}
-                placeholder="例如：公司网关仅使用已许可的公开术语表，不上传受控附录"
-                className={`${surfaceFieldClass} w-full resize-y px-2 py-1.5 text-xs text-l1`}
+        <div className="divide-y divide-hairline border-t border-hairline">
+          <Row label="带上共用指令" hint="把下面「所有 Agent 共用」那段也发给它。">
+            <span data-inherit-personal-toggle="1" className="inline-flex">
+              <Toggle checked={inheritPersonal} onChange={setInheritPersonal} label="带上共用指令" />
+            </span>
+          </Row>
+          <Row label="只按系统级发送" hint="当前连接做不到时直接拦下，不会退成附在第一句话前面。">
+            <span data-strict-system-toggle="1" className="inline-flex">
+              <Toggle
+                checked={requireSystemLevel}
+                onChange={setRequireSystemLevel}
+                label="只按系统级发送"
               />
-            )}
-          </div>
-        )}
-
-        {/* 版本保存、复制为新版本、重置上一版本与历史对照 */}
-        <div className="space-y-2.5 border-t border-hairline pt-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              data-version-label-input="1"
-              value={versionLabelDraft}
-              onChange={(e) => setVersionLabelDraft(e.target.value)}
-              placeholder="版本备注（可选，如：综述严审版）"
-              className="h-8 min-w-0 flex-1 rounded-lg border border-field bg-canvas px-2.5 text-xs text-l1"
-            />
-            <button
-              type="button"
-              data-save-instruction-btn="1"
-              disabled={saving}
-              onClick={() => void handleSaveAll()}
-              className={`${primaryActionClass} gap-1`}
+            </span>
+          </Row>
+          {agentProfiles.length > 0 && (
+            <Row
+              label="按连接单独设置"
+              hint="某个连接要多说几句，或者不带指令时用。"
+              extra={
+                connMode === "append" ? (
+                  <textarea
+                    rows={2}
+                    aria-label="这个连接的补充说明"
+                    data-connection-instruction-input="1"
+                    value={connDraft}
+                    onChange={(e) => setConnDraft(e.target.value)}
+                    placeholder="例如：公司网关仅使用已许可的公开术语表，不上传受控附录"
+                    className={`${surfaceFieldClass} block resize-y leading-6 text-l1`}
+                  />
+                ) : undefined
+              }
             >
-              <Save size={13} aria-hidden="true" />
-              <span>{saving ? "保存中…" : "保存版本"}</span>
-            </button>
-          </div>
+              <MenuSelect
+                aria-label="选择连接"
+                className="w-40"
+                value={selectedProfileId}
+                onChange={setSelectedProfileId}
+                options={agentProfiles.map((p) => ({ value: p.id, label: p.name }))}
+              />
+              <MenuSelect
+                aria-label="这个连接怎么带指令"
+                className="w-36"
+                value={connMode}
+                onChange={(v) => setConnMode(v as ConnectionInstructionMode)}
+                options={[
+                  { value: "inherit", label: "照上面发送" },
+                  { value: "append", label: "再加一段" },
+                  { value: "disable", label: "不带指令" },
+                ]}
+              />
+            </Row>
+          )}
+        </div>
+      </Card>
 
-          <div className="flex flex-wrap items-center gap-2 text-xs">
+      <Card title="所有 Agent 共用" hint="开着「带上共用指令」的 Agent 都会收到这段。">
+        <textarea
+          rows={2}
+          aria-label="个人默认指令"
+          data-personal-instruction-input="1"
+          disabled={loading || saving}
+          value={personalDraft}
+          onChange={(e) => setPersonalDraft(e.target.value)}
+          placeholder="例如：回答优先用中文，保留关键英文学术术语与单位"
+          className={`${surfaceFieldClass} my-2.5 block resize-y leading-6 text-l1`}
+        />
+      </Card>
+
+      <div className="mt-4 flex flex-wrap items-center gap-2">
+        <input
+          type="text"
+          aria-label="版本备注"
+          data-version-label-input="1"
+          value={versionLabelDraft}
+          onChange={(e) => setVersionLabelDraft(e.target.value)}
+          placeholder="版本备注（可不填）"
+          className={`${surfaceFieldClass} h-8 min-w-40 flex-1 text-xs text-l1`}
+        />
+        <button
+          type="button"
+          data-save-instruction-btn="1"
+          disabled={saving}
+          onClick={() => void handleSaveAll()}
+          className={primaryActionClass}
+        >
+          {saving ? "保存中…" : "保存版本"}
+        </button>
+      </div>
+
+      {currentRecord.versions.length > 0 && (
+        <FoldSection
+          title="历史版本"
+          count={`${currentRecord.versions.length} 个`}
+          open={versionsOpen}
+          onToggle={() => setVersionsOpen((v) => !v)}
+          mark="versions"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <MenuSelect
+              aria-label="选择对比版本"
+              className="w-56"
+              value={compareVersionId}
+              onChange={setCompareVersionId}
+              options={currentRecord.versions.map((v) => ({
+                value: v.id,
+                label: `和「${v.label}」比较`,
+              }))}
+            />
+            <span className="flex-1" />
             <button
               type="button"
               data-fork-version-btn="1"
               disabled={saving}
               onClick={() => void handleForkVersion()}
-              className={`${secondaryActionClass} gap-1`}
+              className={secondaryActionClass}
             >
-              <CopyPlus size={12.5} aria-hidden="true" />
-              <span>复制为新版本</span>
+              复制为新版本
             </button>
             <button
               type="button"
               data-reset-prev-btn="1"
               disabled={saving || currentRecord.versions.length < 2}
               onClick={() => void handleResetPrev()}
-              className={`${quietActionClass} gap-1`}
+              className={secondaryActionClass}
             >
-              <RotateCcw size={12.5} aria-hidden="true" />
-              <span>重置到上一个版本</span>
+              重置到上一个版本
             </button>
-            {currentRecord.versions.length > 0 && (
-              <select
-                aria-label="选择对比版本"
-                data-compare-version-select="1"
-                value={compareVersionId}
-                onChange={(e) => setCompareVersionId(e.target.value)}
-                className="ml-auto h-7 rounded-md border border-field bg-canvas px-2 text-micro text-l2"
-              >
-                {currentRecord.versions.map((v) => (
-                  <option key={v.id} value={v.id}>
-                    对比：{v.label}
-                  </option>
-                ))}
-              </select>
-            )}
           </div>
-
           {compareVersion && (
             <div
               data-version-diff-box="1"
-              className="max-h-36 overflow-y-auto rounded-lg border border-hairline bg-inset/45 p-2 font-mono text-micro leading-5"
+              className="mt-2.5 max-h-48 overflow-y-auto font-mono text-xs leading-6"
             >
-              {diffLines.length === 0 ? (
-                <p className="text-l4">当前草稿与「{compareVersion.label}」内容一致</p>
+              {diffLines.every((l) => l.kind === "same") ? (
+                <p className="font-sans text-l3">和「{compareVersion.label}」内容一致</p>
               ) : (
                 diffLines.map((line, idx) => (
                   <div
@@ -868,273 +803,216 @@ export function AgentInstructionEditorPanel({
               )}
             </div>
           )}
-        </div>
-      </section>
+        </FoldSection>
+      )}
 
-      {/* 右列：零费用本地组合预览、四类通道表现核对与明确标出计费的「用示例试跑」 */}
-      <section className="space-y-3.5 rounded-xl border border-hairline bg-canvas/70 p-4 lg:col-span-4">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-sm font-semibold text-l1">
-            <Eye size={15} className="text-cta" aria-hidden="true" />
-            <span>本地组合预览</span>
-          </div>
-          <span className="rounded-full bg-inset px-2 py-0.5 text-micro text-l3">
-            本地组装 · 0 费用
-          </span>
-        </div>
-
-        <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-          <label className="space-y-0.5">
-            <span className="block text-micro text-l3">预览运行路径</span>
-            <select
-              data-preview-path-select="1"
-              value={selectedPathKind}
-              onChange={(e) =>
-                setSelectedPathKind(e.target.value as InstructionPathKind)
-              }
-              className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1"
-            >
-              {INSTRUCTION_PATH_OPTIONS.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-0.5">
-            <span className="block text-micro text-l3">预览目标项目</span>
-            <select
-              data-preview-project-select="1"
-              value={selectedProjectPath}
-              onChange={(e) => setSelectedProjectPath(e.target.value)}
-              className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1"
-            >
-              <option value="">无项目（随手聊）</option>
-              {projects.map((proj) => (
-                <option key={proj.path} value={proj.path}>
-                  {proj.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-0.5">
-            <span className="block text-micro text-l3">预览角色职责</span>
-            <select
-              data-preview-role-select="1"
-              value={selectedRoleId}
-              onChange={(e) => setSelectedRoleId(e.target.value)}
-              className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1"
-            >
-              <option value="">不挂角色（常规对话）</option>
-              {roleOptions.map((role) => (
-                <option key={role.id} value={role.id}>
-                  {role.name}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="space-y-0.5">
-            <span className="block text-micro text-l3">对照第二项目（同角色差异）</span>
-            <select
-              data-compare-project-select="1"
-              value={compareProjectPath}
-              onChange={(e) => setCompareProjectPath(e.target.value)}
-              className="h-7 w-full rounded-md border border-field bg-canvas px-2 text-xs text-l1"
-            >
-              <option value="">不对照其他项目</option>
-              {projects
-                .filter((p) => p.path !== selectedProjectPath)
-                .map((proj) => (
-                  <option key={proj.path} value={proj.path}>
-                    {proj.name}
-                  </option>
-                ))}
-            </select>
-          </label>
-        </div>
-
-        {/* 当前选定路径真实落点与三层可观测说明 */}
-        <div
-          data-delivery-report="1"
-          className="space-y-1.5 rounded-lg border border-hairline bg-inset/45 p-3 text-micro leading-5"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-1.5">
-            <span className="font-medium text-l2">本次通道实际表现</span>
-            <span
-              data-delivery-mode-badge={preview.delivery.mode}
-              className={`rounded-full px-2 py-0.5 font-medium ${modeBadgeClass(preview.delivery.mode)}`}
-            >
-              {preview.delivery.modeLabel}
-            </span>
-          </div>
-          <p className="text-l3">
-            <strong className="text-l2">Mesa 送出层：</strong>
-            {preview.delivery.mesaSentLayer}
-          </p>
-          <p className="text-l3">
-            <strong className="text-l2">协议接收形态：</strong>
-            {preview.delivery.wireAcceptedAs}
-          </p>
-          <p className="text-l3">
-            <strong className="text-l2">CLI 目录规则：</strong>
-            {preview.delivery.cliManagedFiles.join("、")}（由 CLI 自行读取管理）
-          </p>
-          {preview.delivery.requiresTerminalNotice && (
-            <p className="text-warn-text">{preview.delivery.requiresTerminalNotice}</p>
-          )}
-          <p className="text-l4">{preview.delivery.complianceNote}</p>
-        </div>
-
-        {preview.delivery.strictBlocked && (
-          <div
-            role="alert"
-            data-strict-block-alert="1"
-            className="flex items-start gap-2 rounded-lg border border-err-text/30 bg-err/35 p-2.5 text-micro leading-5 text-err-text"
+      <Card
+        title="实际发出去的内容"
+        hint={`${sceneLabel}${selectedProject ? ` · ${selectedProject.name}` : ""}：${DELIVERY_PLAIN[preview.delivery.mode]}`}
+        action={
+          <span
+            data-delivery-mode-badge={preview.delivery.mode}
+            className={`rounded-full px-2 py-0.5 text-micro font-medium ${modeBadgeClass(preview.delivery.mode)}`}
           >
-            <AlertTriangle size={14} className="mt-0.5 shrink-0" aria-hidden="true" />
-            <span>{preview.delivery.strictBlockReason}</span>
+            {preview.delivery.modeLabel}
+          </span>
+        }
+      >
+        {preview.delivery.strictBlocked && (
+          <div data-strict-block-alert="1" className="border-b border-hairline py-2.5">
+            <InlineNotice>
+              「只按系统级发送」开着，但这里只能{preview.delivery.modeLabel}，发送时会被拦下。可以关掉它，或换一个支持系统级的连接。
+            </InlineNotice>
           </div>
         )}
-
-        {/* 四类路径对照微表 */}
-        <div className="space-y-1">
-          <p className="text-micro font-medium text-l3">
-            {agentLabel} 四类路径落点一览
-          </p>
-          <div className="divide-y divide-hairline rounded-lg border border-hairline text-micro">
-            {fourPathMatrix.map((row) => (
-              <div
-                key={row.id}
-                data-matrix-path={row.id}
-                className="flex items-center justify-between gap-2 px-2.5 py-1.5"
-              >
-                <span className="truncate text-l2">{row.label}</span>
-                <span
-                  className={`shrink-0 rounded-full px-2 py-px ${modeBadgeClass(row.report.mode)}`}
-                >
-                  {row.report.modeLabel}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* 七层叠加、偏好优先级、越权核查与双项目同角色差异预览（R14 · V14A / V14B） */}
-        <InstructionLayerPreviewCard
-          layerInput={{
-            personalText: personalDraft,
-            agentText: agentDraft,
-            agentVersionId: currentRecord.activeVersionId,
-            inheritPersonal,
-            connectionMode: connMode,
-            connectionText: connDraft,
-            connectionName: selectedProfile?.name ?? null,
-            projectName: selectedProject?.name ?? null,
-            projectRules: selectedProject
-              ? (projectRulesByPath[selectedProject.path]?.rules ?? [])
-              : [],
-            lockedRules: selectedProject
-              ? (projectRulesByPath[selectedProject.path]?.locked ?? [])
-              : [],
-            roleId: selectedRole?.id ?? null,
-            roleName: selectedRole?.name ?? null,
-            rolePermission: selectedRole?.permission ?? null,
-            roleScopeDirs: selectedRole?.scopeDirs ?? [],
-            roleInstructions: selectedRole?.instructions ?? null,
-            runtimeExecution: {
-              permission: selectedPathKind === "headless_inspect" ? "discuss" : "write_tree",
-              allowedWriteRoots: selectedPathKind === "headless_inspect" ? [] : ["."],
-              networkAllowed: false,
-            },
-          }}
-          ignoredPreferenceKeys={ignoredPrefs}
-          onToggleIgnorePreference={(key) =>
-            setIgnoredPrefs((prev) =>
-              prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
-            )
-          }
-          compareConfig={
-            selectedRole && selectedProject && compareProject
-              ? {
-                  store: {
-                    ...storeDto,
-                    personalDefault: personalDraft,
-                    agents: {
-                      ...storeDto.agents,
-                      [selectedAgent]: {
-                        ...currentRecord,
-                        body: agentDraft,
-                        inheritPersonal,
-                      },
-                    },
-                  },
-                  agent: selectedAgent,
-                  profileId: selectedProfile?.id ?? null,
-                  connectionName: selectedProfile?.name ?? null,
-                  role: selectedRole,
-                  projectA: {
-                    projectName: selectedProject.name,
-                    projectRules: projectRulesByPath[selectedProject.path]?.rules ?? [],
-                    lockedRules: projectRulesByPath[selectedProject.path]?.locked ?? [],
-                    runtimePermission:
-                      selectedPathKind === "headless_inspect" ? "discuss" : "write_tree",
-                    allowedWriteRoots: selectedPathKind === "headless_inspect" ? [] : ["."],
-                  },
-                  projectB: {
-                    projectName: compareProject.name,
-                    projectRules: projectRulesByPath[compareProject.path]?.rules ?? [],
-                    lockedRules: projectRulesByPath[compareProject.path]?.locked ?? [],
-                    runtimePermission:
-                      selectedPathKind === "headless_inspect" ? "discuss" : "write_tree",
-                    allowedWriteRoots: selectedPathKind === "headless_inspect" ? [] : ["."],
-                  },
-                }
-              : null
-          }
-        />
-
-        {/* 最终分段合并文本预览 */}
-        <div className="space-y-1">
-          <p className="text-micro font-medium text-l3">
-            合并文本预览（个人 → Agent → 连接 → 项目）
-          </p>
-          <pre
-            data-combined-preview-text="1"
-            className="max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-hairline bg-inset/50 p-2.5 font-mono text-micro leading-5 text-l2"
-          >
-            {preview.combinedText || "（当前未配置任何 Mesa 指令文本）"}
-          </pre>
-        </div>
-
-        {/* 用示例试跑：明确标出连接、模型与计费方式，仅用户主动发起 */}
-        <div className="space-y-2 border-t border-hairline pt-3 text-micro">
+        <pre
+          data-combined-preview-text="1"
+          className={`max-h-56 overflow-y-auto whitespace-pre-wrap break-words py-2.5 font-sans text-sm leading-6 ${
+            preview.combinedText ? "text-l2" : "text-l4"
+          }`}
+        >
+          {preview.combinedText || "还没写指令，发送时不附带任何内容。"}
+        </pre>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t border-hairline py-2.5">
           {selectedProfile && trialMeta ? (
             <>
-              <div className="rounded-lg bg-inset/45 px-2.5 py-2 leading-5 text-l3">
-                <div>
-                  试跑连接：<strong className="text-l1">{selectedProfile.name}</strong>（
-                  {trialMeta.model}）
-                </div>
-                <div>计费说明：{trialMeta.billing}</div>
-              </div>
+              <p className="min-w-0 flex-1 text-xs leading-5 text-l3">
+                {selectedProfile.name} · {trialMeta.model} · {trialMeta.billing}
+              </p>
               <button
                 type="button"
                 data-run-sample-trial="1"
                 disabled={preview.delivery.strictBlocked}
                 onClick={handleRunTrial}
-                className={`${secondaryActionClass} w-full justify-center gap-1.5`}
+                title="打开一个新对话，发送一条示例问题"
+                className={secondaryActionClass}
               >
                 <Play size={12.5} aria-hidden="true" />
-                <span>用示例试跑（打开新会话并发送）</span>
+                用示例试跑
               </button>
             </>
           ) : (
-            <p className="text-l4">
-              当前 Agent 尚未配置可对话连接；本地预览仍可正常编辑和保存版本，添加连接后可用示例试跑。
+            <p className="text-xs leading-5 text-l3">
+              {agentLabel} 还没有能对话的连接，添加后可以在这里试跑。
             </p>
           )}
         </div>
-      </section>
+      </Card>
+
+      <FoldSection
+        title="按场景核对"
+        open={checkOpen}
+        onToggle={() => setCheckOpen((v) => !v)}
+        mark="check"
+      >
+        <div className="space-y-4">
+          <div className="-mx-2 text-xs" role="group" aria-label="选择场景">
+            {fourPathMatrix.map((row) => (
+              <button
+                key={row.id}
+                type="button"
+                data-matrix-path={row.id}
+                aria-pressed={selectedPathKind === row.id}
+                onClick={() => setSelectedPathKind(row.id)}
+                className={`flex h-8 w-full items-center justify-between gap-3 rounded-md px-2 text-left transition-colors ${
+                  selectedPathKind === row.id
+                    ? "bg-seg-sel font-medium text-l1"
+                    : "text-l2 hover:bg-hover hover:text-l1"
+                }`}
+              >
+                <span className="truncate">{row.label}</span>
+                <span className="shrink-0 font-normal text-l3">{row.report.modeLabel}</span>
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(11rem,1fr))] gap-3 text-xs">
+            <div className="space-y-1">
+              <p className="text-l3">项目</p>
+              <MenuSelect
+                aria-label="预览目标项目"
+                value={selectedProjectPath}
+                onChange={setSelectedProjectPath}
+                options={[
+                  { value: "", label: "无项目" },
+                  ...projects.map((p) => ({ value: p.path, label: p.name })),
+                ]}
+              />
+            </div>
+            <div className="space-y-1">
+              <p className="text-l3">角色</p>
+              <MenuSelect
+                aria-label="预览角色职责"
+                value={selectedRoleId}
+                onChange={setSelectedRoleId}
+                options={[
+                  { value: "", label: "不带角色" },
+                  ...roleOptions.map((r) => ({ value: r.id, label: r.name })),
+                ]}
+              />
+            </div>
+            <div className="space-y-1">
+              <p className="text-l3">对照另一个项目</p>
+              <MenuSelect
+                aria-label="对照第二项目"
+                disabled={!selectedProject || !selectedRole}
+                title={!selectedProject || !selectedRole ? "先选项目和角色" : undefined}
+                value={compareProjectPath}
+                onChange={setCompareProjectPath}
+                options={[
+                  { value: "", label: "不对照" },
+                  ...projects
+                    .filter((p) => p.path !== selectedProjectPath)
+                    .map((p) => ({ value: p.path, label: p.name })),
+                ]}
+              />
+            </div>
+          </div>
+
+          <InstructionLayerPreviewCard
+            layerInput={{
+              personalText: personalDraft,
+              agentText: agentDraft,
+              agentVersionId: currentRecord.activeVersionId,
+              inheritPersonal,
+              connectionMode: connMode,
+              connectionText: connDraft,
+              connectionName: selectedProfile?.name ?? null,
+              projectName: selectedProject?.name ?? null,
+              projectRules: selectedProject
+                ? (projectRulesByPath[selectedProject.path]?.rules ?? [])
+                : [],
+              lockedRules: selectedProject
+                ? (projectRulesByPath[selectedProject.path]?.locked ?? [])
+                : [],
+              roleId: selectedRole?.id ?? null,
+              roleName: selectedRole?.name ?? null,
+              rolePermission: selectedRole?.permission ?? null,
+              roleScopeDirs: selectedRole?.scopeDirs ?? [],
+              roleInstructions: selectedRole?.instructions ?? null,
+              runtimeExecution: {
+                permission: selectedPathKind === "headless_inspect" ? "discuss" : "write_tree",
+                allowedWriteRoots: selectedPathKind === "headless_inspect" ? [] : ["."],
+                networkAllowed: false,
+              },
+            }}
+            ignoredPreferenceKeys={ignoredPrefs}
+            onToggleIgnorePreference={(key) =>
+              setIgnoredPrefs((prev) =>
+                prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
+              )
+            }
+            compareConfig={
+              selectedRole && selectedProject && compareProject
+                ? {
+                    store: {
+                      ...storeDto,
+                      personalDefault: personalDraft,
+                      agents: {
+                        ...storeDto.agents,
+                        [selectedAgent]: {
+                          ...currentRecord,
+                          body: agentDraft,
+                          inheritPersonal,
+                        },
+                      },
+                    },
+                    agent: selectedAgent,
+                    profileId: selectedProfile?.id ?? null,
+                    connectionName: selectedProfile?.name ?? null,
+                    role: selectedRole,
+                    projectA: {
+                      projectName: selectedProject.name,
+                      projectRules: projectRulesByPath[selectedProject.path]?.rules ?? [],
+                      lockedRules: projectRulesByPath[selectedProject.path]?.locked ?? [],
+                      runtimePermission:
+                        selectedPathKind === "headless_inspect" ? "discuss" : "write_tree",
+                      allowedWriteRoots: selectedPathKind === "headless_inspect" ? [] : ["."],
+                    },
+                    projectB: {
+                      projectName: compareProject.name,
+                      projectRules: projectRulesByPath[compareProject.path]?.rules ?? [],
+                      lockedRules: projectRulesByPath[compareProject.path]?.locked ?? [],
+                      runtimePermission:
+                        selectedPathKind === "headless_inspect" ? "discuss" : "write_tree",
+                      allowedWriteRoots: selectedPathKind === "headless_inspect" ? [] : ["."],
+                    },
+                  }
+                : null
+            }
+          />
+
+          <div data-delivery-report="1" className="space-y-0.5 border-t border-hairline pt-3 text-xs leading-5 text-l3">
+            <p>发送方式：{preview.delivery.mesaSentLayer}</p>
+            <p>接收方式：{preview.delivery.wireAcceptedAs}</p>
+            <p>{agentLabel} 自己还会读：{preview.delivery.cliManagedFiles.join("、")}</p>
+            {preview.delivery.requiresTerminalNotice && (
+              <p className="text-warn-text">{preview.delivery.requiresTerminalNotice}</p>
+            )}
+            <p className="text-l4">{preview.delivery.complianceNote}</p>
+          </div>
+        </div>
+      </FoldSection>
     </div>
   );
 }

@@ -10,7 +10,6 @@ import {
   detectInstructionPrivilegeOverreach,
   diffInstructionLines,
   emptyInstructionStore,
-  filterAgentsForInstructionNav,
   KNOWN_INSTRUCTION_AGENTS,
   type AgentInstructionStoreDto,
   type InstructionPathKind,
@@ -44,25 +43,7 @@ test("R13 / V13A / V13B：前端通道判定与后端共读 agent-instruction-ch
   }
 });
 
-test("R13：左栏四档筛选、版本差异对比与权限不可提权提示识别", () => {
-  const items = [
-    { id: "claude-code", label: "Claude Code", installed: true, configured: true, needsRepair: false },
-    { id: "codex", label: "Codex", installed: true, configured: false, needsRepair: false },
-    { id: "kimi", label: "Kimi Code", installed: false, configured: true, needsRepair: true },
-  ];
-  assert.deepEqual(
-    filterAgentsForInstructionNav(items, "installed").map((x) => x.id),
-    ["claude-code", "codex"],
-  );
-  assert.deepEqual(
-    filterAgentsForInstructionNav(items, "configured").map((x) => x.id),
-    ["claude-code", "kimi"],
-  );
-  assert.deepEqual(
-    filterAgentsForInstructionNav(items, "needs_repair").map((x) => x.id),
-    ["kimi"],
-  );
-
+test("R13：版本差异对比与权限不可提权提示识别", () => {
   const diff = diffInstructionLines("第一行\n旧要求", "第一行\n新要求");
   assert.deepEqual(diff, [
     { kind: "same", text: "第一行" },
@@ -125,6 +106,10 @@ const uiBundle = await build({
           "../toast": `export const toast = (msg, tone) => window.__instHost.toasts.push({ msg, tone });`,
           "../quick-chat-launch": `export const openQuickChat = async (prompt, profile) => { window.__instHost.trials.push({ prompt, profile }); };`,
           "./AgentIcon": "export default () => null;",
+          // 设置页排版积木会带进整个 store；这里只留结构，按钮与内容照常渲染
+          "./SettingsPrimitives": `import { createElement as h } from "react";
+            export const Card = ({ title, action, children }) => h("section", null, title, action, children);
+            export const Row = ({ label, children, extra }) => h("div", null, label, children, extra);`,
           "@tauri-apps/api/core": `export const invoke = (cmd, args) => window.__instHost.invoke(cmd, args);`,
         };
         builder.onResolve({ filter: /.*/ }, (args) =>
@@ -240,6 +225,17 @@ test("R13 UI（V13A / V13B）：修改 Agent A 不影响 B、本地预览零网�
       );
     });
 
+    const pickAgent = async (label: string) => {
+      await act(async () => {
+        host.querySelector<HTMLButtonElement>("[data-instruction-agent-select] button")!.click();
+      });
+      const option = [...dom.window.document.querySelectorAll<HTMLButtonElement>('[role="option"]')].find(
+        (el) => el.textContent?.startsWith(label),
+      );
+      assert.ok(option, `下拉里有 ${label}`);
+      await act(async () => option.click());
+    };
+
     // 初始加载只读一次本地指令文件，零额外请求
     assert.deepEqual(invokeCalls, ["get_agent_instructions"]);
 
@@ -266,29 +262,35 @@ test("R13 UI（V13A / V13B）：修改 Agent A 不影响 B、本地预览零网�
     await act(async () => {
       host.querySelector<HTMLButtonElement>("[data-save-instruction-btn]")!.click();
     });
-    await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-instruction-agent="claude-code"]')!.click();
-    });
+    await pickAgent("Claude Code");
     assert.equal(
       host.querySelector<HTMLTextAreaElement>("[data-agent-instruction-input]")!.value,
       "Claude 原始学术规范",
     );
 
     // 切回 Codex 开启「严格要求系统级投递」：普通对话仅支持随首条消息附带，立即出现阻断警告并禁用试跑（V13B）
+    await pickAgent("Codex");
     await act(async () => {
-      host.querySelector<HTMLButtonElement>('[data-instruction-agent="codex"]')!.click();
-    });
-    await act(async () => {
-      host.querySelector<HTMLInputElement>("[data-strict-system-toggle]")!.click();
+      host.querySelector<HTMLButtonElement>("[data-strict-system-toggle] button")!.click();
     });
     assert.ok(host.querySelector("[data-strict-block-alert]"), "严格系统级不支持时显式告警阻断");
     assert.equal(
       host.querySelector<HTMLButtonElement>("[data-run-sample-trial]")!.disabled,
       true,
     );
-    // R14 七层指令叠加预览卡已在同面板渲染且显示真实执行层边界
+    // 核对细节默认收着，展开「按场景核对」才渲染四种场景与来源（R14）
+    assert.equal(host.querySelector("[data-instruction-layer-preview]"), null);
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-instruction-fold="check"]')!.click();
+    });
+    assert.equal(host.querySelectorAll("[data-matrix-path]").length, 4);
     assert.ok(host.querySelector("[data-instruction-layer-preview]"));
     assert.ok(host.querySelector("[data-effective-runtime-scope]"));
+    // 点场景直接切换落点：Codex API 直连的只读场景支持系统级，阻断提示随之消失
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-matrix-path="headless_inspect"]')!.click();
+    });
+    assert.equal(host.querySelector("[data-strict-block-alert]"), null);
   } finally {
     await act(async () => root.unmount());
     dom.window.close();

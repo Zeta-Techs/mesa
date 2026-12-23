@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { AlertTriangle, CheckCircle2, GitCompare, Layers, Send } from "lucide-react";
+import { AlertTriangle, CheckCircle2, GitCompare, Send } from "lucide-react";
 import {
   INSTRUCTION_LAYER_ORDER,
   instructionLayerLabel,
@@ -35,21 +35,20 @@ export interface RoleOptionForPreview {
   instructions: string;
 }
 
-function ScopeSummaryBadge({ scope }: { scope: EffectiveRuntimeScopeSummary | FrozenRuntimeScopeDto }) {
-  const roots =
-    scope.allowedWriteRoots.length > 0
-      ? `可写目录：${scope.allowedWriteRoots.join("、")}`
-      : "只读（零文件写入）";
+const RUNTIME_PERMISSION_LABEL: Record<string, string> = {
+  discuss: "只读",
+  readonly: "只读",
+  write_tree: "可改文件",
+  full: "完全访问",
+};
+
+function ScopeSummary({ scope }: { scope: EffectiveRuntimeScopeSummary | FrozenRuntimeScopeDto }) {
+  const roots = scope.allowedWriteRoots.map((r) => (r === "." ? "项目目录" : r)).join("、");
   return (
-    <div
-      data-effective-runtime-scope="1"
-      className="flex flex-wrap items-center gap-1.5 rounded-lg border border-hairline bg-inset/45 px-2.5 py-1.5 text-micro text-l2"
-    >
-      <span className="font-medium text-l1">真实执行层权限：</span>
-      <span className="rounded bg-canvas px-1.5 py-px font-mono text-l2">{scope.permission}</span>
-      <span>· {roots}</span>
-      <span>· {scope.networkAllowed ? "允许受控联网" : "默认不额外开联网"}</span>
-    </div>
+    <p data-effective-runtime-scope="1" className="text-l3">
+      实际权限：{RUNTIME_PERMISSION_LABEL[scope.permission] ?? scope.permission}
+      {roots ? `（${roots}）` : ""} · {scope.networkAllowed ? "可联网" : "不额外开联网"}
+    </p>
   );
 }
 
@@ -138,46 +137,41 @@ export default function InstructionLayerPreviewCard({
   const frozenLayers: FrozenLayerSegmentDto[] = frozenSnap?.layers ?? [];
 
   return (
-    <div data-instruction-layer-preview="1" className="space-y-2.5 text-micro leading-5">
-      <div className="flex flex-wrap items-center justify-between gap-1.5">
-        <span className="flex items-center gap-1 font-medium text-l2">
-          <Layers size={12.5} className="text-cta" aria-hidden="true" />
-          <span>七层指令叠加（个人 → Agent → 连接 → 项目 → 角色 → 任务 → 本轮）</span>
-        </span>
-        <div className="flex flex-wrap gap-1">
+    <div data-instruction-layer-preview="1" className="space-y-3 text-xs leading-5">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="font-medium text-l2">指令来源</span>
+        <span className="flex flex-wrap items-center gap-1" title="从左到右依次叠加，后面的优先">
           {INSTRUCTION_LAYER_ORDER.map((lid) => (
             <span
               key={lid}
               data-layer-pill={lid}
               data-layer-active={activeLayerSet.has(lid) ? "1" : "0"}
               className={`rounded px-1.5 py-px ${
-                activeLayerSet.has(lid)
-                  ? "bg-cta/15 font-medium text-l1"
-                  : "bg-inset/50 text-l4"
+                activeLayerSet.has(lid) ? "bg-seg-sel font-medium text-l1" : "text-l4"
               }`}
             >
               {instructionLayerLabel(lid)}
             </span>
           ))}
-        </div>
+        </span>
       </div>
 
-      <ScopeSummaryBadge scope={report.effectiveRuntimeScope} />
+      <ScopeSummary scope={report.effectiveRuntimeScope} />
 
       {/* 冲突与越权提示（V14B：绝不扩大运行时权限） */}
       {report.conflicts.length > 0 && (
         <div
           role="alert"
           data-layer-conflicts="1"
-          className="space-y-1 rounded-lg border border-err-text/30 bg-err/30 p-2.5 text-err-text"
+          className="space-y-0.5 text-l2"
         >
           <p className="flex items-center gap-1 font-medium">
-            <AlertTriangle size={12.5} className="shrink-0" aria-hidden="true" />
-            <span>必需规则冲突与权限边界核查（{report.conflicts.length} 项）</span>
+            <AlertTriangle size={12.5} className="shrink-0 text-err-text" aria-hidden="true" />
+            <span>有冲突或超出权限（{report.conflicts.length} 项）</span>
           </p>
           {report.conflicts.map((c: InstructionConflictItem, idx: number) => (
             <p key={`${c.kind}-${idx}`}>
-              [{c.blocking ? "需处理" : "仅提示"}] {c.summary}
+              {c.blocking ? "需处理" : "提示"}：{c.summary}
             </p>
           ))}
         </div>
@@ -185,8 +179,8 @@ export default function InstructionLayerPreviewCard({
 
       {/* 结构化偏好优先级与本轮忽略勾选 */}
       {report.preferences.length > 0 && (
-        <div data-layer-preferences="1" className="space-y-1 rounded-lg border border-hairline bg-inset/35 p-2.5">
-          <p className="font-medium text-l2">结构化偏好优先级（取最近明确设置）</p>
+        <div data-layer-preferences="1" className="space-y-1">
+          <p className="font-medium text-l2">生效的回答偏好</p>
           <div className="space-y-1">
             {report.preferences.map((pref: ResolvedPreferenceItem) => (
               <div
@@ -224,14 +218,14 @@ export default function InstructionLayerPreviewCard({
       {/* 自由文本按来源分段 */}
       {report.freeTextBlocks.length > 0 && (
         <div data-layer-freetext="1" className="space-y-1">
-          <p className="font-medium text-l3">按来源分段的自由文本（{report.freeTextBlocks.length} 段）</p>
-          <div className="max-h-40 space-y-1.5 overflow-y-auto rounded-lg border border-hairline bg-inset/40 p-2">
+          <p className="font-medium text-l2">每一段来自哪里（{report.freeTextBlocks.length} 段）</p>
+          <div className="max-h-48 space-y-2 overflow-y-auto">
             {report.freeTextBlocks.map((blk: InstructionFreeTextBlock) => (
               <div key={`${blk.layer}-${blk.sourceDetail}`} data-freetext-layer={blk.layer}>
-                <p className="font-medium text-l2">
-                  {blk.layerLabel} · <span className="text-l3">{blk.sourceDetail}</span>
+                <p className="text-l3">
+                  {blk.layerLabel} · {blk.sourceDetail}
                 </p>
-                <p className="whitespace-pre-wrap text-l3">{blk.body}</p>
+                <p className="whitespace-pre-wrap text-l2">{blk.body}</p>
               </div>
             ))}
           </div>
@@ -240,9 +234,9 @@ export default function InstructionLayerPreviewCard({
 
       {/* 独立参考材料区 */}
       {report.referenceMaterials.length > 0 && (
-        <div data-layer-references="1" className="rounded-lg border border-hairline bg-inset/30 p-2">
+        <div data-layer-references="1">
           <p className="font-medium text-l2">
-            参考材料（{report.referenceMaterials.length} 项 · 与指令严格分离）
+            参考材料（{report.referenceMaterials.length} 项，不算指令）
           </p>
           <ul className="mt-1 space-y-0.5 text-l3">
             {report.referenceMaterials.map((mat: InstructionReferenceMaterial, idx: number) => (
@@ -314,12 +308,12 @@ export default function InstructionLayerPreviewCard({
       {comparison && (
         <div
           data-cross-project-role-diff="1"
-          className="space-y-1.5 rounded-lg border border-hairline bg-inset/40 p-2.5"
+          className="space-y-1 border-t border-hairline pt-3"
         >
           <p className="flex items-center gap-1 font-medium text-l1">
-            <GitCompare size={12.5} className="text-cta" aria-hidden="true" />
+            <GitCompare size={12.5} className="shrink-0 text-l3" aria-hidden="true" />
             <span>
-              角色「{comparison.roleName}」在「{comparison.projectAName}」与「{comparison.projectBName}」的预览差异
+              角色「{comparison.roleName}」在「{comparison.projectAName}」与「{comparison.projectBName}」的差别
             </span>
           </p>
           {comparison.preferenceDiffs.length === 0 &&

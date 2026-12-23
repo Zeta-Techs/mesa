@@ -419,11 +419,11 @@ rel-time.ts                # 相对时间白话 relTime（刚刚/N 分钟前/N �
                              #   每次打开是列表（可换网格）、滚到看得见才画缩略图（file-thumb.ts）、点行多选、双击直接添加；添加 = ChatComposer addPathAttachments（同「文件或图片」）
   prompts.ts                 # 常用提示词纯逻辑（2026-10-30）：promptLabel（没名称拿正文首行）/ promptPreview / filterPrompts（名称前缀优先，/ 面板用）/
                              #   applyPrompt（/ 时整段替换，「+」时空框直填、有字另起一行）/ moveId；tests/prompts.test.ts
-  agent-instructions.ts      # 十家 Agent 独立指令编辑、版本行级对比与通道投递分级纯逻辑（R13）：与 agent_instructions.rs 共读 tests/fixtures/agent-instruction-channels.json，零费用本地组合预览、四档左栏筛选与提示词不可提权提醒（tests/agent-instructions.test.ts）
+  agent-instructions.ts      # 十家 Agent 独立指令编辑、版本行级对比与通道投递分级纯逻辑（R13）：与 agent_instructions.rs 共读 tests/fixtures/agent-instruction-channels.json，零费用本地组合预览与提示词不可提权提醒（tests/agent-instructions.test.ts）
   instruction-layering.ts    # 七层指令叠加（个人→Agent→连接→项目→角色→任务→本轮）、结构化偏好优先级与本轮忽略、必需规则冲突与越权零扩权核查、双项目同角色差异对比及任务冻结快照/断线重试核查客户端（R14；tests/project-agents.test.ts）
   main-chat-capability.ts    # 主对话真实运行能力探查客户端、换 Agent 能力差异解释、项目身份会话生命周期状态机与跨项目上下文隔离守卫（R47 · V47A/V47B，全程 0 隐形分类模型调用；tests/project-context-load.test.ts）
   components/InstructionLayerPreviewCard.tsx # 七层指令叠加、结构化偏好勾选忽略、运行中任务冻结快照/下一轮补充说明与双项目同角色差异预览卡片（R14，复用于 Agent 指令页与发送前预览）
-  components/AgentInstructionEditorPanel.tsx # 连接页「Agent 指令」三栏工作台（R13 / R14）：左列按已安装/已配置/需修复/全部筛选十家 Agent，中列独立编辑个人默认/Agent 指令/连接级策略及版本保存/比较/复制新版本/重置上一版与严格系统级开关，右列按连接/路径/项目/角色零费用展示四态落点、七层叠加与双项目同角色对比及标明计费的「用示例试跑」
+  components/AgentInstructionEditorPanel.tsx # 连接页「Agent 指令」单栏页（R13 / R14）：顶上下拉选 Agent，依次是专属指令与三项设置、所有 Agent 共用、保存版本、实际发出去的内容与计费试跑；历史版本、按场景核对（四类场景落点、项目 / 角色 / 双项目对照、来源叠加、技术细节）默认折叠
   prompt-store.ts            # 常用提示词界面状态（独立 zustand，全应用一份）：首次用到才 list_prompts、增删改排走后端再替换；管理弹窗开关 + 带输入框原文的 draft
   components/PromptManager.tsx # 常用提示词管理弹窗（App 全局一处；入口：聊天输入框「+」组头「管理」/「把输入框存成提示词」）：列表 ↑↓/编辑/删除，编辑就地换表单
   components/PhoneDropDialog.tsx # 从手机添加弹层（App 全局一处；入口：聊天输入框「+」/ ⌘K / 收件箱「手机」）：二维码（后端 SVG，

@@ -663,9 +663,7 @@ pub fn classify_instruction_delivery(
         && mode != InstructionDeliveryMode::SystemAppend;
     let strict_block_reason = strict_blocked.then(|| {
         format!(
-            "当前 Agent 已开启「严格要求系统级投递」，但本次通道（{} · {}）实际表现为「{}」，已阻止静默降级发送。请改用支持系统级追加的 API 原生/直连通道，或在 Agent 指令设置中关闭严格系统级要求。",
-            input.agent,
-            single_path_id,
+            "「只按系统级发送」开着，但这次只能「{}」，已拦下、没有发送。可以在连接页「Agent 指令」里关掉它，或换一个支持系统级的连接。",
             mode.label()
         )
     });

@@ -422,7 +422,7 @@ export function classifyInstructionDelivery(
   const strictBlocked =
     input.requireSystemLevel && input.hasInstructionText && mode !== "system_append";
   const strictBlockReason = strictBlocked
-    ? `当前 Agent 已开启「严格要求系统级投递」，但本次通道（${input.agent} · ${singlePathId}）实际表现为「${deliveryModeLabel(mode)}」，已阻止静默降级发送。请改用支持系统级追加的 API 原生/直连通道，或在 Agent 指令设置中关闭严格系统级要求。`
+    ? `「只按系统级发送」开着，但这次只能「${deliveryModeLabel(mode)}」，已拦下、没有发送。可以在连接页「Agent 指令」里关掉它，或换一个支持系统级的连接。`
     : null;
 
   return {
@@ -506,33 +506,6 @@ export function buildLocalInstructionPreview(input: {
     activeVersionId: null,
     delivery,
   };
-}
-
-export type InstructionNavFilter = "all" | "installed" | "configured" | "needs_repair";
-
-export interface InstructionAgentNavItem {
-  id: string;
-  label: string;
-  installed: boolean;
-  configured: boolean;
-  needsRepair: boolean;
-}
-
-/** 左栏筛选：按「已安装 / 已配置 / 需修复 / 全部」过滤十家 Agent（§05） */
-export function filterAgentsForInstructionNav(
-  items: readonly InstructionAgentNavItem[],
-  filter: InstructionNavFilter,
-): InstructionAgentNavItem[] {
-  switch (filter) {
-    case "installed":
-      return items.filter((i) => i.installed);
-    case "configured":
-      return items.filter((i) => i.configured);
-    case "needs_repair":
-      return items.filter((i) => i.needsRepair);
-    case "all":
-      return [...items];
-  }
 }
 
 export interface InstructionDiffLine {
