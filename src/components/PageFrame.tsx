@@ -193,45 +193,46 @@ export function PageHeader({
   );
 }
 
+/** 图标 + 文字的间距统一写在下面这组按钮样式里（gap-1），调用处不要再给图标补 mr-* */
 export const primaryActionClass =
-  "ccode-action-primary inline-flex h-8 items-center justify-center rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text transition-[filter,opacity] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
+  "ccode-action-primary inline-flex h-8 items-center justify-center gap-1 rounded-md border border-cta-bd bg-cta px-3 text-xs font-medium text-cta-text transition-[filter,opacity] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 
 /** 危险主按钮（删除/清除这类不可逆动作的确认钮）：实心错误色 + 画布色字，深浅主题都够对比。
  *  替代旧「bg-err + text-err-text」淡粉小块——那是状态 pill 的配方，放在按钮上读不出「这下点了收不回」。
  *  与之配对的取消钮用 secondaryActionClass，且焦点默认给取消（HIG：破坏性动作不做默认按钮）。 */
 export const dangerActionClass =
-  "ccode-action-danger inline-flex h-8 items-center justify-center rounded-md bg-err-text px-3 text-xs font-medium text-canvas transition-[filter,opacity] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
+  "ccode-action-danger inline-flex h-8 items-center justify-center gap-1 rounded-md bg-err-text px-3 text-xs font-medium text-canvas transition-[filter,opacity] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 
 export const secondaryActionClass =
-  "ccode-action-secondary inline-flex h-8 items-center justify-center rounded-md border border-field bg-strip px-3 text-xs text-l2 transition-colors hover:bg-inset hover:text-l1 disabled:cursor-not-allowed disabled:opacity-50";
+  "ccode-action-secondary inline-flex h-8 items-center justify-center gap-1 rounded-md border border-field bg-strip px-3 text-xs text-l2 transition-colors hover:bg-inset hover:text-l1 disabled:cursor-not-allowed disabled:opacity-50";
 
 /** 内容卡统一底色：由所在 PageFrame 画布派生，保留现有项目页公共类名 */
 export const projectWellClass = "ccode-well rounded-lg p-3";
 
 /** 行内 28px 描边次按钮：列表行/工具栏次级操作统一口径（原各页 secBtn 逐字复制的收敛点） */
 export const rowActionClass =
-  "inline-flex h-7 items-center justify-center rounded-md border border-field bg-strip px-2.5 text-xs text-l2 transition-colors hover:bg-inset hover:text-l1 disabled:opacity-50";
+  "inline-flex h-7 items-center justify-center gap-1 rounded-md border border-field bg-strip px-2.5 text-xs text-l2 transition-colors hover:bg-inset hover:text-l1 disabled:opacity-50";
 
 /** 弹窗页脚里的低调动作（跳过 / 忽略 / 稍后）：无框、与主次按钮同为 32px 高——
  *  ghostActionClass 是 28px 行内尺寸，放进弹窗页脚会和旁边的主按钮高低不齐 */
 export const quietActionClass =
-  "ccode-action-quiet inline-flex h-8 items-center justify-center rounded-md px-3 whitespace-nowrap text-xs text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:cursor-not-allowed disabled:opacity-50";
+  "ccode-action-quiet inline-flex h-8 items-center justify-center gap-1 rounded-md px-3 whitespace-nowrap text-xs text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:cursor-not-allowed disabled:opacity-50";
 
 /** 设置页按钮（2026-10-18，借鉴 Codex 设置页）：抬底胶囊，行内操作与卡头动作统一一档 */
 export const settingsPillClass =
-  "inline-flex h-8 items-center justify-center rounded-md border border-hairline bg-raised px-3.5 text-xs font-medium text-l1 transition-colors hover:bg-seg-sel disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-8 items-center justify-center gap-1 rounded-md border border-hairline bg-raised px-3.5 text-xs font-medium text-l1 transition-colors hover:bg-seg-sel disabled:cursor-not-allowed disabled:opacity-50";
 
 /** 行内 28px 无框低调按钮：辅助/低频动作 */
 export const ghostActionClass =
-  "inline-flex h-7 items-center justify-center rounded-md px-2 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50";
+  "inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-xs text-l3 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50";
 
 /** 流程卡片内的轻量操作：与列表行操作共用 28px 热区，但不带描边。 */
 export const inlineActionClass =
-  "inline-flex h-7 items-center justify-center rounded-md px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50";
+  "inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50";
 
 /** 流程卡片内的紧凑主动作：仅用于卡片内部，不与页面主 CTA 抢层级。 */
 export const compactPrimaryActionClass =
-  "inline-flex h-7 items-center justify-center rounded-md border border-cta-bd bg-cta px-2 text-xs text-cta-text transition-[filter,opacity] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
+  "inline-flex h-7 items-center justify-center gap-1 rounded-md border border-cta-bd bg-cta px-2 text-xs text-cta-text transition-[filter,opacity] hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50";
 
 /** 紧凑表单控件：与标准 field 同源，只收窄高度和字号。 */
 export const compactFieldClass =

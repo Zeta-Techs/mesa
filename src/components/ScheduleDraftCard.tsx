@@ -453,7 +453,7 @@ export default function ScheduleDraftCard({
               onClick={() => (editing ? setEditing(false) : beginEditManaged())}
               className={quietActionClass}
             >
-              <Pencil size={12} className="mr-1 inline" />
+              <Pencil size={12} />
               {editing ? "取消修改" : "修改"}
             </button>
             <button
@@ -465,12 +465,12 @@ export default function ScheduleDraftCard({
             >
               {createdSchedule.enabled ? (
                 <>
-                  <Pause size={12} className="mr-1 inline" />
+                  <Pause size={12} />
                   停用
                 </>
               ) : (
                 <>
-                  <Play size={12} className="mr-1 inline" />
+                  <Play size={12} />
                   恢复启用
                 </>
               )}
@@ -485,7 +485,7 @@ export default function ScheduleDraftCard({
               }}
               className={quietActionClass}
             >
-              <History size={12} className="mr-1 inline" />
+              <History size={12} />
               {historyOpen ? "收起历史" : `历史运行（${createdSchedule.history.length}）`}
             </button>
           </div>

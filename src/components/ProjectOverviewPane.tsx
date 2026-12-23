@@ -547,7 +547,7 @@ export default function ProjectOverviewPane({
             onClick={() => setSubView(null)}
             className={quietActionClass}
           >
-            <ArrowLeft size={13} className="mr-1 inline" />
+            <ArrowLeft size={13} />
             返回概览
           </button>
           <span className="min-w-0 flex-1 truncate font-medium text-l1">
@@ -586,7 +586,7 @@ export default function ProjectOverviewPane({
             onClick={() => setSubView(null)}
             className={quietActionClass}
           >
-            <ArrowLeft size={13} className="mr-1 inline" />
+            <ArrowLeft size={13} />
             返回概览
           </button>
           <span className="min-w-0 flex-1 truncate font-medium text-l1">人工事项处理</span>
@@ -614,7 +614,7 @@ export default function ProjectOverviewPane({
                   onClick={() => void openFileTarget(subView.targetRelPath!)}
                   className={quietActionClass}
                 >
-                  <FileText size={12} className="mr-1 inline" />
+                  <FileText size={12} />
                   打开 {subView.targetRelPath}
                 </button>
               )}
@@ -688,7 +688,7 @@ export default function ProjectOverviewPane({
             onClick={() => setSubView(null)}
             className={quietActionClass}
           >
-            <ArrowLeft size={13} className="mr-1 inline" />
+            <ArrowLeft size={13} />
             返回概览
           </button>
           <span className="min-w-0 flex-1 truncate font-medium text-l1">

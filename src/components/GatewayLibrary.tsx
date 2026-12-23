@@ -1698,7 +1698,7 @@ export default function GatewayLibrary({
                     disabled={verifyingNew || fetchingCatalog || !!probingSlot}
                     onClick={() => void verifyAndFetchGateway()}
                   >
-                    <Zap className="mr-1 size-3.5" aria-hidden="true" />
+                    <Zap className="size-3.5" aria-hidden="true" />
                     {verifyingNew ? "验证中…" : "验证连通并拉取模型"}
                   </button>
                 </div>
@@ -1729,7 +1729,7 @@ export default function GatewayLibrary({
                       title="一次完成主协议槽连通体检与模型目录拉取"
                       onClick={() => void verifyAndFetchGateway()}
                     >
-                      <Zap className="mr-1 size-3.5" aria-hidden="true" />
+                      <Zap className="size-3.5" aria-hidden="true" />
                       {verifyingNew ? "验证中…" : "验证连通并拉取模型"}
                     </button>
                   </div>

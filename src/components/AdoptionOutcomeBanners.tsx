@@ -85,7 +85,7 @@ export function AdoptionPartialRecoveryBanner({
               }}
               className={secondaryActionClass}
             >
-              <FolderOpen size={12} className="mr-1" aria-hidden="true" />
+              <FolderOpen size={12} aria-hidden="true" />
               打开项目文件夹
             </button>
           </div>

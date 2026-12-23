@@ -2589,7 +2589,7 @@ export default function SkillsPage({ visible }: { visible: boolean }) {
                   className={compactPrimaryActionClass}
                   title={`分发给 Agent 的复制件过期：${(preview.skill.staleCopies ?? []).join("、")}`}
                 >
-                  <RefreshCw size={12} strokeWidth={2} className="mr-1" aria-hidden="true" />
+                  <RefreshCw size={12} strokeWidth={2} aria-hidden="true" />
                   同步副本
                 </button>
               )}

@@ -298,7 +298,7 @@ export default function FollowupChainStatusPanel({
             onClick={() => void handleStopChain()}
             className={quietActionClass}
           >
-            <Square size={10} className="mr-1 inline" aria-hidden="true" />
+            <Square size={10} aria-hidden="true" />
             停止跟进链
           </button>
         )}
@@ -440,7 +440,7 @@ export default function FollowupChainStatusPanel({
                       onClick={() => void handleResolveDrift(step, "restart_with_latest")}
                       className={compactPrimaryActionClass}
                     >
-                      <RefreshCw size={11} className="mr-1 inline" aria-hidden="true" />
+                      <RefreshCw size={11} aria-hidden="true" />
                       按新版重开
                     </button>
                   </div>
@@ -472,7 +472,7 @@ export default function FollowupChainStatusPanel({
                     onClick={() => void handleStartStep(step)}
                     className={compactPrimaryActionClass}
                   >
-                    <Play size={11} className="mr-1 inline" aria-hidden="true" />
+                    <Play size={11} aria-hidden="true" />
                     冻结输入并开始本项
                   </button>
                 )}
@@ -511,7 +511,7 @@ export default function FollowupChainStatusPanel({
                         onClick={() => void handleCompleteCheckOnlyStep(step)}
                         className={compactPrimaryActionClass}
                       >
-                        <CheckCircle2 size={11} className="mr-1 inline" aria-hidden="true" />
+                        <CheckCircle2 size={11} aria-hidden="true" />
                         核验检查结果并结案
                       </button>
                     )}

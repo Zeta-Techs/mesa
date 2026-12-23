@@ -603,7 +603,7 @@ function InlineTaskBlockCard({
             onClick={handleSelectSupplement}
             className={compactPrimaryActionClass}
           >
-            <MessageSquarePlus size={11} className="mr-1" aria-hidden="true" />
+            <MessageSquarePlus size={11} aria-hidden="true" />
             补充要求
           </button>
           <button
@@ -621,7 +621,7 @@ function InlineTaskBlockCard({
             }
             className={secondaryActionClass}
           >
-            <Play size={11} className="mr-1" aria-hidden="true" />
+            <Play size={11} aria-hidden="true" />
             继续
           </button>
           {status.kind === "unknown" && (
@@ -654,7 +654,7 @@ function InlineTaskBlockCard({
               }}
               className={secondaryActionClass}
             >
-              <RefreshCw size={11} className="mr-1" aria-hidden="true" />
+              <RefreshCw size={11} aria-hidden="true" />
               {verifying ? "核对中…" : "核对"}
             </button>
           )}
@@ -678,7 +678,7 @@ function InlineTaskBlockCard({
               }
               className={secondaryActionClass}
             >
-              <Square size={10} className="mr-1" aria-hidden="true" />
+              <Square size={10} aria-hidden="true" />
               停止
             </button>
           )}

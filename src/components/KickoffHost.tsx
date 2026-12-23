@@ -136,7 +136,7 @@ export default function KickoffHost({
               onClick={() => void controller.retryTaskMdRepair()}
               className={compact ? compactPrimaryActionClass : primaryActionClass}
             >
-              <RefreshCw size={11} className="mr-1" aria-hidden="true" />
+              <RefreshCw size={11} aria-hidden="true" />
               {startingIndex !== null ? "补写中…" : "重试补写"}
             </button>
             <button
@@ -144,7 +144,7 @@ export default function KickoffHost({
               onClick={controller.openFailedWorkspaceFolder}
               className={secondaryActionClass}
             >
-              <FolderOpen size={12} className="mr-1" aria-hidden="true" />
+              <FolderOpen size={12} aria-hidden="true" />
               打开工作区目录
             </button>
           </div>

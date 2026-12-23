@@ -455,9 +455,9 @@ export default function MainChatAdoptionInviteCard({
                     className={quietActionClass}
                   >
                     {titlesExpanded ? (
-                      <ChevronDown size={12} className="mr-0.5 inline" aria-hidden="true" />
+                      <ChevronDown size={12} aria-hidden="true" />
                     ) : (
-                      <ChevronRight size={12} className="mr-0.5 inline" aria-hidden="true" />
+                      <ChevronRight size={12} aria-hidden="true" />
                     )}
                     {titlesExpanded ? "收起题名" : `展开题名（${abstractTitles.length} 篇）`}
                   </button>

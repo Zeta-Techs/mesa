@@ -251,7 +251,7 @@ export default function MainChatSubsessionStrip({
                       title="放到主对话右边，两段一起看"
                       className={secondaryActionClass}
                     >
-                      <Columns2 size={11} className="mr-1 inline" aria-hidden="true" />
+                      <Columns2 size={11} aria-hidden="true" />
                       并排
                     </button>
                     {item.canReview && (item.status === "answered" || item.status === "idle") && (
@@ -261,7 +261,7 @@ export default function MainChatSubsessionStrip({
                         onClick={() => handleReviewItem(item)}
                         className={compactPrimaryActionClass}
                       >
-                        <ClipboardCheck size={11} className="mr-1 inline" aria-hidden="true" />
+                        <ClipboardCheck size={11} aria-hidden="true" />
                         去审阅
                       </button>
                     )}
@@ -321,7 +321,7 @@ export function MainChatRevisitChoiceActions({
             onClick={onChooseFresh}
             className={!continuePrimary ? primaryActionClass : secondaryActionClass}
           >
-            <MessageSquarePlus size={12} className="mr-1 inline" aria-hidden="true" />
+            <MessageSquarePlus size={12} aria-hidden="true" />
             {busy ? "准备中…" : copy.freshLabel}
           </button>
         )}
