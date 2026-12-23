@@ -30,6 +30,7 @@ describe("official-login helpers", () => {
     const now = 1_700_000_000_000;
     assert.equal(formatCheckedAgo(null, now), null);
     assert.equal(formatCheckedAgo(now - 10_000, now), "检查于刚刚");
+    assert.equal(formatCheckedAgo(now - 50_000, now), "检查于刚刚", "不满一分钟不写「0 分钟前」");
     assert.equal(formatCheckedAgo(now - 120_000, now), "检查于 2 分钟前");
     assert.equal(formatCheckedAgo(now - 7_200_000, now), "检查于 2 小时前");
     assert.equal(formatCheckedAgo(now - 172_800_000, now), "检查于 2 天前");

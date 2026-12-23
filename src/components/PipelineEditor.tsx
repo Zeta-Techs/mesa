@@ -626,7 +626,7 @@ export default function PipelineEditor({
             rows={Math.min(10, Math.max(3, d.acceptanceText.split("\n").length))}
             value={d.acceptanceText}
             onChange={(e) => patch(i, { acceptanceText: e.target.value })}
-            placeholder="如：每条引用键都能在 references.bib 解析\n如：脚本从 main 重跑结果一致"
+            placeholder={"如：每条引用键都能在 references.bib 解析\n如：脚本从 main 重跑结果一致"}
           />
         </label>
 

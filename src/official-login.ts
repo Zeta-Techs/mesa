@@ -111,7 +111,7 @@ export function agentNeedsTerminalLogin(agentId: string): boolean {
 export function formatCheckedAgo(checkedAtMs: number | null | undefined, nowMs = Date.now()): string | null {
   if (!checkedAtMs || !Number.isFinite(checkedAtMs)) return null;
   const diffSec = Math.max(0, Math.floor((nowMs - checkedAtMs) / 1000));
-  if (diffSec < 45) return "检查于刚刚";
+  if (diffSec < 60) return "检查于刚刚";
   const mins = Math.floor(diffSec / 60);
   if (mins < 60) return `检查于 ${mins} 分钟前`;
   const hours = Math.floor(mins / 60);

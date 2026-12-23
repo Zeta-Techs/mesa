@@ -864,7 +864,7 @@ export function Checkbox({
         className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-sm border transition-colors ${align === "start" ? "mt-0.5" : ""} ${
           checked
             ? "border-cta-bd bg-cta text-cta-text"
-            : "border-field bg-transparent text-transparent"
+            : "border-l4 bg-transparent text-transparent"
         }`}
       >
         <Check

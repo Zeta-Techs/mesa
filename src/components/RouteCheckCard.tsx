@@ -344,7 +344,8 @@ function RouteRow({
   const hasExitMeta = Boolean(check.exitRegion || exitType !== undefined);
   const meta =
     rowProxyNote || confirm || noRegionNote || hasExitMeta ? (
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+      // 窄窗口里地区标签和出口信息另起一行，不和名称挤到被切掉
+      <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden max-lg:order-last max-lg:basis-full max-lg:flex-wrap">
         {rowProxyNote && (
           <span
             className="max-w-44 shrink-0 truncate rounded-md bg-inset px-1.5 py-0.5 font-mono text-micro text-l3"
@@ -473,7 +474,7 @@ function RouteRow({
   const compactStatus = check.verdict === "pass";
 
   return (
-    <li className={ROW_CLASS}>
+    <li className={`${ROW_CLASS} max-lg:flex-wrap`}>
       {identityCell}
       {blocked ? (
         <div className="flex min-w-0 flex-1 items-center gap-2">
@@ -504,7 +505,7 @@ function RouteRow({
           {meta ?? <div className="min-w-0 flex-1" />}
         </>
       ) : (
-        <div className="flex min-w-0 flex-1 items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 max-lg:flex-wrap">
           <span className={`size-1.5 shrink-0 rounded-full ${DOT_CLASS[check.verdict]}`} />
           <span className="min-w-0 truncate text-sm text-l1" title={mainText}>
             {mainText}
