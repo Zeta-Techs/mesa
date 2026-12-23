@@ -89,6 +89,19 @@ export async function triggerMainChatFollowupCheck(projectRoot: string): Promise
   await Promise.all([...set].map((fn) => fn().catch(() => {})));
 }
 
+/** 主对话里别的状态条跟着同一次复核重读（保存进项目、登记补写后都会触发） */
+export function onMainChatFollowupCheck(projectRoot: string, fn: () => Promise<void>): () => void {
+  const key = pathKey(projectRoot, IS_WINDOWS);
+  if (!key) return () => {};
+  const set = manualTriggerListeners.get(key) ?? new Set();
+  manualTriggerListeners.set(key, set);
+  set.add(fn);
+  return () => {
+    set.delete(fn);
+    if (set.size === 0 && manualTriggerListeners.get(key) === set) manualTriggerListeners.delete(key);
+  };
+}
+
 /** 供发送路径消费 `main_chat_state_delta` 后同步更新卡片「已随消息告知」状态 */
 export function notifyMainChatStateDeltaConsumed(
   projectRoot: string,
@@ -504,12 +517,7 @@ export default function MainChatReceiptCards({
   // 登记手动/测试确定性复核钩子与状态增量消费回调
   useEffect(() => {
     if (!projectKey) return;
-    let trigSet = manualTriggerListeners.get(projectKey);
-    if (!trigSet) {
-      trigSet = new Set();
-      manualTriggerListeners.set(projectKey, trigSet);
-    }
-    trigSet.add(syncFollowupOnce);
+    const offCheck = onMainChatFollowupCheck(researchRoot ?? "", syncFollowupOnce);
 
     let consumedSet = notifiedSeqListeners.get(projectKey);
     if (!consumedSet) {
@@ -530,12 +538,11 @@ export default function MainChatReceiptCards({
     consumedSet.add(onConsumed);
 
     return () => {
-      trigSet?.delete(syncFollowupOnce);
-      if (trigSet && trigSet.size === 0) manualTriggerListeners.delete(projectKey);
+      offCheck();
       consumedSet?.delete(onConsumed);
       if (consumedSet && consumedSet.size === 0) notifiedSeqListeners.delete(projectKey);
     };
-  }, [projectKey, syncFollowupOnce]);
+  }, [projectKey, researchRoot, syncFollowupOnce]);
 
   // 首开项目或窗口恢复可见时立即同步一次本地事实
   useEffect(() => {

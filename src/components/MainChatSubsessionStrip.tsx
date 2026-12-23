@@ -14,6 +14,7 @@ import {
   requestSplitWithSubsession,
   type ProjectSubsessionItem,
 } from "../main-chat-subsessions";
+import { onMainChatFollowupCheck } from "./MainChatReceiptCards";
 import type { MainChatActionCardDto } from "../main-chat-actions";
 import type { WorkspaceDto } from "../types";
 import {
@@ -87,8 +88,13 @@ export default function MainChatSubsessionStrip({
     const unsub = safeListen("ws-archived", () => {
       void reloadWorkspaces();
     });
+    // 保存进项目不归档工作区，也不动项目列表：跟着主对话复核重读，免得存完还写「未保存进项目」
+    const offCheck = onMainChatFollowupCheck(cwd, async () => {
+      reloadWorkspaces();
+    });
     return () => {
       unsub();
+      offCheck();
     };
   }, [isMainChat, cwd, reloadWorkspaces]);
 

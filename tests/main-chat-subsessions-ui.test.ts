@@ -156,6 +156,7 @@ const uiBundle = await build({
       export { createElement, act } from 'react';
       export { createRoot } from 'react-dom/client';
       export { default as MainChatSubsessionStrip, MainChatRevisitChoiceActions } from './src/components/MainChatSubsessionStrip';
+      export { triggerMainChatFollowupCheck } from './src/components/MainChatReceiptCards';
       export { default as CollabMenuButton } from './src/components/CollabMenuButton';
       export { subscribeSplitWithSubsession } from './src/main-chat-subsessions';
       export { useAppStore } from './src/store';
@@ -197,6 +198,7 @@ test("MainChatSubsessionStrip 与 MainChatRevisitChoiceActions：实时展示子
     Object.defineProperty(globalThis, key, { value, configurable: true, writable: true });
   }
   let cb = 1;
+  let searchMergedAt: string | null = null;
   Object.assign(dom.window, {
     __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
     __TAURI_INTERNALS__: {
@@ -204,7 +206,7 @@ test("MainChatSubsessionStrip 与 MainChatRevisitChoiceActions：实时展示子
       invoke: async (cmd: string) => {
         if (cmd === "list_workspaces") {
           return [
-            makeWs({ name: "lit-search", repoPath: "/proj/her", worktreePath: "/proj/her/.ccode/ws/lit-search" }),
+            makeWs({ name: "lit-search", repoPath: "/proj/her", worktreePath: "/proj/her/.ccode/ws/lit-search", mergedAt: searchMergedAt }),
             makeWs({ name: "lit-notes", repoPath: "/proj/her", worktreePath: "/proj/her/.ccode/ws/lit-notes" }),
           ];
         }
@@ -220,6 +222,7 @@ test("MainChatSubsessionStrip 与 MainChatRevisitChoiceActions：实时展示子
     MainChatSubsessionStrip,
     MainChatRevisitChoiceActions,
     CollabMenuButton,
+    triggerMainChatFollowupCheck,
     subscribeSplitWithSubsession,
     useAppStore,
     subscribeRightPaneModuleRequest,
@@ -308,6 +311,15 @@ test("MainChatSubsessionStrip 与 MainChatRevisitChoiceActions：实时展示子
       reviewBtn.click();
     });
     assert.ok(paneEvents.includes("research"));
+
+    // 保存进项目后（工作区保留、项目列表没变）跟着复核重读，不再写「未保存进项目」
+    searchMergedAt = "2026-12-23T01:46:32Z";
+    await act(async () => {
+      await triggerMainChatFollowupCheck("/proj/her");
+      await Promise.resolve();
+    });
+    assert.ok(!strip.textContent?.includes("lit-search"), "已保存的工作区应从子任务会话里去掉");
+    assert.ok(strip.textContent?.includes("文献精读"));
 
     // 二选一确认按钮组：同时暴露原对话继续与新开干净对话
     const choices: string[] = [];
