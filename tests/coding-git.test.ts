@@ -116,9 +116,9 @@ test("选择层：占用禁用、远程已有本地不重复、cap 与搜索", (
   assert.deepEqual(
     rows.map((r) => ({ label: r.label, disabled: r.disabled, source: r.source })),
     [
-      { label: "main", disabled: true, source: "local" },
       { label: "feat", disabled: false, source: "local" },
       { label: "origin/from-gh", disabled: false, source: "remote" },
+      { label: "main", disabled: true, source: "local" },
     ],
   );
   assert.equal(remotePickerRows([], [], "", 200).length, 0);

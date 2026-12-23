@@ -336,7 +336,7 @@ export function codingFactChips(facts: {
 | `remote` | unpushed>0 | `N 个提交待推送` | `未推送：比 GitHub 上该分支多 N 个提交` / `未推送：比远程该分支多 N 个提交` |
 | `upstreamBehind` | upstreamBehind>0 | `GitHub有 N 个新提交` / `远程有 N 个新提交` | `GitHub 上该分支有 N 个新提交，可拉取` / `远程该分支有 N 个新提交，可拉取` |
 
-`deriveCodingKind` 的坐标 **保持相对基准**（`behind>0 → 需同步`，`ahead>0 → 等待合并`）。不要改成相对 origin，否则「已推送但未合入 main」会从「等待合并」掉成「未开始」。
+「待合入」的坐标 **保持相对基准**（`ahead>0 → 待合入`）。不要改成相对 origin，否则「已推送但未合入 main」会显示成没有新提交。
 
 ### 6. 创建工作树的三种 source
 
@@ -823,7 +823,7 @@ export interface CodingWorktreeDto {
 1. **编程页继续是 worktree 控制台，不是 GitHub 客户端，也不是 Desktop 替代品。**
 2. **主路径实现仍是 `worktree add -b … <base>`，永不在主仓 `checkout` 功能分支。** 按钮文案「从 &lt;base&gt; 开工」与 fromBase fail-loud **同一 PR**；PR 1 不得先改 CTA。
 3. **三种开工 source 用 serde 枚举（FromBase / Local / Remote）；禁止第四种「只有 ref」。** 远程遇本地同名与 fromBase 一样 `branch_exists` 确认，不静默改 Local、不重置。占用分支禁用。
-4. **相对基准与相对上游分成两套芯片；`deriveCodingKind` 仍只看基准。** `CodingFactChip.tip` + `baseBranch` / `upstreamBehind` / `hostKind`。
+4. **相对基准与相对上游分成两套芯片；「待合入」只看基准。** `CodingFactChip.tip` + `baseBranch` / `upstreamBehind` / `hostKind`。
 5. **提交只留在 `GitPanel`。** 主路径的 push 是 `git_push` / `git_commit` 连带 push，不是项目页 `coding_push`。
 6. **`pull --ff-only` 维持。**
 7. **GitHub 环最小集。** 入口：编码页工作树卡常驻；终端仅当 `cwdIsCodingWorktree` 为真时给 `GitPanel` 传 `onOpenPr`。判定根 = 各 coding 项目 `coding_overview.worktrees[].path`（含 `~/ccode/worktrees/…`），**不是** `project.path`。TerminalPage 自己拉 overview，不依赖编程页。科研工作区路径不进表。GitPanel 本身不识别 GitHub。不复用 `create_pr`。无上游不生成 compare URL。

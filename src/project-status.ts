@@ -1,46 +1,11 @@
 /**
- * 项目页状态行、工作区排序、笔记过滤、办公继续上次 / 路径展示 / 问 AI 建议等纯逻辑。
+ * 工作区排序、笔记过滤、办公继续上次 / 路径展示 / 问 AI 建议等纯逻辑。
  * 与 DOM/Tauri 解耦，供 node --test 直接测。
  */
 import { pathWithin, samePath } from "./path-utils.ts";
 import { sessionExcludedFromProjectList } from "./session-filter.ts";
-import { deriveCodingKind, officeDocKind, type OfficeDocKind } from "./work-mode.ts";
+import { officeDocKind, type OfficeDocKind } from "./work-mode.ts";
 import { acceptedGoalOutputs, goalBucket } from "./project-tasks.ts";
-
-export function codingStatusLine(input: {
-  worktrees: readonly {
-    isBase: boolean;
-    isPrimary: boolean;
-    dirty: boolean;
-    ahead: number;
-    behind: number;
-    merging?: boolean;
-  }[];
-  merging?: boolean;
-}): string {
-  const n = input.worktrees.length;
-  let ready = 0;
-  let sync = 0;
-  for (const w of input.worktrees) {
-    const kind = deriveCodingKind({
-      isBase: w.isBase,
-      isPrimary: w.isPrimary,
-      dirty: w.dirty,
-      ahead: w.ahead,
-      behind: w.behind,
-      hasWorktree: true,
-    });
-    if (kind === "ready") ready += 1;
-    if (kind === "sync") sync += 1;
-  }
-  const parts = [`${n} 个工作树`];
-  if (input.merging || input.worktrees.some((w) => w.merging)) {
-    parts.push("有冲突");
-  }
-  if (ready > 0) parts.push(`${ready} 个待合并`);
-  if (sync > 0) parts.push(`${sync} 个需同步`);
-  return parts.join(" · ");
-}
 
 /** 冲突 / 等你验收排最前；同档保持原序。 */
 export function workspaceAttentionRank(input: {

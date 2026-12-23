@@ -181,7 +181,8 @@ export function remotePickerRows(
           r.label.toLowerCase().includes(q) || r.name.toLowerCase().includes(q),
       )
     : rows;
-  return filtered.slice(0, cap);
+  // 已检出的选不了，排到最后
+  return [...filtered.filter((r) => !r.disabled), ...filtered.filter((r) => r.disabled)].slice(0, cap);
 }
 
 /** 「再开一条」预填分支名：feature/login → feature/login-2，已有 -N 则 +1。 */

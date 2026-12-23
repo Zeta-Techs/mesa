@@ -4,7 +4,6 @@ import {
   codingFactChips,
   codingDivergenceLabel,
   codingDivergenceTip,
-  deriveCodingKind,
   projectChatReuseKey,
   lockWorkModeFromConfig,
   normalizeWorkMode,
@@ -54,57 +53,6 @@ test("已注册或档案卡已落盘则锁定工作方式，空档案卡不锁",
     lockWorkModeFromConfig({ fileMode: "research", stepCount: 0 }),
     { mode: "research", locked: false },
   );
-});
-
-test("编程状态：落后优先于脏工作区", () => {
-  assert.equal(
-    deriveCodingKind({
-      isBase: false,
-      isPrimary: false,
-      dirty: true,
-      ahead: 2,
-      behind: 3,
-      hasWorktree: true,
-    }),
-    "sync",
-  );
-});
-
-test("编程状态：干净领先 = 等待合并；主仓基准 = 基准", () => {
-  assert.equal(
-    deriveCodingKind({
-      isBase: false,
-      isPrimary: false,
-      dirty: false,
-      ahead: 4,
-      behind: 0,
-      hasWorktree: true,
-    }),
-    "ready",
-  );
-  assert.equal(
-    deriveCodingKind({
-      isBase: true,
-      isPrimary: true,
-      dirty: false,
-      ahead: 0,
-      behind: 0,
-      hasWorktree: true,
-    }),
-    "base",
-  );
-});
-
-test("编程状态：有工作树的 0/0 是未开始，没工作树是可清理", () => {
-  const zero = {
-    isBase: false,
-    isPrimary: false,
-    dirty: false,
-    ahead: 0,
-    behind: 0,
-  };
-  assert.equal(deriveCodingKind({ ...zero, hasWorktree: true }), "idle");
-  assert.equal(deriveCodingKind({ ...zero, hasWorktree: false }), "prune");
 });
 
 test("办公类型与预览白名单", () => {

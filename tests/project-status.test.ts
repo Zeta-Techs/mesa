@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  codingStatusLine,
   filterPortsForRepo,
   filterProjectSessions,
   officeKindCounts,
@@ -12,19 +11,6 @@ import {
   acceptanceLogView,
   recentAcceptanceLog,
 } from "../src/project-status.ts";
-
-test("编程状态行：工作树数 + 待合并 + 需同步", () => {
-  assert.equal(
-    codingStatusLine({
-      worktrees: [
-        { isBase: true, isPrimary: true, dirty: false, ahead: 0, behind: 0 },
-        { isBase: false, isPrimary: false, dirty: false, ahead: 2, behind: 0 },
-        { isBase: false, isPrimary: false, dirty: false, ahead: 0, behind: 1 },
-      ],
-    }),
-    "3 个工作树 · 1 个待合并 · 1 个需同步",
-  );
-});
 
 test("工作区排序：冲突最先，等你验收其次", () => {
   assert.equal(

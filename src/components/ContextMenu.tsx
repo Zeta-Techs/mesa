@@ -143,7 +143,7 @@ export default function ContextMenu({
         onClick={(e) => e.stopPropagation()}
       >
         {/* 长清单（如收起态切换菜单）内部滚动：高度封顶、自身滚动不触发关闭（见 onScroll） */}
-        <div className="max-h-[min(24rem,60vh)] overflow-y-auto">
+        <div className="max-h-[min(32rem,80vh)] overflow-y-auto">
           {rows.map((it, i) =>
             it.separator ? (
               <div

@@ -47,25 +47,6 @@ export function headerShowsTopic(input: {
   return input.registered && normalizeWorkMode(input.workMode) === "research";
 }
 
-/** 编程第四行状态：git 事实 → 白话归类 */
-export type CodingKind = "base" | "idle" | "dev" | "sync" | "ready" | "prune";
-
-export function deriveCodingKind(facts: {
-  isBase: boolean;
-  isPrimary: boolean;
-  dirty: boolean;
-  ahead: number;
-  behind: number;
-  hasWorktree: boolean;
-}): CodingKind {
-  if (facts.isBase && facts.isPrimary) return "base";
-  if (facts.behind > 0) return "sync";
-  if (facts.dirty) return "dev";
-  if (facts.ahead > 0) return "ready";
-  if (facts.hasWorktree) return "idle";
-  return "prune";
-}
-
 /** Git 事实用图标 + 短文案：只亮非默认态，基准差异与远程同步分开。 */
 export type CodingFactTone = "ok" | "warn" | "muted";
 

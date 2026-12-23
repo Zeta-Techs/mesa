@@ -729,7 +729,7 @@ coding-git.ts              # 编程页 Git/GitHub 前端纯逻辑（与 coding.r
   session-title.ts           # 会话列表展示标题清洗（去 URL/绝对路径/中断/resume/未命名，取首句；不写回源文件）；
                              # autoTitleMilestone = 聊天中途校正标题的节点（用户第 3、第 8 句，TerminalPage 触发）
                              # （tests/session-title.test.ts）
-  project-status.ts          # 项目页状态行 / 工作区要你管排序 / 笔记过滤 / 办公继续上次与问 AI 建议
+  project-status.ts          # 工作区要你管排序 / 笔记过滤 / 办公继续上次与问 AI 建议
                              # / 本项目会话过滤（filterProjectSessions，排除无头 AI / 问 AI / 阅读注入 / 已归档；默认全部列出）
                              # （tests/project-status.test.ts）
   mac-titlebar.ts            # macOS Overlay 顶栏左边距：窗口态红绿灯让 78pt（按界面缩放反算成 calc(78px / var(--ccode-ui-zoom))），全屏取消

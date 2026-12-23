@@ -73,7 +73,6 @@ import {
   type CodingFactChip,
   type CodingFactMark,
 } from "../work-mode";
-import { codingStatusLine } from "../project-status";
 
 
 import ProjectSettingsDrawer from "./ProjectSettingsDrawer";
@@ -1064,12 +1063,6 @@ export default function CodingProjectView({
 
   const branches = ov?.branches ?? [];
   const base = ov?.baseBranch ?? "";
-  const statusLine = ov
-    ? codingStatusLine({
-        worktrees: ov.worktrees,
-        merging: ov.merging,
-      })
-    : "";
   const aheadTreeCount = ov
     ? ov.worktrees.filter((w) => !w.isBase && w.ahead > 0).length
     : 0;
@@ -1643,7 +1636,9 @@ export default function CodingProjectView({
         {!ov?.isRepo && (
           <section>
             <div className="flex flex-wrap items-center gap-2 text-xs text-l3">
-              {statusLine && <span className="text-micro text-l4">{statusLine}</span>}
+              {ov && !ov.isRepo && (
+                <p className="text-sm text-l3">这个文件夹还不是 Git 仓库。先在终端里运行 git init，再点右边的刷新。</p>
+              )}
               <span className="ml-auto flex items-center gap-0.5 rounded-lg bg-inset/65 p-0.5">
                 <PathActions path={repoPath} onError={onError} />
                 <IconBtn
@@ -1659,9 +1654,6 @@ export default function CodingProjectView({
               </span>
             </div>
             {loading && !ov && <p className="mt-2 text-xs text-l4">读取工作树…</p>}
-            {ov && !ov.isRepo && (
-              <p className="mt-2 text-sm text-l3">还不是 git 仓库。</p>
-            )}
           </section>
         )}
 
