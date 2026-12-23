@@ -2284,9 +2284,6 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
 
 /* 1024px 以下进入“主内容 + 可召回次栏”模式；桌面宽屏保持原有并排布局。 */
 @media (max-width: 1023px) {
-  .ccode-mobile-sessions-trigger {
-    display: block;
-  }
   .ccode-skill-preview {
     position: absolute;
     inset: 0 0 0 auto;
@@ -2327,6 +2324,9 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
   }
 }
 
+/* 只在次栏收起的宽度出现的按钮，和下面 900px 一档同进退 */
+.ccode-narrow-only { display: none; }
+
 /* 窄窗口优先保证主内容和弹层可操作：次栏由页面自己的开关恢复。 */
 @media (max-width: 900px) {
   .ccode-sessions-rail,
@@ -2337,6 +2337,10 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
     border-width: 0;
   }
   .ccode-sessions-rail { width: 0 !important; }
+  .ccode-narrow-only { display: flex; }
+  /* 对话管理还没选中对话：列表占满整页，不留一块点不动的空白 */
+  .ccode-sessions-rail.ccode-rail-solo { width: 100% !important; }
+  .ccode-sessions-empty { display: none; }
   .ccode-review-rail.ccode-review-rail-open {
     display: flex;
     width: min(260px, 88vw);
@@ -2355,14 +2359,13 @@ html[data-material="none"] .ccode-app-rail .bg-rail-sel {
     z-index: 30;
     width: min(375px, 88vw) !important;
     min-width: min(375px, 88vw);
-    overflow: auto;
+    overflow: hidden auto;
     border-right-width: 1px;
     box-shadow: 12px 0 30px rgb(0 0 0 / 0.24);
   }
 }
 
 @media (min-width: 1024px) {
-  .ccode-mobile-sessions-trigger,
   .ccode-review-rail-trigger,
   .ccode-review-rail-close {
     display: none;

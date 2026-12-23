@@ -592,7 +592,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
           {(visiblePacks.length > 0 || (!searchQuery.trim() && (sourceFilter === "all" || sourceFilter === "mine"))) && (
           <section aria-label="我的任务">
             <MyPacksSection
-              emptyText="还没有。选一套研究流程，在右侧点「另存为我的版本」；别人导出的 zip 点「导入…」。"
+              emptyText="还没有。选一套研究流程，点「另存为我的版本」；别人导出的 zip 点「导入…」。"
               className=""
               packs={visiblePacks}
               currents={currents}

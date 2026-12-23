@@ -297,6 +297,16 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false);
   const [listScrolled, setListScrolled] = useState(false);
   const [mobileRailOpen, setMobileRailOpen] = useState(false);
+  const openListBtn = (
+    <button
+      type="button"
+      className="ccode-narrow-only h-7 shrink-0 items-center rounded-md px-2 text-xs text-l3 hover:bg-hover hover:text-l1"
+      onClick={() => setMobileRailOpen(true)}
+      aria-label="打开对话列表"
+    >
+      ☰ 列表
+    </button>
+  );
   function toggleQuick(id: QuickFilterId) {
     const next = new Set(quick);
     if (next.has(id)) next.delete(id);
@@ -327,6 +337,8 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
   // 研讨（2026-11-11）：不是 CLI 会话，单独成组、单独选中；选中研讨时会话回放让位
   const [consults, setConsults] = useState<ConsultListItem[]>([]);
   const [selectedConsult, setSelectedConsult] = useState<{ projectRoot: string; id: string } | null>(null);
+  // 窄窗口里列表盖在回放上：选中一条就收起
+  useEffect(() => setMobileRailOpen(false), [selected?.sessionId, selectedConsult?.id]);
   // 发起弹层全局只有一个（ConsultHost）；「去看看」与侧栏研讨行打开的是研讨页（consultOpen），这里只是翻历史的地方
   const openConsult = useAppStore((s) => s.openConsult);
   const [registeredProjectPaths, setRegisteredProjectPaths] = useState<Set<string>>(
@@ -2016,16 +2028,18 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
         defaultWidth={375}
         minWidth={260}
         maxWidth={560}
-        className={`ccode-sessions-rail ${mobileRailOpen ? "ccode-mobile-rail-open" : ""}`}
+        className={`ccode-sessions-rail ${!selected && !selectedConsult ? "ccode-rail-solo" : mobileRailOpen ? "ccode-mobile-rail-open" : ""}`}
       >
         <div className={`shrink-0 px-3 pb-2.5 ${portaledHead ? "pt-2.5" : "pt-1"}`}>
-          <button
-            type="button"
-            className="mb-2 ml-auto flex h-7 items-center rounded-md px-2 text-xs text-l3 hover:bg-hover hover:text-l1 md:hidden"
-            onClick={() => setMobileRailOpen(false)}
-          >
-            关闭列表
-          </button>
+          {mobileRailOpen && (
+            <button
+              type="button"
+              className="ccode-narrow-only mb-2 ml-auto h-7 items-center rounded-md px-2 text-xs text-l3 hover:bg-hover hover:text-l1"
+              onClick={() => setMobileRailOpen(false)}
+            >
+              关闭列表
+            </button>
+          )}
           {selecting ? (
             <div className="flex flex-col gap-1.5">
               <div className="flex min-h-12 items-center justify-between gap-2">
@@ -2994,7 +3008,8 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
       </PaneNav>
 
       {/* 回放区（canvas 底）：与列表栏并列常驻，未选中显示空态 */}
-      <div className="ccode-chat-host flex min-w-0 flex-1 flex-col bg-canvas">
+      <div className={`ccode-chat-host flex min-w-0 flex-1 flex-col bg-canvas ${!selected && !selectedConsult ? "ccode-sessions-empty" : ""}`}>
+        {selectedConsult && <div className="ccode-narrow-only px-4 pt-2">{openListBtn}</div>}
         {selectedConsult ? (
           <ConsultView
             key={`${selectedConsult.projectRoot}#${selectedConsult.id}`}
@@ -3011,14 +3026,7 @@ export default function SessionsPage({ visible }: { visible: boolean }) {
             {/* 回放顶盖：对齐新版抽屉顶盖层次，突出主操作「继续对话」与分段切换 */}
             <div className="ccode-drawer-head px-4 pb-2.5 pt-2.5">
               <div className="flex min-h-8 min-w-0 items-center gap-2">
-                <button
-                  type="button"
-                  className="flex h-7 shrink-0 items-center rounded-md px-2 text-xs text-l3 hover:bg-hover hover:text-l1 md:hidden"
-                  onClick={() => setMobileRailOpen(true)}
-                  aria-label="打开会话列表"
-                >
-                  ☰ 列表
-                </button>
+                {openListBtn}
                 <AgentIcon agent={selected.agent} label={agentLabel(selected.agent)} size={14} />
                 <span
                   className="min-w-0 truncate text-sm font-semibold text-l1"
