@@ -9,11 +9,11 @@ test("科研验收：传来源版本，未重看变更不得确认", async () =>
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost" });
   const restore: Array<[string, PropertyDescriptor | undefined]> = [];
   for (const [key, value] of Object.entries({ window: dom.window, document: dom.window.document, navigator: dom.window.navigator, IS_REACT_ACT_ENVIRONMENT: true })) { restore.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]); Object.defineProperty(globalThis, key, { value, configurable: true, writable: true }); }
-  const calls: any[] = []; let revision = "file-v1";
+  const calls: any[] = []; let revision = "file-v1"; let report = "## 验收摘要\n结论与局限";
   Object.assign(dom.window, { __TAURI_INTERNALS__: { invoke: async (command: string, args: any) => {
     if (command === "research_source") return { root: "/tree", projectId: "p", resultVersion: "run:2", revision: "source-v1", warnings: [] };
     if (command === "research_get_acceptance") { assert.equal(args.resultVersion, "run:2"); assert.equal(args.sourceRevision, "source-v1"); return null; }
-    if (command === "read_file_preview") return { text: "## 验收摘要\n结论与局限", revision, truncated: false };
+    if (command === "read_file_preview") return { text: report, revision, truncated: false };
     if (command === "research_save_acceptance") { calls.push(args); return args.record; }
     throw new Error(command);
   } } });
@@ -35,5 +35,12 @@ test("科研验收：传来源版本，未重看变更不得确认", async () =>
     await act(async () => { const s = host.querySelector("select")!; s.value = "return"; s.dispatchEvent(new dom.window.Event("change", { bubbles: true })); });
     assert.equal(use(), undefined, "退回时不问用途");
     await click("记下验收决定"); assert.equal(calls[1].record.intendedUse, "");
+    // 按钮点不了时说清差什么
+    const why = () => host.querySelector('[data-acceptance-blocked="1"]')?.textContent ?? "";
+    assert.equal(why(), "");
+    report = "# 只有正文"; await click("重新核对来源");
+    assert.match(why(), /写明结论范围/);
+    await act(async () => { const s = host.querySelector("select")!; s.value = "accept"; s.dispatchEvent(new dom.window.Event("change", { bubbles: true })); });
+    assert.match(why(), /没有找到「验收摘要」，现在只能退回/);
   } finally { await act(async () => root.unmount()); dom.window.close(); for (const [key, descriptor] of restore) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key); } }
 });

@@ -17,6 +17,7 @@ import {
   type WritingReviewHit,
 } from "./draft-review";
 import { IS_WINDOWS } from "./hotkeys";
+import { errorText } from "./mesa-errors";
 import { samePath } from "./path-utils";
 import { buildWorkspaceTerminalRequest } from "./pipeline-start";
 import { stepSlotKey, taskBindingLaunch } from "./project-agents";
@@ -407,7 +408,7 @@ export function useResearchReviewSession({
           );
         } catch (err) {
           if (!isUnimplementedCommandError(err, "candidate_verify_run") && gen === sessionGenRef.current) {
-            setVerifyError(String(err));
+            setVerifyError(errorText(err));
           }
         }
       }
@@ -612,7 +613,7 @@ export function useResearchReviewSession({
       }
     } catch (reason) {
       if (gen === sessionGenRef.current) {
-        setVerifyError(String(reason));
+        setVerifyError(errorText(reason));
       }
     } finally {
       if (gen === sessionGenRef.current) {

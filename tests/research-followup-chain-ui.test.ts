@@ -1020,6 +1020,10 @@ test("A39：仅批准补读及大纲检查，执行期间更新上游时保留�
     assert.equal(snapBadge1.getAttribute("data-followup-frozen-attempt"), "1");
     assert.match(snapBadge1.textContent ?? "", /papers\/included\.json（119 篇）/);
 
+    const handedOver = panel.querySelector(`[data-followup-dispatched="${notesStepName}"]`)?.textContent ?? "";
+    assert.match(handedOver, /指令已放到「.+」的对话里。AI 没有开始的话，去那边点发送/);
+    assert.doesNotMatch(handedOver, /已派发/, "只交到对话里，不说成已经发出");
+
     // 核对派发指令仅覆盖补读的 2 篇（catchUpPrompt），未夹带未勾选的新增文献
     const pendingReq1 = ui.useAppStore.getState().pendingTerminal;
     assert.ok(pendingReq1?.initialPrompt, "应在后台向隔离工作区派发授权指令");

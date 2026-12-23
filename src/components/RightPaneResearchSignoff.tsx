@@ -55,6 +55,7 @@ import PaywallModal, { loadPaywallTarget } from "./PaywallModal";
 import PendingConfirmModal, { loadPendingConfirmTarget } from "./PendingConfirmModal";
 import { ChecklistInProgressSection } from "./InlineTaskBlock";
 import RightPaneTaskDraftSection from "./RightPaneTaskDraftSection";
+import { errorText } from "../mesa-errors";
 import { ResearchMaterialsImportModal } from "./ZoteroImportPanel";
 import type { ProjectConfigReadDto, WorkspaceDiffDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
@@ -538,7 +539,7 @@ export default function RightPaneResearchSignoff({
         }),
       );
     } catch (reason) {
-      if (!isStale()) setVerifyError(String(reason));
+      if (!isStale()) setVerifyError(errorText(reason));
     } finally {
       if (!isStale()) setVerifying(false);
     }

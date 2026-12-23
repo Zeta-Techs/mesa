@@ -126,7 +126,6 @@ export default function FollowupChainStatusPanel({
     stepDto: FollowupStepStatusDto,
   ) {
     const prompt = buildAuthorizedFollowupPrompt(updatedChain, stepDto, impact);
-    setLastDispatchedPromptByStep((prev) => ({ ...prev, [stepDto.stepName]: prompt }));
     const roundKind =
       stepDto.scopeMode === "notes_incremental" &&
       !stepDto.approvedOptionIds.includes("read_added") &&
@@ -145,12 +144,12 @@ export default function FollowupChainStatusPanel({
       },
     }).catch(() => {});
     const req = await buildWorkspaceTerminalRequest(ws, prompt).catch(() => null);
-    if (req) {
-      useAppStore.getState().setPendingTerminal({
-        ...req,
-        background: true,
-      });
+    if (!req) {
+      setErrorMsg(`「${stepDto.stepName}」已开工，但没能打开工作区对话，指令没有交过去。请从步骤里打开这个工作区再继续。`);
+      return;
     }
+    useAppStore.getState().setPendingTerminal({ ...req, background: true });
+    setLastDispatchedPromptByStep((prev) => ({ ...prev, [stepDto.stepName]: prompt }));
   }
 
   async function handleStartStep(step: FollowupStepStatusDto) {
@@ -457,10 +456,10 @@ export default function FollowupChainStatusPanel({
               {dispatchedPrompt && (
                 <p
                   data-followup-dispatched={step.stepName}
-                  className="truncate font-mono text-micro text-l3"
+                  className="text-micro text-l3"
                   title={dispatchedPrompt}
                 >
-                  已派发工作区指令：{dispatchedPrompt.split("\n")[0]}
+                  指令已放到「{step.stepName}」的对话里。AI 没有开始的话，去那边点发送。
                 </p>
               )}
 

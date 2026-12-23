@@ -107,6 +107,14 @@ export default function ResearchAcceptancePanel({ workspace, step, runId = null,
     } catch (reason) { if (identityRef.current === saveIdentity) setError(String(reason)); }
     finally { if (identityRef.current === saveIdentity) setBusy(false); }
   }
+  // 按钮点不了时说清差什么
+  const blockedReason = !source || busy || !verdict
+    ? null
+    : verdict !== "return" && files.length === 0
+      ? "本步报告里没有找到「验收摘要」，现在只能退回。让 AI 在主要报告里补上「## 验收摘要」，再重新核对来源。"
+      : !scope.trim()
+        ? screening ? "写一句备注后才能记下。" : "写明结论范围后才能记下。"
+        : null;
   const verdicts = screening ? SCREENING_VERDICTS : VERDICTS;
   if (screening) {
     return <section aria-label="筛选决定" className="mt-4 text-xs">
@@ -125,6 +133,7 @@ export default function ResearchAcceptancePanel({ workspace, step, runId = null,
           <textarea value={scope} onChange={(e) => setScope(e.target.value)} rows={2} className="mt-1 w-full rounded border border-field bg-canvas p-1" placeholder="例如：纳入的可以精读；缺全文的先按摘要。" />
         </label>
         <button type="button" disabled={busy || !verdict || !source || !scope.trim() || (verdict !== "return" && files.length === 0)} onClick={() => void save()} className="mt-2 rounded border border-field px-2 py-1 text-l2 disabled:opacity-50">{busy ? "保存中…" : "记下"}</button>
+        {blockedReason && <p data-acceptance-blocked="1" className="mt-1 text-micro text-l3">{blockedReason}</p>}
         {error && <InlineNotice tone="err" className="mt-2">{error}</InlineNotice>}
       </details>
     </section>;
@@ -160,6 +169,7 @@ export default function ResearchAcceptancePanel({ workspace, step, runId = null,
     {runId && <label className="mt-2 block text-l3"><input type="checkbox" checked={linkRun} disabled={busy} onChange={(e) => setLinkRun(e.target.checked)} /> 关联本次复现记录（版本不一致时请重跑或取消关联，不会把运行结束当成科学通过）</label>}
     {files.length > 0 && <p className="mt-2 break-all text-micro text-l4">绑定文件：{files.map((f) => `${f.path}（${f.revision.slice(0, 8)}）`).join("、")}</p>}
     <button type="button" disabled={busy || !verdict || !source || !scope.trim() || (verdict !== "return" && files.length === 0)} onClick={() => void save()} className="mt-2 rounded border border-field px-2 py-1 text-l2 disabled:opacity-50">{busy ? "保存中…" : "记下验收决定"}</button>
+    {blockedReason && <p data-acceptance-blocked="1" className="mt-1 text-micro text-l3">{blockedReason}</p>}
     {error && <InlineNotice tone="err" className="mt-2">{error}</InlineNotice>}
   </section>;
 }

@@ -109,6 +109,7 @@ async function setup(opts?: { holdConfig?: Promise<void> }) {
         return { config: { settings: [], artifactDir: "artifacts", resources: [], workMode: "research", steps: [step("检索", "search"), step("精读", "notes"), step("初稿", "draft")] }, warnings: [] };
       }
       if (cmd === "list_workspaces") return [ws("search"), ws("notes"), ws("draft")];
+      if (cmd === "workspace_health") return { uncommitted: 1, worktreeHead: null };
       return undefined;
     },
   })) {
@@ -152,6 +153,10 @@ test("上次停在 A，点 B 的去审阅只打开 B，并展开右栏科研模�
     await t.request({ worktreePath: "/wt/draft" });
     assert.ok(t.lockedText()?.startsWith("初稿"), t.host.textContent ?? "");
     assert.match(t.host.querySelector('[data-signoff-unverified="1"]')?.textContent ?? "", /还没有核验结果.*重新核验/);
+    const verify = [...t.host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "重新核验")!;
+    await t.ui.act(async () => verify.click());
+    await t.flush();
+    assert.match(t.host.textContent ?? "", /核验失败：工作区还有未提交改动/, "只写原因，不带 Error: 前缀");
     await t.request({ workspaceName: "notes" });
     assert.ok(t.lockedText()?.startsWith("精读"));
     assert.deepEqual([...new Set(modules)], ["research"]);

@@ -96,7 +96,7 @@ pub fn classify_file_attribution(input: &FileAttributionInput) -> AttributedFile
     if !input.snapshot_before_send {
         return make(
             AttributionBucket::MixedOrUnknown,
-            "本轮发送前快照超时或缺失（snapshotBeforeSend=false），归入来源不明（绝不豁免）",
+            "本轮发送前没有留下可用的存档，分不清哪些改动是开工前就有的，归入来源不明（绝不豁免）",
         );
     }
 
@@ -902,6 +902,7 @@ mod tests {
         assert_eq!(res.bucket, AttributionBucket::MixedOrUnknown);
         assert_eq!(res.ui_group, UiReviewGroup::NeedsReview);
         assert!(res.unknown_source_badge);
+        assert!(!res.reason.contains("snapshotBeforeSend"), "界面会显示这句，不露内部字段名");
     }
 
     #[test]
