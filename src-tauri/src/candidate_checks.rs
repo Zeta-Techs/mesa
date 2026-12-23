@@ -523,6 +523,12 @@ pub(crate) fn default_receipt_base() -> Result<PathBuf, String> {
 }
 
 /// 在 Mesa 内部独立重跑内置核验器并落盘权威收据（绝不信任工作区 `.ccode/checks/*.jsonl`）
+/// 候选分出来时的那次提交。主项目后来自己往前走的改动不算候选改的
+fn candidate_fork_commit(project: &Path, candidate: &Path) -> Option<String> {
+    let head = run_git_capture(project, &["rev-parse", "HEAD"], None)?;
+    run_git_capture(candidate, &["merge-base", "HEAD", &head], None)
+}
+
 fn baseline_sci_text(project: &Path, candidate: &Path, rel: &str) -> Option<String> {
     if crate::paths::same_path_canonical(
         &project.to_string_lossy(),
@@ -591,6 +597,8 @@ fn verify_candidate_with_checkpoint(
     // 2. 扫描科研稿件（.md / .qmd / .tex）：校验引用键并计算与基准版的科学差异
     let mut docs = Vec::new();
     collect_sci_docs(candidate_dir, candidate_dir, &mut docs);
+    let fork = candidate_fork_commit(project_root, candidate_dir)
+        .filter(|_| !crate::paths::same_path_canonical(&project_root.to_string_lossy(), &candidate_dir.to_string_lossy()));
     for doc in &docs {
         let rel = doc
             .strip_prefix(candidate_dir)
@@ -626,7 +634,13 @@ fn verify_candidate_with_checkpoint(
         // 与项目根基准版比对科学差异（数字与引用键变化）
         let baseline = baseline_sci_text(project_root, candidate_dir, &rel);
         let before_text = baseline.as_deref().unwrap_or_default();
-        if before_text.trim_end() != after_text.trim_end() {
+        // 与项目现版不同，但和分出来时一样：是主项目更新了这份文件，合并会保留主项目的版本
+        let changed = before_text.trim_end() != after_text.trim_end()
+            && !fork.as_ref().is_some_and(|commit| {
+                run_git_capture(candidate_dir, &["show", &format!("{commit}:{rel}")], None)
+                    .is_some_and(|text| text.replace("\r\n", "\n") == after_text.trim().replace("\r\n", "\n"))
+            });
+        if changed {
             let diff = compute_sci_diff(Path::new(&rel), before_text, &after_text);
             if !diff.citations_added.is_empty()
                 || !diff.citations_removed.is_empty()
@@ -1249,6 +1263,47 @@ mod tests {
         assert!(assert_signature_matches_candidate(&sig, &live_now).is_err());
 
         let _ = fs::remove_dir_all(&proj);
+        let _ = fs::remove_dir_all(&receipts);
+    }
+
+    #[test]
+    fn project_side_updates_are_not_reported_as_candidate_changes() {
+        let Some(git) = crate::agents::resolve_binary("git") else { return };
+        let root = temp_dir("fork-base");
+        let (proj, cand) = (root.join("proj"), root.join("cand"));
+        let receipts = temp_dir("fork-base-receipts");
+        fs::create_dir_all(proj.join("notes")).unwrap();
+        fs::create_dir_all(proj.join("manuscript")).unwrap();
+        let run_g = |args: &[&str]| {
+            let out = crate::process::background_command(&git)
+                .current_dir(&proj)
+                .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{:?}", String::from_utf8_lossy(&out.stderr));
+        };
+        run_g(&["init", "-q", "-b", "main"]);
+        fs::write(proj.join("notes/001.md"), "Kept 90% after 100 h.\n").unwrap();
+        fs::write(proj.join("manuscript/draft.md"), "Overpotential is 142 mV.\n").unwrap();
+        run_g(&["add", "-A"]);
+        run_g(&["commit", "-qm", "init"]);
+        run_g(&["worktree", "add", "-q", "-b", "draft", &cand.to_string_lossy()]);
+        // 主项目自己更新笔记；候选只改稿件
+        fs::write(proj.join("notes/001.md"), "Kept 96% after 500 h.\n").unwrap();
+        run_g(&["commit", "-qam", "notes"]);
+        fs::write(cand.join("manuscript/draft.md"), "Overpotential is 150 mV.\n").unwrap();
+
+        let policy = CandidateScanPolicy::default();
+        let receipt = verify_candidate_in_base(&receipts, &proj, &cand, Some("main"), &[], &policy).unwrap();
+        let paths: Vec<_> = receipt.sci_diffs.iter().map(|d| d.path.as_str()).collect();
+        assert_eq!(paths, ["manuscript/draft.md"], "主项目更新的笔记不能算成候选改的");
+
+        // 候选真的改了同一份笔记，照旧列出
+        fs::write(cand.join("notes/001.md"), "Kept 80% after 100 h.\n").unwrap();
+        let receipt = verify_candidate_in_base(&receipts, &proj, &cand, Some("main"), &[], &policy).unwrap();
+        assert!(receipt.sci_diffs.iter().any(|d| d.path == "notes/001.md"));
+        let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&receipts);
     }
 
