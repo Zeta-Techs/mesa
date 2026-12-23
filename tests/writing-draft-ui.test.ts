@@ -85,6 +85,15 @@ test("R45 真实试写面板落盘校准、保留 A/B 条件，补 C 的换版�
   const root = createRoot(container);
   const button = (name: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${name}"]`)!;
   const click = (name: string) => act(async () => { button(name).click(); });
+  const shows = (pattern: RegExp) => pattern.test(container.textContent!);
+  // 面板要等文件读取与摘要计算，机器忙时一个节拍不够：等到条件成立，到上限就交给后面的断言报错
+  const settle = async (ready: () => boolean) => {
+    for (let round = 0; round < 400; round++) {
+      await act(async () => { await new Promise<void>((resolve) => setTimeout(resolve, 5)); });
+      if (ready()) return;
+    }
+    throw new Error(`面板没有等到预期状态：${ready}`);
+  };
   const revision = (revision: number) => act(async () => {
     root.render(createElement(Panel, { ...scope, revision, onFeedback: (text: string) => { notes.push(text); } }));
   });
@@ -92,14 +101,14 @@ test("R45 真实试写面板落盘校准、保留 A/B 条件，补 C 的换版�
   try {
     await revision(1);
     await click("试写校准与统稿");
-    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    await settle(() => shows(/建议先用「对照条件」校准/));
     assert.match(container.textContent!, /建议先用「对照条件」校准/);
     await click("将推荐试写加入总体意见");
     assert.match(notes.pop()!, /只试写「对照条件」（S1）/);
     assert.equal(button("沿用这种写法 · 对照条件").disabled, true);
     files.set(draftPath, manuscript);
     await revision(2);
-    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    await settle(() => shows(/对照条件/) && !button("沿用这种写法 · 对照条件").disabled);
     for (const title of ["对照条件", "既有基准"]) {
       const summary = container.querySelector<HTMLElement>(`summary[aria-label="${title}的试写状态"]`)!;
       await act(async () => { summary.click(); });
@@ -114,21 +123,21 @@ test("R45 真实试写面板落盘校准、保留 A/B 条件，补 C 的换版�
     assert.match(notes[0], /A，10 mA\/cm², 100 h，p\.8/);
     assert.match(notes[0], /B，100 mA\/cm², 20 h，表 1/);
     await click("只改表达 · 对照条件");
-    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    await settle(() => shows(/写法风格待确认 · 学术论断已确认/));
     assert.match(container.textContent!, /写法风格待确认 · 学术论断已确认/);
     await click("沿用这种写法 · 对照条件");
-    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    await settle(() => !button("批量起草").disabled);
     await click("批量起草");
-    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    await settle(() => mode === "batch");
     assert.equal(mode, "batch");
     await click("只改表达 · 既有基准");
-    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    await settle(() => shows(/既有基准 · 论断已确认/));
     await sealWritingDraftGate(scope);
     assert.equal(calls[calls.length - 1].kind, "seal");
 
     files.set(projectRoot + "/papers/B.pdf", "PDF B v2");
     await revision(3);
-    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    await settle(() => shows(/对照条件 · 材料或稿件已换版/));
     assert.match(container.textContent!, /对照条件 · 材料或稿件已换版/);
     assert.match(container.textContent!, /同时复核摘要与结论/);
     assert.match(container.textContent!, /既有基准 · 论断已确认/);
@@ -137,7 +146,7 @@ test("R45 真实试写面板落盘校准、保留 A/B 条件，补 C 的换版�
 
     files.set(draftPath, manuscript.replace("[@A; @B]", "[@A; @C]"));
     await revision(4);
-    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    await settle(() => shows(/引用不在已批准引文范围：C/));
     assert.match(container.textContent!, /引用不在已批准引文范围：C/);
     assert.match(container.textContent!, /并列条件缺少大纲绑定的来源：B/);
     assert.equal(button("沿用这种写法 · 对照条件").disabled, true);
@@ -149,7 +158,7 @@ test("R45 真实试写面板落盘校准、保留 A/B 条件，补 C 的换版�
     files.set(projectRoot + "/papers/C.pdf", "PDF C v1");
     files.set(draftPath, manuscript.replace("[@A; @B]", "[@A; @B; @C]"));
     await revision(5);
-    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    await settle(() => shows(/C，同设备，30 h，p.5/));
     assert.match(container.textContent!, /C，同设备，30 h，p.5/);
     assert.equal(button("沿用这种写法 · 对照条件").disabled, false);
     assert.match(container.textContent!, /既有基准 · 论断已确认/);
@@ -159,7 +168,7 @@ test("R45 真实试写面板落盘校准、保留 A/B 条件，补 C 的换版�
     files.set(projectRoot + "/outline.md", files.get(outlinePath)!.replace("拟引用（可写）：[@A; @B]", "可写正文（拟引用）：[@A; @B]"));
     files.set(draftPath, manuscript);
     await revision(6);
-    await act(async () => { await new Promise<void>((resolve) => setImmediate(resolve)); });
+    await settle(() => shows(/大纲这一节没有标出哪些文献可写/));
     assert.match(container.textContent!, /大纲这一节没有标出哪些文献可写。请写成「- 拟引用（可写）：\[@键\]」/);
     assert.equal(button("沿用这种写法 · 对照条件").disabled, true);
   } finally {
