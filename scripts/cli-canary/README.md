@@ -1,4 +1,4 @@
-# CLI 金丝雀（九家）
+# CLI 金丝雀（十家）
 
 ## 日常维护（只看这一节就够）
 
@@ -6,7 +6,7 @@
 
 | 结果 | 意思 | 你要做的 |
 |---|---|---|
-| 绿 | 九家都没变，或者只是版本往前走了 | 什么都不用做。版本前移它已经自己提交回 main 了（提交信息「金丝雀核对版本前移」） |
+| 绿 | 没有 Mesa 用得着的变化（用不着的列在报告里，只记录） | 什么都不用做。版本前移它已经自己提交回 main 了（提交信息「金丝雀核对版本前移」） |
 | 红 | 某家的请求 / 旁路 / 会话 / 画面变了，或检查没过 | 点进那次运行看摘要（就是 report.md），按下面「红了怎么办」处理 |
 | 仓库里多了 issue「上游有新的结构化通道：聊天层可以更接近上游」 | 某家 CLI 新出了能让聊天层少靠读屏的通道（不算红） | 按下面「上游通道雷达」处理 |
 
@@ -16,6 +16,12 @@
 3. 在**报红的那个平台**上（macOS 红就在 Mac 上，Windows 红就在 Windows 上）跑：`npm run canary -- --accept --agents <那一家>`，
    把 `scripts/cli-canary/baseline/` 里变了的文件连同 Mesa 的改动一起提交。
 4. 报告里写了新画面就顺手存进抓屏语料库（`tests/fixtures/screens/README.md`）。
+
+什么算红（2026-12-24 起，规则在 `canary.py matters`，单测 `test_canary.py`）：
+- 算红：检查没过；请求路径、请求体字段、请求头、后台请求变了；旁路、审批菜单变了；解析器读出的内容块变少；会话里出现新的内容块种类；
+  少掉的工具、会话记录或字段，而 Mesa 的代码里提到过这个名字。
+- 只记录：提示词里的小标题与标签；多出来的工具、会话记录和字段；少掉而 Mesa 从没提过的。这些写在报告的「Mesa 用不着的变化」下，
+  核对版本照常前移，基线里的指纹保持原样（装好的 Mesa 按指纹逐字比，改了就认不了前移）。
 
 记住两件事：
 - 推送前先 `git pull`：CI 会往 main 提交版本前移。
@@ -36,7 +42,7 @@
    （`chat_channel.rs`、`chat-fidelity.ts` 分档），金丝雀把这家加进 `CHANNEL` 后 `--accept`，`upstream.json` 写「用上：…」。
 3. 不接：在 `upstream.json` 写「不接：原因」（如「ACP 会取代终端界面」）。只想先压掉提醒：`npm run canary -- --accept-upstream`
    以「未定」登记，之后每次报告都会在「还没定的」里列出来。
-4. 报告里「登记过、这次没探到的」= 上游撤了或改名，要赶紧核对。只列结论是「用上」的通道：「不接」的多是按更新日志登记、
+4. 报告里「登记过、这次没探到的」= 上游撤了或改名，要赶紧核对。只列结论是「用上」、且这次原生模式检查没有真跑通的通道：「不接」的多是按更新日志登记、
    `--help` 里本来就没有，不见了也不用做什么（2026-11-13，Claude 的 server 条从 11-07 起天天误报）。
 
 本机跑（尤其在本机 accept 之前）先把各家升到最新：CLI 有新版时，Qwen 这类会在干净 HOME 里启动就自更新，更新提示一重绘就把发出去的那句吞掉，
@@ -54,7 +60,8 @@
 | 旁路 | Mesa `chat_channel` 端到端：认出会话、回合状态序列（比较时不看一闪而过的 `running`）、审批形态 | `e2e_channel`（`E2E_CLEAN_HOME` + `E2E_KEEP`） |
 | 会话 | 会话文件的记录类型与字段；Mesa 解析器读出用户这句、工具调用 / 结果、回复 | 同上留下的 `transcript.jsonl` / `parsed.json` |
 | 画面 | 审批菜单认不认得出、实时预览读不读得到 | `chat-capture.py`（`CLEAN_HOME`）+ `capture-check.ts` |
-| 原生模式 | 聊天层经通道发起这一轮、在聊天里答审批、经通道停下，一个键都不往终端里敲：Codex（`turn/start` / `turn/interrupt`）、Qwen（Dual Output `submit`，没有停止）、OpenCode 1.x（`prompt_async`，发出那趟用 `E2E_RESUME` 在接回的那段里发）终端照样画出；Kimi（ACP）、Claude Code（`claude -p` 双向 stream-json）经 stdio 桥、没有终端界面，先 `cargo build --bin mesa_helper`。只进检查、不进指纹（2026-11-26，Windows 实测前只在 macOS 跑，`docs/design-chat-native-mode.md`） | `e2e_channel` 加 `E2E_NATIVE`（`native_phase`） |
+| 原生模式 | 聊天层经通道发起这一轮、在聊天里答审批、经通道停下，一个键都不往终端里敲：Codex（`turn/start` / `turn/interrupt`）、Qwen（Dual Output `submit`，没有停止）、OpenCode 1.x（`prompt_async`，发出那趟用 `E2E_RESUME` 在接回的那段里发）终端照样画出；Kimi（ACP）、Claude Code（`claude -p` 双向 stream-json）经 stdio 桥、没有终端界面，先 `cargo build --bin mesa_helper`。只进检查、不进指纹（2026-11-26，两个平台都跑，`docs/design-chat-native-mode.md`） | `e2e_channel` 加 `E2E_NATIVE`（`native_phase`） |
+| Cursor | 只走自家云端、没登录发不出对话，请求与画面不比；核对 `--help` 里 Mesa 用的参数还在、`cursor-agent acp` 答得上握手且仍收 `cursor_login`（2026-12-24 起；此前一项检查都没有，核对版本却自动前移） | `cursor_phase` |
 | Codex 提示词 | 本机 Codex 的默认提示词还取得到（Mesa 给 Codex 的 `base_instructions` 来源） | `codex_instructions_extract_real` |
 | Claude 模型别名 | `claude --help` 举的别名 Mesa 都收了（名单 `tests/fixtures/claude-model-aliases.json`）；每个别名都换得出型号 | `model_aliases_probe_real` |
 | Gemini 模型别名 | `tests/fixtures/gemini-model-aliases.json` 里每个别名都换得出型号（Gemini 帮助不列别名，新增别名靠更新日志） | `model_aliases_probe_real_gemini` |
@@ -67,16 +74,16 @@
 npm run canary
 ```
 
-- `--agents codex,qwen`：只跑这几家（默认九家；没装的跳过并写进报告）。
+- `--agents codex,qwen`：只跑这几家（默认全部；没装的跳过并写进报告）。
 - `--accept-unchanged`：检查全过、指纹和基线一样、只是版本往前走了——只把基线的核对版本往前挪。
 - `--skip-screen`：不抓屏，不需要 pyte。
 - `--out <目录>`：指定明细落点，默认系统临时目录。
 
 抓屏依赖（pyte，Windows 另加 pywinpty）缺了会自动 `pip install --target` 到 `CANARY_DEPS`，默认在系统临时目录下。
-一家约 1–3 分钟，九家合计约 15–25 分钟，另加首次编译测试的时间。
+一家约 1–3 分钟，合计约 15–25 分钟，另加首次编译测试的时间。
 
 **OpenCode 1.x / 2.x（2026-11-04）**：两版同命令名、同一个会话库，不能装在一起。金丝雀里 `opencode` 是 1.x 那份基线，`opencode2` 是 2.x 那份
-（同一个 `opencode` 命令，Mesa 里仍是 opencode，按 `--version` 大版本分开走）；装的大版本不对就当没装、跳过。CI 先装 npm `opencode-ai` 跑完九家，
+（同一个 `opencode` 命令，Mesa 里仍是 opencode，按 `--version` 大版本分开走）；装的大版本不对就当没装、跳过。CI 先装 npm `opencode-ai` 跑完其余各家，
 再换装 `@opencode/cli` 只跑 `opencode2`（macOS、Windows 都跑；Windows 的 2.x 基线 2026-11-06 在 Windows 本机建好，随包进 `cli_verified.rs` 的 `BUNDLED_EXTRA`）。
 本机装着 2.x 时只能跑 `opencode2`，要跑 `opencode` 得先换回 1.x。Mesa 认核对版本时 OpenCode 2.x 比 `opencode2` 那份（`chat-fidelity.ts baselineKey`）。
 

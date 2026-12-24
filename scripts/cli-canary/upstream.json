@@ -56,7 +56,7 @@
   "server": "用上：Mesa 自起 opencode serve --stdio --port 0 + OPENCODE_PASSWORD，TUI --server 连，/api/event 事件流与原生发话 /api/session/<id>/prompt"
  },
  "qwen": {
-  "acp": "不接：ACP 会取代终端界面（design-chat-structured-channels.md §11）",
+  "acp": "用上：原生模式（qwen --acp，2026-11-30 起，chat_channel/acp.rs）",
   "hooks": "不接：已走 Dual Output，回合、审批、边写边显示都有",
   "program-status": "不接：已走 Dual Output，回合、审批、边写边显示都有，比程序状态全（0.26.9 起探到 OSC 7501，2026-11-07 评估）",
   "server": "不接：qwen serve 是独立的本机 HTTP 守护进程（实验性），已走 Dual Output",

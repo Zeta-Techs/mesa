@@ -18,7 +18,7 @@
   python -I -X utf8 scripts/cli-canary/canary.py --accept-unchanged  # 只有版本往前走、指纹没变：把核对版本往前挪
   python -I -X utf8 scripts/cli-canary/canary.py --accept-upstream   # 上游通道雷达里没登记的线索以「未定」写进 upstream.json
   可选：--agents codex,qwen  --out <目录>  --skip-screen（不抓屏，不需要 pyte）
-退出码：0 = 没变化且检查全过；1 = 有变化或检查没过（看 <out>/report.md）；2 = 环境问题没跑起来。
+退出码：0 = 没有 Mesa 用得着的变化且检查全过；1 = 有要看的变化或检查没过（看 <out>/report.md）；2 = 环境问题没跑起来。
 不用任何真实密钥：请求只到本机假网关；临时 HOME 不拷本机配置（用户的 MCP / 插件会改工具清单，各台机器才可比）。
 """
 import argparse, json, os, re, shutil, socket, stat, subprocess, sys, tempfile, time, urllib.request
@@ -51,7 +51,7 @@ SESSION_ID = CHANNEL - PROGRAM_STATUS
 # Windows 上不接旁路的程序状态三家：抓屏留下临时 HOME，在里面找会话文件给 Mesa 解析器读（e2e_parse_kept_home），
 # 会话层与解析器照样核对（2026-11-25 前 Windows 上这三家的会话解析没人看着）
 SCREEN_SESSION = PROGRAM_STATUS - CHANNEL
-# 连不上假网关的家（Cursor 只走自家云端，临时 HOME 里也没登录）：只记版本，请求 / 画面都不比
+# 连不上假网关的家（Cursor 只走自家云端，临时 HOME 里也没登录）：请求 / 画面都不比，只做不用登录的检查（cursor_phase）
 NO_GATEWAY = {"cursor"}
 # CI 标记变量不往下传：Gemini 见 CI / GITHUB_ACTIONS 就走无头模式（「No input provided via stdin」），Ink 写的界面
 # （CodeBuddy、Qwen）在 CI 里不画动态画面、这一轮发不出去。金丝雀要模拟的是用户终端里的 CLI（2026-10-25 CI 首次跑完时实证）
@@ -607,6 +607,64 @@ def agy_models_phase(adir):
     return {"帮助里仍有 models 子命令": code == 0 and has_sub}
 
 
+def cursor_phase(adir):
+    """Cursor 只走自家云端、没登录发不出对话，但 Mesa 起它靠的两样不用登录就能查：命令行参数还在，`acp` 还答得上
+    initialize 且仍收 cursor_login 登录（2026-12-24：此前一项检查都没有，核对版本却每天自动前移）"""
+    b = bin_path("cursor")
+    _, text = run([b, "--help"], timeout=60)
+    init = acp_initialize([b, "acp"], adir)
+    auth = [m.get("id") or m.get("methodId") for m in (init or {}).get("authMethods") or [] if isinstance(m, dict)]
+    return {
+        "帮助里仍有 Mesa 用的参数": all(re.search(rf"^\s*(?:-\w, )?{f}\b", text, re.M) for f in CURSOR_FLAGS),
+        "原生：ACP 握手成功、仍收 cursor_login": "cursor_login" in auth,
+    }
+
+
+CURSOR_FLAGS = ("--plan", "--auto-review", "--force", "--resume", "--model", "--sandbox")
+
+
+def acp_initialize(cmd, adir, timeout=45):
+    """起一个 ACP 进程只问 initialize，返回 result；临时 HOME、断网、不发话。答不上来返回 None"""
+    import threading
+    home = tempfile.mkdtemp(prefix="mesa-acp-")
+    env = dict(os.environ, HOME=home, USERPROFILE=home, NO_OPEN_BROWSER="1", **OFFLINE_ENV)
+    p = subprocess.Popen(cmd, cwd=home, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         text=True, encoding="utf-8", errors="replace")
+    killer = threading.Timer(timeout, lambda: kill_tree(p))
+    killer.start()
+    seen, result = [], None
+    try:
+        p.stdin.write(json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                                  "params": {"protocolVersion": 1, "clientCapabilities": {}}}) + "\n")
+        p.stdin.flush()
+        for line in p.stdout:
+            seen.append(line)
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and d.get("id") == 1:
+                result = d.get("result")
+                break
+    except OSError as e:
+        seen.append(f"{e}\n")
+    finally:
+        killer.cancel()
+        kill_tree(p)
+        open(os.path.join(adir, "acp-initialize.log"), "w", encoding="utf-8").write("".join(seen))
+        shutil.rmtree(home, onerror=_force_rm)
+    return result
+
+
+def kill_tree(p):
+    """Windows 上 CLI 多是 .cmd 壳，只杀壳会把 node 留在后台"""
+    if PLATFORM == "win32" and p.poll() is None:
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+    if p.poll() is None:
+        p.kill()
+    p.wait()
+
+
 def probe_agent(agent, gw, out, skip_screen, deps):
     adir = os.path.join(out, agent)
     os.makedirs(adir, exist_ok=True)
@@ -641,6 +699,9 @@ def probe_agent(agent, gw, out, skip_screen, deps):
     if agent == "agy":
         log(f"[{agent}] 核对模型子命令…")
         checks.update(agy_models_phase(adir))
+    if agent == "cursor":
+        log(f"[{agent}] 核对参数与 ACP 握手…")
+        checks.update(cursor_phase(adir))
     if agent == "codex":
         log(f"[{agent}] 取本机默认提示词…")
         checks["取得到 Codex 默认提示词"] = codex_instructions_phase(adir)
@@ -652,7 +713,7 @@ def probe_agent(agent, gw, out, skip_screen, deps):
         log(f"[{agent}] 设为全局后在外面直接用…")
         checks.update(global_phase(agent, gw, adir))
     if agent in NO_GATEWAY:
-        log(f"[{agent}] 连不上假网关，只记版本")
+        log(f"[{agent}] 连不上假网关，不比请求与画面")
         fp["screen"] = None
     elif skip_screen or not deps:
         fp["screen"] = None
@@ -682,16 +743,59 @@ def probe_agent(agent, gw, out, skip_screen, deps):
 
 # ---------- 比较与报告 ----------
 
+# 判红只看 Mesa 用得着的变化（2026-12-24：此前各家改一句提示词、会话里多记一个字段都算红，60 次运行只有 3 次全绿，
+# 没人再逐条看）。下面这些只写进报告，核对版本照常前移、原指纹逐字保留：
+#   - 提示词里的小标题与标签；
+#   - 多出来的工具、会话记录类型与字段（解析器跳过不认识的；真影响读会话，「解析器读到…」几项检查会没过）；
+#   - 少掉的工具、会话记录类型与字段，而 Mesa 的代码从没提过这个名字。
+# 其余都算红：请求路径、请求体字段、请求头、后台请求、旁路、审批菜单、读出的内容块变少、会话里出现新的内容块种类
+PROMPT_TEXT = {"request.main.contextHeadings", "request.main.contextTags", "request.main.systemHeadings"}
+_mesa_source = None
+
+
+def mesa_mentions(name):
+    """Mesa 的代码（不含测试与生成文件）提没提过这个名字；驼峰名另按 Rust 字段的下划线写法找，
+    夹在函数名里也算（codex_request_user_input_questions）"""
+    global _mesa_source
+    if _mesa_source is None:
+        parts = []
+        for top, exts in (("src", (".ts", ".tsx")), (os.path.join("src-tauri", "src"), (".rs",))):
+            for d, dirs, files in os.walk(os.path.join(ROOT, top)):
+                dirs[:] = [x for x in dirs if x not in ("generated", "tests")]
+                for f in files:
+                    if f.endswith(exts) and not f.endswith("tests.rs"):
+                        with open(os.path.join(d, f), encoding="utf-8", errors="replace") as fh:
+                            parts.append(fh.read())
+        _mesa_source = "\n".join(parts)
+    names = {name, re.sub(r"(?<=[a-z0-9])([A-Z])", r"_\1", name).lower()}
+    return any(re.search(rf"(?<![A-Za-z0-9]){re.escape(n)}(?![A-Za-z0-9])", _mesa_source) for n in names)
+
+
+def matters(path, added, name):
+    """指纹 `path` 下多了 / 少了 name，Mesa 用不用得着"""
+    if path in PROMPT_TEXT:
+        return False
+    layer, _, field = path.partition(".")
+    if path == "parsed.blockKinds":
+        return not added
+    if path == "request.main.tools":
+        return not added and mesa_mentions(name)
+    if layer == "transcript" and field.rpartition(".")[2] != "blocks":
+        return not added and any(mesa_mentions(n) for n in {name, name.rpartition("/")[2]})
+    return True
+
+
 def diff(old, new, path=""):
-    """结构差异：列表按集合比（工具清单、字段名的顺序不算变化），标量直接比"""
+    """结构差异 [(要不要人看, 说明)]：列表按集合比（工具清单、字段名的顺序不算变化），标量直接比"""
     out = []
     if isinstance(old, dict) and isinstance(new, dict):
         for k in sorted(set(old) | set(new)):
             p = f"{path}.{k}" if path else k
             if k not in old:
-                out.append(f"新增 `{p}`：{json.dumps(new[k], ensure_ascii=False)[:300]}")
+                hit = matters(path, True, k) or bool(isinstance(new[k], dict) and new[k].get("blocks"))
+                out.append((hit, f"新增 `{p}`：{json.dumps(new[k], ensure_ascii=False)[:300]}"))
             elif k not in new:
-                out.append(f"消失 `{p}`（原来：{json.dumps(old[k], ensure_ascii=False)[:300]}）")
+                out.append((matters(path, False, k), f"消失 `{p}`（原来：{json.dumps(old[k], ensure_ascii=False)[:300]}）"))
             else:
                 out.extend(diff(old[k], new[k], p))
     elif isinstance(old, list) and isinstance(new, list) and all(isinstance(x, str) for x in old + new):
@@ -701,12 +805,13 @@ def diff(old, new, path=""):
             # running 是批准前后一闪而过的中间态，假网关秒回时抓不抓得到看时序（同一版本时有时无），只比审批 / 走完这些稳定信号
             add = [x for x in add if x != "running"]
             gone = [x for x in gone if x != "running"]
-        if add:
-            out.append(f"`{path}` 多了：{', '.join(add)}")
-        if gone:
-            out.append(f"`{path}` 少了：{', '.join(gone)}")
+        for names, added, word in ((add, True, "多了"), (gone, False, "少了")):
+            for hit in (True, False):
+                some = [x for x in names if matters(path, added, x) == hit]
+                if some:
+                    out.append((hit, f"`{path}` {word}：{', '.join(some)}"))
     elif old != new:
-        out.append(f"`{path}`：{json.dumps(old, ensure_ascii=False)[:200]} → {json.dumps(new, ensure_ascii=False)[:200]}")
+        out.append((True, f"`{path}`：{json.dumps(old, ensure_ascii=False)[:200]} → {json.dumps(new, ensure_ascii=False)[:200]}"))
     return out
 
 
@@ -875,8 +980,8 @@ def upstream_should_alert(conclusion, key, line):
     return True
 
 
-def upstream_report(results, accept):
-    """results：{agent: (found, news)}。返回 (报告行, 要提醒的键)：键是没登记过的线索（agent:线索），以及更新日志里提到
+def upstream_report(results, accept, proven=()):
+    """results：{agent: (found, news)}；proven：这次原生模式检查全过的家。返回 (报告行, 要提醒的键)：键是没登记过的线索（agent:线索），以及更新日志里提到
     Mesa 还没用上的通道的条目（agent:线索:条目摘要）——同一条只提醒一次由 CI 按键去重。accept 时把没登记的占位写进 upstream.json"""
     import hashlib
     known = json.load(open(UPSTREAM_PATH, encoding="utf-8")) if os.path.exists(UPSTREAM_PATH) else {}
@@ -892,6 +997,9 @@ def upstream_report(results, accept):
         # --help 里本来就没有（Claude 的 server 2026-11-07 起天天误报），不见了也不用做什么
         for key in mine:
             if not str(mine[key]).startswith("用上"):
+                continue
+            # 原生模式刚真跑过一遍就是还在：有几家的 --help 本来就不写这条通道（Claude 的 -p、Cursor 的 acp、Grok 的 agent stdio）
+            if agent in proven and "原生" in str(mine[key]):
                 continue
             if key not in found and not (key == "program-status" and PLATFORM == "win32"):
                 gone.append((agent, key, mine[key]))
@@ -936,7 +1044,7 @@ def main():
     ap.add_argument("--out")
     ap.add_argument("--accept", action="store_true", help="把这次的指纹记成新基线（检查没全过时拒绝）")
     ap.add_argument("--accept-unchanged", action="store_true",
-                    help="检查全过、指纹和基线一样、只有版本往前走时，把基线的核对版本往前挪（随包进 Mesa，见 src/cli-verified.ts）")
+                    help="检查全过、和基线比没有 Mesa 用得着的变化、只有版本往前走时，把基线的核对版本往前挪（随包进 Mesa，见 src/cli-verified.ts）")
     ap.add_argument("--skip-screen", action="store_true")
     ap.add_argument("--accept-upstream", action="store_true", help="把上游雷达里没登记的线索以「未定」写进 upstream.json")
     args = ap.parse_args()
@@ -970,6 +1078,7 @@ def main():
         report += [f"> 抓屏没跑：{why}", ""]
     bad = False
     upstream = {}
+    proven = set()
     try:
         for agent in agents:
             fp = probe_agent(agent, gw, out, args.skip_screen, deps)
@@ -982,20 +1091,27 @@ def main():
             if base and agent in SCREEN_SESSION and "transcript" not in fp:
                 base = {k: v for k, v in base.items() if k not in ("transcript", "parsed")}  # 会话取自抓屏，同上
             changes = diff({k: v for k, v in base.items() if k not in ("version", "checks")}, compare) if base else []
+            red = [c for hit, c in changes if hit]
+            minor = [c for hit, c in changes if not hit]
+            native = [v for k, v in fp["checks"].items() if k.startswith("原生：")]
+            if native and all(native):
+                proven.add(agent)
             report += [f"## {agent}", "",
                        f"- 版本：{fp['version']}（基线核对到 {base['version'] if base else '无基线'}）",
                        f"- 检查：{'全过' if not failed else '没过 —— ' + '、'.join(failed)}",
-                       f"- 与基线比：{'没有变化' if base and not changes else ('无基线，用 --accept 建立' if not base else f'{len(changes)} 处变化')}", ""]
-            report += [f"  - {c}" for c in changes]
+                       f"- 与基线比：{'无基线，用 --accept 建立' if not base else f'{len(red)} 处变化要看' if red else '没有要看的变化'}", ""]
+            report += [f"  - {c}" for c in red]
+            if minor:
+                report += ["", f"  Mesa 用不着的变化（{len(minor)} 处，只记录、不算红）：", ""] + [f"  - {c}" for c in minor]
             notes = changelog(agent, base and base.get("version"), fp["version"])
             log(f"[{agent}] 上游通道雷达…")
             upstream[agent] = upstream_phase(agent, os.path.join(out, agent), [n for n in notes if not n.startswith("（")])
             if notes:
                 report += ["", "### 更新日志里可能相关的条目", ""] + [f"  - {n}" for n in notes]
             report.append("")
-            # 指纹没变时只挪版本与检查、原指纹逐字保留：比较时不算的差异（一闪而过的 running、这次没抓屏）写进去，
+            # 没有要看的变化时只挪版本与检查、原指纹逐字保留：不算红的差异（用不着的字段、一闪而过的 running、这次没抓屏）写进去，
             # 装好的 Mesa 按指纹逐字比（cli_verified.rs），就再也前移不了（2026-11-24 Grok 1.0.92 先例）
-            record = fp if changes or not saved else {**saved, "version": fp["version"], "checks": fp["checks"]}
+            record = fp if red or not saved else {**saved, "version": fp["version"], "checks": fp["checks"]}
             if args.accept:
                 if failed:
                     report.append(f"> 没记成基线：检查没全过（{'、'.join(failed)}）"); bad = True
@@ -1005,16 +1121,18 @@ def main():
                     open(bp, "a", encoding="utf-8", newline="\n").write("\n")
                     report.append(f"> 已记成新基线：{os.path.relpath(bp, ROOT)}")
                 report.append("")
-            elif args.accept_unchanged and base and not failed and not changes and fp["version"] != base.get("version"):
+            elif not fp["checks"]:
+                report += ["> 这次一项检查都没跑，不算核对过，版本不前移", ""]
+            elif args.accept_unchanged and base and not failed and not red and fp["version"] != base.get("version"):
                 os.makedirs(os.path.dirname(bp), exist_ok=True)
                 json.dump(record, open(bp, "w", encoding="utf-8", newline="\n"), ensure_ascii=False, indent=1, sort_keys=True)
                 open(bp, "a", encoding="utf-8", newline="\n").write("\n")
-                report += [f"> 指纹没变，核对版本前移到 {fp['version']}：{os.path.relpath(bp, ROOT)}", ""]
-            elif failed or changes or not base:
+                report += [f"> 没有要看的变化，核对版本前移到 {fp['version']}：{os.path.relpath(bp, ROOT)}", ""]
+            elif failed or red or not base:
                 bad = True
     finally:
         gw.stop()
-    radar, alert = upstream_report(upstream, args.accept_upstream)
+    radar, alert = upstream_report(upstream, args.accept_upstream, proven)
     report += radar
     # CI 据此开 / 追加 issue（.github/workflows/cli-canary.yml，按键去重）：只有要提醒的才写
     if alert:
