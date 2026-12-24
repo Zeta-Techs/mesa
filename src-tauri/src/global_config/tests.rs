@@ -238,15 +238,19 @@ fn claude_patch_from_missing_file_creates_env_only() {
 }
 
 #[test]
-fn claude_patch_writes_max_context_only_when_beyond_default_assumption() {
-    // 注册表确知 >200K 的模型（kimi-k3 = 1M）：必须显式声明，否则 claude 按 200K 假设提前 compact；
+fn claude_patch_declares_window_for_every_non_claude_model() {
+    // 查不到窗口的写 20 万（Claude Code 2.1.323 起自己按 1M 算）
+    let out = pc(None, None, None, &["unknown-model".to_string()], None, None).unwrap();
+    let v: Value = serde_json::from_str(&out).unwrap();
+    assert_eq!(v["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "200000");
+    // 注册表确知的（kimi-k3 = 1M）写真实窗口；
     // AUTO_COMPACT_WINDOW 与上限同值成对写（压缩触发点跟随声明窗口）
     let out =
         pc(None, None, None, &["kimi-k3".to_string()], None, None).unwrap();
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "1048576");
     assert_eq!(v["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "1048576");
-    // ≤200K 的模型与 Claude 自家模型：不写窗口；旧版留下的 CLAUDE_CODE_ENABLE_TODO_TOOLS=1 也一并撤掉；
+    // Claude 自家模型：不写窗口；旧版留下的 CLAUDE_CODE_ENABLE_TODO_TOOLS=1 也一并撤掉；
     // 多档思考档串（low,medium,high@medium）取默认档写进顶层 effortLevel
     let out = pc(
         Some(
@@ -597,6 +601,30 @@ fn model_picked_in_the_cli_is_the_users_choice_not_drift() {
     assert!(plans_match_disk(&p, &plans));
     fs::write(&cfg, text.replace("https://relay.example.com", "https://other.example.com")).unwrap();
     assert!(!drift_files(&home, &p, key).unwrap().is_empty());
+    fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn env_keys_added_by_a_newer_mesa_are_not_drift() {
+    // 上一版设为全局的 Claude 文件没有窗口两键：不是谁改过；写了又被改成别的值才算
+    let home = tmpdir("later-keys");
+    let p = profile("claude-code");
+    let key = Some("sk-secret-abcdef");
+    let plans = plan_writes(&home, &p, key, &p.models).unwrap();
+    apply_plans("claude-code", &home.join("bk"), &home, &plans).unwrap();
+    let cfg = home.join(".claude/settings.json");
+    let mut v: Value = serde_json::from_str(&fs::read_to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(v["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"], "200000");
+    v["env"]["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] = json!("1000000");
+    fs::write(&cfg, v.to_string()).unwrap();
+    assert!(!drift_files(&home, &p, key).unwrap().is_empty());
+    for k in ["CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"] {
+        v["env"].as_object_mut().unwrap().remove(k);
+    }
+    fs::write(&cfg, v.to_string()).unwrap();
+    assert!(drift_files(&home, &p, key).unwrap().is_empty());
+    let plans = plan_writes(&home, &p, key, &p.models).unwrap();
+    assert!(plans_match_disk(&p, &plans));
     fs::remove_dir_all(&home).ok();
 }
 

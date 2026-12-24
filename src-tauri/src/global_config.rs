@@ -350,7 +350,7 @@ fn to_pretty(v: &Value) -> Result<String, String> {
 /// - 主模型写顶层 `model`、思考档写顶层 `effortLevel`（low/medium/high/xhigh；`max` 不收，只能走 env），**不写
 ///   `ANTHROPIC_MODEL` / `CLAUDE_CODE_EFFORT_LEVEL`**：env 两项优先级最高，会把用户在外面 `/model`、`/effort` 的选择
 ///   每次新会话都改回来（官方 model-config 文档优先级表）；
-/// - 窗口只在确知 >200K 时写，否则两键都撤（上一家的 1M 残留比没有更有害）。
+/// - 窗口按启动同一条规则写；这次不该写的先撤（上一家的 1M 残留比没有更有害）。
 fn patch_claude_settings(existing: Option<&str>, profile: &Profile, key: Option<&str>) -> Result<String, String> {
     let mut v = parse_json_doc(existing)?;
     let env = ensure_obj(&mut v, &["env"])?;
@@ -407,22 +407,10 @@ fn patch_claude_settings(existing: Option<&str>, profile: &Profile, key: Option<
         env.remove(&k);
     }
     for (k, val) in model_env {
-        // 窗口在这里按「确知才写」另算（见下），claude_model_env 的「用户设过就写回 200000」是给启动覆盖层的
-        if matches!(k.as_str(), "ANTHROPIC_MODEL" | "CLAUDE_CODE_MAX_CONTEXT_TOKENS" | "CLAUDE_CODE_AUTO_COMPACT_WINDOW") {
+        if k == "ANTHROPIC_MODEL" {
             continue;
         }
         env.insert(k, json!(val));
-    }
-    // claude 对不认识的第三方模型按 200K 假设；注册表确知不是 200K 的（kimi-k3 1M、128K 的模型）必须显式声明，
-    // 否则长会话提前 compact 或先撞上网关上限（与启动同一份 agents::claude_window_env）。
-    // Claude 自家模型只认权威层（用户覆盖 / 网关显式报值），不让公共能力库的 1M 估值盖掉官方压缩点
-    if let Some(ctx) = main
-        .and_then(|m| agents::claude_declared_context_for(m, profile.gateway_id.as_deref()))
-        .filter(|c| *c != agents::CLAUDE_ASSUMED_WINDOW)
-    {
-        for (k, val) in agents::claude_window_env(ctx) {
-            env.insert(k, json!(val));
-        }
     }
     // 与启动注入（agents.rs）同源：采样参数经 CLAUDE_CODE_EXTRA_BODY，输出上限经 CLAUDE_CODE_MAX_OUTPUT_TOKENS
     // （2026-11-19 真 CLI 2.1.311 + 假网关实测 settings.json env 均生效）
@@ -2807,11 +2795,30 @@ fn plans_match_disk(profile: &Profile, plans: &[PlannedWrite]) -> bool {
     }
 }
 
+/// 某一版起才写进 settings.json env 的键（按 Agent）：更早设为全局的文件里没有，不算「外部改过」
+const MESA_LATER_ENV_KEYS: &[(&str, &str)] = &[
+    ("claude-code", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"),
+    ("claude-code", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
+];
+
+fn drop_env_keys_not_on_disk(planned: &mut serde_json::Map<String, Value>, profile: &Profile, path: &Path) {
+    let Some(env) = planned.get_mut("env").and_then(Value::as_object_mut) else {
+        return;
+    };
+    let live = read_existing(path).ok().flatten().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    for (_, k) in MESA_LATER_ENV_KEYS.iter().filter(|(a, _)| *a == profile.agent) {
+        if live.as_ref().is_none_or(|v| v.pointer(&format!("/env/{k}")).is_none()) {
+            env.remove(*k);
+        }
+    }
+}
+
 /// 漂移比对用的计划：去掉用户在 CLI 里自己会改的「选择」键（规则 5「用户能改的写用户层」）。
 /// Codex 客户端 / TUI 换模型、换思考档会把顶层 `model` / `model_reasoning_effort` 写回 config.toml
 /// （2026-10-31 实测：在客户端选了 gpt-6-luna，磁盘就成了 gpt-6-luna）；Claude `/model`、`/effort` 同理写 settings.json
 /// 顶层 `model` / `effortLevel`。这是用户的选择，不算「外部改过」，「按 Mesa 重写」也不该把它改回去。
 /// 连接本身（地址、密钥、渠道、模型名单）照旧比。
+/// 新版 Mesa 才开始写、磁盘上还没有的键（MESA_LATER_ENV_KEYS）也不比：那是上一版写的文件，不是谁改过。
 fn drift_plans(profile: &Profile, plans: &[PlannedWrite]) -> Vec<PlannedWrite> {
     let keys: &[&str] = match profile.agent.as_str() {
         "codex" => &["model", "model_reasoning_effort"],
@@ -2854,6 +2861,7 @@ fn drift_plans(profile: &Profile, plans: &[PlannedWrite]) -> Vec<PlannedWrite> {
                             for k in keys {
                                 o.remove(*k);
                             }
+                            drop_env_keys_not_on_disk(o, profile, &p.path);
                         }
                         to_pretty(&v).unwrap_or_else(|_| p.content.clone())
                     }

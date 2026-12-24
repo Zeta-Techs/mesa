@@ -101,7 +101,7 @@ fn claude_fills_empty_slots_and_blocks_global_leaks() {
     assert_eq!(settings["env"]["ANTHROPIC_SMALL_FAST_MODEL"], "m2");
     // 用户全局没设子 agent 模型：不盖，保留 Claude 原生继承
     assert!(settings["env"].get("CLAUDE_CODE_SUBAGENT_MODEL").is_none());
-    // 用户全局设了（实测会把子 agent 请求带到全局模型上）：盖成这次的模型；上下文窗口写回默认 200K
+    // 用户全局设了（实测会把子 agent 请求带到全局模型上）：盖成这次的模型；全局的 1M 窗口也换成这次的
     TEST_CLAUDE_USER_KEYS.with(|k| {
         *k.borrow_mut() = vec![
             "CLAUDE_CODE_SUBAGENT_MODEL".into(),
@@ -495,8 +495,8 @@ fn read_settings_override(plan: &LaunchPlan) -> serde_json::Value {
 
 #[test]
 fn claude_plan_declares_context_over_200k() {
-    // 注册链确知 >200K（kimi-k3 = 1M 内置表）→ 成对注入 MAX_CONTEXT_TOKENS +
-    // AUTO_COMPACT_WINDOW（同值）；未知模型（兜底 128K）两个都不注入
+    // 注册链确知的窗口（kimi-k3 = 1M 内置表）→ 成对注入 MAX_CONTEXT_TOKENS + AUTO_COMPACT_WINDOW（同值）；
+    // 查不到的写 20 万：Claude Code 2.1.323 起自己按 1M 算，会话没压缩就先撞上网关上限
     let mut p = profile("claude-code", None);
     p.models = vec!["kimi-k3".into()];
     let plan = launch_plan(&p, None, Some("kimi-k3")).unwrap();
@@ -509,11 +509,19 @@ fn claude_plan_declares_context_over_200k() {
     let mut p2 = profile("claude-code", None);
     p2.models = vec!["unknown-model".into()];
     let plan2 = launch_plan(&p2, None, Some("unknown-model")).unwrap();
-    assert!(!plan2
-        .env
-        .iter()
-        .any(|(k, _)| k == "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
-            || k == "CLAUDE_CODE_AUTO_COMPACT_WINDOW"));
+    for k in ["CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"] {
+        assert!(plan2.env.contains(&(k.into(), "200000".into())), "{k}");
+    }
+    // 没点名模型时按名单第一个算（别名槽都指向它）；Claude 自家模型与没列模型的连接交回 CLI 自己的窗口
+    let window = |p: &Profile, m: Option<&str>| {
+        claude_model_env(p, m, &[])
+            .into_iter()
+            .find(|(k, _)| k == "CLAUDE_CODE_MAX_CONTEXT_TOKENS")
+            .map(|(_, v)| v)
+    };
+    assert_eq!(window(&p2, None).as_deref(), Some("200000"));
+    assert_eq!(window(&p2, Some("claude-opus-5-5")), None);
+    assert_eq!(window(&profile("claude-code", None), None), None);
     // 不再注入子 agent 覆盖
     assert!(!plan2
         .env

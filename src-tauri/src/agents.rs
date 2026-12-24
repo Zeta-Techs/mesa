@@ -147,7 +147,7 @@ fn env_preview_source(name: &str, profile: &Profile) -> &'static str {
         return "模型选择器";
     }
     if name == "CLAUDE_CODE_MAX_CONTEXT_TOKENS" || name == "CLAUDE_CODE_AUTO_COMPACT_WINDOW" {
-        return "能力声明（注册链确知窗口不是 200K 才注入）";
+        return "能力声明（非 Claude 模型的窗口；没有声明时按 20 万）";
     }
     match name {
         "ANTHROPIC_MODEL" | "CODEBUDDY_MODEL" | "KIMI_MODEL_NAME" => "默认模型",
@@ -1208,7 +1208,9 @@ pub(crate) fn claude_custom_option(profile: &Profile, fill: Option<&str>) -> Opt
     }
 }
 
-/// Claude Code 对不认识的模型 ID 假设的上下文窗口（官方 model-config「Correct the window for a gateway or custom model ID」）
+/// 查不到窗口的非 Claude 模型替 Claude Code 写的值。它自己对不认识的 ID 的假设从 2.1.323 起由 200K 改成了 1M
+/// （2026-12-24 假网关实测 2.1.358：不声明 `contextWindow` = 1000000），按 1M 等压缩会先撞上网关上限；
+/// 写回旧假设，偏小只是早一点压缩
 pub(crate) const CLAUDE_ASSUMED_WINDOW: i64 = 200_000;
 
 /// 声明上下文窗口的两个键：`CLAUDE_CODE_MAX_CONTEXT_TOKENS` 是「这个模型的真实窗口」（不以 claude- 开头、不带 [1m]
@@ -1256,8 +1258,8 @@ pub(crate) fn claude_declared_context_for(model: &str, gateway_id: Option<&str>)
 }
 
 /// - 子 agent 模型只在用户全局设了时才盖（设成这次的模型）：没设时保持 Claude 原生「继承主模型 / 按 frontmatter 选」。
-/// - 上下文窗口：确知且不是 200K 时声明（claude_window_env）；用户全局设过而这次不确知时，Claude 模型写空串交回 CLI 原生，
-///   其余未知模型写回 Claude 对未知模型的默认 200000，免得沿用全局的 1M。
+/// - 上下文窗口：非 Claude 模型一律声明（claude_window_env），查不到的写 CLAUDE_ASSUMED_WINDOW；Claude 自家模型只在
+///   权威层有值时声明，没有而用户全局设过时写空串交回 CLI 原生。没列模型 = 用 Claude 自己的别名，按 Claude 模型算。
 pub(crate) fn claude_model_env(profile: &Profile, model: Option<&str>, user_keys: &[String]) -> Vec<(String, String)> {
     let mut env = Vec::new();
     let selected = model.map(str::trim).filter(|m| !m.is_empty());
@@ -1317,25 +1319,19 @@ pub(crate) fn claude_model_env(profile: &Profile, model: Option<&str>, user_keys
         env.push(("MAX_THINKING_TOKENS".into(), "0".into()));
     }
     // 用 claude_declared_context_for：Claude 自家模型只认权威层，非 Claude 模型用声明层（估值不当声明）
-    let declared = selected.and_then(|m| {
-        claude_declared_context_for(m, profile.gateway_id.as_deref())
-    });
+    let declared = fill.and_then(|m| claude_declared_context_for(m, profile.gateway_id.as_deref()));
     match declared {
-        Some(c) if c != CLAUDE_ASSUMED_WINDOW => {
-            env.extend(claude_window_env(c));
+        Some(c) => env.extend(claude_window_env(c)),
+        None if fill.is_some_and(|m| !is_claude_model_name(m)) => {
+            env.extend(claude_window_env(CLAUDE_ASSUMED_WINDOW));
         }
-        _ if user_has("CLAUDE_CODE_MAX_CONTEXT_TOKENS") || user_has("CLAUDE_CODE_AUTO_COMPACT_WINDOW") => {
-            if selected.is_some_and(is_claude_model_name) {
-                for k in ["CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"] {
-                    if user_has(k) {
-                        env.push((k.into(), String::new()));
-                    }
+        None => {
+            for k in ["CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"] {
+                if user_has(k) {
+                    env.push((k.into(), String::new()));
                 }
-            } else {
-                env.extend(claude_window_env(declared.unwrap_or(CLAUDE_ASSUMED_WINDOW)));
             }
         }
-        _ => {}
     }
     // 非 Claude 模型关掉工具搜索（ToolSearch）：Claude Code 对第三方网关也开着，内置工具 Bash / Read / Write 照常发，
     // 另把十来个少用的工具藏到 ToolSearch 后面。glm-5.3-flash 会拿 ToolSearch 去「搜」Write / Bash，

@@ -161,7 +161,14 @@ export function ClaudeModelMapping({
                 {/* 先写长度、再放「1M」勾选（原先「1M 128K」读起来像两个数）。能力库确知不到 1M 的不给勾选——
                     只在长度未知、已经是 1M 或已声明过时出现，勾选框带可见的「1M」字样（原先每行一个光秃秃的空框） */}
                 <span className="flex items-center justify-end gap-2">
-                  <span className="w-10 text-right text-micro text-l3">
+                  <span
+                    className="w-10 text-right text-micro text-l3"
+                    title={
+                      capsLoaded && cap?.context == null && !oneM.checked
+                        ? "能力库里没有这个模型的窗口大小，对话按 20 万 token 自动压缩；知道真实大小可在网关库「能力声明」里填"
+                        : undefined
+                    }
+                  >
                     {contextLabel(cap?.context) ?? (oneM.checked ? "1M" : "未知")}
                   </span>
                   {/* 不该给勾选时用 invisible 占住同样的宽，各行对齐、读回能力时不挪位 */}

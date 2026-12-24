@@ -116,12 +116,13 @@ pub(crate) const WRITES: &[CapabilityWrite] = &[
     CapabilityWrite {
         agent: "claude-code",
         target: "env CLAUDE_CODE_MAX_CONTEXT_TOKENS",
-        site: "agents.rs apply_launch_env",
+        site: "agents.rs claude_model_env",
         capability: "context",
-        requiredness: Requiredness::Optional,
+        // 不写时 Claude 对不认识的 ID 按 1M 算（2.1.323 起，2.1.358 假网关实测），所以必须给值
+        requiredness: Requiredness::Required,
         completeness: Completeness::PerItem,
         harm: Harm::Overstating,
-        evidence: Evidence::Comment,
+        evidence: Evidence::Binary,
         _private: (),
     },
     CapabilityWrite {
@@ -129,10 +130,11 @@ pub(crate) const WRITES: &[CapabilityWrite] = &[
         target: "settings.json env.CLAUDE_CODE_MAX_CONTEXT_TOKENS",
         site: "global_config.rs patch_claude_settings",
         capability: "context",
-        requiredness: Requiredness::Optional,
+        // 不写时 Claude 对不认识的 ID 按 1M 算（2.1.323 起，2.1.358 假网关实测），所以必须给值
+        requiredness: Requiredness::Required,
         completeness: Completeness::PerItem,
         harm: Harm::Overstating,
-        evidence: Evidence::Comment,
+        evidence: Evidence::Binary,
         _private: (),
     },
     // ---- codex ----
