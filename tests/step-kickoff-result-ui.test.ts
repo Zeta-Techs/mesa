@@ -223,7 +223,7 @@ test("点「新开」之后才发现有对话在写或读取失败：说明原�
   }
 });
 
-test("采纳邀请：读取失败、步骤改名、点「稍后」都不消耗邀请，可以再点", async () => {
+test("采纳邀请：读取失败、步骤改名、点「返回」都不消耗邀请，可以再点", async () => {
   for (const backend of [{ failConfig: true }, { steps: [step("检索", "search"), step("精读新名", "notes2")] }] as Backend[]) {
     backend.invite = { ...invite };
     const t = await setup(backend);
@@ -240,10 +240,10 @@ test("采纳邀请：读取失败、步骤改名、点「稍后」都不消耗�
     await t.render(t.ui.InviteCard);
     await t.click(t.q('[data-adoption-action="kickoff"]'));
     assert.ok(t.q('[data-s07-kickoff-choice="1"]'));
-    await t.click([...t.host.querySelectorAll('[data-s07-kickoff-choice="1"] button')].find((b) => /稍后/.test(b.textContent ?? "")) as HTMLElement);
+    await t.click([...t.host.querySelectorAll('[data-s07-kickoff-choice="1"] button')].find((b) => /返回/.test(b.textContent ?? "")) as HTMLElement);
     assert.equal(t.count("resolve_adoption_invite"), 0);
     await t.click(t.q('[data-adoption-action="kickoff"]'));
-    assert.ok(t.q('[data-s07-kickoff-choice="1"]'), "点稍后以后还能再点开");
+    assert.ok(t.q('[data-s07-kickoff-choice="1"]'), "点返回以后还能再点开");
   } finally { await t.close(); }
 });
 

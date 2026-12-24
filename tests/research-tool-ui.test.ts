@@ -63,7 +63,7 @@ test("工具预检：库里没有的先拦，没启用的不拦、只把名单�
     await ui.act(async () => ui.root.render(ui.createElement(ui.Preflight,{key:"again",projectRoot:"/fixture",stepName:"分析",skills:["origin-plot"],agent:"codex",onBlocked,onPending})));
     status="available";await ui.act(async () => ui.root.render(ui.createElement(ui.Preflight,{key:"ready",projectRoot:"/fixture",stepName:"分析",skills:["origin-plot"],agent:"codex",onBlocked,onPending})));
     assert.deepEqual(pending,[]);
-    assert.equal(blocked.at(-1),false);assert.match(ui.host.textContent!,/已启用/);
+    assert.equal(blocked.at(-1),false);assert.equal(ui.host.textContent,"","都就绪时不出提示，技能芯片已经说明了");
     assert.deepEqual([...new Set(invokes)],["research_tool_preflight"]);
   } finally { await ui.close(); }
 });

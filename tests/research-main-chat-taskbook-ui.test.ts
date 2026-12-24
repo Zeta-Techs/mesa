@@ -498,7 +498,7 @@ test("【T08a · A17】S04 预览空稿零写入且不建 .ccode/drafts；播种
     await ui.act(async () => previewBtn.click());
     await ui.flush(4);
 
-    const previewModal = ui.host.querySelector("[data-task-draft-modal='preview']") as HTMLElement | null;
+    const previewModal = ui.host.ownerDocument.querySelector("[data-task-draft-modal='preview']") as HTMLElement | null;
     assert.ok(previewModal, "点击「预览任务书」应在主对话内原地打开只读预览窗");
     const previewText = previewModal!.textContent ?? "";
     assert.match(previewText, /课题主题/);
@@ -513,7 +513,7 @@ test("【T08a · A17】S04 预览空稿零写入且不建 .ccode/drafts；播种
     await ui.act(async () => closePreviewBtn.click());
     await ui.flush(2);
 
-    assert.equal(ui.host.querySelector("[data-task-draft-modal='preview']"), null);
+    assert.equal(ui.host.ownerDocument.querySelector("[data-task-draft-modal='preview']"), null);
     assert.equal(
       f0.calls.filter((c) => c.cmd === "write_task_draft").length,
       0,
@@ -561,7 +561,7 @@ test("【T08a · A17】S04 预览空稿零写入且不建 .ccode/drafts；播种
       "主对话原地讨论不得另开 discuss: 标签",
     );
     assert.match(composer.value, /\.ccode\/drafts\/lit-search\.md/);
-    assert.match(composer.value, /在主对话里继续/);
+    assert.match(composer.value, /我说开始，就给我启动卡/);
     assert.doesNotMatch(composer.value, /回 Mesa 点「开始」/);
 
     // 用户仍可在输入框继续改字并正常发送追问
@@ -645,7 +645,7 @@ test("【T08a · A17】S04 预览空稿零写入且不建 .ccode/drafts；播种
     );
     assert.equal(sha256File(existingPath), hashBefore, "已有任务书草稿磁盘内容不得被覆盖");
     const composer = ui2.host.querySelector("textarea") as HTMLTextAreaElement;
-    assert.match(composer.value, /在主对话里继续/);
+    assert.match(composer.value, /我说开始，就给我启动卡/);
   } finally {
     await ui2.cleanup();
     f0Existing.cleanup();
@@ -775,7 +775,7 @@ test("【T08a · A18】F1 右栏任务书阅读与两编辑器并发保存冲突
     await ui.flush(4);
 
     const paneEditorBox = ui.host.querySelector("[data-taskbook-editor='1']") as HTMLElement;
-    const modalEditorBox = ui.host.querySelector("[data-task-draft-modal='edit']") as HTMLElement;
+    const modalEditorBox = ui.host.ownerDocument.querySelector("[data-task-draft-modal='edit']") as HTMLElement;
     assert.ok(paneEditorBox, "窗口 A（右栏编辑器）已进入编辑态");
     assert.ok(modalEditorBox, "窗口 B（项目页内联编辑器）已进入编辑态");
 
