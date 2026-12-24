@@ -169,15 +169,8 @@ import {
   restoreFailedAcpDispatch, startEditAcpPrompt, supportsMesaQueue, supportsMesaQueueSteer, withdrawAcpPrompt,
   type AcpQueueItem, type AcpQueueOwner, type AcpQueueState,
 } from "../acp-queue";
-import {
-  checkpointSessionKey,
-  countCheckpointUserTurns,
-  isUsablePreSendCheckpoint,
-  mergeCheckpoints,
-  PRE_SEND_SNAPSHOT_BUDGET_MS,
-  shouldCaptureCheckpointForPrompt,
-  type CheckpointEntry,
-} from "../turn-checkpoints";
+import { useTurnCheckpoints } from "../use-turn-checkpoints";
+import TerminalRewind from "../components/TerminalRewind";
 import ChatSurface from "../components/ChatSurface";
 import { nativeModeAllowed, nativeRuntime } from "../chat-fidelity";
 import { shouldDeferTerminal, stripAnsiLog } from "../tab-surface";
@@ -312,6 +305,7 @@ import {
   GitFork,
   MessageSquare,
   MessagesSquare,
+  RotateCcw,
   PanelTopClose,
   Plus,
   Search,
@@ -1208,6 +1202,7 @@ export const TerminalView = memo(function TerminalView({
         ptyId: id,
         data: escapeShellPath(path, IS_WINDOWS),
       });
+      noteTypedRef.current(path);
       flashInputNote(pasteImageFeedback(path));
     } catch (reason) {
       flashInputNote(`粘贴图片失败：${String(reason)}`);
@@ -1231,6 +1226,7 @@ export const TerminalView = memo(function TerminalView({
       return; // 同一记粘贴的第二条路径，丢弃
     }
     lastPasteRef.current = { data, at: now };
+    noteTypedRef.current(`\x1b[200~${data}\x1b[201~`);
     const wrap = termRef.current?.modes.bracketedPasteMode
       ? `\x1b[200~${data}\x1b[201~`
       : data;
@@ -1547,58 +1543,26 @@ export const TerminalView = memo(function TerminalView({
     acpQueueRef.current = next; setAcpQueueState(next);
     persistBoundAcpQueue(typeof localStorage !== "undefined" ? localStorage : null, queueOwnerRef.current, next, queueDispatchedIdsRef.current, IS_WINDOWS);
   }
-  // 本对话回合工作区检查点（每发一轮前拍轻量快照，支持用户在历史用户气泡上预览差异并回退文件）
-  const [checkpoints, setCheckpoints] = useState<CheckpointEntry[]>([]);
-  const convTurnCountRef = useRef(0); convTurnCountRef.current = countCheckpointUserTurns(conv);
   const linkedSessionIdRef = useRef<string | null>(linkedSessionId); linkedSessionIdRef.current = linkedSessionId;
   useEffect(() => {
     if (linkedSessionId) queueOwnerRef.current = promoteAcpQueueBindingToSession(typeof localStorage !== "undefined" ? localStorage : null, queueOwnerRef.current, linkedSessionId, IS_WINDOWS);
-    const key = checkpointSessionKey({ sessionId: linkedSessionId, tabId });
-    if (!key) return;
-    let stale = false;
-    void invoke<CheckpointEntry[]>("checkpoint_list", { sessionKey: key })
-      .then((list) => { if (!stale && Array.isArray(list)) setCheckpoints((prev) => mergeCheckpoints(prev, list)); })
-      .catch(() => undefined);
-    return () => { stale = true; };
   }, [linkedSessionId, tabId]);
-
-  /** 发送前在 900ms 同步预算内拍摄检查点；只读讨论跳过（0ms），超时放行且迟到回执永久作废（R03） */
-  async function captureTurnCheckpoint(
-    promptText: string,
-    turnIndex: number,
-    maxWaitMs = PRE_SEND_SNAPSHOT_BUDGET_MS,
-    captureMode: "native_pre_send" | "session_segment" = "native_pre_send",
-  ) {
-    if (permission === "discuss") return;
-    const dir = cwdRef.current?.trim();
-    if (!dir || !shouldCaptureCheckpointForPrompt(promptText)) return;
-    const key = checkpointSessionKey({ sessionId: linkedSessionIdRef.current, tabId });
-    if (!key) return;
-    let timedOut = false;
-    const budgetMs = maxWaitMs > 0 ? maxWaitMs : PRE_SEND_SNAPSHOT_BUDGET_MS;
-    const task = invoke<CheckpointEntry>("checkpoint_capture", {
-      sessionKey: key,
-      turnIndex,
-      label: promptText,
-      cwd: dir,
-      budgetMs,
-      captureMode: maxWaitMs <= 0 ? "after_send" : captureMode,
-    })
-      .then((entry) => {
-        if (timedOut) return null;
-        if (entry && isUsablePreSendCheckpoint(entry)) setCheckpoints((prev) => mergeCheckpoints(prev, [entry]));
-        return entry;
-      })
-      .catch(() => null);
-    if (maxWaitMs <= 0) {
-      void task;
-      return;
-    }
-    await Promise.race<CheckpointEntry | null>([
-      task,
-      new Promise<null>((resolve) => setTimeout(() => { timedOut = true; resolve(null); }, maxWaitMs + 50)),
-    ]);
-  }
+  // 每句话发出前的工作区快照（use-turn-checkpoints.ts）：经 Mesa 发的发前拍，终端里直接打字的按回车那一刻拍
+  const {
+    checkpoints,
+    turnCountRef: convTurnCountRef,
+    capture: captureTurnCheckpoint,
+    noteInputRef: noteTypedRef,
+  } = useTurnCheckpoints({
+    tabId,
+    sessionId: linkedSessionId,
+    conv,
+    readOnly: permission === "discuss",
+    cwd: () => cwdRef.current,
+    canType: () => ptyKindRef.current === "agent",
+    menuOpen: () => Boolean(menuPromptRef.current || trustPromptRef.current || tuiNoticeRef.current || channelRef.current?.turn?.status === "awaiting_approval"),
+    enter: submitCsiU ? KIMI_CSI_U_ENTER : "\r",
+  });
   const lastSendAtRef = useRef(0);
   const olderRef = useRef<ChatMessageDto[]>(initPreview?.older ?? []);
   const latestWindowRef = useRef<ChatMessageDto[]>(initPreview?.latest ?? []);
@@ -2221,6 +2185,7 @@ export const TerminalView = memo(function TerminalView({
   const [advancedLaunchOpen, setAdvancedLaunchOpen] = useState(!!presetPrompt);
   advancedLaunchOpenRef.current = advancedLaunchOpen;
   const [launchInfoOpen, setLaunchInfoOpen] = useState(false);
+  const [rewindOpen, setRewindOpen] = useState(false);
   // 向上弹出菜单的锚点与动态限高：固定 224px 在锚点上方空间不足时会顶出屏幕
   const insertAnchor = useRef<HTMLSpanElement>(null);
   const [insertMenuMaxH, setInsertMenuMaxH] = useState(224);
@@ -4601,6 +4566,7 @@ export const TerminalView = memo(function TerminalView({
       if (!text) return;
       const id = ptyIdRef.current;
       if (id) {
+        noteTypedRef.current(text);
         writeInteractivePty(id, text, `已写入 ${paths.length} 个路径`);
       } else {
         flashInputNote("终端未启动，无法写入路径");
@@ -4661,6 +4627,7 @@ export const TerminalView = memo(function TerminalView({
         printableEcho = echo.guard;
         if (echo.swallow) return;
         markInteraction();
+        noteTypedRef.current(data);
         if (ptyInputLooksLikeSubmit(data, KIMI_CSI_U_ENTER)) armPtyWorking();
         else if (data === "\x1b") settleAfterEsc();
         const id = ptyIdRef.current;
@@ -7599,7 +7566,7 @@ export const TerminalView = memo(function TerminalView({
     const turnIndex = convTurnCountRef.current;
     armPtyWorking();
     const shown = showOptimisticUserMessage(item.text, false);
-    await captureTurnCheckpoint(item.text, turnIndex, PRE_SEND_SNAPSHOT_BUDGET_MS, "native_pre_send");
+    await captureTurnCheckpoint(item.text, turnIndex);
     const result = await sendViaChannel(item.text);
     if (result.error) {
       disarmPtyWorking();
@@ -7789,7 +7756,7 @@ export const TerminalView = memo(function TerminalView({
       // 气泡先出、再往终端里写（要等 CLI 能收键、多行正文还要等 0.65 秒才按提交）：输入框一清空，这句就在对话里了，
       // 不留一段「哪儿都看不见」的空当（2026-10-25 用户：发送不够丝滑）。没写进去再撤掉
       const shown = showOptimisticUserMessage(message, queued);
-      await captureTurnCheckpoint(message, turnIndex, PRE_SEND_SNAPSHOT_BUDGET_MS, channelOwnsSend(message) ? "native_pre_send" : "session_segment");
+      await captureTurnCheckpoint(message, turnIndex, channelOwnsSend(message) ? "native_pre_send" : "session_segment");
       if (/^[/!]\S/.test(message)) {
         slashBaselineRef.current.set(shown, screenLines());
         slashMenuOwnerRef.current = { sent: shown, at: Date.now() };
@@ -7807,8 +7774,9 @@ export const TerminalView = memo(function TerminalView({
       return result;
     }
 
-    // 冷启动 / 恢复会话：CLI 进程拉起与首轮握手本身需 1~2 秒，检查点与 launch 并行执行，0ms 额外阻塞气泡上屏与建 Run
-    void captureTurnCheckpoint(message, convTurnCountRef.current, 0, channelOwnsSend(message) ? "native_pre_send" : "session_segment");
+    // 冷启动 / 恢复会话：与 launch 并行拍，不耽误气泡上屏与建 Run。900 毫秒内拍好才算数，而 CLI 拉起加首轮握手要一两秒，
+    // 这份一定早于它动文件，照样能退回
+    void captureTurnCheckpoint(message, convTurnCountRef.current, channelOwnsSend(message) ? "native_pre_send" : "session_segment");
     // Agent 已回落 shell（或纯协议原生无 xterm 态干净退出）：沿用最后会话，发送前核对断线未知状态与待发单次下一轮补充说明（R14）
     if (!running && (shellActive || exited) && lastResumeRef.current) {
       const resumeRunId = runIdRef.current ?? runId ?? initialRunId ?? null;
@@ -8175,6 +8143,7 @@ export const TerminalView = memo(function TerminalView({
     confirmRelay: async () => ({ error: "终端尚未准备好" }),
     restartWritable: async () => ({ error: "这段对话不是可写分叉" }),
     writePty: () => {},
+    noteTyped: () => {},
     writeCommand: () => {},
     noteUserTurn: () => {},
     loadOlderConversation: async () => {},
@@ -8253,7 +8222,9 @@ export const TerminalView = memo(function TerminalView({
       } else if (data === "y" || data === "n") armPtyWorking();
       const id = ptyIdRef.current;
       if (id) writeInteractivePty(id, data);
+      if (data.startsWith("\x1b[200~")) noteTypedRef.current(data);
     },
+    noteTyped: (data) => noteTypedRef.current(data),
     writeCommand: (cmd) => {
       const id = ptyIdRef.current;
       if (!id) return;
@@ -8317,6 +8288,7 @@ export const TerminalView = memo(function TerminalView({
       confirmRelay: (msg, handoff) => actionsRef.current.confirmRelay(msg, handoff),
       restartWritable: () => actionsRef.current.restartWritable(),
       writePty: (data) => actionsRef.current.writePty(data),
+      noteTyped: (data) => actionsRef.current.noteTyped(data),
       writeCommand: (cmd) => actionsRef.current.writeCommand(cmd),
       noteUserTurn: () => actionsRef.current.noteUserTurn(),
       loadOlderConversation: (settle) => actionsRef.current.loadOlderConversation(settle),
@@ -8400,6 +8372,12 @@ export const TerminalView = memo(function TerminalView({
                 },
               ]
             : []),
+          {
+            icon: RotateCcw,
+            label: "回退到某一步…",
+            title: "选一句提问，把文件恢复到发出它之前；对话不动",
+            onSelect: () => setRewindOpen(true),
+          },
           {
             icon: MessagesSquare,
             label: "在对话页回放",
@@ -9393,6 +9371,17 @@ export const TerminalView = memo(function TerminalView({
           y={terminalActionMenu.y}
           onClose={() => setTerminalActionMenu(null)}
           items={terminalMenuItems}
+        />
+      )}
+      {rewindOpen && (
+        <TerminalRewind
+          messages={conv}
+          checkpoints={checkpoints}
+          paginated={convCursor != null}
+          generating={attention === "working"}
+          onInsertText={(text) => onConversationInsert?.(tabId, text, { send: false })}
+          onClose={() => setRewindOpen(false)}
+          onNotice={flashInputNote}
         />
       )}
       {termPickView !== null && (

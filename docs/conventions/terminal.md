@@ -380,6 +380,10 @@
   （每会话上限 30 个，绝不碰 CLI 会话目录与项目内 `.git/index` / `HEAD` / `stash`）：`cwd` 恰为 Git 根时用私有临时 `GIT_INDEX_FILE` +
   `git write-tree` / `checkout-index -f --stdin -z`，非 Git 目录或父仓库子目录走 SHA-256 文件快照（≤ 5 MB/文件、≤ 500 文件 / 50 MB、拒符号链接与穿越）；
   用户气泡悬停 **回退到此步** 先经 `checkpoint_preview` 展示全部恢复/找回/删除清单，生成中禁回退，确认后执行 `checkpoint_restore` 并可选带回原提问。
+  **终端里直接打字发送也拍（2026-12-25）**：原先只有聊天输入框发的才留快照，终端里发的那几轮没得退。`terminal-submit.ts` 按写进 PTY 的字节
+  跟一行「有没有打过字」，见到这家的提交键且没有菜单挂着就算发出一句，`use-turn-checkpoints.ts` 当场拍一份（`captureMode = "terminal_typed"`，不挡按键）。
+  认不出原文，对回提问靠时间：快照早于会话文件里那句不超过 5 秒、晚不超过 2.5 秒，取最近的（`typedCheckpointAt`）。
+  终端 `⋯` 的 **回退到某一步…**（`TerminalRewind.tsx`）先选提问，再进同一个 `CheckpointRewindDialog`；只恢复文件。
   ②**乐观消息放回位置**（`placePendingUsers`，chat-handoff.ts）：排队中的接末尾；其余插在「发送那一刻还没有的第一条回复」前
   （`pendingAssistantKeysRef`）。原口径插在整页第一条回复前，长对话里刚发的那句会跳到页顶。
   **认「已落盘」不逐字比（2026-10-21）**：`userTextRecorded` 包含即算，再去空白与 BMP 外字符宽松比（Windows 上 Codex 吞 emoji，

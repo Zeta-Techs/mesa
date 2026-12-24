@@ -12,6 +12,7 @@ import {
   isUsablePreSendCheckpoint,
   mergeCheckpoints,
   PRE_SEND_SNAPSHOT_BUDGET_MS,
+  rewindTurns,
   shouldCaptureCheckpointForPrompt,
   userTurnIndexMap,
   type CheckpointEntry,
@@ -118,6 +119,36 @@ test("checkpointActionMeta 与 formatRestoreSummary 输出中文文案", () => {
   assert.equal(checkpointActionMeta("delete").label, "删除新增");
   assert.equal(formatRestoreSummary({ restored: 2, deleted: 1 }), "已恢复 2 个文件，删除 1 个新增文件");
   assert.equal(formatRestoreSummary({ restored: 0, deleted: 0 }), "工作区文件已是该检查点状态");
+});
+
+test("终端里打字发出的：按时间对到那句提问，回合中途多留的不会被当成基线", () => {
+  const t0 = Date.parse("2026-12-25T01:00:00.000Z");
+  const typed = (id: string, turnIndex: number, at: number) =>
+    cp({ id, turnIndex, label: "在终端里发出的一句", captureMode: "terminal_typed", createdAtMs: t0 + at });
+  const at = (ms: number) => new Date(t0 + ms).toISOString();
+  const list = [typed("first", 0, 400), typed("stray", 1, 30_000), typed("second", 1, 60_300)];
+  assert.equal(checkpointForUserTurn(list, 0, "改一下摘要", false, at(0))?.id, "first");
+  assert.equal(checkpointForUserTurn(list, 1, "再改结论", false, at(60_000))?.id, "second");
+  // 分页裁剪过的历史也认得：不看序号
+  assert.equal(checkpointForUserTurn(list, 0, "再改结论", true, at(60_000))?.id, "second");
+  // 时间对不上（在别的终端里发的）就没有
+  assert.equal(checkpointForUserTurn(list, 1, "别处发的", false, at(45_000)), null);
+  // 记录不带时间的家：同一轮里最早那份
+  assert.equal(checkpointForUserTurn(list, 1, "再改结论", false, null)?.id, "stray");
+  // 从 Mesa 发出的那份优先
+  const sent = cp({ id: "sent", turnIndex: 1, label: "再改结论", captureMode: "native_pre_send", createdAtMs: t0 + 59_000 });
+  assert.equal(checkpointForUserTurn([...list, sent], 1, "再改结论", false, at(60_000))?.id, "sent");
+});
+
+test("终端里选要回退的提问：只列有快照的，最新在前", () => {
+  const t0 = Date.parse("2026-12-25T01:00:00.000Z");
+  const said = (text: string, ms: number): ChatMessageDto => ({ ...userMsg(text), timestamp: new Date(t0 + ms).toISOString() });
+  const messages = [said("第一句", 0), assistantMsg("好"), said("没留上的", 60_000), assistantMsg("好"), said("第三句", 120_000)];
+  const typed = (id: string, ms: number) => cp({ id, turnIndex: 0, label: "", captureMode: "terminal_typed", createdAtMs: t0 + ms });
+  assert.deepEqual(
+    rewindTurns(messages, [typed("a", 300), typed("c", 120_500)], false).map((t) => [t.text, t.checkpoint.id]),
+    [["第三句", "c"], ["第一句", "a"]],
+  );
 });
 
 test("R03：超时作废的快照标记（snapshotBeforeSend=false）不作为可回退基线，预算常量在 800ms–1s 内", () => {

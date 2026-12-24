@@ -2394,6 +2394,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           ptyId: s.ptyId,
           data,
         });
+        tabActionsRef.current.get(tabId)?.noteTyped(data);
         return null;
       } catch (reason) {
         return `终端输入失败：${String(reason)}`;

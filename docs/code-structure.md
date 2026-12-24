@@ -299,6 +299,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   挂在已完成并修改过文件的助手回答下方，默认折叠成「本轮改动 · N 个文件 +X −Y」，展开支持逐文件 diff、跳转预览/改动面板以及对任意差异行写行内批注并一键带入输入框
   components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗与状态控制器（useCheckpointRewind，2026-11-30 / R03；2026-12-24 起可勾「对话一起退回」，tests/conversation-rewind-ui.test.ts）：
                              #   展示带磁盘文件指纹的 checkpoint_preview 差异文件清单（支持按文件勾选恢复子集）、绑定预览凭据提交回退并在外部编辑导致预览过期时拦截提示「重新预览最新差异」、展示回退前可恢复备份回执与部分失败明细，并可选同时把原提问放回输入框修改
+  components/TerminalRewind.tsx # 终端 ⋯「回退到某一步…」（2026-12-25，tests/terminal-rewind-ui.test.ts）：列出有快照的提问，选一句进 CheckpointRewindDialog，只恢复文件
   components/ImageModelMark.tsx # 聊天出图模式里出图模型的标识：vendorForModel 认得出画 VendorIcon，认不出 / 没选画 Lucide Palette（不用图片图标，
                              #   放「+」旁像附件）；胶囊、「+」菜单「画图」、消息上方「出图 · 模型」三处共用；尺寸只收 12/13/14（Tailwind 类名写死）
   components/ImageModelPicker.tsx # 出图模型选择浮层：搜索 → 最近用过 → 推荐（各家最新）→ 按家族折叠；下方放不下翻到上方；
@@ -1093,7 +1094,9 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
   inline-review.ts           # 文件改动与方案行内批注纯逻辑（2026-11-30，tests/turn-diff.test.ts）：
                              # Markdown 方案按标题/段落拆分与多条批注结构化格式化回传
   turn-checkpoints.ts        # 聊天回合工作区检查点纯逻辑与 DTO 类型（2026-11-30，tests/turn-checkpoints.test.ts）：
-                             # 会话键推导、用户回合序号映射、分页兜底匹配、清单去重合并与回退动作/摘要文案
+                             # 会话键推导、用户回合序号映射、分页兜底匹配、清单去重合并与回退动作/摘要文案；typedCheckpointAt 按时间把终端里发的快照对回提问
+  use-turn-checkpoints.ts    # 一个标签的回合快照 Hook（2026-12-25 自 TerminalView 抽出）：聊天发送、启动首句与终端里直接发送三处拍摄、读清单
+  terminal-submit.ts         # 从写进 PTY 的字节认「在终端里发出了一句」（2026-12-25，tests/terminal-submit.test.ts）：跟一行有没有字、括号粘贴、各家提交键、菜单挂着不算
   chat-cite.ts               # 聊天回复里的 [@key] 引用段（与 citation.rs extract_cite_keys 同口径）、胶囊字样 citeLabel、带五档证据深度与待核对原因的 citeTipText、cite_lookup 30 秒缓存
   evidence-provenance.ts     # 来源证据五档深度分级（仅题录 / 仅摘要 / 全文 / 已定位段落 / 人工已核实）、查看位置返回栈（EvidenceJumpReturnStack，影响卡查看来源后返回原位置用，V27A）、同名 PDF / 换版 / 页码越界缺页 / 仅摘要支撑具体数值的「待核对」判定及新材料零自动改写已交付稿件守卫（R27 / V27B；tests/chat-cite.test.ts）
   chat-inline-refs.ts        # 回复上屏后的就地加工：文件路径 → .md-file-link（existing_files 核实、15 秒缓存）、引用键 → .md-cite-item

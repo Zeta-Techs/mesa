@@ -8,7 +8,8 @@ import type { ChatMessageDto } from "./types.ts";
 /** M1a（R03）：发送前同步快照等待预算（800ms–1s 折中取 900ms） */
 export const PRE_SEND_SNAPSHOT_BUDGET_MS = 900;
 
-export type CheckpointCaptureMode = "native_pre_send" | "session_segment" | "timeout_discarded";
+/** terminal_typed = 在终端里直接按回车发出的：不知道原话，按时间对到会话记录里那句提问（typedCheckpointAt） */
+export type CheckpointCaptureMode = "native_pre_send" | "session_segment" | "terminal_typed" | "timeout_discarded";
 
 export interface CheckpointEntry {
   id: string;
@@ -119,17 +120,20 @@ function normalizeLabel(text: string): string {
 /**
  * 为指定用户气泡匹配最合适的检查点：
  * - 完整历史（`paginated = false`）：按 `turnIndex` 精确匹配，多条同序号取最新一条；
- * - 分页裁剪历史（`paginated = true`）：下标不再从 0 起算，仅在 label 唯一命中时匹配，避免错位。
+ * - 分页裁剪历史（`paginated = true`）：下标不再从 0 起算，仅在 label 唯一命中时匹配，避免错位；
+ * - 都没有时，看是不是在终端里直接打字发出的（按这句的时间 `at` 找）。
  */
 export function checkpointForUserTurn(
   checkpoints: readonly CheckpointEntry[] | null | undefined,
   turnIndex: number | undefined,
   userText: string,
   paginated = false,
+  at: string | null = null,
 ): CheckpointEntry | null {
   if (!checkpoints || checkpoints.length === 0) return null;
-  const usable = checkpoints.filter(isUsablePreSendCheckpoint);
-  if (usable.length === 0) return null;
+  const typed = () => typedCheckpointAt(checkpoints, at, paginated ? undefined : turnIndex);
+  const usable = checkpoints.filter((cp) => cp.captureMode !== "terminal_typed" && isUsablePreSendCheckpoint(cp));
+  if (usable.length === 0) return typed();
   if (!paginated && turnIndex !== undefined && turnIndex >= 0) {
     let best: CheckpointEntry | null = null;
     for (const cp of usable) {
@@ -139,10 +143,64 @@ export function checkpointForUserTurn(
     if (best) return best;
   }
   const needle = normalizeLabel(userText);
-  if (!needle) return null;
+  if (!needle) return typed();
   const matches = usable.filter((cp) => cp.label && cp.label === needle);
   if (matches.length === 1) return matches[0];
-  return null;
+  return matches.length === 0 ? typed() : null;
+}
+
+/** CLI 记这句的时间与按回车时那份快照完成的时间差：早于这句最多 5 秒，晚于最多 2.5 秒（快照自己最多用 0.9 秒，有的家只记到秒） */
+const TYPED_BEFORE_MS = 5000;
+const TYPED_AFTER_MS = 2500;
+
+/**
+ * 终端里直接打字发出的那句对应哪份快照。按时间认、不按序号：选菜单、补全列表里的回车偶尔也会留一份，
+ * 会话记录落盘又比回车晚一两秒，按序号会把一轮中途的状态当成这一轮之前。
+ * 这句没带时间的家（Cursor）取同序号里最早的一份。
+ */
+function typedCheckpointAt(
+  checkpoints: readonly CheckpointEntry[],
+  at: string | null,
+  turnIndex: number | undefined,
+): CheckpointEntry | null {
+  const typed = checkpoints.filter((cp) => cp.captureMode === "terminal_typed" && isUsablePreSendCheckpoint(cp));
+  const said = at ? Date.parse(at) : Number.NaN;
+  if (Number.isNaN(said)) {
+    const same = typed.filter((cp) => turnIndex !== undefined && cp.turnIndex === turnIndex);
+    return same.reduce<CheckpointEntry | null>((a, b) => (!a || b.createdAtMs < a.createdAtMs ? b : a), null);
+  }
+  let best: CheckpointEntry | null = null;
+  for (const cp of typed) {
+    const late = cp.createdAtMs - said;
+    if (late < -TYPED_BEFORE_MS || late > TYPED_AFTER_MS) continue;
+    if (!best || Math.abs(late) < Math.abs(best.createdAtMs - said)) best = cp;
+  }
+  return best;
+}
+
+/** 终端里「回退到某一步」的一行 */
+export interface RewindTurn {
+  checkpoint: CheckpointEntry;
+  text: string;
+  message: ChatMessageDto;
+}
+
+/** 有快照可退的提问，最新的在前 */
+export function rewindTurns(
+  messages: readonly ChatMessageDto[],
+  checkpoints: readonly CheckpointEntry[],
+  paginated: boolean,
+): RewindTurn[] {
+  const turns = userTurnIndexMap(messages);
+  const out: RewindTurn[] = [];
+  messages.forEach((message, i) => {
+    const turn = turns.get(i);
+    if (turn === undefined) return;
+    const text = message.blocks.filter((b) => b.kind === "text").map((b) => b.text).join("\n").trim();
+    const checkpoint = checkpointForUserTurn(checkpoints, turn, text, paginated, message.timestamp);
+    if (checkpoint) out.push({ checkpoint, text, message });
+  });
+  return out.reverse();
 }
 
 /** 合并后端读回的会话检查点与本标签早期捕获的检查点（按 id 去重，按时间升序） */
