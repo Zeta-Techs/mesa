@@ -1259,7 +1259,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   components/ContextDetails.tsx # 上下文卡的延迟加载行与逐项明细（一次展开一类）
   components/ChatContextRing.tsx # 聊天输入框里的上下文圆环：把标签状态、旁路快照、还没启动时选的连接拼成 ContextRing 的参数
   components/SessionOptions.tsx # 模型菜单底部「这段对话的选项」：开关或下拉，改不成说明原因（tests/session-options-ui.test.ts）
-  components/LiveMcpStatus.tsx # 「＋」菜单里这段对话的 MCP 连接状态与重连；打开菜单时问一次，问不到不显示（tests/session-options-ui.test.ts）
+  components/LiveMcpStatus.tsx # 「＋」菜单里这段对话的 MCP 连接状态、重连与登录（登录后隔 3 秒看一次，最多 3 分钟）；打开菜单时问一次，问不到不显示（tests/session-options-ui.test.ts）
   components/GoalBar.tsx     # 输入框上方的目标条：状态、用量、暂停 / 继续 / 清除（tests/goal-bar-ui.test.ts）
   components/ContextRing.tsx # 上下文用量圆环：模型芯片左边（状态栏在时由聊天底栏展示，14px MicroRing；7 家有逐轮用量的 CLI 常显 0% 起，Grok/CodeBuddy/Cursor 不占位；模型窗口未知时以 token 读数触发）与终端底栏右区共用；接入输入框 onMeterPreview 时改为「悬停在输入框上方光学刻度尺实时点亮读数、点击才展开完整详情浮层」（终端底栏等未接输入框处保留悬停直出浮层），全 7 家零等待秒出纯本地估算分类色条、缓存复用/本步新增拆解与压缩次数，Antigravity 同步秒读本地子智能体库，Claude/Qwen 在继续/运行会话空闲后静默校准一次 `/context` 并由 projectCalibratedBreakdown 跨轮实时投射（历史预览不起进程、无手动校准按钮）
   components/ChatQuotaRing.tsx # 聊天底栏「订阅余量 / 网关余额」静默单环（紧挨上下文圆环右侧、模型芯片左侧，不画竖线）：14px MicroRing + 窗口标签（5h / 7d）+ 最紧窗口**剩余**百分比（2026-12-03 起写剩余；2026-12-04 起预付钱包与限额密钥统一走 MicroRing + 余额，比例由 chat-quota.ts walletRingRemainPct 计算）；接入输入框 onMeterPreview 时改为「悬停在输入框上方光学刻度尺实时点亮读数、点击才展开 .ccode-float-surface 详情卡」（顶栏「X 用量」+ 更新时间、右侧套餐档位与刷新；每窗「N 限额 …… 剩余积分」+ 40 格剩余刻度条 QuotaTicks +「剩余 N% …… planResetClock 短重置时刻」）；复用 store.planQuotaRows / walletBalanceRows 与本地快照秒出，并导出 ensurePlanQuotaFresh / ensureWalletBalanceFresh / fetchPlanQuota / fetchWalletBalance / QuotaTicks 供侧栏各家用量条共用
@@ -1905,8 +1905,9 @@ src-tauri/src/
   chat_channel/ask.rs        # 弹问与提问（2026-12-24）：各家「请用户选一项 / 填点东西」的请求（Claude elicitation、ACP elicitation/create、Grok 两个扩展方法、Codex MCP 弹问、OpenCode question、CodeBuddy 藏在审批里的 AskUserQuestion、Cursor ask_question）→ 同一种提问表单，答案按各家形状回；open / withdraw / cancel_all / try_reply，解析与回包是纯函数（单测样本取自实测）
   chat_channel/dto.rs        # 聊天层快照的全部数据结构（前端 src/chat-channel.ts 同形；2026-12-24 自 chat_channel.rs 拆出）
   chat_channel/extras.rs     # 各家原生通道多给的状态（2026-12-24）：后台任务真实状态与单独停止（命令 chat_channel_stop_task）、过载重试与压缩过程的说法；各家通知 → ExtrasPatch 都是纯函数，Qwen / Codex 不通知的由 poll_tasks 问
-  chat_channel/session_options.rs # CLI 自己给的会话选项（2026-12-24）：ACP configOptions 与 Claude 输出风格 → SessionOptionDto，改动走 session/set_config_option 或 apply_flag_settings；CodeBuddy 模型的积分倍率也在这里取（命令 chat_channel_set_option）
-  chat_channel/mcp_live.rs   # 这段对话里 MCP 的真实连接与重连（2026-12-24）：直接问正在跑的 CLI，五家回包转成 LiveMcpDto；不接对话内开关（命令 chat_channel_mcp_status / chat_channel_mcp_reconnect）
+  chat_channel/session_options.rs # CLI 自己给的会话选项（2026-12-24）：ACP configOptions 与 Claude 输出风格、Claude 与 Codex 的快速模式 → SessionOptionDto，改动走 session/set_config_option 或 apply_flag_settings；CodeBuddy 模型的积分倍率也在这里取（命令 chat_channel_set_option）
+  chat_channel/mcp_live.rs   # 这段对话里 MCP 的真实连接与重连（2026-12-24）：直接问正在跑的 CLI，五家回包转成 LiveMcpDto；不接对话内开关（命令 chat_channel_mcp_status / chat_channel_mcp_reconnect）；登录三家（chat_channel_mcp_login，只放行 http/https 网址）
+  chat_channel/native_commands.rs # Codex 与 OpenCode 1.x 原生模式的斜杠命令、`!` 命令、思考档与快速模式（2026-12-24）：对话开好后问一次技能 / 命令 / 模型目录；前端按 isChannelCommand 决定走接口还是进终端
   chat_channel/goal.rs       # CLI 自己的目标与 Codex 代码审查（2026-12-24）：Codex thread/goal/*、Qwen goal 控制接口 → GoalDto；拦下 Codex 的 /goal、/review；停止时一并暂停（命令 chat_channel_goal）
   chat_channel/steer.rs      # ACP 家生成中插话（2026-12-24）：Kimi / Grok 扩展方法、CodeBuddy 同轮再发一次、Qwen 每步来取；没赶上的在这一轮结束后补发
   chat_channel/rewind.rs     # 连对话一起退回到某一句（2026-12-24）：五家接口各不相同，文件一律不动；Claude 只能从最后一句往回逐句退（命令 chat_channel_rewind）

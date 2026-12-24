@@ -1401,6 +1401,7 @@ pub fn run() {
             chat_channel::session_options::chat_channel_set_option,
             chat_channel::mcp_live::chat_channel_mcp_status,
             chat_channel::mcp_live::chat_channel_mcp_reconnect,
+            chat_channel::mcp_live::chat_channel_mcp_login,
             auto_compact::auto_compact_state,
             auto_compact::auto_compact_set,
             ai::ai_prompt,
