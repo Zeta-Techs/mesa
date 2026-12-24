@@ -69,8 +69,21 @@ pub(super) fn flush_leftover(ch: &Channel, stopped: bool) {
     if left.is_empty() {
         return;
     }
-    if stopped || acp::send(ch, &left).is_err() {
-        let short: String = left.chars().take(60).collect();
-        feed(ch, vec![ChannelEvent::Notice(format!("这句没来得及插进去，没有发出：{short}"))]);
+    if stopped {
+        say_unsent(ch, &left);
+    } else {
+        send_next(ch, &left);
     }
+}
+
+/// 这一轮刚结束，把攒下的话当下一句发出去；发不出去就说一声
+pub(super) fn send_next(ch: &Channel, text: &str) {
+    if acp::send(ch, text).is_err() {
+        say_unsent(ch, text);
+    }
+}
+
+fn say_unsent(ch: &Channel, text: &str) {
+    let short: String = text.chars().take(60).collect();
+    feed(ch, vec![ChannelEvent::Notice(format!("这句没来得及插进去，没有发出：{short}"))]);
 }

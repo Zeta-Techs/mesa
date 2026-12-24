@@ -100,7 +100,7 @@ import {
   chatStatusParts,
 } from "../chat-status";
 import { confirmChoices } from "../chat-reply";
-import { decisionShowsNumbers, type ChatDecision } from "./ChatDecisionCard";
+import { decisionShowsNumbers, type ChatDecision, type DecisionOption } from "./ChatDecisionCard";
 import { useCliNewer } from "../cli-verified";
 import { connIssueDecision, grokLoginDecision, replyEndsWithQuestion } from "../chat-decision";
 import { cwdChipLabel } from "../terminal-welcome";
@@ -119,7 +119,7 @@ import {
 import type { AskAction } from "../tui-ask";
 import { applyNativeAsk, initialNativeAsk, nativeAskForm, parseNativeQuestions, type NativeAskState } from "../native-ask";
 import { classifierBillingNotice, classifierNoticeText, setClassifierNoticeAutoSkip } from "../cli-notices";
-import { isPlanMenu, latestPlanText, planCardChoices, planChoice, planFeedbackText, planMenuTitle } from "../plan-approval";
+import { isPlanMenu, latestPlanText, nativePlanChoices, planCardChoices, planChoice, planFeedbackText, planMenuTitle, type NativePlanChoice } from "../plan-approval";
 import { supportsConversationRewind,
   channelContextUsage,
   channelDeliversLiveText,
@@ -1342,36 +1342,8 @@ export default function ChatSurface({
             fromScreen: false,
             path: channelApproval?.path ? (channelApproval.path.split(/[\\/]/).pop() ?? channelApproval.path) : null,
             cwd,
-            go: planStartBlocked
-              ? []
-              : [
-                  {
-                    label: "按方案开工（帮我批准）",
-                    description: "日常操作自动放行，有风险才问你",
-                    primary: true,
-                    receipt: "已开工，日常操作自动放行",
-                    onClick: () =>
-                      Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
-                        if (ok === false) return false;
-                        onPlanLeft?.("auto");
-                        onInlinePermission?.("auto");
-                        return true;
-                      }),
-                  },
-                  {
-                    label: "按方案开工（每次问我）",
-                    description: "改文件、跑命令前都先问你",
-                    primary: false,
-                    receipt: "已开工，改文件、跑命令前会先问你",
-                    onClick: () =>
-                      Promise.resolve(onChannelReply?.(nativePlanId, "allow")).then((ok) => {
-                        if (ok === false) return false;
-                        onPlanLeft?.("ask");
-                        return true;
-                      }),
-                  },
-                ],
-            others: [],
+            go: nativePlan.go.map(nativePlanOption),
+            others: nativePlan.others.map(nativePlanOption),
             onRevise: (feedback: string) => onChannelReply?.(nativePlanId, "deny", undefined, feedback),
             reviseReceipt: "已把意见交回去，它在改方案",
           },

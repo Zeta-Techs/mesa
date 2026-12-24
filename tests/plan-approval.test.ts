@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { isPlanMenu, latestPlanText, planCardChoices, planChoice, planFeedbackText, planMenuTitle, screenPlan } from "../src/plan-approval.ts";
+import { isPlanMenu, latestPlanText, nativePlanChoices, planCardChoices, planChoice, planFeedbackText, planMenuTitle, screenPlan } from "../src/plan-approval.ts";
 import { parseTuiMenu } from "../src/tui-menu.ts";
 import type { ChatMessageDto } from "../src/types.ts";
 
@@ -217,4 +217,22 @@ test("只讨论的目标 / 想法：卡上不给开工、不给结束计划模�
   assert.deepEqual([blocked.go, blocked.others.map((c) => c.kind)], [[], ["stay"]]);
   const claude = planCardChoices(read("claude-code").menu.options.map((o, i) => planChoice(o, i)), true);
   assert.deepEqual([claude.go, claude.others], [[], []], "Claude 只剩写意见那一行");
+});
+
+test("原生模式的方案卡：两种开工、几种做法、能结束计划的放底栏", () => {
+  const plain = nativePlanChoices([], false);
+  assert.deepEqual([plain.go.map((c) => [c.decision, c.tier]), plain.others], [[["allow", "auto"], ["allow", "ask"]], []]);
+  // Kimi / CodeBuddy / Grok：通道带「结束计划模式」
+  const leave = [
+    { id: "allow", label: "按方案开工", kind: "allow" },
+    { id: "deny", label: "先不开工", kind: "deny" },
+    { id: "acp:plan_reject_and_exit", label: "结束计划模式，先不开工", kind: "deny" },
+  ];
+  assert.deepEqual(nativePlanChoices(leave, false).others.map((c) => c.decision), ["acp:plan_reject_and_exit"]);
+  assert.equal(nativePlanChoices(leave, false).go.length, 2);
+  // Kimi 一份方案几种做法：每种一项
+  const ways = [{ id: "acp:a", label: "甲", kind: "allow" }, { id: "acp:b", label: "乙", kind: "allow" }];
+  assert.deepEqual(nativePlanChoices(ways, false).go.map((c) => [c.decision, c.label]), [["acp:a", "按「甲」开工"], ["acp:b", "按「乙」开工"]]);
+  // 只讨论的目标 / 想法：不给开工也不给结束计划
+  assert.deepEqual(nativePlanChoices(leave, true), { go: [], others: [] });
 });

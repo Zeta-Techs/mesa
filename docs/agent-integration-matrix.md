@@ -681,7 +681,19 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 | codex 0.180.0 | `mcpServer/elicitation/request {serverName, mode, message, requestedSchema, _meta}`；`_meta.codex_approval_kind = mcp_tool_call` 是工具审批，`_meta.persist` 列出能记多久 | `{action, content, _meta: {persist: session\|always}}` | 只能去终端答 |
 | opencode 1.19.6 | `question.asked {id, questions: [{question, header, options, multiple, custom}]}` | `POST /question/<id>/reply {answers: [[选项]]}`，不答 `POST /question/<id>/reject` | 只能去终端答 |
 | opencode 2.x | `form.created` | 本机没装 2.x，没测，仍只提示、去终端答 | — |
-| codebuddy 2.191.5 | ACP 模式下提问工具不可用 | — | — |
+| codebuddy 2.191.6 | 初始化声明 `clientCapabilities._meta["codebuddy.ai"].question = true` 才给模型提问工具；提问是一条 `session/request_permission`，`toolCall._meta["codebuddy.ai/toolName"] = AskUserQuestion`，题目在 `rawInput.questions` | 先发请求 `_codebuddy.ai/resolveInterruption {sessionId, toolCallId, decision: allow\|deny, answers: {q_0: [选项]}}`，再回那条审批 `allow` / `reject`（V） | 只点「允许」会一直卡住（V） |
+| cursor 2026.12.23 | `cursor/ask_question {title, questions: [{id, prompt, options: [{id, label}], allowMultiple}]}`（按安装包代码，没登录、没实测） | `{outcome: {outcome: answered, answers: [{questionId, selectedOptionIds}]}}` 或 `{outcome: {outcome: skipped, reason}}` | 改发一串普通审批，每题一张 |
+
+**方案写好了、问要不要开工（2026-12-24，本机假网关逐家实测，`chat_channel/acp_ext.rs`）**：
+
+| CLI（实测版本） | 发什么 | 怎么答 | 答完之后 |
+|---|---|---|---|
+| kimi 2.11.0 | 普通审批，标题 `ExitPlanMode`，正文第一段「Plan saved to: 路径」加方案全文；几种做法各一个 allow_once | `plan_approve` / `plan_revise` / `plan_reject_and_exit` | 同意后回 `default`；`plan_revise` 这一轮就此结束，意见要当下一句发（V） |
+| qwen 0.31.0 | 普通审批，`_meta.toolName = exit_plan_mode`，`rawInput.plan` | `proceed_once` / `proceed_always` / `cancel`；`restore_previous` 回到它记着的上一档（实测成了 `auto`），Mesa 不用 | `cancel` 后这一轮结束，**此时它取走的插话会丢**（V） |
+| codebuddy 2.191.6 | 普通审批，参数是空的，方案在 `toolCall._meta["codebuddy.ai/plan"]`、`…planFilePath` | `allow` / `reject` / `reject_and_exit_plan` | `reject` 后这一轮以 `cancelled` 结束（V） |
+| grok 1.0.116 | 请求 `_x.ai/exit_plan_mode {toolCallId, planContent}` | `{outcome: approved}`、`{outcome: request_changes, feedback}`、`{outcome: abandoned}`；认不出的都当「要修改」 | 回「不支持」整轮被取消（V） |
+| gemini 0.74.1 | 普通审批，只有标题「Requesting plan approval for: 路径」，正文是空的（按安装包代码） | `proceed_once` / `cancel` | 同意后回 `default` |
+| cursor 2026.12.23 | `cursor/create_plan {name, overview, plan, todos}`（按安装包代码，没实测） | `{outcome: {outcome: accepted}}` 或 `{outcome: {outcome: rejected, reason}}` | 不接就自动当同意 |
 
 **后台任务、重试与压缩（2026-12-24，本机假网关逐家实测，`chat_channel/extras.rs`）**：
 
@@ -705,6 +717,8 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 Codex 的 `webSearch` / `imageView` / `imageGeneration` 条目与会话文件里的 `web_search_call` / `image_generation_call`（图在 `result`，base64）同一个 id。命令边跑边出 `item/commandExecution/outputDelta`（逐块）；OpenCode 每次给 `state.metadata.output` 全量。
 
 **图片随消息发（2026-12-24）**：Codex `turn/start`、`turn/steer` 的 `input` 加 `{type: image, url: data:…}`；OpenCode 1.x `parts` 加 `{type: file, mime, url: data:…}`，2.x `files: [{uri}]`（没实测）。生成中插话：Kimi、CodeBuddy 用普通 ACP 图片块；Grok `_x.ai/interject` 另带 `content`（ACP 块，实测收下；太小的图它自己丢掉并告诉模型）；Qwen 的取话回包另带 `items: [{messageId, displayText, content}]`。
+
+**Kimi 原生模式的权限名（2026-12-24，2.11.0 本机假网关实测）**：ACP 的 `yolo` = 日常放行、敏感操作仍发审批（Mesa「帮我批准」），`auto` = 无人值守、敏感操作也直接跑（Mesa「完全访问」），与终端旗标、会话文件里记的一致。2.7.3 / 2.8.0 那时两个名字相反，Mesa 按 `modes.availableModes` 里 `auto` 的说明（含「unattended」= 新的）分辨。会话里换档 `current_mode_update {currentModeId}`：Kimi、CodeBuddy、Grok 会通知，Qwen 只在方案同意后通知。
 
 **会话选项、MCP 实况与猜下一句（2026-12-24，本机假网关逐家实测，`chat_channel/session_options.rs`、`mcp_live.rs`）**：
 

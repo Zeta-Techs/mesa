@@ -8,10 +8,14 @@
 //! - Grok 1.0.116：`_x.ai/ask_user_question`（回 `{outcome: accepted, answers}`）与 `_x.ai/mcp/elicit`
 //!   （回 `{outcome: accept, content}`）；回「不支持」那个工具直接报错。
 //! - Codex 0.180.0：`mcpServer/elicitation/request`，回 `{action, content, _meta}`。
+//! - CodeBuddy 2.191.6：initialize 声明 `_meta["codebuddy.ai"].question` 才给模型提问工具；提问时发的是普通审批，
+//!   只点「允许」会一直卡住，要用 `_codebuddy.ai/resolveInterruption {decision, answers}` 带着答案去解。
+//! - Cursor 2026.12.23：`cursor/ask_question`，回 `{outcome: {outcome: answered, answers: [{questionId, selectedOptionIds}]}}`
+//!   （本机没登录，按安装包里的代码写）；不接它会改发一串普通审批，每题一张。
 //! - OpenCode 1.19.6：`question.asked`，回 `POST /question/<id>/reply {answers: [[选项]]}` 或 `/reject`。
 
 use super::acp::{write_line, writer_of};
-use super::{basic_auth, feed, ws_send, Channel, ChannelEvent, Replier};
+use super::{acp_ext, basic_auth, feed, ws_send, Channel, ChannelEvent, Replier};
 use serde_json::{json, Map, Value};
 use std::time::Duration;
 
@@ -50,6 +54,9 @@ pub(super) enum Shape {
     GrokAsk,
     Codex,
     OpenCode,
+    /// `id` 里存 `{rpc, session, call}`：答案另走一个请求（acp_ext::resolve_codebuddy）
+    CodeBuddy,
+    Cursor,
 }
 
 /// 还没答的一张表单
@@ -108,6 +115,11 @@ pub(super) fn from_acp(method: &str, id: &Value, p: &Value) -> Option<Ask> {
         "elicitation/create" => Some(from_mcp(id.clone(), Shape::Acp, p)),
         "_x.ai/mcp/elicit" => Some(from_mcp(id.clone(), Shape::GrokElicit, p)),
         "_x.ai/ask_user_question" => from_questions(id.clone(), Shape::GrokAsk, p.get("questions")?),
+        "session/request_permission" if p.pointer("/toolCall/_meta/codebuddy.ai~1toolName")?.as_str()? == "AskUserQuestion" => {
+            let id = json!({ "rpc": id, "session": p.get("sessionId")?, "call": p.pointer("/toolCall/toolCallId")? });
+            from_questions(id, Shape::CodeBuddy, p.pointer("/toolCall/rawInput/questions")?)
+        }
+        "cursor/ask_question" => from_cursor(id.clone(), p),
         _ => None,
     }
 }
@@ -326,6 +338,33 @@ pub(super) fn from_questions(id: Value, shape: Shape, list: &Value) -> Option<As
     })
 }
 
+/// Cursor 的题：选项有自己的编号，只能从里面挑
+fn from_cursor(id: Value, p: &Value) -> Option<Ask> {
+    let mut fields = Vec::new();
+    let mut questions = Vec::new();
+    for q in p.get("questions")?.as_array()?.iter().take(MAX_FIELDS) {
+        let (key, prompt) = (text_of(q, "id")?.to_string(), text_of(q, "prompt")?.to_string());
+        let many = q.get("allowMultiple").and_then(Value::as_bool) == Some(true);
+        let options: Vec<(String, Value)> = q
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|a| a.iter().filter_map(|o| Some((text_of(o, "label")?.to_string(), o.get("id")?.clone()))).collect())
+            .unwrap_or_default();
+        questions.push(json!({
+            "id": key,
+            "header": text_of(p, "title"),
+            "question": prompt,
+            "multiSelect": many,
+            "isOther": false,
+            "options": options.iter().map(|(l, _)| json!({ "label": l })).collect::<Vec<_>>(),
+        }));
+        let kind = if many { Kind::Many } else { Kind::One };
+        fields.push(Field { key, label: prompt, kind, required: false, options, free: false, default: None });
+    }
+    let message = fields.first()?.label.clone();
+    Some(Ask { pending: PendingAsk { id, shape: Shape::Cursor, fields, confirm: false }, questions: Value::Array(questions), message })
+}
+
 /// 多选答案按「, 」连着交上来（前端 native-ask.ts）：选项文字里也可能有逗号，按已知选项从长到短认，认不出的当自己写的
 fn split_many(text: &str, options: &[(String, Value)]) -> (Vec<Value>, Option<String>) {
     let mut by_len: Vec<&(String, Value)> = options.iter().collect();
@@ -403,6 +442,8 @@ impl PendingAsk {
             return Ok(match self.shape {
                 Shape::GrokAsk => json!({ "outcome": "cancelled" }),
                 Shape::GrokElicit => json!({ "outcome": "decline" }),
+                Shape::CodeBuddy => json!({ "decision": "deny" }),
+                Shape::Cursor => json!({ "outcome": { "outcome": "skipped", "reason": "User skipped the questions" } }),
                 _ => json!({ "action": "decline" }),
             });
         }
@@ -418,10 +459,21 @@ impl PendingAsk {
         };
         Ok(match self.shape {
             Shape::OpenCode => json!({ "answers": values.into_iter().map(|(_, v)| list(v)).collect::<Vec<_>>() }),
-            Shape::GrokAsk => {
+            Shape::Cursor => {
+                let picked = values.into_iter().map(|(f, v)| json!({ "questionId": f.key, "selectedOptionIds": list(v) }));
+                json!({ "outcome": { "outcome": "answered", "answers": picked.collect::<Vec<_>>() } })
+            }
+            Shape::GrokAsk | Shape::CodeBuddy => {
+                // Grok 按题目原文作键；CodeBuddy 按第几题（q_0、q_1…），用原文它当没答
+                let grok = self.shape == Shape::GrokAsk;
+                let named = values.into_iter().enumerate().filter(|(_, (_, v))| v.is_some());
                 let map: Map<String, Value> =
-                    values.into_iter().filter(|(_, v)| v.is_some()).map(|(f, v)| (f.label.clone(), list(v))).collect();
-                json!({ "outcome": "accepted", "answers": map })
+                    named.map(|(i, (f, v))| (if grok { f.label.clone() } else { format!("q_{i}") }, list(v))).collect();
+                if grok {
+                    json!({ "outcome": "accepted", "answers": map })
+                } else {
+                    json!({ "decision": "allow", "answers": map })
+                }
             }
             _ => {
                 let map: Map<String, Value> =
@@ -439,6 +491,8 @@ impl PendingAsk {
                 "type": "control_response",
                 "response": { "subtype": "success", "request_id": self.id, "response": body },
             }),
+            // 停下这一轮时还挂着的：那条审批按作废回
+            Shape::CodeBuddy => json!({ "jsonrpc": "2.0", "id": self.id["rpc"], "result": { "outcome": { "outcome": "cancelled" } } }),
             _ => json!({ "jsonrpc": "2.0", "id": self.id, "result": body }),
         }
     }
@@ -517,6 +571,9 @@ pub(super) async fn try_reply(
         });
     };
     let sent = ask.body(accept, answers).and_then(|body| {
+        if ask.shape == Shape::CodeBuddy {
+            return acp_ext::resolve_codebuddy(ch, &ask.id, body);
+        }
         let msg = ask.envelope(body);
         let codex = match ch.replier.lock().map_err(|_| "实时通道已关闭")?.as_ref() {
             Some(Replier::Codex { stream }) => Some(stream.clone()),
@@ -623,6 +680,35 @@ mod tests {
         let link = from_mcp(json!(1), Shape::Acp, &json!({ "mode": "url", "message": "登录", "url": "https://example.com/a" }));
         assert!(link.questions[0]["question"].as_str().unwrap().contains("https://example.com/a"));
         assert_eq!(link.questions[0]["options"][0]["label"], json!(URL_DONE));
+    }
+
+    /// CodeBuddy 2.191.6 实录：提问是一条普通审批，答案按第几题作键另发
+    #[test]
+    fn codebuddy_question_hides_inside_a_permission_request() {
+        let p = json!({ "sessionId": "s", "options": [{ "kind": "allow_once", "optionId": "allow", "name": "Allow" }],
+            "toolCall": { "toolCallId": "c1", "_meta": { "codebuddy.ai/toolName": "AskUserQuestion" },
+                "rawInput": { "questions": [{ "question": "A or B?", "header": "Pick", "multiSelect": false, "options": [{ "label": "A" }, { "label": "B" }] }] } } });
+        let ask = from_acp("session/request_permission", &json!(0), &p).unwrap();
+        assert_eq!(ask.pending.body(true, Some(&json!({ "q0": "B" }))).unwrap(), json!({ "decision": "allow", "answers": { "q_0": ["B"] } }));
+        assert_eq!(ask.pending.body(false, None).unwrap(), json!({ "decision": "deny" }));
+        assert_eq!(ask.pending.envelope(Value::Null)["result"]["outcome"]["outcome"], "cancelled");
+        let bash = json!({ "sessionId": "s", "toolCall": { "toolCallId": "c2", "_meta": { "codebuddy.ai/toolName": "Bash" } } });
+        assert!(from_acp("session/request_permission", &json!(1), &bash).is_none());
+    }
+
+    #[test]
+    fn cursor_answers_by_option_id() {
+        let p = json!({ "toolCallId": "t", "title": "选方案", "questions": [
+            { "id": "a", "prompt": "用哪个库？", "options": [{ "id": "o1", "label": "甲" }, { "id": "o2", "label": "乙" }], "allowMultiple": true },
+            { "id": "b", "prompt": "要测试吗？", "options": [{ "id": "y", "label": "要" }], "allowMultiple": false }] });
+        let ask = from_acp("cursor/ask_question", &json!(2), &p).unwrap();
+        assert_eq!(ask.questions[0]["isOther"], json!(false));
+        assert_eq!(
+            ask.pending.body(true, Some(&json!({ "a": "乙, 甲" }))).unwrap(),
+            json!({ "outcome": { "outcome": "answered", "answers": [
+                { "questionId": "a", "selectedOptionIds": ["o2", "o1"] }, { "questionId": "b", "selectedOptionIds": [] }] } })
+        );
+        assert_eq!(ask.pending.body(false, None).unwrap()["outcome"]["outcome"], "skipped");
     }
 
     /// Grok 1.0.116 实测：提问回 accepted + 按题目文本作键，MCP 弹问回 accept + content，写错一个字都当成没答

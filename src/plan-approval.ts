@@ -264,6 +264,69 @@ export function planCardChoices(choices: readonly PlanChoice[], blocked: boolean
   };
 }
 
+/** 原生模式方案卡上的一项 */
+export interface NativePlanChoice {
+  /** 交回通道的决定：allow，或这家给的精确选项（acp:…） */
+  decision: string;
+  tier: "auto" | "ask" | null;
+  label: string;
+  description: string;
+  primary: boolean;
+  receipt: string;
+}
+
+/**
+ * 原生模式（方案经通道来）卡上摆哪几项。choices = 通道给的选项：
+ * 有几种做法（Kimi）就每种一项，否则按「帮我批准 / 每次问我」给两种开工；能结束计划模式的（Kimi / Grok / CodeBuddy）放底栏。
+ * 「先不开工」不另摆：写意见接着改就是
+ */
+export function nativePlanChoices(
+  choices: readonly { id: string; label: string; kind: string }[] | null | undefined,
+  blocked: boolean,
+): { go: NativePlanChoice[]; others: NativePlanChoice[] } {
+  if (blocked) return { go: [], others: [] };
+  const ways = (choices ?? []).filter((c) => c.kind === "allow" && c.id !== "allow");
+  const leave = (choices ?? []).filter((c) => c.kind === "deny" && c.id !== "deny");
+  return {
+    go:
+      ways.length > 1
+        ? ways.map((c, i) => ({
+            decision: c.id,
+            tier: "ask",
+            label: `按「${c.label}」开工`,
+            description: "改文件、跑命令前都先问你",
+            primary: i === 0,
+            receipt: `已按「${c.label}」开工`,
+          }))
+        : [
+            {
+              decision: "allow",
+              tier: "auto",
+              label: "按方案开工（帮我批准）",
+              description: "日常操作自动放行，有风险才问你",
+              primary: true,
+              receipt: "已开工，日常操作自动放行",
+            },
+            {
+              decision: "allow",
+              tier: "ask",
+              label: "按方案开工（每次问我）",
+              description: "改文件、跑命令前都先问你",
+              primary: false,
+              receipt: "已开工，改文件、跑命令前会先问你",
+            },
+          ],
+    others: leave.map((c) => ({
+      decision: c.id,
+      tier: null,
+      label: c.label,
+      description: "不按这个方案动手，之后接着聊",
+      primary: false,
+      receipt: "已结束计划模式",
+    })),
+  };
+}
+
 /** 意见写进改方案那一行：一行，不带控制字符（回车会把它交出去） */
 export function planFeedbackText(text: string): string {
   return text

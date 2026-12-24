@@ -4,6 +4,10 @@
 
 ## 未发布
 
+- Kimi Code、Qwen Code、CodeBuddy、Grok Build、Gemini CLI、Cursor 在原生模式里写好方案后，聊天里出完整的方案卡：能选开工、写意见让它接着改，Kimi、CodeBuddy、Grok 还能结束计划模式。以前 Grok 到这一步整轮直接中断，其余几家只有一张看不到方案的审批
+- CodeBuddy 需要你选一项时会在聊天里弹出提问表单（以前模型根本拿不到提问工具）；Cursor 的提问同样画成表单，待办清单也显示出来
+- 修好 Kimi Code 新版在原生模式里权限放得过宽的问题：选「帮我批准」时，敏感操作现在会照常问你（之前实际按「完全访问」跑，什么都不问）；「完全访问」也改回真正的完全访问
+- 在对话里用 CLI 自己的命令换了权限、或方案开工后权限变了，Kimi Code、Qwen Code、CodeBuddy、Gemini CLI、Antigravity CLI 的权限徽标会跟着变
 - 贴进输入框的图片，Codex、OpenCode 也直接交给模型看，不用它自己再去打开文件；对话进行中补一句带图的话同样生效（Codex、Kimi Code、Qwen Code、Grok Build、CodeBuddy）
 - 修好 Codex、OpenCode 派出的子 Agent 要审批时没人能答、一直卡住：审批卡直接出现在主对话里，写明是哪个子 Agent 要的；子 Agent 做的每一步、命令输出和最后的结果在右栏「后台任务」里看得到，也能单独停止
 - Codex 的联网搜索、生成图片、查看图片、指挥子 Agent 在聊天里都显示成一步，画好的图直接放进回答；Codex、OpenCode 跑命令时边跑边出输出，失败的标「失败」

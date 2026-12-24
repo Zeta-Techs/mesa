@@ -12,7 +12,7 @@
 
 use super::context_usage;
 use super::{
-    ask, extras, feed, goal, now_ms, session_options, steer, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
+    acp_ext, ask, extras, feed, goal, now_ms, session_options, steer, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
     LiveToolDiffDto, NativeConfigDto, Prepared, Replier,
 };
 use serde_json::{json, Value};
@@ -80,6 +80,12 @@ pub(crate) struct AcpState {
     steer: Option<i64>,
     /// 等 Qwen 来取的插话（steer.rs）
     pub(super) mid_turn: Vec<String>,
+    /// 对方案的意见：这一轮结束后当下一句发（acp_ext.rs）
+    pub(super) after_turn: Option<String>,
+    /// Grok / Cursor 的方案确认还没答的：请求 id 键 → (原 id, 哪一家)
+    pub(super) plans: HashMap<String, (Value, acp_ext::PlanVia)>,
+    /// Cursor 的待办（它按编号增量改）
+    pub(super) todos: Vec<Value>,
     /// 未答的审批：请求 id 键 → (原 id, [(optionId, kind)])
     pending: HashMap<String, (Value, Vec<(String, String)>)>,
     /// session/load 期间回放历史：这些 session/update 不当实时事件
@@ -139,7 +145,7 @@ impl AcpPrep {
 }
 
 impl AcpState {
-    fn request(&mut self, method: &str, params: Value) -> (i64, Value) {
+    pub(super) fn request(&mut self, method: &str, params: Value) -> (i64, Value) {
         self.next_id += 1;
         let id = self.next_id;
         (id, json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))
@@ -237,9 +243,9 @@ pub(crate) fn mode_from_args(agent: &str, args: &[String]) -> (Option<&'static s
             if has("--plan") {
                 (Some("plan"), true)
             } else if has("--auto") {
-                (Some("yolo"), false)
-            } else if has("--yolo") {
                 (Some("auto"), false)
+            } else if has("--yolo") {
+                (Some("yolo"), false)
             } else {
                 (None, false)
             }
@@ -562,7 +568,8 @@ fn initialize_params(version: u64) -> Value {
         // elicitation：不声明的话，Kimi / Qwen 的提问会改走普通审批，点「允许」等于替人选了第一项（见 ask.rs）
         "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false, "elicitation": { "form": {} },
             // CodeBuddy 据此广播终端的开始与退出（后台任务的真实状态，extras.rs）；其余家不认就忽略
-            "_meta": { "codebuddy.ai": { "terminalOutput": true } } },
+            // question：不声明就不给模型提问工具（ask.rs）
+            "_meta": { "codebuddy.ai": { "terminalOutput": true, "question": true } } },
         "clientInfo": { "name": "mesa", "title": "Mesa", "version": env!("CARGO_PKG_VERSION") }
     });
     if version >= 2 {
@@ -1115,7 +1122,8 @@ pub(crate) fn always_label(agent: &str, params: &Value) -> Option<String> {
 fn options_for(agent: &str, params: &Value) -> Vec<(String, String)> {
     let mut opts = permission_options(params);
     if agent == "qwen" {
-        opts.retain(|(id, _)| id != QWEN_ALWAYS_USER);
+        // restore_previous：方案开工后回到「之前那档」，之前是哪档由它说了算；一律回到每次问，要放宽由 Mesa 接着设
+        opts.retain(|(id, _)| id != QWEN_ALWAYS_USER && id != "restore_previous");
     }
     opts
 }
@@ -1549,6 +1557,11 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
             }
             if was_prompt && (!v2 || msg.get("error").is_some()) {
                 let mut events = prompt_end_events(msg);
+                let revise = ch.acp.lock().ok().and_then(|mut s| s.after_turn.take());
+                if revise.is_some() && msg.get("error").is_none() {
+                    // CodeBuddy 把「方案先不开工」也报成取消；接着就要带意见再走一轮，不算停下
+                    events = vec![ChannelEvent::TurnEnd { reason: Some("end_turn".into()) }];
+                }
                 let stopped = msg.pointer("/result/stopReason").and_then(Value::as_str) != Some("end_turn");
                 if let Some(ev) = refresh_transcript(ch) {
                     events.push(ev);
@@ -1558,7 +1571,10 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                     events.push(ChannelEvent::TurnStart);
                 }
                 feed(ch, events);
-                steer::flush_leftover(ch, stopped);
+                match revise {
+                    Some(text) => steer::send_next(ch, &text),
+                    None => steer::flush_leftover(ch, stopped),
+                }
                 context_usage::poll_total(ch);
                 extras::poll_tasks(ch);
             }
@@ -1567,7 +1583,8 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
         (Some(m), Some(id)) => {
             let p = msg.get("params").unwrap_or(&Value::Null);
             if let Some(ask) = ask::from_acp(m, id, p) {
-                let call_id = p.get("toolCallId").and_then(Value::as_str).map(String::from);
+                let call_id = p.get("toolCallId").or_else(|| p.pointer("/toolCall/toolCallId"));
+                let call_id = call_id.and_then(Value::as_str).map(String::from);
                 return ask::open(ch, rpc_key(id), call_id, "elicitation", ask);
             }
             if m == "craft/drainMidTurnQueue" {
@@ -1575,6 +1592,9 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                 return;
             }
             if m != "session/request_permission" {
+                if acp_ext::request(ch, writer, rpc_key(id), m, id, p) {
+                    return;
+                }
                 let _ = write_line(
                     writer,
                     &json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": "Mesa 不支持这个请求" } }),
@@ -1585,7 +1605,9 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
             let params = normalize_permission(msg.get("params").unwrap_or(&Value::Null), protocol);
             let options = permission_options(&params);
             let discuss = ch.acp.lock().map(|s| s.discuss).unwrap_or(false);
-            if discuss && is_mutating(&params) {
+            // 写好方案问要不要开工：只讨论档也要交给人点，不是改动
+            let plan = acp_ext::plan_exit(&params);
+            if discuss && plan.is_none() && is_mutating(&params) {
                 if is_safe_mesa_coord_command(&params) {
                     if let Some(opt) = pick_option(&options, "allow") {
                         let _ = write_line(writer, &selected(id, &opt));
@@ -1613,6 +1635,10 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                 if let Ok(mut t) = ch.tracker.lock() {
                     t.always_labels.insert(key.clone(), label);
                 }
+            }
+            if let Some(plan) = plan {
+                acp_ext::ask_plan(ch, key, params.pointer("/toolCall/toolCallId").and_then(Value::as_str), plan);
+                return;
             }
             let choices = permission_choices(&params);
             let mut events = vec![approval_event(&key, &params)];
@@ -1651,6 +1677,14 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                 return;
             }
             if let Some(update) = msg.pointer("/params/update") {
+                if update["sessionUpdate"] == "current_mode_update" {
+                    if let (Some(m), Ok(s)) = (update["currentModeId"].as_str(), ch.acp.lock()) {
+                        let ev = tier_event(&s, m);
+                        drop(s);
+                        feed(ch, vec![ev]);
+                    }
+                    return;
+                }
                 if v2 {
                     if let Some(mut events) = idle_end_events(update) {
                         // 空闲时的后台 idle 不算一轮结束；只收 Mesa 发起、还在跑的那一轮
@@ -1743,7 +1777,7 @@ fn refresh_transcript(ch: &Channel) -> Option<ChannelEvent> {
     Some(ChannelEvent::Session { id: sid, path: Some(path), source: None })
 }
 
-fn content_text(v: &Value) -> Option<String> {
+pub(super) fn content_text(v: &Value) -> Option<String> {
     // ContentBlock（{type:text,text}）或 ToolCallContent（{type:content, content:{type:text,text}}）的数组 / 单个
     let one = |x: &Value| -> Option<String> {
         x.get("text")
@@ -1761,7 +1795,7 @@ fn content_text(v: &Value) -> Option<String> {
 }
 
 /// 工具参数：有 rawInput 用它；Kimi 不给 rawInput、把参数 JSON 写在 content 文字里；Gemini 把待执行命令直接放在 title 里
-fn tool_input(call: &Value) -> Value {
+pub(super) fn tool_input(call: &Value) -> Value {
     if let Some(raw) = call.get("rawInput").filter(|v| !v.is_null()) {
         return raw.clone();
     }
@@ -1783,7 +1817,7 @@ fn tool_input(call: &Value) -> Value {
 }
 
 /// ACP 的 kind（execute / edit / read …）与标题 → 旁路的工具名（approval_from_tool 按名字认命令 / 改文件）
-fn tool_name(call: &Value) -> String {
+pub(super) fn tool_name(call: &Value) -> String {
     let meta = call.get("_meta");
     let meta_name = meta
         .and_then(|m| m.get("codebuddy.ai/toolName"))
@@ -1853,7 +1887,7 @@ fn parse_commands_update(update: &Value) -> Vec<ChannelCommandDto> {
     out
 }
 
-fn parse_plan_update(update: &Value) -> Vec<ChannelPlanEntryDto> {
+pub(super) fn parse_plan_update(update: &Value) -> Vec<ChannelPlanEntryDto> {
     let Some(arr) = update.get("entries").and_then(Value::as_array) else {
         return Vec::new();
     };
@@ -2252,7 +2286,7 @@ pub(crate) fn pick_option(options: &[(String, String)], decision: &str) -> Optio
     want.iter().find_map(|k| options.iter().find(|(_, kind)| kind == k).map(|(id, _)| id.clone()))
 }
 
-fn selected(id: &Value, option: &str) -> Value {
+pub(super) fn selected(id: &Value, option: &str) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": { "outcome": { "outcome": "selected", "optionId": option } } })
 }
 
@@ -2279,9 +2313,12 @@ pub(crate) fn approval_event(key: &str, params: &Value) -> ChannelEvent {
     }
 }
 
-/// 聊天层「等你决定」卡上点了按钮
-pub(crate) fn reply(ch: &Channel, request_id: &str, decision: &str) -> Result<(), String> {
+/// 聊天层「等你决定」卡上点了按钮。`message` = 对方案的意见
+pub(crate) fn reply(ch: &Channel, request_id: &str, decision: &str, message: Option<&str>) -> Result<(), String> {
     let writer = writer_of(ch)?;
+    if acp_ext::reply_plan(ch, request_id, decision, message)? {
+        return Ok(());
+    }
     let (id, options) = ch
         .acp
         .lock()
@@ -2291,6 +2328,10 @@ pub(crate) fn reply(ch: &Channel, request_id: &str, decision: &str) -> Result<()
         .ok_or("这条请求已经处理过了")?;
     let option = pick_option(&options, decision).ok_or("这一项这家不支持")?;
     write_line(&writer, &selected(&id, &option))?;
+    let was_plan = ch.tracker.lock().is_ok_and(|t| t.snap.approval.as_ref().is_some_and(|a| a.tool_name.as_deref() == Some("ExitPlanMode")));
+    if was_plan {
+        acp_ext::plan_answered(ch, decision, message);
+    }
     feed(ch, vec![ChannelEvent::ApprovalResolved { request_id: Some(request_id.to_string()) }]);
     Ok(())
 }
@@ -2616,6 +2657,8 @@ pub(crate) fn cancel(ch: &Channel) -> Result<(), String> {
     };
     write_line(&writer, &json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": sid } }))?;
     ask::cancel_all(ch);
+    let plans = acp_ext::cancel_plans(ch);
+    feed(ch, plans);
     // v2 改由对方用 $/cancel_request 撤回挂着的审批（迁移清单 Clients 第 14 条），客户端不再逐条回 cancelled
     if protocol >= 2 {
         return Ok(());

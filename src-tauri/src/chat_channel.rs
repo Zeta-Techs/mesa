@@ -25,6 +25,7 @@ use tauri::{AppHandle, Emitter};
 
 /// 原生模式的 ACP 客户端（Kimi 起）：没有 TUI，聊天层经桥直接说 ACP
 mod acp;
+mod acp_ext;
 /// 弹问与提问：各家的「请用户填点东西」统一成提问表单
 mod ask;
 /// 原生模式的 Claude Code（`claude -p` 双向 stream-json，只对 API 密钥 / 中转网关连接）
@@ -4782,7 +4783,7 @@ async fn reply_impl(
             if ch.tracker.lock().map(|t| t.snap.kind == "claude-native").unwrap_or(false) {
                 claude_native::reply(&ch, &request_id, &decision, answers, message)?
             } else {
-                acp::reply(&ch, &request_id, &decision)?
+                acp::reply(&ch, &request_id, &decision, message)?
             }
         }
         Plan::Qwen(input) => {
