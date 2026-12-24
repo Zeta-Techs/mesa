@@ -2050,7 +2050,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              # 覆盖前备份 SKILL.md.bak-<yyyymmdd> 后原子写入；2026-10-16 一次性数据收口：存量库早期
                              # 以 local 进库的 14 个内置技能翻回 builtin 标签（备份 skills.json.bak-source-flip-*，
                              # 逐条验证过内容即种子血统），source 单一口径成立——归组/更新检测/更新应用/删除墓碑
-                             # 全只认 source=builtin，local 同名＝用户自有豁免；quarto-render 随包 ieee.csl）、
+                             # 全只认 source=builtin，local 同名＝用户自有豁免；quarto-render 随包 ieee.csl，以及 Quarto 起不了子进程时的替代渲染 render_without_quarto.py + quarto_compat.lua〔tests/render-without-quarto.test.ts〕）、
                              # 技能接口契约（frontmatter inputs/outputs
                              # 解析进 SkillDto，list 时现算；外部技能未声明时 infer_interface_from_body 正文推断兜底、
                              #   打 interface_inferred 标不回写；前端 skill-conflicts.ts 判定产物冲突 + 跨步骤链路

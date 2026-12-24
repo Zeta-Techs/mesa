@@ -896,6 +896,16 @@ pub(super) static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
         include_str!("../../resources/skills/quarto-render/scripts/check_pdf_text.py"),
     ),
     (
+        "quarto-render",
+        "scripts/render_without_quarto.py",
+        include_str!("../../resources/skills/quarto-render/scripts/render_without_quarto.py"),
+    ),
+    (
+        "quarto-render",
+        "scripts/quarto_compat.lua",
+        include_str!("../../resources/skills/quarto-render/scripts/quarto_compat.lua"),
+    ),
+    (
         "endnote-bridge",
         "scripts/sync_docx.py",
         include_str!("../../resources/skills/endnote-bridge/scripts/sync_docx.py"),

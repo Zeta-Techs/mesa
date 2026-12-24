@@ -13,6 +13,7 @@
 | 现象 | 原因和处理 |
 |---|---|
 | YAML 解析失败 | 改源稿的 YAML 头 |
+| `quarto check` / `render` 报 `Failed to spawn … Invalid handle` | Codex 的 Windows 沙箱不让 Quarto 起子进程。跑 `render_without_quarto.py`；它不执行代码块，稿件里有要运行的代码时请人在 Mesa 里点渲染脚本 |
 | `File 'xxx.sty' not found` | `tlmgr install xxx`，或让 tinytex 自动补 |
 | CPU 很高、`.log` 0 字节、没有安装输出 | lualatex 在扫字体。超过 3 分钟无日志就停掉，YAML 设 `pdf-engine: xelatex`。Quarto 见到 Mg²⁺ 这类字符会自己改用 lualatex |
 | 首次渲 PDF 几分钟没动静，但有 `updating tlmgr` / `installing …` | 在装宏包，不要中断，之后只要几秒 |
