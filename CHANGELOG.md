@@ -10,6 +10,7 @@
 - 聊天里「分叉成新对话」支持 Kimi Code、Qwen Code、Grok Build、CodeBuddy、Codex、OpenCode、Antigravity CLI：整段上下文直接带过去，不用先写交接摘要
 - Codex 可以在聊天里打 `/goal 要做到的事`，它会一轮接一轮做到完成；Qwen Code 用它自己的 `/goal`。输入框上方一直显示目标、状态和已用量，可以随时暂停、继续或清除；点停止会同时暂停目标
 - Codex 在聊天里打 `/review` 直接开始代码审查，不用切到终端
+- Kimi Code、Qwen Code、Grok Build、CodeBuddy 也能「插进这一轮」：AI 还在做的时候补一句，不打断它，下一步就能看到
 - 修好几家 Agent 的提问在聊天里答不了：Qwen Code、Kimi Code 的提问以前只有「允许 / 拒绝」，点允许等于替你选第一项；Grok Build 的提问直接失败；现在都是能选能填的表单，OpenCode、Codex 也不用再去终端回答
 - MCP 服务要你补充信息时，聊天里直接出表单；以前 Claude Code 会一直等下去。Codex 询问能不能用某个 MCP 工具时，可以选「本会话都允许」或「以后都允许」
 - 右栏「后台任务」显示后台命令和子 Agent 的真实状态，不再刚启动就写「已完成」；每一项可以单独停止，不影响对话。支持 Claude Code、Codex、Qwen Code、Grok Build、CodeBuddy

@@ -43,6 +43,8 @@ pub(crate) mod goal;
 pub(crate) mod mcp_live;
 /// CLI 自己给的会话选项
 pub(crate) mod session_options;
+/// 生成中插话
+mod steer;
 pub use dto::*;
 use extras::ExtrasPatch;
 pub(crate) use codex_events::*;

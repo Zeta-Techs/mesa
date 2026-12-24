@@ -217,6 +217,9 @@ test("原地编辑拆分与还原：保留出图抬头、图片/文档路径及�
 test("supportsMesaQueue / supportsMesaQueueSteer：覆盖 ACP、Claude、Codex 与 OpenCode 原生通道并隔离兼容模式", () => {
   assert.equal(supportsMesaQueue({ kind: "acp", connection: "connected" }, true), true);
   assert.equal(supportsMesaQueueSteer({ kind: "acp", connection: "connected" }, true), false);
+  // Kimi / Grok / CodeBuddy / Qwen 有自己的插话接口，由后端报上来
+  assert.equal(supportsMesaQueueSteer({ kind: "acp", connection: "connected", extras: { canSteer: true } }, true), true);
+  assert.equal(supportsMesaQueueSteer({ kind: "acp", connection: "disconnected", extras: { canSteer: true } }, true), false);
 
   assert.equal(supportsMesaQueue({ kind: "claude-native", connection: "connected" }, true), true);
   assert.equal(supportsMesaQueueSteer({ kind: "claude-native", connection: "connected" }, true), true);

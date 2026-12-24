@@ -1907,6 +1907,7 @@ src-tauri/src/
   chat_channel/session_options.rs # CLI 自己给的会话选项（2026-12-24）：ACP configOptions 与 Claude 输出风格 → SessionOptionDto，改动走 session/set_config_option 或 apply_flag_settings；CodeBuddy 模型的积分倍率也在这里取（命令 chat_channel_set_option）
   chat_channel/mcp_live.rs   # 这段对话里 MCP 的真实连接与重连（2026-12-24）：直接问正在跑的 CLI，五家回包转成 LiveMcpDto；不接对话内开关（命令 chat_channel_mcp_status / chat_channel_mcp_reconnect）
   chat_channel/goal.rs       # CLI 自己的目标与 Codex 代码审查（2026-12-24）：Codex thread/goal/*、Qwen goal 控制接口 → GoalDto；拦下 Codex 的 /goal、/review；停止时一并暂停（命令 chat_channel_goal）
+  chat_channel/steer.rs      # ACP 家生成中插话（2026-12-24）：Kimi / Grok 扩展方法、CodeBuddy 同轮再发一次、Qwen 每步来取；没赶上的在这一轮结束后补发
   chat_channel/context_usage.rs # 对话开着时直接向 CLI 要上下文分类（2026-12-24）：Claude 控制请求、Qwen / Grok 的 ACP 扩展方法、CodeBuddy 用量帧，四个解析器都转成 ContextBreakdownDto；Grok 不推用量，回合结束后 poll_total 问一次总量（单测 context_usage/tests.rs，样本取自实测回包）
   chat_channel/codex_ws.rs   # Codex app-server 本机最小 RFC 6455 WebSocket 客户端（握手、客户端掩码编码、分片拼接与 ping/pong，不另引外部依赖；2026-12-08 自 chat_channel.rs 拆出）
   chat_channel/codex_rpc.rs  # Codex app-server 状态结构（CodexState / CodexHeadlessBoot / CodexPendingApproval）、无头建线、权限与协作模式请求及结构化审批决策解析（2026-12-08 自 chat_channel.rs 拆出）

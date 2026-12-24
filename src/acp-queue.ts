@@ -2,8 +2,8 @@
 //! （tests/acp-queue.test.ts）。
 //!
 //! 回合未结束时发出的话暂存在 Mesa 队列里，气泡画在对话流最底（不混进正在流式输出的当前轮记录），
-//! 发出前支持原地编辑、撤回与「立即发送」（先停本轮再立刻发出）；支持中途 steer 的 Claude / Codex / OpenCode 原生
-//! 还可在气泡上点「插进这一轮」不打断当前轮直接交给 CLI。
+//! 发出前支持原地编辑、撤回与「立即发送」（先停本轮再立刻发出）；支持中途插话的（Claude / Codex / OpenCode
+//! 原生，以及 Kimi / Grok / CodeBuddy / Qwen 的 ACP）还可在气泡上点「插进这一轮」，不打断当前轮直接交给 CLI。
 
 import { docPathFromLine, imagePathFromLine, labeledImageFromLine } from "./chat-image.ts";
 import { splitImageGenDirective } from "./chat-image-gen.ts";
@@ -24,10 +24,14 @@ export function supportsMesaQueue(
 
 /** 该队列通道是否支持「插进这一轮」（不打断当前轮，直接把排队消息发给 CLI 下一步并入） */
 export function supportsMesaQueueSteer(
-  snap: { kind?: string | null; connection?: string | null; canSend?: boolean } | null | undefined,
+  snap:
+    | { kind?: string | null; connection?: string | null; canSend?: boolean; extras?: { canSteer?: boolean } }
+    | null
+    | undefined,
   nativeMode: boolean,
 ): boolean {
   if (!supportsMesaQueue(snap, nativeMode)) return false;
+  if (snap?.kind === "acp") return Boolean(snap.extras?.canSteer);
   return snap?.kind === "claude-native" || snap?.kind === "codex" || snap?.kind === "opencode";
 }
 

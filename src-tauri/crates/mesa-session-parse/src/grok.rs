@@ -15,6 +15,10 @@ use super::*;
 /// ACP ContentBlock 提取文本（text 在 content.text；容错 content 为字符串直取）
 pub fn grok_content_text(update: &Value) -> Option<String> {
     let content = update.get("content")?;
+    // 生成途中插进去的话，正文外面套了一层给模型看的说明，原话另存在这里（1.0.116 实录）
+    if let Some(said) = content.pointer("/_meta/displayText").and_then(Value::as_str) {
+        return Some(said.to_string());
+    }
     let text = match content {
         Value::String(s) => s.clone(),
         Value::Object(_) => get_str(content, "text")?.to_string(),
@@ -241,6 +245,16 @@ pub fn grok_history_text(content: &Value) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+/// 生成途中插进去的话在 chat_history 里没有第几句的编号，原话夹在说明中间的 `<user_query>` 里（1.0.116 实录）
+fn grok_interjection(value: &Value) -> Option<String> {
+    if get_str(value, "synthetic_reason") != Some("interjection") {
+        return None;
+    }
+    let text = value.get("content")?.as_array()?.iter().filter_map(|b| get_str(b, "text")).collect::<String>();
+    let said = text.split_once("<user_query>")?.1.rsplit_once("</user_query>")?.0.trim();
+    (!said.is_empty()).then(|| said.to_string())
+}
+
 pub fn parse_grok_history(lines: &[String]) -> Vec<ChatMessageDto> {
     let mut messages = Vec::new();
     for line in lines {
@@ -288,14 +302,15 @@ pub fn parse_grok_history(lines: &[String]) -> Vec<ChatMessageDto> {
             }
             continue;
         }
+        let interjected = grok_interjection(&value);
         let is_user_prompt = role == Some("user")
-            && value.get("prompt_index").is_some()
-            && value.get("synthetic_reason").is_none();
+            && (interjected.is_some() || (value.get("prompt_index").is_some() && value.get("synthetic_reason").is_none()));
         let is_assistant = role == Some("assistant");
         if !is_user_prompt && !is_assistant {
             continue;
         }
-        let mut blocks: Vec<BlockDto> = grok_history_text(value.get("content").unwrap_or(&Value::Null))
+        let mut blocks: Vec<BlockDto> = interjected
+            .or_else(|| grok_history_text(value.get("content").unwrap_or(&Value::Null)))
             .map(text_block)
             .into_iter()
             .collect();

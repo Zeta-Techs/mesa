@@ -39,6 +39,9 @@ pub struct NativeExtrasDto {
     /// 正在盯的目标（goal.rs）
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<GoalDto>,
+    /// 生成中能不能插话（steer.rs）
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_steer: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -97,6 +100,7 @@ pub(crate) enum ExtrasPatch {
     OptionValue { id: String, value: String },
     Suggestion(Option<String>),
     Goal(Option<GoalDto>),
+    CanSteer(bool),
 }
 
 impl NativeExtrasDto {
@@ -120,6 +124,7 @@ impl NativeExtrasDto {
             }
             ExtrasPatch::Suggestion(s) => self.suggestion = s,
             ExtrasPatch::Goal(g) => self.goal = g,
+            ExtrasPatch::CanSteer(on) => self.can_steer = on,
             ExtrasPatch::Task(p) => self.upsert(p, now),
             ExtrasPatch::Tasks(list) => list.into_iter().for_each(|p| self.upsert(p, now)),
             ExtrasPatch::Running(list) => {

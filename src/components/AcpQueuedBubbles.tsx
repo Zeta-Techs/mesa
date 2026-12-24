@@ -31,7 +31,7 @@ export interface AcpQueueActions {
   cancelEdit: () => void;
   commitEdit: (id: string, text: string) => void;
   sendNow: (id: string) => void;
-  /** 支持中途 steer 的原生通道（Claude / Codex / OpenCode）：不打断当前轮，直接把这条发给 CLI 下一步并入 */
+  /** 支持中途插话的通道（supportsMesaQueueSteer）：不打断当前轮，直接把这条发给 CLI 下一步并入 */
   steer?: (id: string) => void;
   /** 回合进行中按 ⌘/Ctrl+Enter：将新输入内容直接入队并立即停本轮发出 */
   sendImmediate?: (text: string) => Promise<string | null>;
@@ -226,7 +226,7 @@ function QueuedRowPreview({ text }: { text: string }) {
 
 /**
  * 停靠在输入框正上方的紧凑待发队列卡（全十家原生模式共用）：
- * 顶栏展示「待发队列 · 计数 · 发送时机」并可折叠；每条以图标操作支持插进这一轮（Claude / Codex / OpenCode）、
+ * 顶栏展示「待发队列 · 计数 · 发送时机」并可折叠；每条以图标操作支持插进这一轮（有插话接口的家，supportsMesaQueueSteer）、
  * 立即发送 / 发送、原地编辑与撤回，不把未发送消息混进对话流。
  */
 export default function AcpQueuedBubbles({

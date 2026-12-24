@@ -706,6 +706,8 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 
 **目标与代码审查（2026-12-24，本机假网关实测，`chat_channel/goal.rs`）**：Codex 0.180.0 `thread/goal/set|get|clear`，变化推 `thread/goal/updated` / `thread/goal/cleared`；设成进行中立刻自己开跑，`turn/interrupt` 能停下这一轮，但目标仍是进行中（V）。审查用 `review/start`，中断要用内层 `turn/started` 报的回合 id（V）。Qwen 0.31.0 `qwen/control/session/goal/get|control|clear`，只通知 `goal-changed`，内容要自己问，改状态要带 `goalId` 与 `revision`（V）。其余各家没有。
 
+**生成中插话（2026-12-24，本机假网关实测，`chat_channel/steer.rs`）**：Kimi 2.11.0 `_session/steering` → `outcome: injected`；Grok 1.0.116 `_x.ai/interject`；CodeBuddy 2.191.5 在这一轮里再发一次 `session/prompt`，立刻回包并入同一轮，那个回包不是一轮的结束；Qwen 0.31.0 反过来由它每走一步来取（`craft/drainMidTurnQueue`），再发 `session/prompt` 会取消这一轮（均 V）。四家都把插进去的话当用户消息写进会话文件。Gemini、Cursor、Antigravity 没有接口。
+
 ### 14.1 终端模式与结构化旁路（2026-10-20 起，PTY 共存与兼容回退链）
 
 **目标**：TUI 照常跑在 PTY 里，同时让 CLI 自己把「会话是哪个、这一轮在哪步、在等批准什么、正在写什么」用结构化事件交给 Mesa；

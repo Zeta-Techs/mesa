@@ -2332,6 +2332,22 @@ fn gemini_duplicate_files_collapse_by_session_id() {
 
 // ===== Qwen =====
 
+/// Qwen 0.31.0、Grok 1.0.116 实录：插进这一轮的话只显示原话，不带给模型看的说明，也不能丢
+#[test]
+fn steered_messages_show_what_the_user_said() {
+    let said = |agent: &str, line: &str| -> Vec<String> {
+        parse_session_lines(agent, &[line.to_string()]).iter().map(|m| format!("{}:{}", m.role, m.blocks[0].text)).collect()
+    };
+    let qwen = r#"{"uuid":"2c","parentUuid":"42","type":"user","subtype":"mid_turn_user_message","message":{"role":"user","parts":[{"text":"\n[User message received during tool execution]: 顺便看看 lint"}]},"systemPayload":{"displayText":"顺便看看 lint"}}"#;
+    assert_eq!(said("qwen", qwen), ["user:顺便看看 lint"]);
+    let wrapped = r#"The user sent a message while you were working:\n<user_query>\n顺便看看 lint\n</user_query>\nIf the user is asking for a response, address the user first."#;
+    let update = format!(r#"{{"method":"session/update","params":{{"update":{{"sessionUpdate":"user_message_chunk","content":{{"type":"text","text":"{wrapped}","_meta":{{"displayText":"顺便看看 lint"}}}}}}}}}}"#);
+    assert_eq!(said("grok", &update), ["user:顺便看看 lint"]);
+    let history = format!(r#"{{"type":"user","content":[{{"type":"text","text":"{wrapped}"}}],"synthetic_reason":"interjection"}}"#);
+    let msgs = parse_grok_history(&[history]);
+    assert_eq!((msgs[0].role.as_str(), msgs[0].blocks[0].text.as_str()), ("user", "顺便看看 lint"));
+}
+
 #[test]
 fn qwen_parse_blocks_usage_and_sidechain() {
     let lines = s(&[

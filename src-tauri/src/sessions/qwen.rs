@@ -233,7 +233,11 @@ pub(super) fn parse_qwen(lines: &[String]) -> Vec<ChatMessageDto> {
                 let Some(msg) = v.get("message") else {
                     continue;
                 };
-                let blocks = qwen_parts_blocks(msg);
+                // 生成途中插进去的话，正文前面加了一段给模型看的说明，原话另存在 displayText（0.31.0 实录）
+                let said = (get_str(&v, "subtype") == Some("mid_turn_user_message"))
+                    .then(|| v.pointer("/systemPayload/displayText").and_then(Value::as_str))
+                    .flatten();
+                let blocks = said.map_or_else(|| qwen_parts_blocks(msg), |t| vec![text_block(t.to_string())]);
                 if blocks.is_empty() {
                     continue;
                 }

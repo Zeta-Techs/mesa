@@ -142,6 +142,8 @@ export interface ChannelExtras {
   suggestion?: string;
   /** 正在盯的目标（Codex / Qwen Code）：CLI 会自己一轮接一轮做 */
   goal?: ChannelGoal;
+  /** 生成中能插话（Kimi / Grok / CodeBuddy / Qwen；Claude、Codex、OpenCode 另有自己的通道，不看这项） */
+  canSteer?: boolean;
 }
 
 export interface ChannelGoal {

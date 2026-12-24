@@ -11,7 +11,7 @@
 
 use super::context_usage;
 use super::{
-    ask, extras, feed, goal, now_ms, session_options, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
+    ask, extras, feed, goal, now_ms, session_options, steer, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
     LiveToolDiffDto, NativeConfigDto, Prepared, Replier,
 };
 use serde_json::{json, Value};
@@ -75,6 +75,10 @@ pub(crate) struct AcpState {
     waiters: HashMap<i64, mpsc::Sender<Value>>,
     /// 我们发出的 session/prompt：它的回包 = 这一轮结束
     prompt: Option<i64>,
+    /// CodeBuddy 插话用的那次 session/prompt：并进正在跑的一轮时立刻回包，不算结束；赶上那一轮刚好完了，它就是新的一轮
+    steer: Option<i64>,
+    /// 等 Qwen 来取的插话（steer.rs）
+    pub(super) mid_turn: Vec<String>,
     /// 未答的审批：请求 id 键 → (原 id, [(optionId, kind)])
     pending: HashMap<String, (Value, Vec<(String, String)>)>,
     /// session/load 期间回放历史：这些 session/update 不当实时事件
@@ -950,6 +954,7 @@ fn open_session(
     }
     let mut open_events = vec![
         ChannelEvent::Connected,
+        ChannelEvent::Extras(extras::ExtrasPatch::CanSteer(steer::supported(&agent))),
         ChannelEvent::Session { id: sid.clone(), path, source: resume.map(|_| "resume".to_string()) },
     ];
     if let Some(all) = opened.pointer("/result/configOptions").and_then(Value::as_array) {
@@ -1488,10 +1493,13 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
         // 对我们请求的回包
         (None, Some(id)) => {
             let n = id.as_i64();
-            let (waiter, was_prompt, v2) = {
+            let (waiter, was_prompt, v2, steered) = {
                 let Ok(mut st) = ch.acp.lock() else { return };
                 let waiter = n.and_then(|n| st.waiters.remove(&n));
-                let was_prompt = n.is_some() && st.prompt == n;
+                let was_prompt = n.is_some() && (st.prompt == n || (st.steer == n && st.prompt.is_none()));
+                if n.is_some() && st.steer == n {
+                    st.steer = None;
+                }
                 let v2 = st.protocol >= 2;
                 if was_prompt {
                     st.prompt = None;
@@ -1500,17 +1508,23 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                         st.running = false;
                     }
                 }
-                (waiter, was_prompt, v2)
+                (waiter, was_prompt, v2, st.steer.is_some())
             };
             if let Some(tx) = waiter {
                 let _ = tx.send(msg.clone());
             }
             if was_prompt && (!v2 || msg.get("error").is_some()) {
                 let mut events = prompt_end_events(msg);
+                let stopped = msg.pointer("/result/stopReason").and_then(Value::as_str) != Some("end_turn");
                 if let Some(ev) = refresh_transcript(ch) {
                     events.push(ev);
                 }
+                if steered {
+                    // 插的话没赶上这一轮，自己成了新的一轮
+                    events.push(ChannelEvent::TurnStart);
+                }
                 feed(ch, events);
+                steer::flush_leftover(ch, stopped);
                 context_usage::poll_total(ch);
                 extras::poll_tasks(ch);
             }
@@ -1521,6 +1535,10 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
             if let Some(ask) = ask::from_acp(m, id, p) {
                 let call_id = p.get("toolCallId").and_then(Value::as_str).map(String::from);
                 return ask::open(ch, rpc_key(id), call_id, "elicitation", ask);
+            }
+            if m == "craft/drainMidTurnQueue" {
+                let _ = write_line(writer, &json!({ "jsonrpc": "2.0", "id": id, "result": { "messages": steer::drain(ch) } }));
+                return;
             }
             if m != "session/request_permission" {
                 let _ = write_line(
@@ -2369,6 +2387,18 @@ pub(crate) fn build_acp_prompt_blocks(text: &str, images: &[PromptImage]) -> Val
     Value::Array(blocks)
 }
 
+/// 把一句话并进正在跑的这一轮（CodeBuddy）：回包怎么算见 `AcpState::steer`
+pub(super) fn prompt_into_turn(ch: &Channel, sid: &str, text: &str) -> Result<(), String> {
+    let writer = writer_of(ch)?;
+    let msg = {
+        let mut st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
+        let (id, msg) = st.request("session/prompt", json!({ "sessionId": sid, "prompt": build_acp_prompt_blocks(text, &[]) }));
+        st.steer = Some(id);
+        msg
+    };
+    write_line(&writer, &msg)
+}
+
 /// 原生模式发一句：session/prompt 的回包要等这一轮结束才到，这里不等，先开回合
 pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
     let writer = writer_of(ch)?;
@@ -2378,7 +2408,8 @@ pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
             return Err("还没开好这段对话，稍等一下再发".into());
         }
         if st.turn_busy() {
-            return Err("这一轮还没结束，等它结束或先停止再发".into());
+            drop(st);
+            return steer::send(ch, text);
         }
         (st.supports_image, st.cwd.clone())
     };
