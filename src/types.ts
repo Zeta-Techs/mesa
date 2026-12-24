@@ -247,7 +247,7 @@ export interface Gateway {
 
 /** 网关兼容选项：绑到这个网关的 Agent 启动 / 设为全局时按各自通道注入（gateway_store / agents.rs claude_compat_env） */
 export interface GatewayCompat {
-  /** 请求超时（秒）：Claude API_TIMEOUT_MS、Codex 渠道 stream_idle_timeout_ms */
+  /** 请求超时（秒）：各家写到哪见 profiles.rs GatewayCompat */
   timeoutSecs?: number | null;
   /** 不发实验性请求头：Claude CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS */
   noExperimentalBetas?: boolean;

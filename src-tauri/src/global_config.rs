@@ -480,7 +480,7 @@ fn patch_claude_compat(content: &str, compat: &crate::profiles::GatewayCompat) -
             Some(val) => {
                 env.insert(k.into(), json!(val));
             }
-            None if k != "API_TIMEOUT_MS" => {
+            None if !agents::CLAUDE_TIMEOUT_KEYS.contains(&k) => {
                 env.remove(k);
             }
             None => {}
@@ -522,6 +522,10 @@ fn patch_qwen_settings(
         None => {
             env.remove(QWEN_MESA_KEY_ENV);
         }
+    }
+    // 请求超时没设不动，同 patch_claude_compat
+    if let Some((k, ms)) = agents::qwen_stream_timeout_env(&profile.request_policy.compat) {
+        env.insert(k, json!(ms));
     }
     // gemini/vertex-ai 协议暂不支持，按 openai 处理（与 launch_plan 一致）
     let is_anthropic = protocol == "anthropic";
@@ -615,6 +619,7 @@ fn patch_qwen_settings(
                 {
                     gc.insert("contextWindowSize".into(), json!(ctx));
                 }
+                agents::qwen_entry_timeout(&mut gc, &profile.request_policy.compat);
                 if !gc.is_empty() {
                     e["generationConfig"] = Value::Object(gc);
                 }
@@ -821,6 +826,10 @@ fn patch_gemini_extras(content: &str, profile: &Profile) -> Result<String, Strin
     let mut v = parse_json_doc(Some(content))?;
     if let Some(m) = profile.models.first() {
         ensure_obj(&mut v, &["model"])?.insert("name".into(), json!(m));
+    }
+    // 等模型开口的上限，默认只有 1 分钟；没有环境变量，启动时注不进去，只能写在这里（没设不动）
+    if let Some(ms) = profile.request_policy.compat.timeout_ms() {
+        ensure_obj(&mut v, &["model"])?.insert("requestTimeoutMs".into(), json!(ms));
     }
     let gw = profile
         .gateway_id
@@ -2800,21 +2809,39 @@ fn plans_match_disk(profile: &Profile, plans: &[PlannedWrite]) -> bool {
     }
 }
 
-/// 某一版起才写进 settings.json env 的键（按 Agent）：更早设为全局的文件里没有，不算「外部改过」
-const MESA_LATER_ENV_KEYS: &[(&str, &str)] = &[
-    ("claude-code", "CLAUDE_CODE_MAX_CONTEXT_TOKENS"),
-    ("claude-code", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"),
-];
+/// 某一版起才写进 JSON 配置的键（按 Agent）：更早设为全局的文件里没有，不算「外部改过」
+fn mesa_later_keys(agent: &str) -> &'static [&'static str] {
+    match agent {
+        "claude-code" => &["CLAUDE_CODE_MAX_CONTEXT_TOKENS", "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_STREAM_IDLE_TIMEOUT_MS"],
+        "qwen" => &["QWEN_STREAM_IDLE_TIMEOUT_MS", "timeout"],
+        "opencode" => &["headerTimeout", "chunkTimeout"],
+        "gemini" => &["requestTimeoutMs"],
+        _ => &[],
+    }
+}
 
-fn drop_env_keys_not_on_disk(planned: &mut serde_json::Map<String, Value>, profile: &Profile, path: &Path) {
-    let Some(env) = planned.get_mut("env").and_then(Value::as_object_mut) else {
-        return;
-    };
-    let live = read_existing(path).ok().flatten().and_then(|t| serde_json::from_str::<Value>(&t).ok());
-    for (_, k) in MESA_LATER_ENV_KEYS.iter().filter(|(a, _)| *a == profile.agent) {
-        if live.as_ref().is_none_or(|v| v.pointer(&format!("/env/{k}")).is_none()) {
-            env.remove(*k);
+/// 从计划里去掉磁盘同一位置没有的 `keys`；数组按条目 `id` 对齐，去空了的对象连同一起去掉
+fn drop_keys_not_on_disk(planned: &mut Value, live: Option<&Value>, keys: &[&str]) {
+    match planned {
+        Value::Object(o) => o.retain(|k, v| {
+            let l = live.and_then(|x| x.get(k));
+            if l.is_none() && keys.contains(&k.as_str()) {
+                return false;
+            }
+            let had = v.as_object().is_some_and(|m| !m.is_empty());
+            drop_keys_not_on_disk(v, l, keys);
+            !(had && l.is_none() && v.as_object().is_some_and(|m| m.is_empty()))
+        }),
+        Value::Array(a) => {
+            for (i, v) in a.iter_mut().enumerate() {
+                let l = live.and_then(Value::as_array).and_then(|arr| match v.get("id") {
+                    Some(id) => arr.iter().find(|x| x.get("id") == Some(id)),
+                    None => arr.get(i),
+                });
+                drop_keys_not_on_disk(v, l, keys);
+            }
         }
+        _ => {}
     }
 }
 
@@ -2823,7 +2850,7 @@ fn drop_env_keys_not_on_disk(planned: &mut serde_json::Map<String, Value>, profi
 /// （2026-10-31 实测：在客户端选了 gpt-6-luna，磁盘就成了 gpt-6-luna）；Claude `/model`、`/effort` 同理写 settings.json
 /// 顶层 `model` / `effortLevel`。这是用户的选择，不算「外部改过」，「按 Mesa 重写」也不该把它改回去。
 /// 连接本身（地址、密钥、渠道、模型名单）照旧比。
-/// 新版 Mesa 才开始写、磁盘上还没有的键（MESA_LATER_ENV_KEYS）也不比：那是上一版写的文件，不是谁改过。
+/// 新版 Mesa 才开始写、磁盘上还没有的键（mesa_later_keys）也不比：那是上一版写的文件，不是谁改过。
 fn drift_plans(profile: &Profile, plans: &[PlannedWrite]) -> Vec<PlannedWrite> {
     let keys: &[&str] = match profile.agent.as_str() {
         "codex" => &["model", "model_reasoning_effort"],
@@ -2831,11 +2858,12 @@ fn drift_plans(profile: &Profile, plans: &[PlannedWrite]) -> Vec<PlannedWrite> {
         "codebuddy" => &["model", "reasoningEffort"],
         _ => &[],
     };
+    let later = mesa_later_keys(&profile.agent);
     plans
         .iter()
         .map(|p| {
             let name = p.path.file_name().and_then(|s| s.to_str()).unwrap_or("");
-            let content = if keys.is_empty() {
+            let content = if keys.is_empty() && later.is_empty() {
                 p.content.clone()
             } else if name == "config.toml" {
                 match parse_toml_doc(Some(&p.content)) {
@@ -2859,14 +2887,17 @@ fn drift_plans(profile: &Profile, plans: &[PlannedWrite]) -> Vec<PlannedWrite> {
                     }
                     Err(_) => p.content.clone(),
                 }
-            } else if name == "settings.json" {
+            } else if name.ends_with(".json") || name.ends_with(".jsonc") {
                 match serde_json::from_str::<Value>(&p.content) {
                     Ok(mut v) => {
-                        if let Some(o) = v.as_object_mut() {
+                        if let Some(o) = v.as_object_mut().filter(|_| name == "settings.json") {
                             for k in keys {
                                 o.remove(*k);
                             }
-                            drop_env_keys_not_on_disk(o, profile, &p.path);
+                        }
+                        if !later.is_empty() {
+                            let live = read_existing(&p.path).ok().flatten().and_then(|t| parse_jsonc_doc(Some(&t)).ok());
+                            drop_keys_not_on_disk(&mut v, live.as_ref(), later);
                         }
                         to_pretty(&v).unwrap_or_else(|_| p.content.clone())
                     }

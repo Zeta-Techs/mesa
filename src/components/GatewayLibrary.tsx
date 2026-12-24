@@ -2336,7 +2336,7 @@ export default function GatewayLibrary({
                         value={compatTimeout}
                         onChange={(e) => setCompatTimeout(e.target.value)}
                       />
-                      <span className="text-micro text-l3">秒。中转慢、长思考常超时时调大（Claude Code、Codex）</span>
+                      <span className="text-micro text-l3">秒。中转慢、长思考常超时时调大（Claude Code、Codex、Qwen Code、OpenCode；Gemini CLI 要「设为全局」后才生效）</span>
                     </label>
                     <Checkbox
                       checked={compatNoBetas}

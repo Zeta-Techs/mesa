@@ -629,6 +629,38 @@ fn env_keys_added_by_a_newer_mesa_are_not_drift() {
 }
 
 #[test]
+fn gateway_timeout_added_by_a_newer_mesa_is_not_drift() {
+    for (agent, keys) in [
+        ("claude-code", vec!["CLAUDE_STREAM_IDLE_TIMEOUT_MS"]),
+        ("qwen", vec!["QWEN_STREAM_IDLE_TIMEOUT_MS", "timeout"]),
+        ("opencode", vec!["headerTimeout", "chunkTimeout"]),
+        ("gemini", vec!["requestTimeoutMs"]),
+    ] {
+        let home = tmpdir(&format!("later-timeout-{agent}"));
+        let mut p = profile(agent);
+        p.request_policy.compat.timeout_secs = Some(600);
+        let key = Some("sk-secret-abcdef");
+        let plans = plan_writes(&home, &p, key, &p.models).unwrap();
+        apply_plans(agent, &home.join("bk"), &home, &plans).unwrap();
+        assert!(plans_match_disk(&p, &plans), "{agent}");
+        let cfg = plans.iter().find(|w| w.content.contains(keys[0])).unwrap_or_else(|| panic!("{agent} 没写超时")).path.clone();
+        let full = fs::read_to_string(&cfg).unwrap();
+        for k in &keys {
+            assert!(full.contains(&format!("\"{k}\"")), "{agent} {k}");
+        }
+        // 上一版写的文件没有这些键（条目里只有超时的 generationConfig 也跟着没有）
+        let mut old: Value = serde_json::from_str(&full).unwrap();
+        drop_keys_not_on_disk(&mut old, None, &keys);
+        fs::write(&cfg, old.to_string()).unwrap();
+        assert!(plans_match_disk(&p, &plans), "{agent} 旧文件不算改过");
+        // 写过之后被改成别的值：算
+        fs::write(&cfg, full.replace("600000", "1000")).unwrap();
+        assert!(!plans_match_disk(&p, &plans), "{agent} 改了值要认出来");
+        fs::remove_dir_all(&home).ok();
+    }
+}
+
+#[test]
 fn codex_catalog_tail_added_by_continuity_layer_is_not_drift() {
     // 续聊层在全局目录尾部追加老对话的模型：漂移比对数组整组比，不认这条就一直报「外部改过」，按 Mesa 重写也消不掉
     let home = tmpdir("catalog-tail");

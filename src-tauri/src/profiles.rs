@@ -395,7 +395,10 @@ pub struct Gateway {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct GatewayCompat {
-    /// 请求超时（秒）：慢中转 / 长思考模型。Claude `API_TIMEOUT_MS`、Codex 渠道 `stream_idle_timeout_ms`
+    /// 请求超时（秒）：慢中转 / 长思考模型。Claude `agents::CLAUDE_TIMEOUT_KEYS`、Codex 渠道 `stream_idle_timeout_ms`、
+    /// Qwen 条目 `timeout` + `QWEN_STREAM_IDLE_TIMEOUT_MS`、OpenCode `headerTimeout` / `chunkTimeout`、
+    /// Gemini `model.requestTimeoutMs`（只有设为全局写得进去）。CodeBuddy（20 分钟）、Grok（10 分钟）
+    /// 默认就够长，Kimi 没有写进文档的键，都不接
     #[serde(skip_serializing_if = "Option::is_none")]
     pub timeout_secs: Option<u32>,
     /// 不发实验性请求头（anthropic-beta）：部分中转见到就鉴权失败或 400。Claude `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`
@@ -415,6 +418,10 @@ pub struct GatewayCompat {
 impl GatewayCompat {
     pub fn is_empty(&self) -> bool {
         self == &Self::default()
+    }
+
+    pub fn timeout_ms(&self) -> Option<u64> {
+        self.timeout_secs.map(|s| u64::from(s) * 1000)
     }
 }
 

@@ -1652,6 +1652,7 @@ fn gateway_compat_reaches_claude_overlay_and_codex_provider() {
     let path = &plan.args[plan.args.iter().position(|a| a == "--settings").unwrap() + 1];
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     assert_eq!(v["env"]["API_TIMEOUT_MS"], "600000");
+    assert_eq!(v["env"]["CLAUDE_STREAM_IDLE_TIMEOUT_MS"], "600000", "只写前一个 5 分钟照样断");
     assert_eq!(v["env"]["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"], "1");
     assert_eq!(v["env"]["CLAUDE_CODE_DISABLE_THINKING"], "", "上一家留下的开关写空");
     tests::TEST_CLAUDE_USER_KEYS.with(|k| k.borrow_mut().clear());
@@ -1659,6 +1660,23 @@ fn gateway_compat_reaches_claude_overlay_and_codex_provider() {
     c.request_policy.compat.timeout_secs = Some(300);
     let plan = launch_plan(&c, Some("sk".into()), Some("m1")).unwrap();
     assert!(plan.args.iter().any(|a| a.ends_with(".stream_idle_timeout_ms=300000")));
+    let mut q = profile("qwen", Some("https://relay.example.com/v1"));
+    q.models = vec!["m1".into(), "m2".into()];
+    q.request_policy.compat.timeout_secs = Some(300);
+    let plan = launch_plan(&q, Some("sk".into()), Some("m1")).unwrap();
+    assert!(plan.env.iter().any(|(k, v)| k == "QWEN_STREAM_IDLE_TIMEOUT_MS" && v == "300000"));
+    let body = qwen_system_settings_body(&q, "openai", Some("m1"), "K", None);
+    for i in 0..2 {
+        assert_eq!(body["modelProviders"]["openai"][i]["generationConfig"]["timeout"], 300000);
+    }
+    let mut o = profile("opencode", Some("https://relay.example.com/v1"));
+    o.request_policy.compat.timeout_secs = Some(300);
+    let v1 = opencode_provider_json(&o, Some("sk"), Some("m1"));
+    let v2 = opencode_provider_v2(&v1, None);
+    for opts in [&v1["options"], &v2["settings"]] {
+        assert_eq!((&opts["headerTimeout"], &opts["chunkTimeout"]), (&serde_json::json!(300000), &serde_json::json!(300000)));
+        assert!(opts.get("timeout").is_none(), "timeout 是整个请求的总时长，写了会把长回复掐断");
+    }
 }
 
 #[test]

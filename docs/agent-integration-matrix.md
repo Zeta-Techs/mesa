@@ -895,3 +895,16 @@ Agent 闲着时到的后台通知（后台命令 / 子 Agent 跑完、2.1.310 �
 | OpenCode 1.19.6 | 只有总量 | 内联配置里这个模型的 `limit.input=N` 与 `compaction.reserved=0` 一起写 | 只写 `reserved` 无效；`limit` 要连窗口一起写，没声明窗口的模型不给设；2.x 没测，不给设 |
 | Antigravity 1.6.2 | 本地会话记录与子智能体库（原有做法） | 环境变量 `AGY_CLI_AUTO_COMPACT_OVERRIDE=N` | 终端模式实测有效，ACP 模式未测 |
 | Cursor | — | — | 本机没装，没测，不提供 |
+
+## 17. 请求超时各家怎么设（2026-12-24，慢网关实测；实现 = 网关「请求超时」，`profiles.rs GatewayCompat`）
+
+| CLI | 默认多久断 | 调长的键 |
+|---|---|---|
+| Claude Code 2.1.358 | 自定义地址 5 分钟没回第一个字节就断开重发 | `API_TIMEOUT_MS` 与 `CLAUDE_STREAM_IDLE_TIMEOUT_MS` 都要写：只写前者（600000）在 305 秒断，都写后等到 330 秒的回复 |
+| Codex | 两段输出之间 5 分钟（文档） | 渠道 `stream_idle_timeout_ms` |
+| Qwen Code 0.31.0 | 等首个响应 2 分钟、中途停顿 4 分钟（bundle 常量） | 模型条目 `generationConfig.timeout`；`QWEN_STREAM_IDLE_TIMEOUT_MS` 只管开始回复之后 |
+| OpenCode 1.19.6 | 响应头、两段输出之间各 5 分钟（schema） | provider `options.headerTimeout` / `chunkTimeout`；`timeout` 是整个请求的总时长，默认没有，不要写 |
+| Gemini CLI 0.74.1 | 等模型开口 1 分钟（文档） | settings.json `model.requestTimeoutMs`；没有环境变量，启动时注不进 |
+| CodeBuddy | 20 分钟（文档） | `CODEBUDDY_FIRST_TOKEN_TIMEOUT_MS` / `CODEBUDDY_STREAM_TIMEOUT_MS`，Mesa 不写 |
+| Grok Build | 10 分钟（文档） | `[model.<id>]` 的 `inference_idle_timeout_secs`，启动覆盖层注不进，Mesa 不写 |
+| Kimi Code | 没有公开说明 | 二进制里有 `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS`，文档没写，不接 |

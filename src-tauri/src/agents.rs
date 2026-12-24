@@ -8,10 +8,12 @@ use std::process::Command;
 mod agy_models;
 mod external_os;
 mod external_terminal;
+mod gateway_compat;
 mod official_auth;
 pub(crate) use agy_models::*;
 #[allow(unused_imports)]
 pub(crate) use external_os::*;
+pub(crate) use gateway_compat::*;
 pub use external_terminal::codex_client_config_providers;
 use external_terminal::*;
 pub use official_auth::OfficialAccountStatusDto;
@@ -968,6 +970,7 @@ fn apply_request_policy_env(
                 plan.env
                     .push(("QWEN_CODE_MAX_OUTPUT_TOKENS".into(), v.to_string()));
             }
+            plan.env.extend(qwen_stream_timeout_env(&policy.compat));
         }
         "kimi" => {
             // 2026-11-04 假网关实测（2.4.1）：KIMI_MODEL_TEMPERATURE / TOP_P / MAX_COMPLETION_TOKENS 进合成通道的
@@ -1378,7 +1381,7 @@ fn claude_settings_override_body(
             Some(v) => {
                 env.insert(k.into(), serde_json::json!(v));
             }
-            None if user_keys.iter().any(|u| u == k) && k != "API_TIMEOUT_MS" => {
+            None if user_keys.iter().any(|u| u == k) && !CLAUDE_TIMEOUT_KEYS.contains(&k) => {
                 env.insert(k.into(), serde_json::json!(""));
             }
             None => {}
@@ -1537,15 +1540,6 @@ fn shared_env() -> Vec<(String, String)> {
     map.into_iter()
         .filter(|(k, _)| crate::settings::shared_env_rejection(k).is_none())
         .collect()
-}
-
-/// 网关兼容选项 → Claude Code 的 env：(键, 开着时的值)。超时没设时不动用户自己的（它也可能是用户的全局偏好）
-pub(crate) fn claude_compat_env(c: &crate::profiles::GatewayCompat) -> [(&'static str, Option<String>); 3] {
-    [
-        ("API_TIMEOUT_MS", c.timeout_secs.map(|s| (u64::from(s) * 1000).to_string())),
-        ("CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", c.no_experimental_betas.then(|| "1".to_string())),
-        ("CLAUDE_CODE_DISABLE_THINKING", c.no_thinking.then(|| "1".to_string())),
-    ]
 }
 
 /// `--settings` 覆盖文件：含密钥载体，必须 0600 落盘（与 write_external_wrapper 同口径），用完定时清掉
@@ -1834,6 +1828,7 @@ fn qwen_system_settings_body(
             if let Some(ctx) = crate::model_registry::model_context_size_declared_for(id, profile.gateway_id.as_deref()) {
                 gc.insert("contextWindowSize".into(), json!(ctx));
             }
+            qwen_entry_timeout(&mut gc, &profile.request_policy.compat);
             if !gc.is_empty() {
                 e["generationConfig"] = serde_json::Value::Object(gc);
             }
@@ -3954,6 +3949,7 @@ pub(crate) fn opencode_provider_json(
     if let Some(k) = key {
         options.insert("apiKey".into(), serde_json::json!(k));
     }
+    opencode_timeout_options(&mut options, &profile.request_policy.compat);
     let mut models_map = serde_json::Map::new();
     let mut all: Vec<&str> = profile.models.iter().map(|m| m.as_str()).collect();
     if let Some(m) = model {
