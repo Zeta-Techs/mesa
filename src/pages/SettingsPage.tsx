@@ -1786,7 +1786,7 @@ export default function SettingsPage({
         />
         <Row
           label="显示输入框栖息宠物"
-          hint="坐在输入框右上沿陪伴写作，支持点戳互动、拖着散步与双击切换黑猫/小桌机"
+          hint="坐在输入框右上沿陪伴写作，点一下逗它、点摆件递给它、拖着散步，右键换摆件和形象"
         >
           <Toggle
             label="输入框栖息宠物"

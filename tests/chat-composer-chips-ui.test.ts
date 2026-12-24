@@ -270,6 +270,19 @@ async function mount() {
   };
 }
 
+/** 右键宠物打开菜单，点那一排里的一件摆件（"auto" = 按时段自动换） */
+async function pickPetProp(ui: { el: HTMLElement; act: (fn: () => Promise<void>) => Promise<void> }, target: string) {
+  const actor = ui.el.querySelector<HTMLElement>('[data-composer-pet="1"] [role="button"]')!;
+  await ui.act(async () => {
+    actor.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+  });
+  const item = ui.el.querySelector<HTMLButtonElement>(
+    target === "auto" ? '[data-pet-menu="1"] .is-auto' : `[data-pet-menu="1"] [data-pet-pick="${target}"]`,
+  );
+  assert.ok(item, `菜单里有「${target}」`);
+  await ui.act(async () => item.click());
+}
+
 /** 拖思考强度滑块到某一档再松手（原生 range：先 input 再 pointerup） */
 async function slideEffort(ui: { el: HTMLElement; act: (fn: () => Promise<void>) => Promise<void> }, index: number) {
   const range = ui.el.querySelector<HTMLInputElement>('input[type="range"][aria-label="思考强度"]');
@@ -3084,30 +3097,36 @@ test("输入框方案 A 精工微光与栖息互动宠物：点戳冒泡、连�
     assert.equal(ui.el.querySelector("[data-pet-menu='1']"), null, "平时点戳与三连击保持简洁，不弹出气泡或菜单窗");
     assert.equal(ui.el.querySelector(".ccode-pet-bubble"), null, "已移除常态对话气泡窗");
 
-    // 点击桌角像素摆件可即时切换下一件且不弹任何窗口
-    const propBtn = ui.el.querySelector<HTMLButtonElement>("[data-pet-prop]")!;
-    const beforeProp = propBtn.getAttribute("data-pet-prop");
-    await ui.act(async () => propBtn.click());
-    assert.notEqual(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), beforeProp);
-    assert.equal(ui.el.querySelector("[data-pet-menu='1']"), null, "切摆件保持纯像素动作，不弹窗口");
-
-    // 右键宠物呼出精简操作菜单，点菜单项生效并自动收起；再次右键后按 Esc 可立即收起
+    // 右键宠物呼出精简操作菜单：摆件一排直接选，选完自动收起；再次右键后按 Esc 可立即收起
     await ui.act(async () => {
       actor.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
     });
     const menu = ui.el.querySelector('[data-pet-menu="1"][role="menu"]')!;
     assert.ok(menu, "右键宠物呼出精简右键菜单");
-    assert.match(menu.textContent ?? "", /换小桌机/);
-    assert.match(menu.textContent ?? "", /换摆件/);
-    assert.match(menu.textContent ?? "", /隐藏宠物/);
+    assert.deepEqual(
+      [...menu.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent),
+      ["换小桌机", "隐藏宠物"],
+      "在右角时不出「回右角」",
+    );
+    const checked = () =>
+      [...ui.el.querySelectorAll('[data-pet-menu="1"] [role="menuitemradio"]')]
+        .filter((b) => b.getAttribute("aria-checked") === "true")
+        .map((b) => b.getAttribute("data-pet-pick") ?? "auto");
+    assert.equal(menu.querySelectorAll('[role="menuitemradio"]').length, 6, "自动 + 五件摆件");
+    assert.deepEqual(checked(), ["auto"], "没选过时是自动");
+    await ui.act(async () => menu.querySelector<HTMLButtonElement>('[data-pet-pick="star"]')!.click());
+    assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "star", "点哪件换哪件");
+    assert.equal(ui.el.querySelector("[data-pet-menu='1']"), null, "选完自动关闭菜单");
 
-    const propBeforeMenu = ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop");
-    const cycleItem = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((b) =>
-      b.textContent?.includes("换摆件"),
-    )!;
-    await ui.act(async () => cycleItem.click());
-    assert.notEqual(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), propBeforeMenu, "右键菜单点「换摆件」立即切换");
-    assert.equal(ui.el.querySelector("[data-pet-menu='1']"), null, "点击右键菜单项后自动关闭菜单");
+    // 右键摆件也能打开同一个菜单，并标出刚选的那件；选「自动」回到按时段换
+    await ui.act(async () => {
+      ui.el
+        .querySelector("[data-pet-prop]")!
+        .dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
+    });
+    assert.deepEqual(checked(), ["star"]);
+    await pickPetProp(ui, "auto");
+    assert.equal(JSON.parse(localStorage.getItem("ccode.composerPet.desk")!).prop, null);
 
     await ui.act(async () => {
       actor.dispatchEvent(new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }));
@@ -3167,13 +3186,11 @@ test("输入框栖息宠物与摆件拖拽互动：递小键盘打字交替敲�
         toJSON: () => ({}),
       }) as DOMRect;
 
-    const cycleUntil = async (target: string) => {
-      for (let i = 0; i < 6; i++) {
-        const cur = ui.el.querySelector<HTMLButtonElement>("[data-pet-prop]")!;
-        if (cur.getAttribute("data-pet-prop") === target) return cur;
-        await ui.act(async () => cur.click());
-      }
-      throw new Error(`未切到目标摆件 ${target}`);
+    const deskProp = async (target: string) => {
+      await pickPetProp(ui, target);
+      const btn = ui.el.querySelector<HTMLButtonElement>("[data-pet-prop]")!;
+      assert.equal(btn.getAttribute("data-pet-prop"), target);
+      return btn;
     };
 
     const dragPropToPet = async (btn: HTMLButtonElement) => {
@@ -3189,7 +3206,7 @@ test("输入框栖息宠物与摆件拖拽互动：递小键盘打字交替敲�
     };
 
     // 1. 切到机械小键盘并拖给黑猫：装备到身前，桌角清空不再另出摆件
-    const kbdBtn = await cycleUntil("keyboard");
+    const kbdBtn = await deskProp("keyboard");
     await dragPropToPet(kbdBtn);
     const pet = () => ui.el.querySelector("[data-composer-pet='1']")!;
     assert.equal(pet().getAttribute("data-pet-keyboard"), "1");
@@ -3228,170 +3245,122 @@ test("输入框栖息宠物与摆件拖拽互动：递小键盘打字交替敲�
     assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "keyboard");
 
     // 2. 拖手冲咖啡、小绿植、暖色台灯与星月夜灯均触发对应互动
-    await dragPropToPet(await cycleUntil("coffee"));
+    await dragPropToPet(await deskProp("coffee"));
     assert.equal(pet().getAttribute("data-pet-coffee"), "1");
 
-    await dragPropToPet(await cycleUntil("sprout"));
+    await dragPropToPet(await deskProp("sprout"));
     assert.equal(pet().getAttribute("data-pet-bloomed"), "1");
 
-    await dragPropToPet(await cycleUntil("lamp"));
+    await dragPropToPet(await deskProp("lamp"));
     assert.equal(pet().getAttribute("data-pet-lamp"), "1");
     assert.ok(ui.el.querySelector("[data-pet-equipped='lamp']"));
     assert.equal(ui.el.querySelector("[data-pet-prop]"), null, "把台灯拖给宠物后桌角同样不再另出摆件");
     await ui.act(async () => ui.el.querySelector<HTMLButtonElement>("[data-pet-equipped='lamp']")!.click());
     assert.equal(ui.el.querySelector("[data-pet-prop]")?.getAttribute("data-pet-prop"), "lamp");
 
-    await dragPropToPet(await cycleUntil("star"));
+    await dragPropToPet(await deskProp("star"));
     assert.equal(pet().getAttribute("data-pet-pose"), "sleep", "递星月夜灯后立刻进入小憩");
   } finally {
     await ui.close();
   }
 });
 
-test("输入框栖息宠物双击换装与三连击极光解耦：前后连着单击/再次双击不误触发光，急速三连击不误换装", async () => {
+test("输入框宠物的三种操作：点摆件就递给它、双击不换形象、摆放记住且几个输入框同步、看用量时在右角不变淡", async () => {
   const ui = await mount();
-  const origNow = Date.now;
-  const origSetTimeout = window.setTimeout;
-  const origClearTimeout = window.clearTimeout;
-  let fakeNow = 50_000;
-  let nextTimerId = 1;
-  const timers = new Map<number, { due: number; fn: () => void }>();
-
-  Date.now = () => fakeNow;
-  window.setTimeout = ((cb: TimerHandler, delay = 0) => {
-    const id = nextTimerId++;
-    if (typeof cb === "function") {
-      timers.set(id, { due: fakeNow + Math.max(0, Number(delay) || 0), fn: cb as () => void });
-    }
-    return id;
-  }) as typeof window.setTimeout;
-  window.clearTimeout = ((id?: number) => {
-    if (typeof id === "number") timers.delete(id);
-  }) as typeof window.clearTimeout;
-
-  const advance = async (ms: number) => {
-    const target = fakeNow + ms;
-    while (true) {
-      let earliestId: number | null = null;
-      let earliestDue = Infinity;
-      for (const [id, t] of timers.entries()) {
-        if (t.due <= target && t.due < earliestDue) {
-          earliestDue = t.due;
-          earliestId = id;
-        }
-      }
-      if (earliestId === null) break;
-      const entry = timers.get(earliestId)!;
-      timers.delete(earliestId);
-      fakeNow = entry.due;
-      await ui.act(async () => {
-        entry.fn();
-      });
-    }
-    fakeNow = target;
-  };
-
   try {
-    const stylePatches: string[] = [];
+    const patches: Record<string, unknown>[] = [];
     await ui.act(async () =>
       ui.useAppStore.setState({
-        settings: {
-          ...(ui.useAppStore.getState().settings ?? {}),
-          composerPet: true,
-          buddyStyle: "cat",
-        },
-        updateSettings: async (patch: Record<string, unknown>) => {
-          if (typeof patch.buddyStyle === "string") stylePatches.push(patch.buddyStyle);
-          ui.useAppStore.setState((prev: { settings?: Record<string, unknown> }) => ({
-            settings: { ...(prev.settings ?? {}), ...patch },
-          }));
-        },
+        settings: { ...(ui.useAppStore.getState().settings ?? {}), composerPet: true, buddyStyle: "monolith" },
+        updateSettings: async (patch: Record<string, unknown>) => void patches.push(patch),
       }),
     );
-    await ui.render(
-      ui.h(ui.Composer, {
-        onSend: async () => null,
-        showPet: true,
-      }),
-    );
+    const meter = { kind: "context", pct: 64, title: "上下文已用 64%", detail: "128K / 200K", tone: "normal" };
+    const render = (meterPreview: unknown = null) =>
+      ui.render(
+        ui.h(
+          "div",
+          null,
+          ui.h("div", { id: "a" }, ui.h(ui.Composer, { onSend: async () => null, showPet: true, meterPreview })),
+          ui.h("div", { id: "b" }, ui.h(ui.Composer, { onSend: async () => null, showPet: true })),
+        ),
+      );
+    await render();
+    const a = ui.el.querySelector<HTMLElement>("#a")!;
+    const b = ui.el.querySelector<HTMLElement>("#b")!;
+    const pet = (root = a) => root.querySelector("[data-composer-pet='1']")!;
+    const prop = (root = a) => root.querySelector<HTMLButtonElement>("[data-pet-prop]")!;
+    const actor = () => a.querySelector<HTMLElement>('[data-composer-pet="1"] [role="button"]')!;
+    const pointer = (type: string, clientX: number) =>
+      ui.act(async () => void actor().dispatchEvent(new window.MouseEvent(type, { bubbles: true, button: 0, clientX })));
+    const inA = { el: a, act: ui.act };
 
-    const pet = () => ui.el.querySelector("[data-composer-pet='1']")!;
-    const actor = () => ui.el.querySelector<HTMLElement>('[data-composer-pet="1"] [role="button"]')!;
+    // 点一下就递给它：即时互动的留在桌角，键盘 / 台灯装到身上、再点一下收回
+    await pickPetProp(inA, "coffee");
+    await ui.act(async () => prop().click());
+    assert.equal(pet().getAttribute("data-pet-coffee"), "1", "点咖啡就喝");
+    assert.equal(prop().getAttribute("data-pet-prop"), "coffee", "点摆件不再换成下一件");
+    await pickPetProp(inA, "sprout");
+    await ui.act(async () => prop().click());
+    assert.equal(pet().getAttribute("data-pet-bloomed"), "1", "点绿植就开花");
+    await pickPetProp(inA, "star");
+    await ui.act(async () => prop().click());
+    assert.equal(pet().getAttribute("data-pet-pose"), "sleep", "点星月就睡");
+    await ui.act(async () => prop().click());
+    assert.notEqual(pet().getAttribute("data-pet-pose"), "sleep", "再点一下叫醒");
+    for (const target of ["lamp", "keyboard"]) {
+      await pickPetProp(inA, target);
+      await ui.act(async () => prop().click());
+      assert.equal(prop(), null, `${target} 装到身上后桌角留空`);
+      assert.ok(b.querySelector(`[data-pet-equipped='${target}']`), "另一个输入框里的宠物同步装上");
+      if (target === "keyboard") break;
+      await ui.act(async () => a.querySelector<HTMLButtonElement>(`[data-pet-equipped='${target}']`)!.click());
+      assert.equal(prop().getAttribute("data-pet-prop"), target, "点一下收回桌角");
+    }
+    // 装着键盘时在菜单里挑别的：键盘收走、换上挑的那件
+    await pickPetProp(inA, "coffee");
+    assert.equal(a.querySelector("[data-pet-equipped]"), null);
+    assert.equal(prop(b).getAttribute("data-pet-prop"), "coffee");
 
-    const tap = async (holdMs = 40) => {
-      await ui.act(async () => {
-        actor().dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 100 }));
-      });
-      await advance(holdMs);
-      await ui.act(async () => {
-        actor().dispatchEvent(new window.MouseEvent("pointerup", { bubbles: true, button: 0, clientX: 100 }));
-      });
-    };
+    // 双击不再换形象（会连带改掉桌宠和项目助手），也不会误触发光
+    for (let i = 0; i < 2; i++) {
+      await pointer("pointerdown", 300);
+      await pointer("pointerup", 300);
+    }
+    await ui.act(async () => void actor().dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true })));
+    assert.deepEqual(patches, [], "双击不改设置");
+    assert.equal(pet().getAttribute("data-super-focus"), null);
 
-    const doubleTap = async (gapMs = 120) => {
-      await tap(40);
-      await advance(gapMs);
-      await tap(40);
-      await ui.act(async () => {
-        actor().dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, button: 0, clientX: 100 }));
-      });
-    };
+    // 看用量：在右角不变淡（刻度尺已留位）；被拖走后会挡住刻度尺，才让开
+    await render(meter);
+    assert.equal(pet().hasAttribute("data-yielding"), false);
+    await render();
+    await pointer("pointerdown", 300);
+    await pointer("pointermove", 180);
+    await pointer("pointerup", 180);
+    assert.equal(JSON.parse(localStorage.getItem("ccode.composerPet.desk")!).offsetX, -120, "拖到哪记到哪");
+    assert.match(b.querySelector<HTMLElement>(".ccode-pet-unit")!.style.transform, /-120px/, "另一个输入框同步");
+    await render(meter);
+    assert.equal(pet().getAttribute("data-yielding"), "1");
+    assert.equal(pet(b).hasAttribute("data-yielding"), false, "只影响正在看用量的那个输入框");
+    await render();
 
-    // 1. 先单击 1 次，0.5s 后双击换装：绝不误触三连击发光
-    await tap();
-    await advance(500);
-    await doubleTap(120);
-    await advance(300);
-    assert.equal(pet().getAttribute("data-pet-style"), "bot", "双击后换装为像素小桌机");
-    assert.equal(pet().getAttribute("data-super-focus"), null, "单击后紧接双击不误触极光发光");
-
-    // 2. 0.5s 后再双击换回黑猫：也不误触发光
-    await advance(500);
-    await doubleTap(120);
-    await advance(300);
-    assert.equal(pet().getAttribute("data-pet-style"), "cat", "再次双击换回像素黑猫");
-    assert.equal(pet().getAttribute("data-super-focus"), null, "连续两次双击换装不误触发光");
-
-    // 3. 双击换装后 0.5s 内再单击 1 次：连击计数已清零，不会触发发光
-    await advance(500);
-    await tap();
-    await advance(300);
-    assert.equal(pet().getAttribute("data-super-focus"), null, "双击后再单击不误触发光");
-
-    // 4. 先点 2 下（combo = 2）后紧接双击换装：仍不误触发光
-    await advance(500);
-    await tap();
-    await advance(500);
-    await doubleTap(120);
-    await advance(300);
-    assert.equal(pet().getAttribute("data-pet-style"), "bot", "点两下后再双击正常换装");
-    assert.equal(pet().getAttribute("data-super-focus"), null, "点两下后再双击绝不误触发光");
-
-    // 5. 较慢的系统双击（340ms 间隔，走原生 dblclick 升级路径）：换回黑猫且不发光
-    await advance(600);
-    await doubleTap(340);
-    await advance(300);
-    assert.equal(pet().getAttribute("data-pet-style"), "cat", "较慢系统双击同样可靠换装");
-    assert.equal(pet().getAttribute("data-super-focus"), null, "慢速双击不误触发光");
-
-    // 6. 故意急速三连击（第 2 下伴随浏览器原生 dblclick）：触发极光共振且不误换装
-    await advance(600);
-    await tap(40);
-    await advance(110);
-    await tap(40);
+    // 卸掉重挂：位置和摆件还在；菜单里出现「回右角」，点了归位
+    await ui.render(null);
+    await render();
+    const a2 = ui.el.querySelector<HTMLElement>("#a")!;
+    const unit = () => a2.querySelector<HTMLElement>(".ccode-pet-unit")!.style.transform;
+    assert.match(unit(), /-120px/);
+    assert.equal(a2.querySelector("[data-pet-prop]")!.getAttribute("data-pet-prop"), "coffee");
     await ui.act(async () => {
-      actor().dispatchEvent(new window.MouseEvent("dblclick", { bubbles: true, button: 0, clientX: 100 }));
+      a2.querySelector('[data-composer-pet="1"] [role="button"]')!.dispatchEvent(
+        new window.MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2 }),
+      );
     });
-    await advance(110);
-    await tap(40);
-    await advance(300);
-    assert.equal(pet().getAttribute("data-super-focus"), "1", "急速三连击立即解锁极光共振");
-    assert.equal(pet().getAttribute("data-pet-style"), "cat", "三连击触发发光时不顺带把黑猫误切成小桌机");
-    assert.deepEqual(stylePatches, ["bot", "cat", "bot", "cat"], "四次双击各换装一次，三连击零次换装");
+    const home = [...a2.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((x) => x.textContent === "回右角")!;
+    await ui.act(async () => home.click());
+    assert.match(unit(), /translate3d\(0px/);
   } finally {
-    window.setTimeout = origSetTimeout;
-    window.clearTimeout = origClearTimeout;
-    Date.now = origNow;
     await ui.close();
   }
 });
@@ -3545,11 +3514,7 @@ test("输入框栖息宠物创意互动：任务结果情绪反应、2–3 分�
     const actor = ui.el.querySelector<HTMLElement>('[data-composer-pet="1"] [role="button"]')!;
     actor.getBoundingClientRect = () =>
       ({ left: 100, right: 136, top: 200, bottom: 228, width: 36, height: 28, x: 100, y: 200, toJSON: () => ({}) }) as DOMRect;
-    for (let i = 0; i < 6; i++) {
-      const btn = ui.el.querySelector<HTMLButtonElement>("[data-pet-prop]")!;
-      if (btn.getAttribute("data-pet-prop") === "keyboard") break;
-      await ui.act(async () => btn.click());
-    }
+    await pickPetProp(ui, "keyboard");
     const kbdBtn = ui.el.querySelector<HTMLButtonElement>("[data-pet-prop='keyboard']")!;
     await ui.act(async () => {
       kbdBtn.dispatchEvent(new window.MouseEvent("pointerdown", { bubbles: true, button: 0, clientX: 152, clientY: 214 }));

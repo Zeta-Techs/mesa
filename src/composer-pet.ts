@@ -1,8 +1,9 @@
 /**
  * 输入框右上沿边栖息宠物的纯交互状态与物理约束（配 tests/composer-pet.test.ts）。
  * 灵感借鉴光学桌面伴侣：阻尼回弹点戳、连点 3 次专注光环彩蛋、沿输入框顶边拖拽散步、
- * 45 秒闲置自动打盹（打字或轻点即醒）、按昼夜时段切换桌角微道具（咖啡 / 绿植 / 台灯 / 星月 / 小键盘），
- * 以及把摆件拖到宠物身上触发专属互动（键盘跟敲、咖啡提神、绿植开花、台灯伴读、星月哄睡）。
+ * 长时间闲置自动打盹（打字或轻点即醒）、按昼夜时段切换桌角微道具（咖啡 / 绿植 / 台灯 / 星月 / 小键盘），
+ * 以及点一下或拖过去把摆件递给宠物触发专属互动（键盘跟敲、咖啡提神、绿植开花、台灯伴读、星月哄睡）。
+ * 摆放（选了哪件、装着什么、拖到哪）的记忆在 composer-pet-desk.ts。
  */
 import type { BuddyPose, BuddyStyle } from "./buddy-sprite";
 
@@ -20,11 +21,7 @@ const PET_LATE_NIGHT_SLEEP_MS = 2 * 60_000;
 export const PET_POKE_COMBO_TARGET = 3;
 export const PET_POKE_COMBO_WINDOW_MS = 1_800;
 export const PET_SUPER_FOCUS_MS = 10_000;
-/** 区分单击、双击换装与急速三连击的松手到下次按下间隔（毫秒） */
-export const PET_TAP_BURST_MS = 240;
-/** 单次按住超过此时长视为长按而非连续点按（毫秒） */
-export const PET_TAP_MAX_HOLD_MS = 400;
-/** 区分单击点戳/切摆件与拖拽的最小位移（px） */
+/** 区分点一下与拖拽的最小位移（px） */
 export const PET_DRAG_THRESHOLD_PX = 5;
 /** 拖回右角距离在 16px 内时松手自动磁吸归位 */
 export const PET_HOME_SNAP_PX = 16;
@@ -105,12 +102,6 @@ export function resolvePetIdleSleepMs(hour: number): number {
   return h >= 23 || h < 6 ? PET_LATE_NIGHT_SLEEP_MS : PET_IDLE_SLEEP_MS;
 }
 
-/** 点击桌角小摆件按顺序切换下一件 */
-export function nextHabitatProp(current: HabitatProp): HabitatProp {
-  const idx = HABITAT_PROP_ORDER.indexOf(current);
-  return HABITAT_PROP_ORDER[(idx + 1) % HABITAT_PROP_ORDER.length];
-}
-
 export function habitatPropLabel(prop: HabitatProp): string {
   switch (prop) {
     case "coffee":
@@ -123,6 +114,22 @@ export function habitatPropLabel(prop: HabitatProp): string {
       return "星月夜灯";
     case "keyboard":
       return "机械小键盘";
+  }
+}
+
+/** 点一下桌角摆件会发生什么（悬停提示用） */
+export function habitatPropAction(prop: HabitatProp): string {
+  switch (prop) {
+    case "coffee":
+      return "点一下给它喝";
+    case "sprout":
+      return "点一下浇水开花";
+    case "lamp":
+      return "点一下放到它身边";
+    case "star":
+      return "点一下哄它睡觉";
+    case "keyboard":
+      return "点一下给它敲";
   }
 }
 
@@ -155,7 +162,7 @@ export interface PropDropOutcome {
   wakeUp: boolean;
 }
 
-/** 把摆件拖到宠物身上后的互动结算 */
+/** 把摆件递给宠物（点一下或拖过去）后的互动结算 */
 export function resolvePropDrop(prop: HabitatProp): PropDropOutcome {
   switch (prop) {
     case "keyboard":
@@ -235,81 +242,13 @@ export function nextPokeState(
   };
 }
 
-/** 清除待积累的点戳连击计数（双击换装或拖拽后调用，避免紧接着点击或再次双击误触三连击发光） */
+/** 清除待积累的点戳连击计数（拖拽后调用，避免紧接着点一下就误触连点 3 下的发光） */
 export function resetPokeCombo(prev: PokeTracker): PokeTracker {
   if (prev.combo === 0 && prev.lastPokeAt === 0) return prev;
   return {
     combo: 0,
     lastPokeAt: 0,
     superFocusUntil: prev.superFocusUntil,
-  };
-}
-
-export interface TapBurstState {
-  count: number;
-  lastTapAt: number;
-}
-
-export const INITIAL_TAP_BURST: TapBurstState = {
-  count: 0,
-  lastTapAt: 0,
-};
-
-export type TapBurstAction = "pending-single" | "pending-double" | "triple";
-
-/** 推进一次非拖拽点击：1 击暂挂单击、2 击暂挂双击换装、3 击直接解锁极光共振且不换装 */
-export function advanceTapBurst(
-  prev: TapBurstState,
-  now: number,
-  downAt: number = now,
-): { burst: TapBurstState; action: TapBurstAction } {
-  const holdMs = now - downAt;
-  const gapMs = downAt - prev.lastTapAt;
-  const inBurst =
-    prev.count > 0 &&
-    prev.lastTapAt > 0 &&
-    holdMs >= 0 &&
-    holdMs <= PET_TAP_MAX_HOLD_MS &&
-    gapMs >= 0 &&
-    gapMs <= PET_TAP_BURST_MS;
-  const count = inBurst ? prev.count + 1 : 1;
-  if (count >= PET_POKE_COMBO_TARGET) {
-    return {
-      burst: INITIAL_TAP_BURST,
-      action: "triple",
-    };
-  }
-  return {
-    burst: { count, lastTapAt: now },
-    action: count === 2 ? "pending-double" : "pending-single",
-  };
-}
-
-export type DoubleClickResolution = "already-pending" | "promote-double" | "switch-now";
-
-/**
- * 原生 dblclick 抵达时的仲裁：
- * - already-pending：刚结束的第 2 次 pointerup 已进入待定双击，继续等待极短窗口排除第 3 击；
- * - promote-double：系统双击间隔略慢于 PET_TAP_BURST_MS，第 2 击刚进入待定单击，升级为待定双击；
- * - switch-now：无对应 pointerup 的合成 dblclick，直接换装并清空连击计数。
- */
-export function resolveNativeDoubleClick(
-  prev: TapBurstState,
-  now: number,
-): { burst: TapBurstState; resolution: DoubleClickResolution } {
-  const fresh = prev.count > 0 && prev.lastTapAt > 0 && now - prev.lastTapAt <= PET_TAP_BURST_MS;
-  if (fresh && prev.count >= 2) {
-    return { burst: prev, resolution: "already-pending" };
-  }
-  if (fresh && prev.count === 1) {
-    return {
-      burst: { count: 2, lastTapAt: now },
-      resolution: "promote-double",
-    };
-  }
-  return {
-    burst: INITIAL_TAP_BURST,
-    resolution: "switch-now",
   };
 }
 
@@ -327,7 +266,7 @@ export function snapPetOffsetX(offsetX: number): number {
   return offsetX;
 }
 
-/** 宠物是否已被拖离右角桌角摆件（点击摆件时应招它跑回来互动而非原地切换） */
+/** 宠物是否已被拖离右角桌角摆件（点摆件时先招它跑回来再互动；看用量时它挡着刻度尺才需要变淡） */
 export function shouldPetFetchProp(offsetX: number): boolean {
   return Number.isFinite(offsetX) && offsetX < -PET_HOME_SNAP_PX;
 }

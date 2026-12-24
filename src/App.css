@@ -6882,6 +6882,47 @@ select:focus-visible {
 [data-theme$="-light"] .ccode-pet-lamp-beam {
   background: linear-gradient(152deg, rgb(217 119 6 / 0.24) 0%, rgb(217 119 6 / 0.07) 60%, transparent 100%);
 }
+/* 宠物被拖到输入框左端：菜单改为左对齐，不伸出窗口 */
+.ccode-pet-menu[data-align="left"] {
+  right: auto;
+  left: 0;
+  transform-origin: bottom left;
+}
+/* 桌角摆件一排直接选，当前那件垫一块底色 */
+.ccode-pet-menu-props {
+  display: flex;
+  gap: 1px;
+}
+.ccode-pet-menu-prop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-l3);
+  font-size: var(--text-xs);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+.ccode-pet-menu-prop.is-auto {
+  width: auto;
+  padding: 0 8px;
+}
+.ccode-pet-menu-prop:hover {
+  background-color: var(--color-hover);
+  color: var(--color-l1);
+}
+.ccode-pet-menu-prop[aria-checked="true"] {
+  background-color: color-mix(in oklab, var(--color-raised), var(--color-l1) 12%);
+  color: var(--color-l1);
+}
 .ccode-pet-menu-item {
   display: flex;
   align-items: center;

@@ -1852,7 +1852,8 @@ export default function ChatComposer({
                 awaiting={Boolean(petAwaiting)}
                 failedKey={error ? `send:${error}` : (petFailedKey ?? null)}
                 effortTone={effortTone}
-                yielding={Boolean(meterPreview || recipientBar || queueTray || quote || annotations.length > 0 || petYielding)}
+                yielding={Boolean(recipientBar || queueTray || quote || annotations.length > 0 || petYielding)}
+                meterActive={Boolean(meterPreview)}
                 onDisable={() => {
                   void useAppStore
                     .getState()
