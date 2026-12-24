@@ -194,6 +194,8 @@ export interface ChatChannelSnapshot {
   mcpStartup?: Readonly<Record<string, McpStartupStatus>>;
   /** 原生协议当前回合实时计划（旧版后端没有） */
   plan?: ChannelPlanEntry[];
+  /** 此刻的权限档（ACP 家报的，在对话里用命令换了也跟得上）；没报、对不上 Mesa 哪一档时没有 */
+  tier?: "discuss" | "ask" | "auto" | "full";
   /** 原生协议实时上下文用量（旧版后端没有） */
   usage?: ChannelUsage | null;
   /** 原生活跃回合实时工具时间线（旧版后端没有） */

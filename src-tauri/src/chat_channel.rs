@@ -187,6 +187,8 @@ pub(crate) enum ChannelEvent {
     Commands(Vec<ChannelCommandDto>),
     McpStartup { name: String, status: &'static str },
     Plan(Vec<ChannelPlanEntryDto>),
+    /// 这段对话此刻的权限档（ACP 的模式换算来的；对不上 Mesa 哪一档时 None）
+    Tier(Option<&'static str>),
     Usage(ChannelUsageDto),
     Extras(ExtrasPatch),
     /// 活跃回合工具的实时进展补丁（流式 stdout 尾段、ACP diff、失败/取消状态与子 Agent 进展）
@@ -1145,6 +1147,7 @@ impl Tracker {
                 self.snap.commands = cmds;
             }
             ChannelEvent::Plan(entries) => { self.snap.plan = entries; }
+            ChannelEvent::Tier(tier) => { self.snap.tier = tier; }
             ChannelEvent::McpStartup { name, status } => {
                 self.snap.mcp_startup.insert(name, status);
             }

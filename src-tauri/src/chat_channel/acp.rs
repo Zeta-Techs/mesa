@@ -5,8 +5,9 @@
 //! 发话是 `session/prompt`、停是 `session/cancel`、审批是 `session/request_permission` 的一问一答（带选项编号），不读屏、不按键。
 //! 事件归一成旁路同一套 ChannelEvent，前端照旧收 `chat-channel-<标签>` 快照；对话正文照旧读 Kimi 自己写的会话文件。
 //!
-//! 2026-11-26 Kimi 2.7.3 / 2.8.0 实测（scripts/native-probe/acp_probe.py）：模型取 Mesa 注入的 KIMI_MODEL_*；模式名与终端旗标错位——
-//! 终端 `--yolo`（Ask When Needed，Mesa「帮我批准」）= ACP `auto`，终端 `--auto`（Never Ask，Mesa「完全访问」）= ACP `yolo`；
+//! 2026-11-26 Kimi 2.7.3 / 2.8.0 实测（scripts/native-probe/acp_probe.py）：模型取 Mesa 注入的 KIMI_MODEL_*；那两版模式名与终端旗标相反。
+//! 2026-12-24 Kimi 2.11.0 重测已改成与终端一致：`yolo` = 敏感操作仍会问（Mesa「帮我批准」），`auto` = 什么都不问（Mesa「完全访问」）；
+//! 按会话报的模式说明分辨新旧（kimi_modes_swapped），两边都不能弄反；
 //! plan 模式下跑命令仍发审批请求，「只讨论」档由这里直接拒；`session/load` 先把历史逐条回放成 session/update，回放期间不当实时事件。
 
 use super::context_usage;
@@ -83,7 +84,9 @@ pub(crate) struct AcpState {
     pending: HashMap<String, (Value, Vec<(String, String)>)>,
     /// session/load 期间回放历史：这些 session/update 不当实时事件
     loading: bool,
-    discuss: bool,
+    pub(super) discuss: bool,
+    /// Kimi 旧版：ACP 的 auto / yolo 与现在的含义相反（kimi_modes_swapped）
+    kimi_swapped: bool,
     /// 会话文件找到了没有（新会话第一轮之后才落盘）
     transcript: Option<String>,
     /// initialize 协商出的 ACP 协议版本（0 = 还没协商，按 v1 处理）
@@ -163,8 +166,8 @@ pub(crate) fn mode_for_tier(agent: &str, tier: &str) -> Option<(&'static str, bo
     match (agent, tier) {
         ("kimi", "discuss") => Some(("plan", true)),
         ("kimi", "ask") => Some(("default", false)),
-        ("kimi", "auto") => Some(("auto", false)),
-        ("kimi", "full") => Some(("yolo", false)),
+        ("kimi", "auto") => Some(("yolo", false)),
+        ("kimi", "full") => Some(("auto", false)),
         // agy 1.5.18：ACP 无 auto 档，full 仅能起进程时带 --dangerously-skip-permissions（重开切换）
         ("agy", "discuss") => Some(("plan", true)),
         ("agy", "ask") => Some(("default", false)),
@@ -184,6 +187,31 @@ pub(crate) fn mode_for_tier(agent: &str, tier: &str) -> Option<(&'static str, bo
         ("qwen", "full") => Some(("yolo", false)),
         _ => None,
     }
+}
+
+/// Kimi 的 `auto` 说明里写着「Run unattended」= 新含义；说明是别的 = 旧版，两个名字对调。没给说明按新的
+fn kimi_modes_swapped(opened: &Value) -> bool {
+    let auto = opened.pointer("/result/modes/availableModes").and_then(Value::as_array).and_then(|a| a.iter().find(|m| m["id"] == "auto"));
+    auto.and_then(|m| m.get("description")).and_then(Value::as_str).is_some_and(|d| !d.to_lowercase().contains("unattended"))
+}
+
+fn kimi_mode(mode: &str, swapped: bool) -> &str {
+    match mode {
+        "auto" if swapped => "yolo",
+        "yolo" if swapped => "auto",
+        m => m,
+    }
+}
+
+/// ACP 模式 id → Mesa 的权限档（徽标用）；对不上的（自动改文件一类）返回 None
+fn tier_for_mode(agent: &str, mode: &str) -> Option<&'static str> {
+    ["discuss", "ask", "auto", "full"].into_iter().find(|t| mode_for_tier(agent, t).is_some_and(|(m, _)| m == mode))
+}
+
+/// 会话此刻的模式变了（自己切的、在对话里用命令切的、方案同意后回来的）
+fn tier_event(st: &AcpState, mode: &str) -> ChannelEvent {
+    let mode = if st.agent == "kimi" { kimi_mode(mode, st.kimi_swapped) } else { mode };
+    ChannelEvent::Tier(tier_for_mode(&st.agent, mode))
 }
 
 /// 取形如 `--flag <val>` 或 `--flag=<val>` 的值
@@ -946,6 +974,7 @@ fn open_session(
     if let Ok(mut st) = ch.acp.lock() {
         st.session = Some(sid.clone());
         st.mode_config = mode_config.clone();
+        st.kimi_swapped = agent == "kimi" && kimi_modes_swapped(&opened);
         apply_acp_config(&mut st, &cfg);
     }
     let path = find_transcript(&agent, &sid);
@@ -964,7 +993,12 @@ fn open_session(
         open_events.push(ChannelEvent::NativeConfig(dto));
     }
     feed(ch, open_events);
-    if let Some(mode) = mode {
+    let swapped = ch.acp.lock().is_ok_and(|s| s.kimi_swapped);
+    let started = mode.map(|m| kimi_mode(m, swapped)).or_else(|| opened.pointer("/result/modes/currentModeId").and_then(Value::as_str));
+    if let Some(ev) = started.and_then(|m| ch.acp.lock().ok().map(|s| tier_event(&s, m))) {
+        feed(ch, vec![ev]);
+    }
+    if let Some(mode) = mode.map(|m| kimi_mode(m, swapped)) {
         match mode_request(protocol, &sid, mode, mode_config.as_deref()) {
             Some((method, params)) => match call(ch, method, params, CALL_TIMEOUT) {
                 Ok(r) => {
@@ -2456,12 +2490,13 @@ pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
 
 /// 原生模式会话内热切权限（不重启进程、不打断后台任务）：2026-11-26 Kimi 2.8.0 实测 session/set_mode 四档均立即生效
 pub(crate) fn set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
-    let (agent, sid, protocol, mode_config) = {
+    let (agent, sid, protocol, mode_config, swapped) = {
         let st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
         let sid = st.session.clone().ok_or("还没开好这段对话，稍等一下再切换")?;
-        (st.agent.clone(), sid, st.protocol, st.mode_config.clone())
+        (st.agent.clone(), sid, st.protocol, st.mode_config.clone(), st.kimi_swapped)
     };
     let (mode, discuss) = mode_for_tier(&agent, tier).ok_or("这一档需要重新启动进程才能切换")?;
+    let mode = kimi_mode(mode, swapped);
     let (method, params) =
         mode_request(protocol, &sid, mode, mode_config.as_deref()).ok_or("这一档需要重新启动进程才能切换")?;
     let r = call(ch, method, params, Duration::from_secs(10))?;
@@ -2470,6 +2505,10 @@ pub(crate) fn set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
     }
     if let Ok(mut st) = ch.acp.lock() {
         st.discuss = discuss;
+    }
+    // Qwen、Gemini 切完不通知，自己记一笔
+    if let Some(ev) = ch.acp.lock().ok().map(|s| tier_event(&s, mode)) {
+        feed(ch, vec![ev]);
     }
     Ok(())
 }
@@ -2803,13 +2842,20 @@ mod tests {
         let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(mode_from_args("kimi", &a(&["-m", "x"])), (None, false));
         // 终端 --yolo（Ask When Needed）= ACP auto；终端 --auto（Never Ask）= ACP yolo
-        assert_eq!(mode_from_args("kimi", &a(&["-m", "x", "--yolo"])), (Some("auto"), false));
-        assert_eq!(mode_from_args("kimi", &a(&["-m", "x", "--auto"])), (Some("yolo"), false));
+        assert_eq!(mode_from_args("kimi", &a(&["-m", "x", "--yolo"])), (Some("yolo"), false));
+        assert_eq!(mode_from_args("kimi", &a(&["-m", "x", "--auto"])), (Some("auto"), false));
         assert_eq!(mode_from_args("kimi", &a(&["-m", "x", "--plan"])), (Some("plan"), true));
         assert_eq!(mode_from_args("claude-code", &a(&["--plan"])), (None, false));
         assert_eq!(mode_for_tier("kimi", "ask"), Some(("default", false)));
-        assert_eq!(mode_for_tier("kimi", "auto"), Some(("auto", false)));
-        assert_eq!(mode_for_tier("kimi", "full"), Some(("yolo", false)));
+        // 帮我批准 = yolo（敏感操作仍会问），完全访问 = auto（什么都不问）；弄反等于替人放开权限
+        assert_eq!(mode_for_tier("kimi", "auto"), Some(("yolo", false)));
+        assert_eq!(mode_for_tier("kimi", "full"), Some(("auto", false)));
+        let modes = |d: &str| json!({ "result": { "modes": { "availableModes": [{ "id": "auto", "description": d }] } } });
+        assert!(!kimi_modes_swapped(&modes("Run unattended, including sensitive operations, while honoring explicit deny rules.")));
+        assert!(kimi_modes_swapped(&modes("Approve routine operations automatically.")));
+        assert!(!kimi_modes_swapped(&json!({ "result": {} })));
+        assert_eq!((kimi_mode("auto", true), kimi_mode("yolo", true), kimi_mode("plan", true), kimi_mode("auto", false)), ("yolo", "auto", "plan", "auto"));
+        assert_eq!((tier_for_mode("kimi", "auto"), tier_for_mode("qwen", "auto-edit"), tier_for_mode("codebuddy", "bypassPermissions")), (Some("full"), None, Some("full")));
         assert_eq!(mode_for_tier("kimi", "discuss"), Some(("plan", true)));
         assert_eq!(mode_for_tier("claude-code", "ask"), None);
         // agy：ask / discuss 支持原地热切；full 须带 --dangerously-skip-permissions 重开，无 auto

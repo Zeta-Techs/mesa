@@ -218,6 +218,9 @@ pub struct ChannelSnapshot {
     /// 原生协议当前回合实时计划（ACP plan / plan_update）
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub plan: Vec<ChannelPlanEntryDto>,
+    /// 此刻的权限档 discuss | ask | auto | full（ACP 家：CLI 自己换了模式也跟得上）；没报或对不上为 None
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tier: Option<&'static str>,
     /// 原生协议实时上下文用量（ACP usage_update）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub usage: Option<ChannelUsageDto>,

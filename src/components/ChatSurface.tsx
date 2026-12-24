@@ -1119,6 +1119,17 @@ export default function ChatSurface({
     nativeRuntimeKind(channel?.kind) && channelApproval?.plan && channelApproval.replyable && channelApproval.requestId
       ? channelApproval.requestId
       : null;
+  const nativePlan = nativePlanChoices(channelApproval?.choices, planStartBlocked);
+  const nativePlanOption = (c: NativePlanChoice): DecisionOption & { description: string } => ({
+    ...c,
+    onClick: () =>
+      Promise.resolve(onChannelReply?.(nativePlanId!, c.decision)).then((ok) => {
+        if (ok === false) return false;
+        onPlanLeft?.(c.tier);
+        if (c.tier === "auto") onInlinePermission?.("auto");
+        return true;
+      }),
+  });
   const nativeAskState = nativeAskId
     ? nativeAsk?.id === nativeAskId
       ? nativeAsk.st
@@ -2059,7 +2070,7 @@ export default function ChatSurface({
         readonlySupported={launchPick.readonlySupported}
         note={launchPick.permissionNote}
         remember={launchPick.rememberPermission}
-        observed={running ? launchPick.observedTier : null}
+        observed={running ? (channel?.tier && channel.tier !== "discuss" ? channel.tier : launchPick.observedTier) : null}
         editable={launchPickOpen || resumePickOpen || (!running && canResume)}
         onPermission={pickPermission}
         live={running && onRestartPermission ? { busy: generating, onRestart: onRestartPermission } : null}
