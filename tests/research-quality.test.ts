@@ -46,7 +46,7 @@ test("关键开工必须有人的证据答案，不接受空草稿、讨论种�
     const draft = upsertDecisions("# 任务书\n保留正文", s.decisions!.map((d) => ({ q: d.q, answer: formatDecisionAnswer("approve", "人已阅 design v2；仅批准范围 A；证据见评阅记录") })));
     assert.equal(decisionGate(s, draft).blocked, false);
     assert.ok(draft.includes("保留正文"));
-    assert.match(md(id, workspace), /不得自行采用推荐值/);
+    assert.match(md(id, workspace), /不自行采用推荐值/);
   }
 });
 
@@ -83,15 +83,15 @@ test("三套文献链都有稳定 ID、全文状态与笔记覆盖，而非仅�
 
 test("十类失败模式在真实 TASK.md/技能中对应拦截要求，不宣称模型必然遵从", () => {
   const cases: [string, string, RegExp][] = [
-    ["猜题", md("review", "lit-search"), /等人确认后再正式筛选/],
-    ["摘要冒充全文", md("review", "outline"), /摘要-only.*核心全文未得则收窄结论或阻塞/],
-    ["真引用不支持论断", md("review", "polish"), /主要论断必须有支持性核验/],
+    ["猜题", md("review", "lit-search"), /人答了再正式筛选/],
+    ["摘要冒充全文", md("review", "outline"), /仅摘要的只能支撑摘要写明的内容，核心文献拿不到全文就收窄结论/],
+    ["真引用不支持论断", md("review", "polish"), /关键论断没核实的，补证据、缩小说法或撤回/],
     ["数据泄漏", md("research-paper", "exp-design"), /所有拟合型预处理仅在训练折学习/],
     ["探索后补检验", skill("data-eda"), /同数据探索后补 p 值.*不满足升级条件/],
     ["指标实现错误", md("research-paper", "exp-run"), /已知答案或独立实现/],
     ["便利性裁剪", md("research-paper", "exp-run"), /不按易完成\/结果好坏挑组合/],
-    ["计划漏项", md("thesis", "thesis-exp-run"), /machine:same-ids:experiments\/matrix.json::results\/matrix.json/],
-    ["复用失效结果", md("research-paper", "exp-analysis"), /未经重验不得复用旧结论/],
+    ["计划漏项", md("thesis", "thesis-exp-run"), /experiments\/matrix\.json 与 results\/matrix\.json 的 id 一一对应/],
+    ["复用失效结果", md("research-paper", "exp-analysis"), /重新核对后才能沿用旧结论/],
     ["占位即通过", md("submission-rebuttal", "submission-materials"), /无法解决则阻塞，不以说明理由代替解决/],
   ];
   for (const [name, text, pattern] of cases) assert.match(text, pattern, name);
@@ -104,7 +104,7 @@ test("G4 独立复算和 G5 人工放行/归档覆盖两种实证与全部成稿
   }
   for (const [id, workspace] of [["review", "polish"], ["research-paper", "research-paper-polish"], ["thesis", "thesis-final"], ["submission-rebuttal", "submission-materials"], ["latex-paper", "latex-final"]]) {
     const text = md(id, workspace);
-    for (const token of ["G5", "阻塞", "共同作者同意", "AI 使用披露", "归档", "回执", "更正/撤回", "不得代签"]) assert.ok(text.includes(token), `${workspace}/${token}`);
+    for (const token of ["投稿就绪由人确认", "共同作者同意", "利益冲突与资助", "AI 使用说明", "不能只标记了事", "不代签、不代投"]) assert.ok(text.includes(token), `${workspace}/${token}`);
   }
   const revision = pipelineStepsForTemplate(template("submission-rebuttal"), "revision", 3)[0];
   assert.match(revision.brief, /设计→执行→分析→复算/);
@@ -137,8 +137,8 @@ test("移除旧的不安全默认和机械配额，保留科学否定/探索的�
 test("TASK.md 通用人工事项不把文件出现或 Agent 自评当批准", () => {
   const text = md("research-paper", "exp-run");
   assert.match(text, /有文件不代表已获批准/);
-  assert.match(text, /人工批准不得由 Agent 代填/);
-  assert.match(text, /报告已生成与问题已解决分开/);
+  assert.match(text, /人工批准不代填/);
+  assert.match(text, /做完只写「已生成待审」，通过由人写/);
   const custom = pipelineStepsForTemplate({ id: "custom", name: "自定义", description: "", steps: [{ name: "普通", brief: "做事", expectedArtifacts: ["result.md"], skills: [], run: [] }] })[0];
   assert.equal(custom.decisionMode, undefined, "不得把内置科研决策模式套到用户模板");
   assert.doesNotMatch(custom.brief, /G[1-5]/);
@@ -188,7 +188,7 @@ test("大纲、结论条目和先报告后改稿落在对应步骤", () => {
   assert.match(md("research-paper", "exp-design"), /已批准设计/);
   assert.match(md("research-paper", "exp-run"), /已批准范围/);
   for (const [id, workspace] of [["review", "polish"], ["research-paper", "research-paper-polish"], ["thesis", "thesis-final"], ["latex-paper", "latex-final"], ["submission-rebuttal", "journal-format"]]) {
-    assert.match(md(id, workspace), /禁止边查边改已有成稿/, workspace);
+    assert.match(md(id, workspace), /第一轮只写审查报告，不改稿件/, workspace);
   }
   assert.match(md("review", "draft"), /section-status/);
   assert.match(md("research-paper", "paper-draft"), /section-status/);
@@ -203,14 +203,14 @@ test("质量证据声明为实际输入并进入验收合同，自定义模板�
   assert.ok(step("submission-rebuttal", "submission-materials").inputs?.includes("submission/citation-check.md"));
   for (const t of PIPELINE_TEMPLATES) {
     for (const s of t.steps) {
-      assert.ok(s.acceptanceCriteria?.some((x) => x.includes("人工质量验收")), s.workspaceName);
-      assert.ok(s.brief.includes("质量状态与未决事项"), s.workspaceName);
+      assert.ok(s.acceptanceCriteria?.some((x) => x.includes("验收摘要逐项核对")), s.workspaceName);
+      assert.ok(s.brief.includes("报告开头写「## 验收摘要」"), s.workspaceName);
     }
   }
   const revision = pipelineStepsForTemplate(template("submission-rebuttal"), "revision", 2)[0];
-  assert.ok(revision.acceptanceCriteria?.some((x) => x.includes("人工质量验收")));
+  assert.ok(revision.acceptanceCriteria?.some((x) => x.includes("验收摘要逐项核对")));
   const custom = pipelineStepsForTemplate({ id: "custom", name: "custom", description: "", steps: [{ name: "test", brief: "", expectedArtifacts: ["x.md"], skills: [], run: [] }] })[0];
-  assert.ok(!custom.acceptanceCriteria?.some((x) => x.includes("G1–G5")));
+  assert.ok(!custom.acceptanceCriteria?.some((x) => x.includes("验收摘要逐项核对")));
 });
 
 test("实际开工链：未答决定或任务书写入失败时不会调用终端启动", async () => {

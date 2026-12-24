@@ -212,7 +212,7 @@ test("session pack says where new files go and does not repeat the follow-the-us
 test("local Python hints: MESA_PYTHON on every platform, Windows adds python / -X utf8", () => {
   const base = { ...FULL_SESSION_INPUT, isWindows: true };
   const auto = renderProjectContextPack(base);
-  assert.match(auto, /本机 Python：\n- 跑 Python 用 `MESA_PYTHON`[^\n]*\n- 命令名用 `python`/);
+  assert.match(auto, /本机 Python：\n- 跑 Python 用 `MESA_PYTHON`[^\n]*\n- 不要用 `python3`/);
   assert.match(auto, /-X utf8/);
   assert.match(renderSessionInjection("{{课题主题}}", base), /^课题主题：[\s\S]*本机 Python：/);
   const mac = renderProjectContextPack(FULL_SESSION_INPUT);

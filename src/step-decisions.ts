@@ -469,7 +469,7 @@ export function decisionGate(
 
 /** 决策暂停策略才是停工门：批次提交/进度汇报不是。开步首条与「继续」共用。 */
 export const KEEP_WORKING_CLAUSE =
-  "一批工作、一次 git 提交或进度汇报不是停工理由；未达完成标准且不必拍板时，用户没说停就继续。";
+  "提交一次、汇报一次进度都不是停下的理由；没到完成标准又不用等人，就接着做。";
 
 /** 卡片「继续」预填：接回已有步骤，不是新开一轮。 */
 export const CONTINUE_STEP_PROMPT =
@@ -483,12 +483,12 @@ export const CONTINUE_RESUME_PROMPT =
 
 export function decisionPolicyText(mode: string | undefined): string {
   if (mode === "hard_pause") {
-    return "hard_pause：遇到新的待拍板问题，写入 .ccode/help-wanted.md 并暂停本步骤，等待人明确答复后继续；不得自行采用推荐值或「未回复即继续」。";
+    return "hard_pause：要人定的事写进 .ccode/help-wanted.md 并停下，人答了再继续，不自行采用推荐值。";
   }
   if (mode === "soft_pause") {
-    return "soft_pause：遇到待拍板问题，写入 .ccode/help-wanted.md 并暂停受影响的操作；只可推进无依赖、可逆的部分，等待人明确答复后恢复受影响的操作。";
+    return "soft_pause：要人定的事写进 .ccode/help-wanted.md，停下受影响的部分，先做不依赖它的。";
   }
-  return "auto_continue：一般问题写入 .ccode/help-wanted.md 并附可逆兜底方案，可按兜底继续；涉及目标/对象范围、关键处理规则、结论范围、隐私、伦理、合规、主指标或不可逆操作时必须等待人明确授权，不得默认同意。";
+  return "auto_continue：能自己定的就定，写进报告「我自己定了什么」；下面几类要等人答复，不当成默认同意。";
 }
 
 type WaitStep = {
@@ -527,7 +527,7 @@ export function stepWaitItems(step: WaitStep): { during: string[]; after: string
     /(?:问用户|问人|一问一答|一次只问一个|问哪些节|等人定|等你拍)/.test(brief)
   ) {
     during.push(
-      "简报里要你写进 .ccode/help-wanted.md 问用户的那一项（带上依据、一次按规则问）：问完按该条兜底只做无依赖可逆准备，未答不得锁死标准、核心篇目、大纲骨架、薄节取舍或目标期刊",
+      "简报里写明要问用户的那一项：问完先做可逆的准备，未答不得锁死标准、大纲骨架、薄节取舍或目标期刊",
     );
   }
   const isTwoRoundReview = /本步分两轮|写完报告就停/.test(brief);
@@ -546,7 +546,7 @@ export function stepWaitItems(step: WaitStep): { during: string[]; after: string
     }
   }
   if (isLayoutProofStep(step)) {
-    after.push("渲染出样张后停下来让你看版式与裁剪，不要未经你看就当排版通过");
+    after.push("渲染出样张后停下来让你看版式与裁剪");
   }
   return { during, after };
 }
@@ -559,11 +559,10 @@ export function stepWaitItems(step: WaitStep): { during: string[]; after: string
  *  2026-11-10 HER 精读收尾：把「是否由人工提供全文」当「合规」问，人点了 A 文件也不会出现——要人动手的事归待获取清单与人工事项，不进人工请求
  *  2026-11-12 HER 初稿：Agent 把「（记录，不需要回答）缺 MCP 检索库」写成一条，收件箱多出一张没得选的卡——这份文件只放要人选的问题 */
 export const HELP_WANTED_RULE =
-  "必须停下来问人的只有七类（上面暂停策略更严时从严）：范围（研究问题、纳入排除标准、结论方向）、数据（删改原始资料、改剔除口径）、合规、对外发送、花钱、改人写的内容、保护路径；其余自己定，写进本步报告「我自己定了什么」。" +
-  "要人动手的事（下载全文、登录、放文件）不写人工请求，照规则先做、报告写清缺什么；选项只能是决定。" +
-  "每条都得要人选，不用回答的记录写进本步报告。\n" +
-  "问题写进 .ccode/help-wanted.md（不提交，只放没处理完的，未答不超过 3 条）：「- 」开头一行写问题，下面缩进写「建议：B」「A：选项 —— 后果」（2–4 个）「不回时：兜底」「类别：七类之一」「依据：位置」。条目下出现「已答：」就照办，答案先记进本步报告或任务书「已定方向」，确认写进去了再删掉这一条。" +
-  "只经这份文件问，不另用 CLI 自带的提问工具问人。";
+  "必须停下来问人的只有七类：范围（研究问题、纳入排除标准、结论方向）、数据（删改原始资料、改剔除口径）、合规、对外发送、花钱、改人写的内容、保护路径。" +
+  "要人动手的事（下载全文、登录、放文件）不算提问，报告里写清缺什么。\n" +
+  "问题写进 .ccode/help-wanted.md（不提交，未答不超过 3 条）：「- 」开头一行写问题，下面缩进写「建议：B」「A：选项 —— 后果」（2–4 个）「不回时：兜底」「类别：七类之一」「依据：位置」。" +
+  "条目下出现「已答：」就照办，答案先记进报告或「已定方向」，再删掉这一条。只经这份文件问，不用 CLI 自带的提问工具。";
 
 export function decisionPolicyBlock(step: WaitStep): string {
   const lines = [decisionPolicyText(step.decisionMode)];

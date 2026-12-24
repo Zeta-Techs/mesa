@@ -374,7 +374,7 @@ test("引用格式只在定稿步定：起草步固定编号制，定稿步指�
           continue;
         }
         if (draftNames.includes(step.name)) {
-          assert.match(step.brief, /初稿固定用编号制/, step.name);
+          assert.match(step.brief, /(?:初稿|引用)固定用编号制/, step.name);
           assert.equal(
             (step.humanTasks ?? []).some((h) => /引用样式/.test(h.title)),
             false,
@@ -501,8 +501,8 @@ test("检索步先核对待确认，再下载已纳入全文，pending 不进 to
     assert.ok(pendingAt >= 0, `${step.name} 缺核对待确认`);
     assert.ok(paywallAt >= 0, `${step.name} 缺付费墙下载`);
     assert.ok(pendingAt < paywallAt, `${step.name} 待确认必须排在下载全文之前`);
-    assert.match(step.brief, /禁止把 pending 写入 to-fetch/);
-    assert.match(step.brief, /不要把待确认篇目清单塞进 \.ccode\/help-wanted\.md/);
+    assert.match(step.brief, /只给已纳入的文献找全文/);
+    assert.match(step.brief, /待确认的留在清单里由人逐篇点，不下全文、不进 to-fetch\.md、也不写成人工请求/);
   }
 });
 
@@ -514,18 +514,18 @@ test("三条检索链简报都带积累进料句，全模板不再出现「加�
   for (const step of searchSteps) {
     assert.match(
       step.brief,
-      /工作区 \.ccode\/handoff-lit-intake\.md（开工时从项目根 papers\/reading-list\.md 冻结/,
+      /\.ccode\/handoff-lit-intake\.md 的积累/,
       `${step.workspaceName} 缺积累进料句`,
     );
     assert.match(
       step.brief,
-      /与 included\.md 存量、人工导入题录、检索候选池统一去重（同篇不重复列）/,
+      /清单里已有的，去重后全部写进 included\.json/,
       `${step.workspaceName} 进料句缺统一去重口径`,
     );
     assert.match(
       step.brief,
-      /不回写、不删除、不清空积累台账/,
-      `${step.workspaceName} 进料句缺积累账保护句`,
+      /不按年份等标准剔除；不合适的标 pending/,
+      `${step.workspaceName} 进料句缺「人挑过的不剔除」`,
     );
   }
   // 2026-10-13 拍板：「加入精读」改叫「加入积累」；模板文案零残留旧称
@@ -621,22 +621,19 @@ test("综述初稿：不以词数为完成标准，扩写必须回笔记或原�
   const review = PIPELINE_TEMPLATES.find((t) => t.id === "review");
   const draft = review?.steps.find((s) => s.name === "综述初稿");
   assert.ok(draft);
-  assert.match(draft.brief, /词数不是完成标准/);
+  assert.match(draft.brief, /没有更多证据就写短，不凑字数/);
   assert.match(draft.brief, /notes\//);
-  assert.match(draft.brief, /来源 PDF/);
-  assert.match(draft.brief, /不以词数判定完成/);
-  assert.match(draft.brief, /防御性套话/);
-  assert.match(draft.brief, /PDF 首页可读/);
-  assert.match(draft.brief, /空白编号 G1.*不准进稿件/);
-  assert.match(draft.brief, /摘要只放全文撑得住/);
-  assert.match(draft.brief, /禁止「待绘制」/);
+  assert.match(draft.brief, /每个判断都能回到笔记或原文/);
+  assert.match(draft.brief, /PDF 首页打开看过、能读/);
+  assert.match(draft.brief, /全文摘要只放撑得住的主张/);
+  assert.match(draft.brief, /不留「待绘制」/);
   assert.ok(draft.expectedArtifacts?.includes("figures/README.md"));
   assert.ok(
     draft.acceptanceCriteria?.includes("machine:not-contains:manuscript/draft.md::待绘制"),
   );
-  assert.match(draft.brief, /摘要级来源/);
+  assert.match(draft.brief, /只有摘要的写成「摘要报告了」或标 \[待核实\]/);
   assert.ok(
-    (draft.acceptanceCriteria ?? []).some((c) => /首页必须能读出/.test(c)),
+    (draft.acceptanceCriteria ?? []).some((c) => /首页读得出标题和正文/.test(c)),
     "PDF 验收不得只认非零字节",
   );
   assert.equal(
@@ -660,7 +657,7 @@ test("声明了 Quarto 渲染的步骤简报必须写明要跑渲染", () => {
     for (const step of steps) {
       if (step.run.some((run) => /quarto render/.test(run.command))) {
         assert.ok(
-          /渲染/.test(step.brief),
+          /渲/.test(step.brief),
           `${template.id}/${step.name} 挂了 quarto 但简报没写渲染`,
         );
       }
@@ -688,8 +685,8 @@ test("检索与精读的开放获取只取正式版，预印本服务器的版�
     for (const step of template.steps) {
       if (!step.skills.includes("lit-search") && !step.skills.includes("lit-notes")) continue;
       assert.doesNotMatch(step.brief, /作者主页 preprint/, `${template.id}/${step.name}`);
-      assert.match(step.brief, /预印本服务器（arXiv、Research Square/, `${template.id}/${step.name}`);
-      assert.match(step.brief, /只在来源级别允许预印本时才下/, `${template.id}/${step.name}`);
+      assert.match(step.brief, /开放获取只下正式发表版或机构库里的录用稿/, `${template.id}/${step.name}`);
+      assert.match(step.brief, /预印本版本只在标准允许预印本时下/, `${template.id}/${step.name}`);
     }
   }
 });
@@ -699,7 +696,7 @@ test("同步到文献库只在三套模板的初稿任务书里提，精读任�
   const steps = PIPELINE_TEMPLATES.flatMap((t) => t.steps.map((s) => ({ t: t.id, s })));
   for (const name of ["draft", "paper-draft", "thesis-draft"]) {
     const hit = steps.find(({ s }) => s.workspaceName === name)!;
-    assert.match(hit.s.brief, /这一步保存后，人点「同步到文献库」/, name);
+    assert.match(hit.s.brief, /由人点「同步到文献库」/, name);
   }
   for (const name of ["lit-notes", "lit-survey-gap"]) {
     for (const { t, s } of steps.filter(({ s }) => s.workspaceName === name)) {
@@ -711,8 +708,8 @@ test("同步到文献库只在三套模板的初稿任务书里提，精读任�
 // 2026-10-23 HER 精读步：按简报把项目根 9 个 PDF 改了名，流程期间暂缓的资源登记全指向旧名
 test("精读步不改 PDF 名、不写检索的清单：只读认 PDF（lit_records.py pdfs），不跑 write（2026-11-10）", () => {
   const step = PIPELINE_TEMPLATES.find((t) => t.id === "review")!.steps.find((s) => s.workspaceName === "lit-notes")!;
-  assert.match(step.brief, /lit_records\.py pdfs --root/);
-  assert.match(step.brief, /归检索那一步，这一步只读不改/);
+  assert.match(step.brief, /lit_records\.py pdfs/);
+  assert.match(step.brief, /papers\/ 下的清单这一步只读/);
   assert.ok(!step.expectedArtifacts?.includes("papers/to-fetch.md"), "to-fetch.md 不是精读的产物");
   // 三套模板的精读步都不再叫 AI 更新 to-fetch.md、跑 write
   for (const t of PIPELINE_TEMPLATES) {
@@ -723,7 +720,7 @@ test("精读步不改 PDF 名、不写检索的清单：只读认 PDF（lit_reco
   const notesSkill = readFileSync("src-tauri/resources/skills/lit-notes/SKILL.md", "utf8");
   assert.match(notesSkill, /精读只读不改/);
   assert.doesNotMatch(notesSkill, /追加 `papers\/to-fetch\.md`/);
-  assert.match(step.brief, /一律不改名、不移动/);
+  assert.match(step.brief, /不改名、不移动/);
   assert.doesNotMatch(step.brief, /重命名|按第 1 步改名|PDF 改名/);
   for (const name of ["lit-notes", "lit-search"]) {
     const skill = readFileSync(`src-tauri/resources/skills/${name}/SKILL.md`, "utf8");

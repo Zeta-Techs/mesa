@@ -83,46 +83,46 @@ const DRAFT_TYPEFACE =
 
 /** 科研质量门复用文字，不增加编排层；报告状态不替代人的验收。 */
 const QUALITY_STATUS =
-  "验收摘要放在本步主要报告开头（不另建报告）：① 回答了什么；② 关键证据/复现入口；③ 尚未验证；④ 影响结论的未决问题；⑤ 需要人决定什么。摘要引用正文位置，不抄长报告。质量状态与未决事项统一在此维护：已生成待审 / 有条件接受（仅可准备）/ 证据通过（限定范围）/ 阻塞；问题记责任人、影响、处置证据和复核人。Agent 不能代填人工批准；文件、Git 合并、final 名称不等于质量通过。关键真实性/方法/引用支持/授权缺口不能仅移入局限放行。数据/方法/来源改变时在原报告记失效文件、版本与重验结果，未经重验不得复用旧结论；无变化写无。重要结论必须指向本步要读的文件；对不上标 [待核实]、[待补实验]、[待确认]、[推测] 或「仅摘要」，不得补成已验证事实。后一步不得把前一步的推测写成已证实结论。做完只记「已生成待审」，证据通过只由人写下。\n";
+  "报告开头写「## 验收摘要」五行：① 回答了什么；② 关键证据在哪、怎么复现；③ 尚未验证；④ 影响结论的未决问题；⑤ 需要人决定什么。证据对不上的句子标 [待核实]、[待补实验] 或「仅摘要」，不补成已验证。数据、方法或来源变了，重新核对后才能沿用旧结论。做完只写「已生成待审」，通过由人写。\n";
 
 /** 分析结果里可被后文引用的结论。状态只有人能改成已认可。 */
 const CLAIM_ENTRIES =
-  "主要结论另写固定小节「## 结论条目」，每条一行：`- C001 | 结论一句话 | 来源：路径或 [@键] 或原文位置 | 强度：支持/部分支持/不足 | 状态：待审`。编号稳定，不重排已有编号。状态只有人改成「已认可」或「撤回」。后文只能使用「已认可」；对不上的句子标 [待核实] 或 [待补实验]。\n";
+  "主要结论写进「## 结论条目」，每条一行：`- C001 | 结论一句话 | 来源：路径或 [@键] 或原文位置 | 强度：支持/部分支持/不足 | 状态：待审`。编号不重排；状态只由人改成「已认可」或「撤回」，后文只用「已认可」的。\n";
 
 /** 人拍板后的问题与范围，供后续任务书引用。 */
 const APPROVED_QUESTION =
-  "在本步主报告写固定小节「## 已批准问题与范围」：问题一句话、纳入范围、明确不纳入、批准状态（已批准或未批准）。人还没拍板就写未批准。没有该节，或状态不是已批准，后文不得把候选写成已定问题。\n";
+  "主报告写「## 已批准问题与范围」：问题一句话、纳入范围、明确不纳入、批准状态（已批准或未批准）。人没拍板就写未批准，后文不当成已定。\n";
 
 /** 假设、主指标、停止规则收成可引用条目。 */
 const APPROVED_DESIGN =
-  "在 design.md 写固定小节「## 已批准设计」：假设编号（H1 起）、主指标、停止规则、批准状态（已批准或未批准）。执行和分析只对着这些编号。未批准的假设保持候选。\n";
+  "design.md 写「## 已批准设计」：假设编号（H1 起）、主指标、停止规则、批准状态（已批准或未批准）。执行和分析只对着这些编号。\n";
 
 /** 一份稿上的章节状态和允许集，不拆成多个写作步骤。 */
 /** 初稿默认顺序写（2026-11-07 用户追问分路一致性后拍板，design-research-completion.md §1）：一段对话按章节顺序写，
  *  先定写作规范，每节写完记要点 / 新术语 / 关键数带进下一节，引言、结论最后写 */
 const DRAFT_ORDER =
-  "写法：先写 manuscript/style-sheet.md（已有就接着用）——术语与缩写的统一写法、各在哪一节首次定义、符号与单位、时态语态。按大纲章节顺序一节一节写，每写完一节在 section-status.md 这一节下记要点、新定义的术语与缩写、用到的关键数，写下一节前先读一遍；引言、结论与展望、摘要最后写，它们给全文定调。\n";
+  "先写 manuscript/style-sheet.md（术语缩写、符号单位、时态；已有就接着用），再按大纲一节一节写。每写完一节，在 section-status.md 记下要点、新术语和关键数，写下一节前读一遍。引言、结论、摘要最后写。\n";
 
 const SECTION_STATUS =
-  "动笔前写 manuscript/section-status.md，不另建章节任务。文首「## 允许集」列出 references.bib 的键、状态为已认可的结论编号、结果表里出现过的数字。每一节再写：要回答什么、用哪些材料或结论编号、还缺什么、审核状态（已生成待审 / 有条件接受 / 证据通过（限定范围） / 阻塞）。正文新出现的键、结论或数字必须在允许集中，否则标 [待核实] 或 [待补实验]。\n";
+  "动笔前写 manuscript/section-status.md：文首「## 允许集」列 references.bib 的键、已认可的结论编号、结果表里的数字；每节写要回答什么、用什么材料、还缺什么、状态。正文出现允许集以外的键、结论或数字，标 [待核实] 或 [待补实验]。\n";
 
 /** 「同步到文献库」挂在三套模板的初稿步（2026-11-10 用户拍板从精读挪来）：大纲后还会补文献，初稿保存后清单才基本定；
  *  定稿出的两份带引用域的 Word 要库里每篇恰好一条，所以在定稿开工前同步一次。Agent 只管把引文库写对 */
 const LIBRARY_SYNC_AT_DRAFT =
-  "引文库以 references.bib 为准：这一步保存后，人点「同步到文献库」，Mesa 按它生成导入文件。你不写 RIS，也不往 Zotero、EndNote 里导。\n";
+  "引文以 references.bib 为准；往 Zotero、EndNote 里导由人点「同步到文献库」，你不写 RIS。\n";
 
 /** 会改已有成稿的步骤：先报告，人决定后才改。 */
 const REVIEW_FIRST =
-  "本步分两轮，禁止边查边改已有成稿。第一轮只写审查报告，不改稿件正文。报告用三节：## 严重问题、## 一般问题、## 建议。每条从 R001 编号，单独成段，写明位置、问题、类别（事实/引用/逻辑/数据/写作）。没有的节写无。必查两项内部一致性：汇总性的数（N of M、x–y 范围、「均」「全部」）逐项回对表格与笔记，表里写 SI、—、未报的项不得算进去；文中自定的分级或判据（证据等级、质量门等）逐行回对各表评级，对不上的列严重问题。人在流程线「逐条决定审查报告」那一行逐条点接受、拒绝或修改，Mesa 写进该条末尾一行「决定：接受」「决定：拒绝」或「决定：修改：<说明>」，报告里不要预留空的「决定：」行。写完报告就停，告诉人去流程线那一行点，不要让人手改报告文件；人点完 Mesa 会接回这段对话。看不到这些决定就不写出定稿。第二轮只改接受或要求修改的条目。数字、因果、样本、结论范围的改动写入 changelog 的「科学改动」；措辞另列。未接受的条目不得改科学内容。\n";
+  "本步分两轮。第一轮只写审查报告，不改稿件：「## 严重问题」「## 一般问题」「## 建议」三节（没有写无），每条从 R001 编号、单独成段，写位置、问题、类别（事实/引用/逻辑/数据/写作）。汇总的数（N of M、范围、「均」「全部」）和文中自定的分级，逐项回对表格与笔记。写完报告就停，请人到流程线「逐条决定审查报告」那一行点选；报告里不预留「决定：」行，也别让人手改报告。第二轮只改人接受或要求修改的条目；数字、因果、样本、结论范围的改动记进 changelog 的「科学改动」。\n";
 
 /** 定稿步怎么问引用样式。三套稿共用这一句，避免论文/学位论文又写回「没有就问刊名」。
  *  人没换样式就按初稿编号渲；只有确认了期刊才写 submission/target-journal.md。 */
 const STYLE_AT_FINAL =
-  "引用格式由人在流程线「更换引用样式」里选，选定后会回到这段对话告诉你；没选就沿用初稿编号制照常渲，开工不停下来问。已有 submission/target-journal.md 且写了刊名就按该刊排；沿用编号就不要写这份文件。人选了期刊才把刊名写入 submission/target-journal.md，不要自行假定，也不要为了交付检查写一份空的。换期刊时读该刊作者须知，并从 references.bib 取该刊最近 2–3 篇综述，核对正文引用和文末文献表；库里没有就写明，须知和这几篇不一致就停下来问。";
+  "引用样式由人在流程线「更换引用样式」里选；没选就沿用初稿编号照常渲，不停下来问，沿用编号就不要写 submission/target-journal.md。写了刊名的按该刊作者须知排，再对照 references.bib 里该刊最近 2–3 篇，两边不一致就问。";
 
 /** 人在 EndNote 里改过的 Word，由 Agent 读回，确认后才改源稿。 */
 const ENDNOTE_SYNC =
-  "人在 EndNote 里改过 output/endnote.docx 或 manuscript/source.docx 之后，运行 {skill:endnote-bridge} 的 scripts/sync_docx.py，只写 papers/endnote-sync-report.md。人把每条决定写成接受或拒绝。接受的删除才从源稿去掉对应 [@键]；接受的新文献才追加进 references.bib，缺字段标待补。正文要补的引用等人指出位置再写。Export Traveling Library 在 Word 的 EndNote 菜单里，把这篇的文献抄进自己的库；Agent 不代点。\n";
+  "人在 EndNote 里改过 output/endnote.docx 或 manuscript/source.docx 之后，运行 {skill:endnote-bridge} 的 scripts/sync_docx.py，只写 papers/endnote-sync-report.md。人逐条写接受或拒绝；接受的删除才从源稿去掉对应 [@键]，接受的新文献才追加进 references.bib。\n";
 
 function styleChoiceTask(): HumanTaskDto {
   return {
@@ -188,10 +188,9 @@ function verificationListClause(
   const checkItems = opts.checkItems ?? "「疑似编造/元数据存疑」";
   const source = opts.source ?? "[@键]";
   return (
-    `写 ${list}：把 ${finalMd} 里每条 ${marker}、${checkFile} 里每条${checkItems}，以及核验脚本拦下或仅摘要待确认项（.ccode/checks/ 里 status=blocked 项与 cite-quotes.jsonl 仅摘要 needs_human 项）各列一行，` +
-    `格式 \`- V001 | 位置：文件:行 | 原文摘要：…… | 来源：${source} | 建议：…… | 裁决：待裁决 | 依据：\`。` +
-    "「建议」写你对过原文后建议的改法（一句，人点「修改」时预填）；**「裁决」与「依据」一律留空或写「待裁决」，不得代填**。" +
-    `稿子里每处剩余 ${marker} 及上述存疑/拦下/仅摘要项都须各占一行，不得漏列。`
+    `把 ${finalMd} 里每条 ${marker}、${checkFile} 里每条${checkItems}、核验脚本拦下的和仅摘要待确认的（.ccode/checks/），各写一行进 ${list}，一处不漏：` +
+    `\`- V001 | 位置：文件:行 | 原文摘要：…… | 来源：${source} | 建议：…… | 裁决：待裁决 | 依据：\`。` +
+    "「建议」写你对过原文后的改法；「裁决」与「依据」留给人，不得代填。"
   );
 }
 
@@ -223,8 +222,7 @@ function reviewDecisionTask(target: string): HumanTaskDto {
 /** 开放获取取哪个版本（2026-10-22 实证：简报把「作者主页 preprint」列进开放获取，项目又定了不收预印本，
  *  Agent 先下了 Research Square 的预印本再删）。版本只看接口给的版本与托管处，不靠文件名猜 */
 const OA_VERSION_CLAUSE =
-  "开放获取只取正式发表版（出版商页面、PMC、开放获取期刊），其次是机构库里作者的已录用稿；" +
-  "预印本服务器（arXiv、Research Square、bioRxiv、ChemRxiv、SSRN 等）上的版本只在来源级别允许预印本时才下，不允许时这篇写入 to-fetch.md。";
+  "开放获取只下正式发表版或机构库里的录用稿；预印本版本只在标准允许预印本时下。";
 
 /** 精读步 TASK 合同。写法细节以 lit-notes 技能为准；此处堵住「每篇都有文件=完成」。 */
 /** 精读按篇分几路（2026-11-03 协作四期，fan-out.ts / fan_out.rs）：开工弹层勾了才分，几路由 included.json 里纳入的篇数定；
@@ -293,31 +291,23 @@ const REVIEW_DRAFT_FANOUT: StepFanOutDto = {
 
 /** 文献数据抽取表（2026-11-07 科研流程补全 §3）：定量领域的性能对照表从这张表出，每格带出处 */
 const EXTRACTION_CLAUSE =
-  "文献数据抽取表：项目规则「文献数据抽取表」写了列的，读每篇时往 notes/extraction.md 填一行或几行（一个样品 / 条件一行），列照规则，末两列固定「来源 [@键]」「页码 / 图表」，查不到写「—」，不估，综述里转引的数注明「转引」；" +
-  "写「让 AI 提议列」时：任务书「已定方向」里已经写了抽取表的列（开工前商量时定的）就照用、不再问；没写才按课题提议总计 6–10 列（总列数含末两列固定「来源 [@键]」「页码 / 图表」，即业务列 4–8 列，含单位、默认基准与缺失值规则），写一条人工请求问用户（属「范围」），答了再填；写「不需要」或没有这一项就不建。\n";
+  "项目规则「文献数据抽取表」定了列的，读每篇时填 notes/extraction.md：一个样品或条件一行，末两列「来源 [@键]」「页码 / 图表」，查不到写「—」，不估，综述里转引的注明「转引」。写「让 AI 提议列」而「已定方向」里没有列的，提 6–10 列问一次再填；写「不需要」就不建。\n";
 
 /** 精读简报的共用写法。order = 分批时先写什么后写什么：论文 / 学位论文先精读核心篇再按摘要写其余；
  *  综述模板第一轮只写综述卡与速读表（研究论文不写单篇笔记），不能沿用「核心 / 非核心」的说法（2026-11-05） */
 function litNotesWrite(order: string): string {
   return (
-  "写法见 {skill:lit-notes} 技能。叙述用中文，材料名/离子/电解液/方法缩写/图表编号等惯用英文原词保留，不强翻。" +
-  "禁止整段粘贴英文摘要或 PDF 抽取原文。未读完只在 notes/index.json 记 reviewStatus=pending、notePath 可空，禁止生成八段占位文件（文件存在会被标成已读）。" +
-  "可逆准备只含认 PDF（lit_records.py pdfs，只读）、index 骨架、bib 对账、合法 OA 尝试，不包括批量生成笔记正文。" +
-  OA_VERSION_CLAUSE +
-  "references.bib 用 {skill:lit-notes} 技能目录里的 scripts/lit_records.py bib 从 papers/included.json 写（检索步已查全，不再向 Crossref 另查一遍；已有条目不改键、只补空的或写着待补的字段），输出的 id → 键写进 notes/index.json 的 bibKey；included.json 里没有的待跟进引用才按技能口径手写。" +
-  "「按摘要记」= 根据摘要消化来写并标「仅摘要」，不是贴英文。" +
-  "这篇已有笔记（沉浸阅读建的、用户手动读过的、或上一轮流程写的）时在原文件上续写优化，不另起一份平行笔记；来源锚点行保持标题下第一行，「标注」「译段」「我的想法」三节和用户在八段里手写的内容原样保留，只增补不重写。" +
-  `分批读写时每批已读的写真笔记、可中途 git 提交；提交后立刻继续：${order}，不要每批停下来等人。` +
-  "有全文的笔记在可引用点末列可引用图，细到子图、一行一块（Fig. 2c｜这一块画了什么｜可拼或仅引用；整张就是一幅示意图时才按整张登记）。图号和子图内容以 PDF 文本层的题注为准，不要求把页面渲成图片再看。仅摘要写无可引用图，不臆造图号。" +
-  "pending 只留给待确认、或摘要和题录都不足以写笔记的篇，不是「先写一批再汇报」的许可。" +
-  "included.json 里 decision=excluded 的篇（人在评审里排除的）不建索引行、不写笔记。" +
-  "notes/excerpts.md 是人在 PDF 里摘的选段：精读到对应那篇时把相关选段并进笔记，摘录文件原样保留。\n" +
-  EXTRACTION_CLAUSE
+    "写法按 {skill:lit-notes} 技能，叙述用中文、术语留英文，不粘贴英文原文。" +
+    `${order}；没读完的只在 notes/index.json 记 pending，不建占位文件，也不分批停下来等人。` +
+    "已有笔记在原文件上续写，人写的内容和「标注」「译段」「我的想法」原样留着；notes/excerpts.md 的选段并进对应笔记。" +
+    "references.bib 用 {skill:lit-notes} 技能的 scripts/lit_records.py bib 从 included.json 生成，已有条目只补空字段。人排除的（excluded）不写。" +
+    "缺全文的先试开放获取：" + OA_VERSION_CLAUSE + "\n" +
+    EXTRACTION_CLAUSE
   );
 }
 
-const LIT_NOTES_WRITE = litNotesWrite("先写完已确认核心篇（有 PDF 的写精读），再按摘要写完非核心");
-const REVIEW_LIT_NOTES_WRITE = litNotesWrite("先写完综述卡（有 PDF 的精读，没有的按摘要记）与速读表");
+const LIT_NOTES_WRITE = litNotesWrite("先精读有 PDF 的，再按摘要写其余");
+const REVIEW_LIT_NOTES_WRITE = litNotesWrite("先写综述卡，再写速读表");
 
 const LIT_NOTES_INDEX_RECORDS =
   "machine:records:notes/index.json::id,bibKey,fulltextStatus,reviewStatus";
@@ -338,7 +328,7 @@ const EVIDENCE_GATE =
   "findings/结果章维护主要论断—证据表：论断→原始输出或文献原文位置→支持范围/强度→反证/未决。事实/假设/推测/结论分开，不显著不证明无效，摘要-only 不支撑摘要外细节。必要独立检查由人指定，从原始材料核对、不先看第一份答案；分歧凭证据由人裁决，不多数投票。\n";
 
 const RELEASE_GATE =
-  "G5 投稿就绪：主要论断必须有支持性核验，核对关键复算和授权；仅标记问题不算关闭，补证据/经人确认撤回或缩窄主张/阻塞。复用上游有效检查，只复核变更及缺口，不重做无变化劳动。人核对最终版本、共同作者同意/贡献、利益资助、AI 使用披露、数据代码可用性和期刊政策；不得代签/自动发布。现有终审清单附归档：计划偏离、数据代码环境、复现入口、稿件图表哈希、备份恢复、访问限制和实际回执（未提交如实记）。发表后重要错误交人决定更正/撤回，不静默替换。\n";
+  "投稿就绪由人确认：最终版本、共同作者同意、利益冲突与资助、AI 使用说明、数据代码可用性、期刊政策。关键论断没核实的，补证据、缩小说法或撤回，不能只标记了事。你不代签、不代投。\n";
 
 function mcpLitSearchTask(): HumanTaskDto {
   return {
@@ -402,14 +392,11 @@ function litSearchHumanTasks(): HumanTaskDto[] {
 /** 精读步交给下一步的 notes/handoff.md（综述先有；2026-11-02 推到论文、学位论文的精读步，大纲 / 初稿开工先读「写作约束」）。
  *  只留现行约束、不记经过（2026-11-10 用户拍板：后面每轮都按这条改到现在成立的样子） */
 const NOTES_HANDOFF =
-  "写 notes/handoff.md，只给下一步用。两节：\n" +
-  "「## 写作约束」：仅摘要或题录的 bib 键（下游不得写成已确立）；库内要并列的机制分歧；图只核对了文本层图注、拼图时再核；期刊缩写留空的刊名。每条一行，没有就写无。\n" +
-  "「## 不由下一步做」：补全文、登录、授权。这些留在 .ccode/help-wanted.md，不写进大纲任务。\n" +
-  "只写现在仍成立的约束：以后补到全文、结论改了、检索那一步排除了某篇，就改或删对应那条，不记改动经过。\n";
+  "写 notes/handoff.md「## 写作约束」：仅摘要或题录的键、机制上互相矛盾的几组、拼图时要再核的图，每条一行，没有写无。只留现在还成立的。\n";
 
 /** 全量精读、不等核心篇名单（综述 2026-09-24 拍板；2026-11-02 推到论文、学位论文） */
 const NOTES_READ_ALL =
-  "有全文 PDF 的全部按八段精读，不另提一份核心篇名单等人拍板。没有 PDF 的按摘要写短记并标「仅摘要·待全文」；摘要也拿不到的标「题录·待全文」，不编正文。index pending 只留给待确认或无法按摘要写的篇。\n";
+  "有全文 PDF 的全部精读，不等人定核心篇名单；没有 PDF 的按摘要写短记并标「仅摘要·待全文」；摘要也没有的只在 index 记 pending，不编正文。\n";
 
 /** 精读步的机器检查（综述同款）：笔记至少一篇、引文库在、交棒文件有写作约束 */
 const NOTES_MACHINE_CHECKS = [
@@ -421,45 +408,31 @@ const NOTES_MACHINE_CHECKS = [
 /** 结果分析步交机器可读的主表数与图登记（2026-11-02）：后面写正文的步骤靠它做数字追溯（num_check）；
  *  图要在原始数据还读得到的这一步重跑核验（fig_check），后面的工作区没有被忽略的原始数据 */
 const RESULTS_JSON_CLAUSE =
-  "主表与结论用到的数字另写一份 analysis/results.json（指标名 → 数值，从冻结输出取，不手抄），供写正文时按 {skill:research-writing}「数字追溯」核对；每张数据图在 figures/manifest.json 登记生成脚本，出完图按 {skill:figure-forge}「图登记与重建核验」跑一遍 fig_check。\n";
+  "主表与结论用到的数字另写 analysis/results.json（指标名 → 数值，从冻结输出取，不手抄），供写正文时按 {skill:research-writing}「数字追溯」核对；数据图在 figures/manifest.json 登记生成脚本，出完按 {skill:figure-forge}「图登记与重建核验」跑 fig_check。\n";
 
 /** 题录、开放获取、清单与两份 RIS 用技能自带的固定脚本（2026-10-22 实证：Agent 自己写一套脚本修格式，整条链重跑 26 次）。
  *  字段口径、两份 RIS 的标签分工写在 lit-search 技能与脚本里，这里只说用哪一套、改哪里、什么算做完 */
 const LIT_RECORDS_SCRIPT =
-  "题录字段、开放获取下载、included.md、to-fetch.md 与两份 RIS（papers/to-fetch.ris 给 Zotero、papers/endnote-import.ris 给 EndNote 2025）" +
-  "一律用 {skill:lit-search} 技能目录里的 scripts/lit_records.py，按技能「4b. 题录固定脚本」依次 enrich → fetch → write → check；" +
-  "不要自己写脚本补字段，也不要手写这四份文件，要改先改 papers/included.json 再重跑 write。" +
-  "enrich 点名的期刊缩写待补，按期刊官网或 ISO 4 手填进 json；其余待补是登记库里没有，不编。" +
-  "两份 RIS 是同一批已纳入且缺全文的篇目、与 to-fetch.md 同序；pending 只留 included.json。check 不通过不算完成。";
+  "题录、开放获取和清单都用 {skill:lit-search} 技能的 scripts/lit_records.py：判定写进 papers/included.json 后依次 enrich → fetch → write → check，不另写脚本，也不手写 included.md、to-fetch.md 和两份 RIS。登记库里没有的字段留「待补」。check 不过不算完成。";
 
 /** 检索步：付费墙全文由人下（2026-11-09 代下队列整个撤掉）——AI 不自己去出版商网站或学校通道 */
-const PAYWALL_HANDOFF = "写好后等用户提供全文；不要自己去出版商网站或学校通道下。";
+const PAYWALL_HANDOFF =
+  "付费墙的文献由人下载，你不去出版商网站或学校通道。";
 
 /** 检索步：pending 必须先经人确认，才能进 to-fetch / 下载全文。 */
 const LIT_PENDING_BEFORE_FETCH =
-  "全文获取只针对 decision=included：开放获取下载到项目根 papers/；付费墙写入 to-fetch.md / to-fetch.ris。" +
-  "**禁止把 pending 写入 to-fetch.md，也不得下载其全文。**" +
-  "pending 与 included 一样一次补全题录（enrich 两种都补），不得因未拍板就把 venue、doi、url 留空。" +
-  "若 included.json 仍有 pending：把待确认篇目留在 papers/included.json 与 papers/included.md 的「待确认清单」里（写清理由），由人在本步收尾的 Mesa「核对待确认篇目」界面逐篇点纳入或排除，**不要把待确认篇目清单塞进 .ccode/help-wanted.md**（help-wanted.md 只用来问检索中需要拍板的全局标准或范围分歧）；" +
-  "只推进已纳入篇目的全文获取，pending 经人在清单里改成 included 后才允许补进 to-fetch。" +
-  "开放获取只下接口已经给出 PDF 直链的已纳入篇目；连续 3 次 403 即停，其余写入 to-fetch.md，不要换链重试。" +
+  "只给已纳入的文献找全文，放进项目根 papers/；待确认的留在清单里由人逐篇点，不下全文、不进 to-fetch.md、也不写成人工请求。" +
   OA_VERSION_CLAUSE;
 
 /** 标准档发现阶段不做重复劳动（2026-10-09）。字段补全与两套 RIS 按 LIT_RECORDS_SCRIPT。 */
 const LIT_SEARCH_NO_WASTE =
-  "发现阶段只查 OpenAlex 一条主检索式（概念块 2–4 个，块内 OR、块间 AND；单复数与近义词不另开一条）。" +
-  "先取命中数，再取回这一条式子的记录；命中多也不要拆成十几条近义式重抓。" +
-  "已配置的 Consensus / Undermind 各跑一轮并进候选池，不替代 OpenAlex。" +
-  "标准档不用 Semantic Scholar、Crossref 标题检索、arXiv 做发现；429 或失败记一行覆盖缺口后继续，不重试。" +
-  "来源级别允许预印本时才查 arXiv。Crossref 只按 DOI 补字段，不当发现库。" +
-  "标准档不做引文扩展；人明确要求或全局设定为严格检索档才做。" +
-  "期刊缩写只给最终纳入和待确认各查一次，排除的不补字段；两套 RIS 只收已纳入且缺全文的篇目（见下）。";
+  "发现用 OpenAlex 一条主检索式（2–4 个概念块，块内 OR、块间 AND），配置了 Consensus / Undermind 就各跑一轮。按相关度从前往后筛，标准档看前 200 条左右、待确认不超过 40 篇；全局设定选了严格检索档才全部取回，并做引文扩展。某个库失败就记一句缺口，接着做。";
 
 /** 积累进料口（2026-10-13 双台账拍板）：接在人工导入题录句后。工作区快照由开工时
  *  freeze_reading_list_intake 从项目根 papers/reading-list.md 冻结；积累账不回写不改删，
  *  正典仍是本工作区 papers/included.md / included.json，纳入走人审。 */
 const LIT_INTAKE_CLAUSE =
-  "工作区 .ccode/handoff-lit-intake.md（开工时从项目根 papers/reading-list.md 冻结）是用户攒下的积累清单，这一轮只认这份快照，开工后再加入积累的留到下一轮（快照不存在时才只读一次项目根那份）。快照里的、人从 Zotero / EndNote 导入或放进 papers/imports/ 的，都是人挑过的：与 included.md 存量、人工导入题录、检索候选池统一去重（同篇不重复列）后每条都写进 included.json，检索的年份等过滤不套用、Agent 不排除；「已定方向」里的边界决定同样只控制补充检索方向与筛选建议、不回溯剔除这些人工导入/积累条目——撞边界或不合适的仍标 pending、理由写「建议排除：…」由人定；项目根 notes/ 已有这篇笔记的，reason 注明「已有笔记」。不回写、不删除、不清空积累台账。";
+  "人挑过的文献先进清单：papers/imports/ 的题录（项目根和本工作区都看）、.ccode/handoff-lit-intake.md 的积累、清单里已有的，去重后全部写进 included.json，不按年份等标准剔除；不合适的标 pending、理由写「建议排除：…」。";
 
 /** 英文综述（review）：文献检索 → 精读笔记 → 大纲 → 初稿 → 润色定稿。 */
 const REVIEW_STEPS: ProjectStepDto[] = [
@@ -471,26 +444,13 @@ const REVIEW_STEPS: ProjectStepDto[] = [
     // （精读步全量精读，篇数直接决定时间和花费）、收尾点明缺全文的后果；去掉科研论文的 G1 选题关卡与系统综述套话；
     // 只在任务书里真有那几段时才去读「项目资源」「提货单」
     brief:
-      "输入：课题主题（见上方「课题主题」段）与项目规则里的全局设定。全程按 {skill:lit-search} 技能执行。本步的主要报告是 papers/screening.md，验收摘要写在它开头。" +
-      "执行顺序：先盘库/已有导入（有「文献来源」或人工导入时先清点已有条目）→ 粗检报数并确认核心问题/标准/规模（唯一停等点，已定方向里写明的跳过不问）→ 正式检索与逐条筛选（正式检索/筛选脚本放 scripts/、可复现的逐条判定表留在 papers/ 进 git，不要只留 artifacts/）→ 题录补齐与仅已纳入全文获取 → 生成清单/RIS、跑 check 并提交评审（pending 留在清单交人收尾逐篇核对，不再开 help-wanted.md）。" +
-      "综述深度为严格检索档（技能里叫严格档）时按技能严格档（引用扩展强制、screening 末尾 PRISMA-S 最小披露），并在 screening.md 写明这是叙述性综述的严格检索、不是系统综述；未写或标准档按技能默认标准档。方法类型按叙述性综述处理，不再单独问。\n" +
-      "0. 先写核心问题：papers/screening.md 验收摘要之后紧接着写「## 核心问题与边界」——这篇综述要回答的问题、读者读完该带走的判断、要与不要的范围。任务书「已定方向」「上游已定方向」「项目知识」或「综述角度」已写明具体聚焦问题时直接照用、不另起候选；" +
-      "课题主题只是一个领域名（如「HER催化综述」）且上面都没定具体问题时，按「综述角度」提出 2–3 个候选核心问题，单独写成一条人工请求问用户（候选作选项、标出推荐；等人确认后再正式筛选；未回复只按最宽的候选做可逆摸底，不锁定问题、不冻结标准）；\n" +
-      "1. 制定纳入/排除标准，写进 papers/screening.md。" +
-      "**先粗检一轮报数再定标准**（若上方有「文献来源」段，按其「盘点 + 查漏补缺」优先顺序先盘清已有库，再只针对缺口方向粗检）：用主题词在 OpenAlex 粗查命中量。任务书「已定方向」「上游已定方向」或「项目知识」已明确了标准与纳入规模、且粗查命中量处于合理筛选量级（能覆盖目标纳入规模，既不过窄也不宽到难以筛选；盘点模式下看「库内已有 + 缺口候选」能否覆盖目标规模）的，直接采用并写进 screening.md（注明依据命中约 N 篇），不再发人工请求；" +
-      "仍有未定项或命中量与预期差距悬殊时，把建议的标准和**建议纳入规模**写进 .ccode/help-wanted.md 问用户（同轮总计未决请求不超过 3 条：标准一条、纳入规模一条，核心问题未定时加一条；各给 2–4 个选项并标出推荐，依据写「命中约 N 篇」，附兜底：未回复只做试检，不冻结标准或正式筛选），写完仅推进无依赖、可逆的准备。" +
-      "标准的四项都要给建议值：年份（领域全景一般以近 10 年为主，奠基工作不受年份限制）、语言（默认英文）、来源级别（默认只收正式发表的期刊与会议论文，不收预印本）、相关性口径。" +
-      "建议纳入规模按「目标篇幅」与「综述角度」给一个篇数并说理由——精读第一轮综述精读、研究论文全部速读，大纲定了再按章节点名精读，篇数决定后面的时间和花费；人定了规模后按相关性取舍到这个量级。" +
-      "正式标准按问题制定，不为凑篇数或结果而改；\n" +
-      "2. 先解析人工导入的题录（RIS/BibTeX/CSV）：项目根 papers/imports/ 与本工作区 papers/imports/ 都要看；本任务书若有「项目资源」段（类型为「引文」的条目）或「上一步产物（提货单）」段（来自「人工交付」的条目），按其中给的绝对路径直读、勿复制。都没有就跳过。解析后按 {skill:lit-search} 技能口径去重合并进候选池，每条保留来源标注；" + LIT_INTAKE_CLAUSE + "\n" +
-      "3. 检索候选文献。" + LIT_SEARCH_NO_WASTE +
-      "检索式、检索日期与命中数记入 papers/screening.md；WoS/SerpAPI 等付费 key 一律用 $VAR 环境变量引用，禁止写进任何文件；末尾写覆盖缺口声明（哪些库没检，含按上面停手跳过的库）；\n" +
-      "4. 按标准逐条筛选，每篇给出纳入/排除及理由；拿不准相关性的一律保留为 pending 候选并标注「待确认」，不冒充已决纳入，不允许自行裁掉；\n" +
-      "5. 纳入清单写入 papers/included.md（一行一篇：标题 — 作者, 年份 — 来源 — 链接/DOI），并同步写入 papers/included.json（每篇一条，至少含稳定唯一字符串 id、title、decision（included/pending）、reason；lit_records.py write 会补入确定性 bibKey 供下游统引，与 md 记录一一对应）。每条再写 kind：review（综述）/ research（研究论文）/ other（验收摘要写出综述几篇，人可在文献清单里改）。核心问题领域近十年的综述有意去找、尽量纳入，它们是下一步找可写点的原料。开工时清单里已有的存量条目（上一轮留下的、人手动加进清单的，或雷达「加入积累」的）是进料口的一部分：保留在清单里与检索候选池统一去重（同篇不重复列），不删除不清空、不当作异常；\n" +
-      "6. " + LIT_PENDING_BEFORE_FETCH +
-      "开放获取直接下载到**项目根 papers/**（见上方「项目根」，文件名：作者年份-短标题.pdf），不要下载到本工作区；付费墙不得自己绕过，写入 papers/to-fetch.md，" + PAYWALL_HANDOFF + LIT_RECORDS_SCRIPT + " references.bib 不在这一步写（精读步用同一个脚本从 included.json 写），已有的不得覆盖。不在这一步默认写同步文件。文献来源或文献库选了 Zotero / EndNote 时，才按对应技能做导入和同步。" +
-      "收尾时在验收摘要第⑤项写一句：「已纳入 N 篇，其中 M 篇没有拿到全文，需要你下载放进项目根 papers/；没全文的下一步只能按摘要记，初稿里相关论述会标待核实」（M 为 0 就写已全部拿到）。\n" +
-      "完成标准：papers/screening.md、papers/included.md、papers/to-fetch.md、papers/to-fetch.ris、papers/endnote-import.ris 均存在（两份 RIS 允许有效空文件，其他文件非空；无付费文献则 to-fetch.md 说明无待获取，两份 RIS 保留合法零条目空文件），screening.md 有「核心问题与边界」，纳入与待确认的每条都标了 kind，每条记录无空缺字段（未知则标「待补」），筛选记录含检索日期与覆盖缺口、能让第三人按标准复现每条判定。\n" +
+      "找出这篇综述该读的文献，按 {skill:lit-search} 技能做。主要报告是 papers/screening.md。\n" +
+      "1. 先定题：screening.md 写「## 核心问题与边界」（要回答的问题、读者带走的判断、收什么不收什么）和纳入标准（年份、语言、来源级别、相关性）。「已定方向」写清的直接用；没写清的先在 OpenAlex 看命中数，再带着选项写进 .ccode/help-wanted.md 一次问用户：核心问题、标准、纳入规模；人答了再正式筛选。\n" +
+      "2. " + LIT_INTAKE_CLAUSE + "\n" +
+      "3. " + LIT_SEARCH_NO_WASTE + "\n" +
+      "4. 逐条判定写进 papers/included.json：id、title、doi、decision（included / pending）、kind（review / research / other）、reason。近十年同主题的综述尽量收，下一步靠它们找可写点。拿不准相关性的标 pending 留给人，不自行丢掉。\n" +
+      "5. " + LIT_RECORDS_SCRIPT + LIT_PENDING_BEFORE_FETCH + PAYWALL_HANDOFF + "\n" +
+      "完成标准：check 通过；别人照 screening.md 里的检索式、检索日期、命中数和没覆盖到的库，能重做一遍并得到同样的判定；验收摘要写明纳入几篇、其中几篇没有全文要人下载。\n" +
       QUALITY_STATUS,
     optionalInputs: ["notes/", "references.bib"],
     expectedArtifacts: LIT_SEARCH_ARTIFACTS.filter((path) => path !== "papers/zotero-sync.md"),
@@ -516,25 +476,14 @@ const REVIEW_STEPS: ProjectStepDto[] = [
     workspaceName: "lit-notes",
     fanOut: REVIEW_NOTES_FANOUT,
     brief:
-      "输入：上一步产物 papers/included.md 与 papers/to-fetch.md（已随 main 合并在本工作区内）。全程按 {skill:lit-notes} 技能执行。\n" +
+      "把纳入的文献读成写综述能用的材料。\n" +
       REVIEW_LIT_NOTES_WRITE +
-      "篇数以 papers/included.json 的 decision 为准。included.md 开头若写着「终判纳入 N 篇 / 待确认 M 篇」而和 json 不一致，那是检索时的旧句子，人在 Mesa 里改过判定后以 json 为准继续，不要改 included.md、也不要因此停步。\n" +
-      "若后续提交把 included.json 从「纳入+待确认」改成「纳入+排除」、并把部分行移出 included.md，那是人在 Mesa 里做的筛选，不是定稿被退回。help-wanted.md 里列出的待确认是提问当时的名单，json 里已经没有 pending 就不要再当成未决。\n" +
-      "papers/ 下的清单（included.json、included.md、to-fetch.md、两份 RIS）归检索那一步，这一步只读不改，也不跑 lit_records.py write：精读一改，补文献时两步会在同几份文件上冲突。" +
-      "开工先跑一次 {skill:lit-notes} 技能目录里的 scripts/lit_records.py pdfs --root <项目根>（只读），它按 DOI、标题认出项目根 papers/ 里每篇已有的 PDF（文件名随意）。references.bib 没有就用脚本 bib 从 included.json 建，不要把缺库当成检索失败。\n" +
-      "1. 项目根 papers/ 里的 PDF 一律不改名、不移动（见上方「项目根」，含未进本工作区的文件，按绝对路径读）：Mesa 的资源登记、沉浸阅读的标注和笔记都按路径认文件，改了名就对不上。哪篇对哪个文件以上面 pdfs 的结果为准；没认出、你按内容能确定归属的，写进那篇笔记头的「来源 PDF」行，拿不准的不写、在报告里列出。然后按 included.md 处理已确认纳入项（清单缺失或为空时在报告中说明并停止，不要自行换题或自行补清单）；\n" +
-      "2. 第一轮：综述（included.json 里 kind=review）精读，按技能「综述卡」写，没 PDF 但有摘要的按摘要写短记并标「仅摘要·待全文」；**既无全文又无摘要（fulltextStatus=unavailable）的仅题录综述不建占位笔记文件**，只在 notes/index.json 记 reviewStatus=pending、fulltextStatus=unavailable、notePath 留空，并在 notes/handoff.md 与验收摘要点名「仅题录综述·待全文」（不触发阅读区误判已读、不编正文）；" +
-      "研究论文（kind=other 的同样处理）**全部速读**，不写单篇笔记，每篇在 notes/skim.md（技能「速读表」）写一行：研究问题、方法、主要结论各一句，归哪个主题，相对已有综述新在哪，代表图/表（有全文的顺带扫一眼图注，记关键图号与画了什么供大纲挑补读与用图，无全文写「—」），有无全文。速读主要看 included.json 里的摘要，有全文的再扫引言、结论和图注；需要建 notes/extraction.md 且摘要或图表已给出明确基准指标时顺带填入（后续被大纲点名「补读」时再补细）。" +
-      "研究论文在 notes/index.json 记 reviewStatus=pending、skimmed: true——要不要精读、精读哪几篇，等大纲覆盖检查按章节点名（会退回补料「补读」），不算没做完。一篇都没标 kind 时按旧口径：有全文的全部精读，不写速读表与可写点，并在验收摘要写明。\n" +
-      "3. 全文来源优先级（写死）：项目资源里、路径不在项目根 papers/ 的 PDF（如 Zotero 附件，只读，不改名、不复制）→ 项目根 papers/ 已有 PDF（按 pdfs 认出的，文件名不改；Supporting Information 不算正文全文）→ 开放获取补下到项目根 papers/（版本规则见上）→ 仍缺按摘要写笔记并标注「仅摘要·待全文」，不得装作读过全文；\n" +
-      "4. 上下文写不下可分批，提交后立刻继续，直到有全文或摘要的综述都写成综述卡、研究论文都进了速读表。index pending 只留给待确认或既无全文又无摘要的篇。有实际 PDF 时笔记开头记来源锚点行「> 来源 PDF：<项目内相对路径或已登记只读资源绝对路径>.pdf」，无 PDF 改记 DOI/URL，不造虚假路径。笔记、index、references.bib 写在本工作区；临时脚本和接口缓存放本工作区 artifacts/，不写项目根。\n" +
-      "5. 引文库按上面那句用脚本 bib 写；脚本报的「待补」保持待补，不得编造，不得用卷或页填空着的期。已有条目只补空字段，不改键、不覆盖人改过的作者和标题；\n" +
-      "6. 收尾前复查：notes/ 中「仅摘要」笔记对应的全文若已出现在项目根 papers/（人工补投），重读全文并更新该笔记、去掉标记；仍未补的保持标注并在报告末尾计数说明。\n" +
-      "7. " + NOTES_HANDOFF +
-      "8. 所有已配对的正文 PDF（含 Zotero 只读附件与项目根 papers/，跳过 Supporting Information），读首页和摘要页。标题、化学式上下标、摘要与 Crossref 纯文本不一致或原摘要为「待补」时，以 PDF 为准补全或更新 references.bib 的 title 和 abstract。抽不出字或对不上 DOI 的保持原字段。\n" +
-      "9. 可写点：综述卡写完后，把每篇综述文献截至的年份写进 notes/index.json 那篇的 cutoffYear，跑 {skill:lit-notes} 技能目录 scripts/lit_records.py angles-facts，输出原样贴进 notes/angles.md 的「## 时效对照（脚本算）」，紧接补一张「## 综述骨架速览」短表（摘自各综述卡结构骨架，每篇一行，供大纲商量直查）。" +
-      "再按技能写候选角度，一条一个：一句话、已有综述覆盖到哪、之后的新工作（引上表的键，并从速读表写它们各说了什么、分成哪几个方向）、和已有综述的重合度（高 / 中 / 低，最像哪篇哪节）、撑起来还缺什么文献、风险。只给证据，不判断能不能写，重合度高的照列；不写「必须创新」一类的话。\n" +
-      "完成标准：notes/index.json 与 included.json 全部 id 对齐（仅待确认、既无全文又无摘要的篇、或只速读过的研究论文 notePath 可空）；有全文或摘要的综述都写成综述卡（仅题录综述记 pending 并在 handoff 与摘要点名），纳入的研究论文与 other 都在 notes/skim.md（表头含「新在哪」「代表图/表」，键列与 references.bib 一致）里有一行，notes/angles.md 有时效对照与候选角度（走旧口径的改为有全文的都已精读）；已写笔记符合 {skill:lit-notes} 写法；综述没写完或有研究论文还没进速读表，则不得结束本轮等人，验收摘要写明剩余篇数，质量状态不得高于已生成待审。清单全有文件不等于完成。\n" +
+      "1. 先跑 lit_records.py pdfs 认出项目根 papers/ 里已有的 PDF（不改名、不移动，补充材料不算全文）。纳入与否以 papers/included.json 为准；papers/ 下的清单这一步只读。\n" +
+      "2. 综述（kind=review）逐篇精读，写成综述卡；研究论文全部速读，每篇在 notes/skim.md 占一行：问题、方法、结论、新在哪、代表图/表、有无全文。只有摘要的标「仅摘要·待全文」；连摘要都没有的只在 index 记 pending。一篇都没标 kind 时，有全文的全部精读。\n" +
+      "3. notes/angles.md 找可写的角度：跑 lit_records.py angles-facts，输出贴进「## 时效对照（脚本算）」；再一条一个写候选角度——已有综述说到哪、之后的新工作说了什么、和已有综述的重合度、还缺什么文献。只摆证据，不替人选。\n" +
+      "4. " + NOTES_HANDOFF +
+      "5. 有 PDF 的对照首页，把 references.bib 里缺的摘要、错的化学式上下标改对。\n" +
+      "完成标准：notes/index.json 与 included.json 的 id 一一对应；有全文或摘要的综述都有综述卡，研究论文都在速读表里；验收摘要写明几篇只读到摘要。\n" +
       QUALITY_STATUS,
     inputs: ["papers/included.md", "papers/included.json", "papers/to-fetch.md"],
     optionalInputs: ["papers/*.pdf"],
@@ -565,19 +514,12 @@ const REVIEW_STEPS: ProjectStepDto[] = [
     role: "you",
     workspaceName: "outline",
     brief:
-      "输入：notes/ 全部笔记、notes/angles.md、notes/handoff.md、papers/included.md 与 references.bib（已随 main 合并在本工作区内）。先读 handoff 的「写作约束」：仅摘要不得写成已确立，机制分歧并列，图按笔记锚点再核。「不由下一步做」不要接手。框架构造全程按 {skill:review-framework} 技能执行（空白清单 → 范式卡片 → 融合）：\n" +
-      "1. 起点是 notes/angles.md、综述卡与 notes/skim.md（速读表，看综述之后各方向出了什么）：空白清单从 angles.md 的候选角度起步，再通读各笔记「局限」「可引用点」补 gap（作者自述的 gap 是待检主张，须用最邻近工作与反例核验；每条标来源笔记 / bib 键，同一空白合并，单篇主观抱怨标「孤证」）；范式卡片直接取综述卡「结构骨架」，没有综述卡的才回原文拆「结构逻辑 / 详略配比 / 论证顺序」（清单里没有综述就如实说明、不虚构范式）；\n" +
-      "2. **一问一答定框架**：outline.md 顶部先建「## 定框架记录」表（| 问 | 问题 | 人的选择 | 日期 |）。先对照任务书「已定方向」「上游已定方向」「项目知识」以及 screening.md 里用户已拍板的核心问题/骨架偏好：已经明确了的直接填进表（日期写「商量已定」或确认日期），**跳过不重复问**，从第一个还没定的问题开始一次只问一个，每个经 .ccode/help-wanted.md 写一条（属「范围」类：建议选项标推荐、各选项后果一行、依据引 angles.md 条目或笔记），人答了写进表再问下一个：" +
-      "① 核心问题还对吗（取 screening.md「核心问题与边界」）；② 选哪几个角度（angles.md 多选，可自填）；③ 读者与带走哪一句（照「去向」「读者与文风」，按②给 2–3 句候选）；④ 以哪篇综述的结构为骨架，或不照搬（综述卡「结构骨架」）；⑤ 章节草图（你起草，人逐节保留 / 合并 / 删 / 改名）；⑥ 覆盖检查后哪些节要补料（见第 3 条）。" +
-      "表里已有答案的不再问，人改了表里哪一行就按新的来；等答案时只做无依赖、可逆的准备，不替人选；\n" +
-      "3. **覆盖检查**：第⑤问草图定下后，**先在各节草图下挂上暂拟的「- 拟引用（可写）：[@键]」「- 拟引用（线索）：[@键]」**（供 Mesa 按键核对篇数，二级小节、用图计划和证据综合表留到薄节收口后再展开），再写「## 覆盖检查」表（| 节 | 可写正文篇数 | 仅线索篇数 | 最新一篇年份 | 判断 | 建议 |，两列填篇数），篇数按笔记状态数（全文精读写完的算可写正文，仅摘要、只速读的算仅线索，要写进正文就得精读）；Mesa 会另数一遍，评审页提示对不上时以它为准、下一轮按它改表。判断写「够」或「薄」加一句理由（这些文献撑不撑得住这一节要回答的问题），薄的在建议里写「补检：要补的方向」或「补读：[@键] [@键]」（只挑已纳入、只速读过且**已有全文 PDF（全文=有）**的篇；缺全文的篇精读也变不成可写正文，须请人先补 PDF 或改提「补检」）。第⑥问把薄节列成选项；人选不补的，判断改「薄·不补：理由」。" +
-      "人选要补的，告诉他在流程线点「补文献…」（Mesa 按这张表预填，这一版不用先保存）；本轮停在这里，等补料回来——上一步补完、保存进项目后，人点「继续」时 Mesa 先把补来的并进本工作区，再接着往下；\n" +
-      "4. 没有未处理的薄节后构造二级逻辑：以第④问选定的骨架为准，没选时以最能回答核心问题、解释证据分歧且适合读者的范式做骨架，核心空白落到具体章节，其余说明未覆盖理由；范式冲突时选更符合核心问题与证据结构的，落选范式的局部优点吸收为节内参考；必要背景/方法/综合章说明其对回答问题的作用，不强迫每章挂 gap；空白无处安放时允许新增章节并在该节标注「空白驱动新增」；\n" +
-      "5. 产出 outline.md：章节结构（引言 / 背景 / 主题各节 / 讨论 / 结论），每节给必要要点、拟引用 bib 键及章节作用（适用时回应空白编号）；拟引用必须分「可写正文 / 仅线索」，初稿按这个等级写。有小节则每小节、否则每章写用图计划：一张拼图对应一个论点，写成「拼 图N（论点一句话）= (a) [@键] Fig.2c + (b) [@键] Fig.3a + …」，至少 2 块子图、至少来自两篇，块数按版面可读性定（9 块排 3×3，一页放不下按子论点拆两张），不把整张多联图并排；拼图只取研究论文的子图，综述（含 Account）里的图不拼，要借它的总结思路写「自绘 图N（论点）= 参考 [@键] Fig.n」由初稿自己画；有 notes/extraction.md 同口径数据时，规划 1–3 张跨文献综合图「重绘 图N（论点）= 数据源 notes/extraction.md（指标：…；涉及 [@键]…）」由初稿按脚本重绘；凑不成则仅引用一篇的图号；禁止写「初稿待绘制」。需要横向比较几篇的节另写一行表计划「表 N（比什么）= 列：…；行：[@键]…」，数值只取笔记里有出处的（有 notes/extraction.md 的先从它取）。源图只来自笔记可引用图；空白编号统一写 Gap 1、Gap 2…，仅留在本文件（框架推演与各节回应空白），严禁带入初稿正文；覆盖声明里提及已排除文献用纯文本 Author (Year)，不要写 @键（否则会被核验当成误引已排除文献）。篇幅数字只是读者预期，旁注「不是初稿必须凑到的词数」。末尾固定附「## 框架推演」段（空白清单 / 范式卡片 / 融合理由三块）；\n" +
-      "6. 在 outline.md 附证据综合表：研究对象/设计/结果/局限/支持强度/分歧/原文位置；核心论断逐项做支持性核验，不数赞成论文投票。摘要-only 只可支持摘要实际报告的信息；核心全文未得则收窄结论或阻塞。不得把研究作者的 gap 宣传当已证实事实；记录最邻近反例与检索边界。\n" +
-      "7. 只引用 references.bib 中存在的键，不为大纲新造引用。\n" +
-      "8. 另交 manuscript/sections.json（按正文一级大章切分、二级小节留在章内不拆条，不含引言与结论，顺序同大纲：[{\"id\":\"S1\",\"title\":\"…\"}]）与 manuscript/style-sheet.md 初版（核心术语与缩写的写法、各在哪一节首次定义、符号与单位）——初稿顺序写或分路写都靠它们对齐。\n" +
-      "完成标准：「定框架记录」六问都有人的选择；「覆盖检查」没有未处理的「薄」（薄·不补写了理由算处理）；outline.md 结构完整，每节要点/引用键/章节作用齐全，「框架推演」段三块内容齐备；每章拟引用分可写正文与仅线索，可写键均在证据综合表且非题录级；表内论断编号全部定义；图表占位写明已有数据来源（无现成数据则改示意图，禁止空许诺计数）；每章/小节有用图计划（拼 / 自绘 / 重绘 / 仅引用）。质量状态在拟引用未分档、论断编号未闭集或用图计划缺源时不得高于已生成待审。\n" +
+      "和人一起定出这篇综述的框架，按 {skill:review-framework} 技能做。先读 notes/handoff.md「写作约束」、notes/angles.md、综述卡和 notes/skim.md。\n" +
+      "1. outline.md 顶部建「## 定框架记录」，一次只问一个（写进 .ccode/help-wanted.md 问用户），答了再问下一个；「已定方向」「上游已定方向」里定过的直接填上、不重问：① 核心问题 ② 选哪几个角度 ③ 读者带走的一句话 ④ 以哪篇综述的结构为骨架 ⑤ 章节草图 ⑥ 薄的节补不补文献。\n" +
+      "2. 草图定下后，各节先挂「- 拟引用（可写）：[@键]」「- 拟引用（线索）：[@键]」（精读过全文的才算可写），再写「## 覆盖检查」表：每节几篇可写、几篇线索、够不够回答这一节的问题；薄的写「补检：方向」或「补读：[@键]」（只挑已有全文的）。人选了补，就请人在流程线点「补文献…」，停在这里等材料回来。\n" +
+      "3. 展开到能直接动笔：每节写要回答的问题、要点、用图计划和表计划。按论点组织，不按材料清单罗列；结论互相矛盾的，把条件差异摆在一起。仅摘要的只能支撑摘要写明的内容，核心文献拿不到全文就收窄结论。\n" +
+      "4. 附证据综合表和「## 框架推演」；另交 manuscript/sections.json（[{\"id\":\"S1\",\"title\":\"…\"}]，正文一级大章，不含引言与结论）和 manuscript/style-sheet.md 初版。只引 references.bib 里有的键。\n" +
+      "完成标准：六问都有人的选择；没有未处理的薄节（人决定不补的写明理由）；每节的论点都能指到具体文献，每张图表都写明数据或原图来源。\n" +
       QUALITY_STATUS,
     expectedArtifacts: ["outline.md", "manuscript/sections.json", "manuscript/style-sheet.md"],
     acceptanceCriteria: [
@@ -600,19 +542,15 @@ const REVIEW_STEPS: ProjectStepDto[] = [
     workspaceName: "draft",
     fanOut: REVIEW_DRAFT_FANOUT,
     brief:
-      "输入：outline.md（含「框架推演」段）、notes/、references.bib（已随 main 合并在本工作区内）。写作规范全程按 {skill:review-writing} 技能执行。先读 notes/handoff.md「写作约束」：仅摘要/题录的键不写成已确立，机制分歧并列写。\n" +
-      "未校准时只试写证据足的一节，一级章标题保留对应的大纲锚点（如 {#sec-s1}）。到「稿件 → 试写校准与统稿」交作者确认并停轮。确认后按指定章节或批量续写；材料换版只重核相关章节，候选留在工作区。\n" +
-      `写作范围由你按笔记判断：${DRAFT_EVIDENCE_DEFAULT}。人在审阅初稿时拍板，开工前不再问范围。\n` +
-      "1. 按 outline.md 用规范学术英文撰写综述初稿（动笔前先用「已定方向 / 上游已定方向」里的批评尺度与语气覆写同步 manuscript/style-sheet.md；库内有目标期刊近期综述时可先抽轻量 manuscript/voice-profile.md 锚定语感），产出 manuscript/draft.md。**词数不是完成标准**（项目/大纲里的篇幅数字是读者预期，禁止改写成「以 N 词为目标」）。某节薄只回 notes/ 对应笔记的方法/结果/可引用点；笔记有来源 PDF 且非仅摘要时打开该 PDF 核对原文位置再补一句可定位证据；没有更多证据就保持短并标 [待核实]。禁止同义复述、空转场、防御性套话为凑字数。中心论点引言一次、结论一次。标题不要手写序号（Quarto 会再编号）；空白编号 G1 与内部策划/审计代号（如 sandwich architecture、reviewed corpus、Pillar I/II、forensic verdict）不准进稿件。全局设定的「综述深度」为严格检索档时，Methods 须写检索策略（库、日期、式、筛选流程），并如实声明方法类型、单人筛选及实际复核范围，不把严格检索当作系统综述质量证明；\n" +
-      "2. 引用一律用 [@bib键] 形式，且只能引用 references.bib 中已存在的键——严禁编造文献、严禁新造键。大纲「仅线索」/摘要级来源：定量句必须 [待核实] 或改成「摘要报告了」；不得把方法段的「32 篇全文」当许可，把其余文献写成已确立。\n" +
-      "3. 对照表用 markdown 真表，有表计划的按它出表，有 notes/extraction.md 的先从它取数，每格回笔记或原文核对，查不到写「—」，不估。先读 outline.md 每一条用图计划，再按 {skill:review-figures} 出图，写正文之前做完。计划写「拼」：按计划逐块从全文 PDF 裁子图（--panel 切不准就 --grid 看坐标再 --box 裁，原图子图字母用 --erase 抹掉，裁完打开看），至少两块裁到才拼成 figures/figN.png，新编号 (a)(b)(c)，一行最多 4 块，第 5 块起用 --rows 分行（9 块排 3×3）；拼板脚本报读不清（退出码 3）就一行少放几块或按子论点拆成两张。裁每块时用 --label 写它在原文里的编号（如 Fig. 2(b)），拼完跑 figure_sources.py 生成 figures/sources.md：每块的原文、DOI、原图编号与 PDF 页码，供作者投稿前换出版社原图、申请转载许可。图注先写论点，再逐块写来源（(a) Adapted from Fig. 2c of [@键]），正文插入该图。某块裁不准就去掉，剩不到两块、题注对不上或会裁成整页：不猜，正文改成「见 [@键] Fig.n」，并在 figures/README.md 写原因，只写进用到这张图的那句论断、一处一次。计划写「自绘」：按 {skill:schematic-forge} 自己画成 figures/figN/（可编辑 PPTX + SVG，PNG 插进正文），正式投期刊禁止把生图模型像素放进成品——三维结构/装置走 {skill:blender-research} 渲染透明插画 PNG + .png.json 锚点再叠真矢量文字与箭头，流水线 auto_continue 下免除构思与风格参照停点（照 style-profile.json 或 nature-reviews 直接出图），只借参考图的总结思路、不照搬版式，图注写 Summarized from [@键]。计划写「重绘」：按 {skill:figure-forge} 从 notes/extraction.md 用脚本画跨文献综合图（存 figures/figN.svg + .png 与配对 figN.csv，登记 manifest.json 并跑 fig_lint.py），图注写 Data compiled from [@键1; @键2…]。计划写「仅引用」的不插图。所有成图（自绘、重绘、拼板）在 figures/README.md 按图分节汇总时，每节标题下必须直接嵌入相对路径 Markdown 预览图（如 ![Figure 1](fig1/fig1.png) 或 ![Figure 3](fig3.png)），让人在 Mesa 点开「查图清单」即可逐图目检与放大核对，不要只列纯文字路径。禁止「待绘制」「Figure N（待绘制）」和空的图片占位。撑主论点的图没有数据就改口。不臆造图号、不把整页当图、不非等比拉伸。Agent 读图不能代替人看 PNG。\n" +
-      "4. 没有文献支撑的论断不得下。摘要只放全文撑得住的主张，禁止摘要里出现 [待核实] 或未测的近端动作（operando/软包等放 outlook 并标明是建议）。范围点名的主题后文必须展开，否则从范围删除。结论只写本综述论证了什么。\n" +
-      "5. 用本步骤 run 脚本先渲 docx、再渲 PDF（环境检查、编号引用 YAML、产物登记按 {skill:quarto-render} 技能）。**初稿固定用编号制（方括号 [1]）渲，不要问用户要哪种引用格式**：YAML 写 `csl: citation.csl` 并放随包的 ieee.csl。引用格式到定稿步再问：沿用这份编号，或按目标期刊 / 学位规范更换。" + DRAFT_TYPEFACE + "PDF 若 lualatex 无日志空转，按技能停掉改 xelatex，不要空等。产物写入本工作区 output/（评审合并后进项目根）。\n" +
-      "6. 交稿前自检：跑 ms_check.py 与 check_pdf_text.py（拦截孤立 `~` 约等号、表格未转义 `|`、列表前缺空行、`(@Key)` 漏方括号及 PDF 码位/图注撞页码）；打开 output/draft.pdf 第一页，必须能读出英文标题和段落；乱码、空心方框、目录页码变成字母 = 渲染失败，质量状态不得高于已生成待审，docx 仍交人审。引用键先对 references.bib，笔误键改正文不删句；材料名里的 @ 写成 \\@。正文数字若与笔记不符，按原文改稿并回写该笔记，记入 section-status.md。图裁不到就改成「见 [@键] Fig.n」，禁止用「待绘制」充产出。下标用 ΔG~H\\*~、η~10~（约等于用 `≈` 不用 `~`）；交叉引用只写 @tbl- / @fig- / @sec-，不加 Table、不手写章节号。正文不得留 G1/任务编号、内部清单号。作者「待补」写进验收摘要等人填，不假装齐套。\n" +
-      DRAFT_ORDER +
-      SECTION_STATUS +
+      "按 outline.md 写出英文综述初稿 manuscript/draft.md，写法按 {skill:review-writing} 技能。先读 notes/handoff.md「写作约束」。\n" +
+      `写到什么程度：${DRAFT_EVIDENCE_DEFAULT}，人审初稿时再拍板，开工前不问。\n` +
+      "1. 还没校准过的，先写证据最足的一节当样章，请人在「稿件 → 试写校准与统稿」确认口径，再写其余各节。一级章标题保留大纲锚点（如 {#sec-s1}）。\n" +
+      "2. " + DRAFT_ORDER + SECTION_STATUS +
+      "3. 每段先给判断，再用证据撑：比较各家的条件，解释为什么不一致，说清楚能信到哪一步。没有更多证据就写短，不凑字数。引用只用 references.bib 里已有的 [@键]；只有摘要的写成「摘要报告了」或标 [待核实]；全文摘要只放撑得住的主张。严格检索档在 Methods 写检索策略，并写明这是叙述性综述。\n" +
+      "4. 图表在写正文前做好，照大纲的用图计划：「拼」按 {skill:review-figures} 从论文 PDF 裁子图并生成 figures/sources.md；「自绘」按 {skill:schematic-forge}（三维结构用 {skill:blender-research}），正式投稿不放生图模型的像素；「重绘」按 {skill:figure-forge} 从 notes/extraction.md 出图。表格每格都有出处，查不到写「—」。做不成的，正文改成「见 [@键] Fig.n」，在 figures/README.md 写原因；README 里每张图嵌预览。不留「待绘制」。\n" +
+      "5. 按 {skill:quarto-render} 渲 Word 和 PDF，引用固定用编号制（`csl: citation.csl`，随包 ieee.csl），格式到定稿再问。" + DRAFT_TYPEFACE + "\n" +
       LIBRARY_SYNC_AT_DRAFT +
-      "完成标准：manuscript/draft.md 覆盖大纲全部章节；引用键全部可在 references.bib 中解析；扩写能回溯到笔记或原文；不以词数判定完成。用图计划里每一条「自绘」有 figures/figN/、「重绘」有 figures/figN.* 与配对 .csv 且正文插了图；每一条「拼」要么有 figures/figN.png 且正文插了这张图，要么已改成「见 [@键] Fig.n」并在 figures/README.md 写明原因；正文不得出现「待绘制」。PDF 首页可读或已如实报渲染失败；人尚未审阅初稿前不得进入润色。\n" +
+      "完成标准：大纲每节都写到；每个判断都能回到笔记或原文；用图计划条条有着落；ms_check.py 与 check_pdf_text.py 通过，PDF 首页打开看过、能读。\n" +
       QUALITY_STATUS,
     inputs: ["outline.md", "notes/", "notes/handoff.md", "references.bib"],
     optionalInputs: ["papers/*.pdf", "manuscript/style-sheet.md", "manuscript/sections.json", "notes/extraction.md"],
@@ -637,18 +575,15 @@ const REVIEW_STEPS: ProjectStepDto[] = [
     role: "you",
     workspaceName: "polish",
     brief:
-      "输入：manuscript/draft.md、manuscript/section-status.md 与 references.bib（已随 main 合并在本工作区内）。上一步「去评审」里人退回过时，本步先修退回项（乱码 PDF、待绘制充图、内部编号、摘要里的 [待核实]、摘要级未降级、凑字数），不要当定稿润色。\n" +
+      "把初稿审成能投的定稿。上一步评审退回的问题先修。\n" +
       REVIEW_FIRST +
-      "定稿同时交两份带引用域的 Word：output/endnote.docx（EndNote 的 ADDIN EN.CITE）和 output/zotero.docx（Zotero 的 ADDIN ZOTERO_ITEM）。Quarto 的 review-final.docx 只给阅读，换不了这两个软件的样式。未匹配的 [@键] 哪一份都不交。LaTeX 载体不交这两份。\n" +
-      "1. 第一轮：审查报告写 manuscript/review-report.md，同时按 {skill:bib-check} 写 manuscript/citation-check.md，两份都只读不改稿。\n" +
-      "2. 第二轮才改稿：未解析引用键核对是否为 references.bib 笔误并改回正确键（缺文献不手造条目，记入 .ccode/help-wanted.md 或标 [待核实]）；不跨步改上游 notes/，原文勘误记入 changelog.md；「疑似编造」不得自行删除对应论断，句末标 [待核实] 并记入「科学改动」；「未引用条目」只列出、不删。语言润色只改表达：语法、用词、句式与段落衔接；去掉防御性套话、空转场、重复立论、正文零散加粗与内部策划/审计词；仅摘要/仅速读来源面向期刊定稿时可在第一轮审查报告提议移出正文（交人逐条拍板，避免终稿残留 abstract-level reporting），拟保留的摘要级定量句仍须降级或补 [待核实]；未核验 SI 时收紧全称绝对否定；删正文 G 编号；摘要清掉 [待核实]。发现内容性错误标 [待核实]，不得自行改写事实。\n" +
-      "3. 产出 manuscript/review-final.md 候选定稿（文末文献表按稿子里已在用的样式生成，不要手写 References；人还没换样式时沿用初稿编号，不因没有 citation-style.md 停渲）与 manuscript/changelog.md（逐条列出主要修改点及对应 citation-check.md 条目；未补的「待绘制」占位列入 changelog，不得假装已绘）。" + STYLE_AT_FINAL + "\n" +
-      "4. 收尾再按 {skill:bib-check} 复核 review-final.md，结论追加进 citation-check.md；\n" +
-      "5. " + verificationListClause("review-final.md") + "\n" +
-      "6. 用本步骤 run 脚本渲染 PDF/docx（按 {skill:quarto-render} 技能：人还没在流程线「更换引用样式」里换形式时，沿用初稿编号制渲，不因没选样式停渲）。正文字体沿用初稿 manuscript/typeface.md，不要另选字体，也不要重问。Word 套 manuscript/reference.docx：确认 YAML 的 format.docx 有 reference-doc 一行（初稿字体脚本写的，路径相对稿件所在目录；旧稿没有就补上）。同一次再生成 output/endnote.docx 与 output/zotero.docx。产物写入本工作区 output/（评审合并后进项目根）。\n" +
-      "7. 拼图里的块是从别人论文 PDF 裁的，投稿前作者要换出版社原图、申请转载许可（只能作者本人申请）：按 {skill:review-figures} 跑 figure_permissions.py，写 submission/figure-permissions.md——每块的出版社、许可（Crossref 按 DOI 查）、要不要申请、去哪申请、图注出处写法、状态栏（「待申请」等人改）；没有拼图也写这份并注明无需申请。人把原图放进项目根 papers/figure-originals/ 回来说一声，就按 figures/sources.md 记的同一块从原图重裁（--pdf 给原图文件）、重拼、重渲。验收摘要⑤写还有几块待申请许可。投期刊且目标期刊要图形摘要（TOC / graphical abstract）时按 schematic-forge 技能（装了的话）出一张：先写立意与事实，再写图纸 figure.json，渲成可编辑的 PPTX + SVG（文字是真文字，出图模型只画无字图标）；不要时在 manuscript/changelog.md 与 figures/README.md 写明不需要；\n" +
-      "8. 写 submission/declarations.md 空白模板，固定五节：`## Authors`、`## Funding`、`## Conflicts of interest`、`## Author contributions (CRediT)`、`## AI use declaration`，前四节只写一行「待填」；AI 使用声明以项目根 `.ccode/ai-usage.md`（Mesa 统计）为准、没有的不添，只写可并入论文的声明草稿段（标「待作者核对」，不抄统计明细表与 `<synthetic>` 占位符；模型名说不准写「（模型名待作者填写）」）。不得代填基金号、单位、作者贡献；review-final.md 的 author 保留待补。人填好回来说一声，就把作者、单位写进 YAML，声明并进文末 Declarations，重渲 PDF、Word 和两份域稿。\n" +
-      "完成标准：review-final.md 无语法硬伤、引用键全部可解析；citation-check.md 如实报告；verification-decisions.md 已列全、裁决栏为空等人填；figure-permissions.md 已列全每块拼图；declarations.md 模板已写、待填栏留给人；核心支持性缺口未关闭时仅交待审稿，不标通过；changelog.md 已提交；run 脚本渲染通过。人未逐条裁决前，这一稿不得当定稿。\n" +
+      "1. 第一轮：审查报告写 manuscript/review-report.md，引用核对按 {skill:bib-check} 写 manuscript/citation-check.md。只有摘要支撑的句子在报告里提议移出或降级，由人定。\n" +
+      "2. 第二轮：写出 manuscript/review-final.md 和 manuscript/changelog.md。语言只改表达（语法、衔接、套话、重复立论）；发现事实错误标 [待核实]，不自行改写；疑似编造的引用不删论断，标 [待核实]。摘要里不留 [待核实]。改完再按 {skill:bib-check} 复核一遍。\n" +
+      "3. " + verificationListClause("review-final.md") + "\n" +
+      "4. 按 {skill:quarto-render} 渲 PDF 和 Word，字体沿用 manuscript/typeface.md，不重问；另交两份带引用域的 Word：output/endnote.docx 与 output/zotero.docx，有对不上的 [@键] 就先修再交。" + STYLE_AT_FINAL + "\n" +
+      "5. 投稿前的材料：按 {skill:review-figures} 写 submission/figure-permissions.md（每块拼图来自哪家、要不要申请许可；没有拼图写无需申请）；submission/declarations.md 固定五节 `## Authors`、`## Funding`、`## Conflicts of interest`、`## Author contributions (CRediT)`、`## AI use declaration`，前四节写「待填」，AI 使用声明按 .ccode/ai-usage.md 起草成可直接并入论文的一段（不抄统计明细，模型名说不准就写「模型名待作者填写」），标「待作者核对」。作者、基金、贡献都不代填。目标期刊要图形摘要时按 schematic-forge 技能出一张。\n" +
+      "人把声明填好、原图放进 papers/figure-originals/ 后回来说一声，你并进稿件重渲。\n" +
+      "完成标准：引用键全部可解析；存疑的句子都列进裁决清单、裁决栏留空；PDF 和三份 Word 能打开；人裁决完之前不叫定稿。\n" +
       RELEASE_GATE + QUALITY_STATUS,
     expectedArtifacts: [
       "manuscript/review-report.md",
@@ -1983,20 +1918,20 @@ function contractizeSteps(steps: ProjectStepDto[]): ProjectStepDto[] {
     const artifacts = step.expectedArtifacts;
     const criteria = [...(step.acceptanceCriteria ?? [])];
     if (!criteria.some((x) => x.includes("非空"))) {
-      criteria.unshift("所有必需预期产物均已生成且非空；目录/通配条目至少命中一个非空文件。此为交付检查，不代表质量通过。");
+      criteria.unshift("预期产物都已生成且非空。");
     }
     if (artifacts.some((x) => /references\.bib|citation|bib/i.test(x))) {
-      criteria.push("正文引用键均能在 references.bib 解析；未解析键与待补元数据已列出。");
+      criteria.push("引用键都能在 references.bib 找到，待补的题录已列出。");
     }
     if (artifacts.some((x) => /figures?\//i.test(x))) {
-      criteria.push("图表文件与报告/章节中的引用一一对应，图注包含样本、指标和条件。");
+      criteria.push("图表和正文引用一一对应，图注写明样本、指标和条件。");
     }
     if (artifacts.some((x) => /(^|\/)analysis\//.test(x) || /(^|\/)experiments\//.test(x) || /(^|\/)cleaning\//.test(x))) {
-      criteria.push("脚本包含可重复执行入口，运行参数、数据版本/哈希与失败记录可追溯。");
+      criteria.push("脚本能直接重跑，参数、数据版本和失败记录查得到。");
     }
     if (artifacts.some((x) => /\.(pdf|docx|html)$/.test(x))) {
       criteria.push(
-        "渲染产物可打开：PDF 首页必须能读出标题和正文（乱码、空心方框、目录页码变成字母不算通过）；警告已记录。docx 可先交人审。",
+        "PDF 和 Word 能打开，PDF 首页读得出标题和正文（乱码、空心方框不算通过）。",
       );
     }
     return {
@@ -2018,7 +1953,7 @@ function researchQualitySteps(steps: ProjectStepDto[]): ProjectStepDto[] {
     ...step,
     acceptanceCriteria: [
       ...(step.acceptanceCriteria ?? []),
-      "人工质量验收：按报告开头的验收摘要（①回答了什么②证据/复现③未验证④未决问题⑤待人决定，对应旧称 G1–G5）逐项核对，这类验收门禁只写在验收摘要，禁止写入稿件正文，不重复上游有效检查。",
+      "人按报告开头的验收摘要逐项核对；验收用语只写在摘要里，不进稿件正文。",
     ],
   })));
 }

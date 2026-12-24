@@ -40,29 +40,30 @@ test("TASK.md 派生产物写本工作区、文献 PDF 直写项目根", () => {
   const md = renderTaskMd(step(), cfg(), "/Users/me/proj");
   assert.match(md, /项目根：`\/Users\/me\/proj`/);
   assert.match(md, /`\/Users\/me\/proj\/papers\/`/);
-  assert.match(md, /本工作区的 `artifacts\/` 或 `output\/`（相对路径）/);
-  assert.match(md, /评审合并进主仓时自动带到项目根同名目录/);
+  assert.match(md, /写进 `artifacts\/` 或 `output\/`，不进 git/);
+  assert.match(md, /保存进项目时自动带回；直接写到项目根的不算交付/);
   assert.match(md, /项目根相对路径（如 artifacts\/xxx\.csv）/);
   assert.doesNotMatch(md, /`\/Users\/me\/proj\/artifacts`/);
   assert.doesNotMatch(md, /`\/Users\/me\/proj\/output\/`/);
 });
 
-test("TASK.md 产物目录：要提交的脚本放 scripts/，产物目录只放一次性脚本和缓存", () => {
+test("TASK.md 产物目录：要提交的脚本放 scripts/，产物目录不进 git", () => {
   const md = renderTaskMd(step(), cfg(), "/tmp/p");
   assert.match(md, /简报没指定就放 `scripts\/`（进 git）/);
-  assert.match(md, /`artifacts\/` 不进 git，只放一次性调试脚本和接口缓存/);
+  assert.match(md, /`artifacts\/` 或 `output\/`，不进 git/);
 });
 
 test("TASK.md 收尾：派生产物走工作区，直写项目根的是未验收产物", () => {
   const md = renderTaskMd(step(), cfg(), "/tmp/p");
-  assert.match(md, /派生产物只写本工作区产物目录/);
-  assert.match(md, /文献 PDF 写项目根 papers\//);
+  assert.match(md, /直接写到项目根的不算交付/);
+  assert.match(md, /文献 PDF 直接写入 `\/tmp\/p\/papers\/`/);
   assert.doesNotMatch(md, /必须落在上方项目根对应目录/);
   assert.match(md, /决策暂停策略/);
   assert.match(md, /本步中途没有必须等人拍板的事项/);
-  assert.match(md, /一批工作、一次 git 提交或进度汇报不是停工理由/);
-  assert.match(md, /停工门见上文「决策暂停策略」/);
-  assert.doesNotMatch(md, /完成时把本步源稿、脚本与清单全部 git 提交——不提交/);
+  assert.match(md, /提交一次、汇报一次进度都不是停下的理由/);
+  assert.match(md, /把源稿、脚本与清单全部提交——不提交，系统会认为这一步仍在进行中/);
+  assert.match(md, /「做了什么 \/ 要你判断的 \/ 对下游的影响」三段/);
+  assert.doesNotMatch(md, /next-actions\.json/);
 });
 
 test("六套模板的 TASK.md 都带本步停工清单，格式步要停下来看样张", () => {
@@ -124,7 +125,7 @@ test("TASK.md 项目规则不含未填的全局设定空表", () => {
   assert.doesNotMatch(rules, /领域全景/);
   assert.match(md, /## 待确认的全局设定/);
   assert.match(md, /答辩时间：（倒推各章节的截止）/);
-  assert.match(md, /先逐项问人/);
+  assert.match(md, /本步用得到的先问人，用不到的不问/);
 });
 
 test("TASK.md 简报占位按挂载名单解析：换技能后正文跟随（2026-10-11 个性化机制）", () => {
@@ -619,10 +620,10 @@ test("TASK.md 本步骤脚本：简报没点名的不列；只有 bash 写法的
 
 test("TASK.md 决策暂停策略带人工请求文件的用法：固定字段、七类必问、见「已答」照办后删、不提交", () => {
   const md = renderTaskMd(step(), cfg(), "/tmp/p");
-  assert.match(md, /问题写进 \.ccode\/help-wanted\.md（不提交，只放没处理完的/);
-  assert.match(md, /「建议：B」「A：选项 —— 后果」/);
-  assert.match(md, /必须停下来问人的只有七类（上面暂停策略更严时从严）/);
-  assert.match(md, /条目下出现「已答：」就照办.*再删掉这一条/);
+  assert.match(md, /问题写进 \.ccode\/help-wanted\.md（不提交，未答不超过 3 条）/);
+  assert.match(md, /「建议：B」「A：选项 —— 后果」（2–4 个）「不回时：兜底」「类别：七类之一」「依据：位置」/);
+  assert.match(md, /必须停下来问人的只有七类：范围/);
+  assert.match(md, /条目下出现「已答：」就照办.*再删掉这一条.*不用 CLI 自带的提问工具/);
 });
 
 test("TASK.md 带「项目知识」与「研究档案」：已定照办不再问，研究档案冲突时让位", () => {

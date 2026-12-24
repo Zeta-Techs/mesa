@@ -9,6 +9,10 @@ function isSearchWorkspace(workspaceName: string | null | undefined): boolean {
   return ws.includes("search") || ws.includes("screen");
 }
 
+/** 「待确认的全局设定」的说明（拼装与就地同步共用） */
+export const PENDING_SETTINGS_NOTE =
+  "这些还没定，括号里是可以怎么填。本步用得到的先问人，用不到的不问；没定之前别当成已定，也别写进正文。不要直接改 .ccode/project.toml。";
+
 /** 「文献来源」段的正文行。search/空 = 无此段（从零系统检索是默认行为，不必写进 TASK.md）。
  *  文献来自已有库时检索步骤的性质变了——不是「去检索」而是「盘点 + 查漏」，
  *  放在简报之前，让 Agent 先知道前提再读步骤简报；非检索步（精读/大纲/初稿/润色）只放简洁只读背景，
@@ -58,7 +62,7 @@ export function upsertPendingSettingsSection(
       : [
           "## 待确认的全局设定",
           ...pending.map((line) => `- ${line}`),
-          "这些还没有由人确定。先逐项问人，说明括号里可以怎么填。开工前商量时人确定一项后，把项目根 .ccode/project.toml 的 settings 里对应那一行改成「名称：答案」；已开工的步骤工作区里经 .ccode/help-wanted.md 问人并在本步报告写明已定口径（不要在工作区直接改 .ccode/project.toml 免得合并冲突）。确定之前不得把括号里的提示当成已经决定的口径，也不得写进正文。",
+          PENDING_SETTINGS_NOTE,
         ];
   return replaceSection(text, "## 待确认的全局设定", section, [
     "## 文献来源",
