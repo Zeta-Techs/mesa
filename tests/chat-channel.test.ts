@@ -211,6 +211,8 @@ test("审批卡：命令原文 / 要改的差异 / Codex 的统一差异", () =>
   assert.equal(approvalPreview(approval({ kind: "read", path: "/w/a" })), null);
   assert.equal(approvalTitle(approval({ kind: "edit", path: "/w/src/a.ts" }), "Claude Code"), "Claude Code 要改文件 · a.ts");
   assert.equal(approvalTitle(approval({ command: "ls" }), "Codex"), "Codex 要运行一条命令");
+  assert.equal(approvalTitle(approval({ command: "ls", origin: "子 Agent「查文献」" }), "Codex"), "Codex 的子 Agent「查文献」 要运行一条命令");
+  assert.equal(approvalTitle(approval({ kind: "other", toolName: "request_permissions" }), "Codex"), "Codex 要更多权限");
 });
 
 test("能从聊天层答的才给按钮；「都允许」只给支持的家", () => {

@@ -694,6 +694,16 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 | codex 0.180.0 | 不通知，问 `thread/backgroundTerminals/list {threadId}`，只列在跑的 | `thread/backgroundTerminals/terminate {threadId, processId}` | 压缩是 `contextCompaction` 条目的开始与结束，不带数字 |
 | kimi、opencode、agy、gemini | 没有接口，右栏按工具参数与结果推断 | — | — |
 
+**子 Agent 的审批与步骤（2026-12-24，本机假网关实录，`chat_channel/child.rs`）**：
+
+| CLI（实测版本） | 子 Agent 在哪 | 怎么认 | 审批 |
+|---|---|---|---|
+| codex 0.180.0 | 自己的线程，事件发到同一条连接，**没有 `thread/started`** | 主线程 `collabAgentToolCall` 做完时的 `receiverThreadIds`，或 `subAgentActivity {kind: started, agentThreadId, agentPath}`（id 就是 spawn_agent 的 call_id）（V） | `requestApproval` 的 `threadId` 是子线程；**常在主线程 `turn/completed` 之后才来**（V）。改文件的审批不带内容，要从子线程前一个 `fileChange` 条目取。停止用 `turn/interrupt {子线程, 它的 turnId}` |
+| opencode 1.19.6 | 子会话 | `session.created` 的 `info.parentID`；父会话 `task` 工具的 `state.metadata.sessionId`（V） | `permission.asked` 的 `sessionID` 是子会话，`POST /permission/<id>/reply` 照常可答（V）；子 Agent 在跑时父会话一直是 busy |
+| opencode 2.x | 同上 | `session.created` 的 `parentID` | 回复地址挂在子会话下（本机没装，按 schema 写，没实测） |
+
+Codex 的 `webSearch` / `imageView` / `imageGeneration` 条目与会话文件里的 `web_search_call` / `image_generation_call`（图在 `result`，base64）同一个 id。命令边跑边出 `item/commandExecution/outputDelta`（逐块）；OpenCode 每次给 `state.metadata.output` 全量。
+
 **会话选项、MCP 实况与猜下一句（2026-12-24，本机假网关逐家实测，`chat_channel/session_options.rs`、`mcp_live.rs`）**：
 
 | CLI（实测版本） | 会话选项 | MCP 状态 / 重连 | 猜下一句 |

@@ -89,6 +89,10 @@ pub(crate) struct CodexState {
     pub(super) waiters: HashMap<i64, std::sync::mpsc::Sender<Value>>,
     /// 私有 app-server 的本机监听口与能力令牌（供侧边提问复用同一常驻服务发起 ephemeral 只读分叉）
     pub(super) server_endpoint: Option<(u16, String)>,
+    /// 子 Agent 各在自己的线程里，事件与审批发到同一条连接
+    pub(super) children: child::Children,
+    /// 子 Agent 改文件那一步的内容：审批请求里不带，从这里补
+    pub(super) child_changes: HashMap<String, Value>,
 }
 
 pub(super) fn codex_native_config(st: &CodexState) -> NativeConfigDto {
@@ -797,6 +801,53 @@ pub(super) fn codex_mcp_tool_approval(
     }
     let input = meta.get("tool_params").cloned().unwrap_or(Value::Null);
     Some((format!("mcp__{server}__{tool}"), input, choices, options))
+}
+
+/// `item/permissions/requestApproval`（要额外的联网 / 读写目录权限）：选项里存的是整个回包
+pub(super) fn codex_permission_grant(params: &Value) -> (String, Vec<ApprovalChoiceDto>, Vec<(String, &'static str, bool, Value)>) {
+    let asked = params.get("permissions").cloned().unwrap_or(Value::Null);
+    // 回包的字段只能有值或不带，不能是 null
+    let granted: serde_json::Map<String, Value> =
+        asked.as_object().map(|m| m.iter().filter(|(_, v)| !v.is_null()).map(|(k, v)| (k.clone(), v.clone())).collect()).unwrap_or_default();
+    let mut lines: Vec<String> = Vec::new();
+    lines.extend(params.get("reason").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from));
+    if asked.pointer("/network/enabled").and_then(Value::as_bool) == Some(true) {
+        lines.push("访问网络".into());
+    }
+    for (key, label) in [("write", "写入"), ("read", "读取")] {
+        let old = asked.pointer(&format!("/fileSystem/{key}")).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        lines.extend(old.iter().filter_map(Value::as_str).map(|p| format!("{label} {p}")));
+    }
+    for e in asked.pointer("/fileSystem/entries").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
+        let path = e.get("path").map(|p| p.as_str().map(String::from).unwrap_or_else(|| p.get("path").and_then(Value::as_str).map(String::from).unwrap_or_else(|| p.to_string())));
+        let label = match e.get("access").and_then(Value::as_str) {
+            Some("write") => "写入",
+            Some("none") => continue,
+            _ => "读取",
+        };
+        lines.extend(path.map(|p| format!("{label} {p}")));
+    }
+    lines.dedup();
+    let rows = [
+        ("allow", "这一轮允许", "只在这一轮里多给这些权限", json!({ "permissions": granted, "scope": "turn" })),
+        ("allow_always", "本会话都允许", "这段对话里一直多给这些权限", json!({ "permissions": granted, "scope": "session" })),
+        ("deny", "拒绝", "", json!({ "permissions": {}, "scope": "turn" })),
+    ];
+    let mut choices = Vec::new();
+    let mut options = Vec::new();
+    for (i, (kind, label, title, body)) in rows.into_iter().enumerate() {
+        let id = format!("codex:{i}");
+        choices.push(ApprovalChoiceDto {
+            id: id.clone(),
+            label: label.into(),
+            kind,
+            title: (!title.is_empty()).then(|| title.to_string()),
+            primary: i == 0,
+            ..Default::default()
+        });
+        options.push((id, kind, false, body));
+    }
+    (lines.join("\n"), choices, options)
 }
 
 /// 解析 Codex `item/tool/requestUserInput` 的题目表：要求至少有一道带非空 `id` 与 `question` 的题目，

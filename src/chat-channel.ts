@@ -59,6 +59,8 @@ export interface ChannelApproval {
   plan?: string | null;
   /** 原生模式 Claude 的提问表单（AskUserQuestion 的 questions 原样，native-ask.ts 解析） */
   questions?: unknown;
+  /** 谁要的：子 Agent 时是「子 Agent「任务名」」，主对话自己要的没有 */
+  origin?: string | null;
 }
 
 export interface ChannelFallback {
@@ -648,12 +650,14 @@ const KIND_TITLE: Record<ChannelApproval["kind"], string> = {
 };
 
 /** 卡片标题：「Codex 要运行一条命令」「Claude Code 要改文件 · a.ts」 */
-export function approvalTitle(a: ChannelApproval, agentLabel: string): string {
+export function approvalTitle(a: ChannelApproval, agent: string): string {
+  const agentLabel = a.origin ? `${agent} 的${a.origin}` : agent;
   if (isQuestionApproval(a)) return `${agentLabel} 在等你回答`;
   const name = a.path ? a.path.split(/[\\/]/).pop() : null;
   const base = `${agentLabel} ${KIND_TITLE[a.kind]}`;
   if (a.kind === "edit" && name) return `${base} · ${name}`;
   if (a.toolName === "ExitPlanMode" || a.toolName === "exit_plan_mode" || a.toolName === "plan_exit") return `${agentLabel} 写好了方案，等你决定要不要开工`;
+  if (a.toolName === "request_permissions") return `${agentLabel} 要更多权限`;
   if (a.kind === "other" && a.toolName) return `${agentLabel} 要用 ${a.toolName}`;
   return base;
 }

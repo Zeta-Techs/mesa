@@ -35,6 +35,9 @@ mod codex_events;
 mod codex_rpc;
 mod codex_ws;
 mod dto;
+/// 子 Agent 的审批与步骤
+mod child;
+mod opencode_events;
 /// 原生通道多给的：后台任务、重试、压缩
 pub(crate) mod extras;
 /// 目标：CLI 自己一轮接一轮做到完成
@@ -50,6 +53,7 @@ mod steer;
 pub use dto::*;
 use extras::ExtrasPatch;
 pub(crate) use codex_events::*;
+pub(crate) use opencode_events::*;
 pub(crate) use codex_rpc::*;
 pub(crate) use codex_ws::{ws_encode_text, ws_read_message};
 use codex_ws::{ws_handshake, ws_send};
@@ -149,6 +153,11 @@ pub(crate) enum ChannelEvent {
         request_id: String,
         questions: Value,
     },
+    /// 这条审批是子 Agent 要的（谁），紧随 ApprovalAsked 投递
+    ApprovalOrigin {
+        request_id: String,
+        from: String,
+    },
     ApprovalResolved {
         request_id: Option<String>,
     },
@@ -189,6 +198,12 @@ pub(crate) enum ChannelEvent {
         status: Option<&'static str>,
         output_delta: Option<String>,
         diff: Option<LiveToolDiffDto>,
+    },
+    /// 命令的实时输出：原样接在后面（不补换行），`replace` = 这次给的是到目前为止的全部
+    LiveToolOutput {
+        call_id: String,
+        text: String,
+        replace: bool,
     },
 }
 
@@ -268,7 +283,8 @@ impl Tracker {
         });
         self.snap.live_text = None;
         self.snap.plan.clear();
-        self.snap.live_tools.clear();
+        // 子 Agent 不跟着主对话的回合停：它还在跑的那几步留着
+        self.snap.live_tools.retain(|t| t.parent_id.is_some() && t.status == "running");
         self.snap.extras.suggestion = None;
         self.snap.approval = None;
         self.approval_call = None;
@@ -465,6 +481,7 @@ impl Tracker {
                 return changed;
             }
             ev @ ChannelEvent::LiveToolPatch { .. } => return self.track_live_tool(&ev, now),
+            ChannelEvent::LiveToolOutput { call_id, text, replace } => return self.live_output(&call_id, &text, replace),
             _ => {}
         }
         let before = self.snap.clone();
@@ -708,6 +725,22 @@ impl Tracker {
         }
     }
 
+    /// 命令的实时输出；脱敏在出站时统一做（一段密钥可能被切在两块里，逐块脱敏认不出来）
+    fn live_output(&mut self, call_id: &str, text: &str, replace: bool) -> bool {
+        let Some(t) = self.snap.live_tools.iter_mut().find(|t| t.call_id == call_id) else { return false };
+        let mut tail = if replace { String::new() } else { t.output_tail.take().unwrap_or_default() };
+        tail.push_str(text);
+        if tail.len() > LIVE_TOOL_OUTPUT_CAP {
+            let cut = tail.len() - LIVE_TOOL_OUTPUT_CAP;
+            let start = (cut..tail.len()).find(|i| tail.is_char_boundary(*i)).unwrap_or(tail.len());
+            tail.drain(..start);
+        }
+        let next = (!tail.is_empty()).then_some(tail);
+        let changed = !text.is_empty() && t.output_tail != next;
+        t.output_tail = next;
+        changed
+    }
+
     /// 「现在在做什么」：正在跑的工具与这一段思考摘要（回合状态与审批之外的另一条线，放在事件处理之后算——
     /// 回合开始会清空它们，开始事件要先开回合再登记）
     fn track_activity(&mut self, ev: &ChannelEvent, now: i64) {
@@ -904,6 +937,7 @@ impl Tracker {
                         dto.always_label = a.always_label;
                         dto.choices = a.choices;
                         dto.questions = a.questions;
+                        dto.origin = a.origin;
                         dto.detail = dto.detail.or(a.detail);
                         self.snap.approval = Some(dto);
                     }
@@ -1012,6 +1046,13 @@ impl Tracker {
                 }
                 self.native_questions.insert(request_id, questions);
             }
+            ChannelEvent::ApprovalOrigin { request_id, from } => {
+                let from = Some(redact_cap(&from));
+                let cards = self.snap.approval.iter_mut().chain(self.queued.iter_mut().map(|(q, _)| q));
+                for a in cards.filter(|a| a.request_id.as_deref() == Some(request_id.as_str())) {
+                    a.origin = from.clone();
+                }
+            }
             ChannelEvent::ApprovalResolved { request_id } => {
                 if let Some(id) = &request_id {
                     self.approval_choices.remove(id);
@@ -1112,6 +1153,7 @@ impl Tracker {
             ChannelEvent::TextDelta(_)
             | ChannelEvent::TextBreak
             | ChannelEvent::LiveToolPatch { .. }
+            | ChannelEvent::LiveToolOutput { .. }
             | ChannelEvent::ThinkingDelta(_)
             | ChannelEvent::ThinkingBreak
             | ChannelEvent::ThinkingPartBreak => {}
@@ -1834,190 +1876,6 @@ pub(crate) fn map_qwen(v: &Value) -> Vec<ChannelEvent> {
     out
 }
 
-/// OpenCode SSE 事件；只跟 TUI 当前这个会话
-#[derive(Default)]
-pub(crate) struct OpenCodeState {
-    session: Option<String>,
-    /// part id → 类型（text / reasoning / tool …）：增量事件只带 part id
-    parts: HashMap<String, String>,
-}
-
-pub(crate) fn map_opencode(ev: &Value, st: &mut OpenCodeState) -> Vec<ChannelEvent> {
-    let mut out = Vec::new();
-    let ty = ev.get("type").and_then(|x| x.as_str()).unwrap_or("");
-    let p = ev.get("properties").cloned().unwrap_or(Value::Null);
-    let sid = p
-        .get("sessionID")
-        .and_then(|x| x.as_str())
-        .map(String::from)
-        .or_else(|| {
-            p.get("info")
-                .and_then(|i| i.get("id"))
-                .and_then(|x| x.as_str())
-                .map(String::from)
-        });
-    if matches!(ty, "session.created" | "tui.session.select") {
-        if let Some(id) = sid.clone() {
-            // 子会话（task 工具派的子 agent）带 parentID，不跟
-            let child = p
-                .get("info")
-                .and_then(|i| i.get("parentID"))
-                .is_some_and(|x| !x.is_null());
-            if !child {
-                st.session = Some(id.clone());
-                out.push(ChannelEvent::Session {
-                    id,
-                    path: None,
-                    source: None,
-                });
-            }
-        }
-        return out;
-    }
-    match (&st.session, &sid) {
-        (Some(cur), Some(s)) if cur != s => return out,
-        (None, Some(s)) if ty.starts_with("session.") || ty.starts_with("message.") => {
-            st.session = Some(s.clone());
-            out.push(ChannelEvent::Session {
-                id: s.clone(),
-                path: None,
-                source: None,
-            });
-        }
-        _ => {}
-    }
-    match ty {
-        "session.status" => {
-            match p
-                .get("status")
-                .and_then(|s| s.get("type"))
-                .and_then(|x| x.as_str())
-            {
-                Some("retry") => {
-                    let status = &p["status"];
-                    let attempt = status.get("attempt").and_then(Value::as_u64).unwrap_or(1);
-                    let message = status.get("message").and_then(Value::as_str).unwrap_or("连接暂时不可用");
-                    out.push(ChannelEvent::Retrying(format!("正在重试（第 {attempt} 次）：{message}")));
-                }
-                Some("busy") => out.push(ChannelEvent::TurnStart),
-                Some("idle") => out.push(ChannelEvent::TurnEnd {
-                    reason: Some("end_turn".into()),
-                }),
-                _ => {}
-            }
-        }
-        "session.idle" => out.push(ChannelEvent::TurnEnd {
-            reason: Some("end_turn".into()),
-        }),
-        "session.error" => {
-            let error = &p["error"];
-            let cancelled = error.get("name").and_then(Value::as_str) == Some("MessageAbortedError");
-            out.push(ChannelEvent::TurnEnd { reason: Some(if cancelled { "cancelled" } else { "failed" }.into()) });
-            if let Some(message) = error.pointer("/data/message").or_else(|| error.get("message")).and_then(Value::as_str) {
-                out.push(ChannelEvent::ErrorDetail(message.to_string()));
-            }
-        }
-        "question.asked" => {
-            let id = p.get("id").and_then(Value::as_str).map(String::from);
-            let asked = ask::from_questions(Value::Null, ask::Shape::OpenCode, &p["questions"]).filter(|_| id.is_some());
-            out.push(ChannelEvent::ApprovalAsked {
-                request_id: id.clone(), call_id: None, name: Some("question".into()), input: p.clone(),
-                replyable: asked.is_some(), detail: None,
-            });
-            if let (Some(request_id), Some(a)) = (id, asked) {
-                out.push(ChannelEvent::ApprovalQuestions { request_id, questions: a.questions });
-            }
-        }
-        "question.replied" | "question.rejected" => {
-            if let Some(id) = p.get("requestID").and_then(Value::as_str) {
-                out.push(ChannelEvent::ApprovalResolved { request_id: Some(id.into()) });
-            }
-        }
-        "message.part.updated" => {
-            let part = p.get("part").cloned().unwrap_or(Value::Null);
-            let id = part.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let pty = part.get("type").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            let first = !id.is_empty() && !st.parts.contains_key(&id);
-            if !id.is_empty() {
-                st.parts.insert(id, pty.clone());
-            }
-            match pty.as_str() {
-                "text" if first => out.push(ChannelEvent::TextBreak),
-                "reasoning" if first => out.push(ChannelEvent::ThinkingBreak),
-                "tool" => {
-                    let call = part.get("callID").and_then(|x| x.as_str()).map(String::from);
-                    let name = part
-                        .get("tool")
-                        .and_then(|x| x.as_str())
-                        .unwrap_or_default()
-                        .to_string();
-                    let state = part.get("state").cloned().unwrap_or(Value::Null);
-                    match state.get("status").and_then(|x| x.as_str()) {
-                        Some("pending" | "running") => out.push(ChannelEvent::ToolStart {
-                            call_id: call,
-                            name,
-                            input: state.get("input").cloned().unwrap_or(Value::Null),
-                        }),
-                        Some("completed" | "error") => {
-                            out.push(ChannelEvent::ToolEnd { call_id: call })
-                        }
-                        _ => {}
-                    }
-                }
-                _ => {}
-            }
-        }
-        "message.part.delta" => {
-            let part = p.get("partID").and_then(|x| x.as_str()).unwrap_or("");
-            let field = p.get("field").and_then(|x| x.as_str()).unwrap_or("text");
-            let kind = st.parts.get(part).map(String::as_str).unwrap_or("text");
-            if field == "text" {
-                if let Some(d) = p.get("delta").and_then(|x| x.as_str()) {
-                    match kind {
-                        "text" => out.push(ChannelEvent::TextDelta(d.to_string())),
-                        "reasoning" => out.push(ChannelEvent::ThinkingDelta(d.to_string())),
-                        _ => {}
-                    }
-                }
-            }
-        }
-        "permission.asked" => {
-            let meta = p.get("metadata").cloned().unwrap_or(Value::Null);
-            let patterns = p
-                .get("patterns")
-                .and_then(|x| x.as_array())
-                .map(|a| {
-                    a.iter()
-                        .filter_map(|x| x.as_str())
-                        .collect::<Vec<_>>()
-                        .join("、")
-                })
-                .filter(|s| !s.is_empty());
-            out.push(ChannelEvent::ApprovalAsked {
-                request_id: p.get("id").and_then(|x| x.as_str()).map(String::from),
-                call_id: p
-                    .get("tool")
-                    .and_then(|t| t.get("callID"))
-                    .and_then(|x| x.as_str())
-                    .map(String::from),
-                name: p.get("permission").and_then(|x| x.as_str()).map(String::from),
-                input: meta,
-                replyable: true,
-                detail: patterns,
-            });
-        }
-        "permission.replied" => out.push(ChannelEvent::ApprovalResolved {
-            request_id: p
-                .get("requestID")
-                .or_else(|| p.get("permissionID"))
-                .and_then(|x| x.as_str())
-                .map(String::from),
-        }),
-        _ => {}
-    }
-    out
-}
-
 /// OpenCode 无头模式启动参数：SSE 连上后若无已有会话则主动建线（`POST /session` 或 `POST /api/session`），
 /// 若为接回则核实会话存在；同时保留模型/只讨论元数据供 `NativeConfig`、内联热切与 `/compact` 使用
 #[derive(Clone, Debug, Default)]
@@ -2197,141 +2055,6 @@ pub(crate) fn opencode_attach_args(
     if let Some(s) = sid {
         out.push("--session".into());
         out.push(s.to_string());
-    }
-    out
-}
-
-/// OpenCode 2.x 事件流状态；只跟 TUI 当前这个会话
-#[derive(Default)]
-pub(crate) struct OpenCode2State {
-    session: Option<String>,
-    /// 工具调用 id → 名字：`session.tool.called` 不带名字，名字在先到的 `session.tool.input.started` 里
-    tool_names: HashMap<String, String>,
-    /// 工具调用 id → 参数：2.x 的 permission.asked 只带 action / resources，审批卡的命令与文件从这里补
-    tool_inputs: HashMap<String, Value>,
-}
-
-/// OpenCode 2.x `/api/event` 的一帧 → 聊天层事件（2.2.5 实录与 `schema/src/session-event.ts`，2026-11-04）。
-/// 帧是 `{id, type, data}`；会话事件的 data 带 sessionID，表单（question 工具）在 `data.form.sessionID`
-pub(crate) fn map_opencode2(ev: &Value, st: &mut OpenCode2State) -> Vec<ChannelEvent> {
-    let mut out = Vec::new();
-    let ty = ev.get("type").and_then(Value::as_str).unwrap_or("");
-    let d = ev.get("data").cloned().unwrap_or(Value::Null);
-    let sid = d
-        .get("sessionID")
-        .or_else(|| d.pointer("/form/sessionID"))
-        .and_then(Value::as_str)
-        .map(String::from);
-    if ty == "session.created" {
-        // 子 agent 的会话带 parentID，不跟
-        let child = d.get("parentID").is_some_and(|x| !x.is_null());
-        if let (Some(id), false) = (sid, child) {
-            st.session = Some(id.clone());
-            out.push(ChannelEvent::Session { id, path: None, source: None });
-        }
-        return out;
-    }
-    match (&st.session, &sid) {
-        (Some(cur), Some(s)) if cur != s => return out,
-        // 接着聊旧对话时没有 session.created：从第一条带会话的执行 / 消息事件认出来
-        (None, Some(s)) if ty.starts_with("session.") => {
-            st.session = Some(s.clone());
-            out.push(ChannelEvent::Session { id: s.clone(), path: None, source: None });
-        }
-        _ => {}
-    }
-    let str_of = |v: &Value, k: &str| v.get(k).and_then(Value::as_str).map(String::from);
-    match ty {
-        "session.execution.started" => out.push(ChannelEvent::TurnStart),
-        "session.execution.succeeded" => out.push(ChannelEvent::TurnEnd { reason: Some("end_turn".into()) }),
-        "session.execution.interrupted" => out.push(ChannelEvent::TurnEnd { reason: Some("cancelled".into()) }),
-        "session.execution.failed" => {
-            out.push(ChannelEvent::TurnEnd { reason: Some("failed".into()) });
-            if let Some(message) = d.pointer("/error/message").and_then(Value::as_str) {
-                out.push(ChannelEvent::ErrorDetail(message.to_string()));
-            }
-        }
-        "session.retry.scheduled" => {
-            let attempt = d.get("attempt").and_then(Value::as_u64).unwrap_or(1);
-            let message = d.pointer("/error/message").and_then(Value::as_str).unwrap_or("连接暂时不可用");
-            out.push(ChannelEvent::Retrying(format!("正在重试（第 {attempt} 次）：{message}")));
-        }
-        "session.text.started" => out.push(ChannelEvent::TextBreak),
-        "session.text.delta" => {
-            if let Some(t) = str_of(&d, "delta") {
-                out.push(ChannelEvent::TextDelta(t));
-            }
-        }
-        "session.reasoning.started" => out.push(ChannelEvent::ThinkingBreak),
-        "session.reasoning.delta" => {
-            if let Some(t) = str_of(&d, "delta") {
-                out.push(ChannelEvent::ThinkingDelta(t));
-            }
-        }
-        "session.tool.input.started" => {
-            if let (Some(id), Some(name)) = (str_of(&d, "id"), str_of(&d, "name")) {
-                st.tool_names.insert(id, name);
-            }
-        }
-        "session.tool.called" => {
-            let call = str_of(&d, "id");
-            let name = call.as_ref().and_then(|c| st.tool_names.get(c).cloned()).unwrap_or_default();
-            let input = d.get("input").cloned().unwrap_or(Value::Null);
-            if let Some(c) = &call {
-                st.tool_inputs.insert(c.clone(), input.clone());
-            }
-            out.push(ChannelEvent::ToolStart { call_id: call, name, input });
-        }
-        "session.tool.success" | "session.tool.failed" => {
-            let call = str_of(&d, "id");
-            if let Some(c) = &call {
-                st.tool_names.remove(c);
-                st.tool_inputs.remove(c);
-            }
-            out.push(ChannelEvent::ToolEnd { call_id: call });
-        }
-        "permission.asked" => {
-            let resources: Vec<&str> = d
-                .get("resources")
-                .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(Value::as_str).collect())
-                .unwrap_or_default();
-            let call = d.pointer("/source/id").and_then(Value::as_str).map(String::from);
-            let action = str_of(&d, "action");
-            // 卡片要的命令 / 文件：先取这次工具调用的参数，没对上（子 agent、MCP）再按 action 用 resources 拼
-            let input = call
-                .as_ref()
-                .and_then(|c| st.tool_inputs.get(c).cloned())
-                .unwrap_or_else(|| match (action.as_deref(), resources.first()) {
-                    (Some("shell"), Some(_)) => json!({ "command": resources.join(" ") }),
-                    (Some("edit" | "read" | "external_directory"), Some(path)) => json!({ "filePath": path }),
-                    _ => d.clone(),
-                });
-            out.push(ChannelEvent::ApprovalAsked {
-                request_id: str_of(&d, "id"),
-                call_id: call,
-                name: action,
-                input,
-                replyable: true,
-                detail: Some(resources.join("、")).filter(|s| !s.is_empty()),
-            });
-        }
-        "permission.replied" => out.push(ChannelEvent::ApprovalResolved { request_id: str_of(&d, "requestID") }),
-        // question 工具在 2.x 是表单：聊天层只提示，回答在终端里做（同 1.x question.asked）
-        "form.created" => out.push(ChannelEvent::ApprovalAsked {
-            request_id: d.pointer("/form/id").and_then(Value::as_str).map(String::from),
-            call_id: None,
-            name: Some("question".into()),
-            input: d.get("form").cloned().unwrap_or(Value::Null),
-            replyable: false,
-            detail: d.pointer("/form/title").and_then(Value::as_str).map(String::from),
-        }),
-        "form.replied" | "form.cancelled" => {
-            if let Some(id) = str_of(&d, "id") {
-                out.push(ChannelEvent::ApprovalResolved { request_id: Some(id) });
-            }
-        }
-        _ => {}
     }
     out
 }
@@ -4370,17 +4093,16 @@ async fn interrupt_impl(tab_id: &str, session_id: &str, turn_seq: u32) -> Result
     }
     if kind == "codex" {
         // 原生模式：turn/interrupt 停的是这一轮，不退出会话；回合由随后的 turn/completed（interrupted）收
-        let turn = ch
-            .codex
-            .lock()
-            .map_err(|_| "实时通道不可用")?
-            .turn
-            .clone()
-            .ok_or("找不到正在跑的这一轮，请到终端停止")?;
+        let (thread, turn) = {
+            let st = ch.codex.lock().map_err(|_| "实时通道不可用")?;
+            // 主对话已经结束、只剩子 Agent 在等审批：停的是它
+            let sub = st.children.waiting().and_then(|sid| Some((Some(sid.to_string()), st.children.get(sid)?.turn.clone()?)));
+            st.turn.clone().map(|t| (None, t)).or(sub).ok_or("找不到正在跑的这一轮，请到终端停止")?
+        };
         let ch2 = ch.clone();
         tauri::async_runtime::spawn_blocking(move || {
             goal::pause_if_active(&ch2);
-            codex_request(&ch2, "turn/interrupt", |thread| json!({ "threadId": thread, "turnId": turn }))
+            codex_request(&ch2, "turn/interrupt", |main| json!({ "threadId": thread.as_deref().unwrap_or(main), "turnId": turn }))
         })
         .await
         .map_err(|e| e.to_string())??;
@@ -5078,13 +4800,14 @@ async fn reply_impl(
             }
         }
         Plan::OpenCode2(base, password) => {
-            // 2.x 的回复挂在会话下：审批卡只出自正在跟的会话
-            let sid = ch
+            // 2.x 的回复挂在会话下
+            let main = ch
                 .tracker
                 .lock()
                 .ok()
                 .and_then(|t| t.snap.session_id.clone())
                 .ok_or("还没认出这段对话，请到终端里回答")?;
+            let (sid, rid) = split_request(&main, &request_id);
             let decision = if always {
                 "always"
             } else if allow {
@@ -5095,7 +4818,7 @@ async fn reply_impl(
             let mut url = reqwest::Url::parse(&format!("{base}/")).map_err(|e| e.to_string())?;
             url.path_segments_mut()
                 .map_err(|_| "无法构造回复请求")?
-                .extend(["api", "session", sid.as_str(), "permission", request_id.as_str(), "reply"]);
+                .extend(["api", "session", sid, "permission", rid, "reply"]);
             let resp = crate::net::client(crate::net::Route::Loopback, Some(Duration::from_secs(5)))?
                 .post(url)
                 .header("Authorization", basic_auth(&password))
@@ -5132,7 +4855,7 @@ async fn reply_impl(
                 return Ok(());
             }
             // MCP 工具审批的选项里存的就是整个回包，其余的只存 decision
-            let whole = pending.method == "mcpServer/elicitation/request";
+            let whole = matches!(pending.method.as_str(), "mcpServer/elicitation/request" | "item/permissions/requestApproval");
             if !whole && !pending.method.ends_with("requestApproval") {
                 return Err("这类请求请在终端里回答".into());
             }

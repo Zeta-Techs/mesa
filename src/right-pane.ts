@@ -506,9 +506,10 @@ function extractSubagentMeta(
         "nickname",
         "agent_name",
         "title",
+        "task_name",
       ]),
     ) ||
-    firstLine(firstString(args, ["prompt", "Prompt", "brief", "task", "instructions"])) ||
+    firstLine(firstString(args, ["prompt", "Prompt", "brief", "task", "instructions", "message"])) ||
     firstLine(firstString(args, ["subagent_type", "TypeName", "agent_type"])) ||
     firstLine(rawInput) ||
     toolName;

@@ -353,3 +353,15 @@ test("Antigravity CLI PascalCase 工具块与结果状态识别", () => {
   assert.equal(resultStatus("Encountered error in tool execution: file not found"), "failed");
   assert.equal(resultStatus("The user denied permission to run this command."), "denied");
 });
+
+test("Codex 的搜索、画图、指挥子 Agent 各有说法", () => {
+  const one = (name: string, input: unknown) => {
+    const a = toolActivities(name, JSON.stringify(input), null)[0];
+    return [a.kind, a.verb, a.target];
+  };
+  assert.deepEqual(one("web_search", { query: "mesa" }), ["web", "搜索网页", "mesa"]);
+  assert.deepEqual(one("image_generation", { prompt: "a dot" }), ["other", "生成图片", "a dot"]);
+  assert.deepEqual(one("spawn_agent", { task_name: "lit", message: "查三篇文献" }), ["task", "子任务", "lit"]);
+  assert.deepEqual(one("wait_agent", { timeout_ms: 1000 }), ["task", "等待子任务", ""]);
+  assert.deepEqual(one("close_agent", {}), ["task", "结束子任务", ""]);
+});

@@ -527,9 +527,15 @@ fn fetch_tasks(ch: &Channel) -> Option<ExtrasPatch> {
             let sid = acp_session(ch).ok()?;
             acp_call(ch, "qwen/status/session/tasks", json!({ "sessionId": sid }), CALL_TIMEOUT).ok().map(|r| ExtrasPatch::Tasks(qwen_tasks(&r)))
         }
-        "codex" => codex_request(ch, "thread/backgroundTerminals/list", |t| json!({ "threadId": t }))
-            .ok()
-            .map(|r| ExtrasPatch::Running(codex_tasks(&r))),
+        "codex" => {
+            let r = codex_request(ch, "thread/backgroundTerminals/list", |t| json!({ "threadId": t })).ok()?;
+            let mut list = codex_tasks(&r);
+            // 这张表只有命令；还在跑的子 Agent 另有自己的起止通知，别当成已经没了
+            let st = ch.codex.lock().ok()?;
+            let agents = st.children.ids().filter(|(_, c)| c.turn.is_some());
+            list.extend(agents.map(|(id, _)| TaskPatch { id: id.clone(), kind: Some("agent"), ..Default::default() }));
+            Some(ExtrasPatch::Running(list))
+        }
         _ => None,
     }
 }
@@ -601,6 +607,11 @@ fn stop_task(ch: &Arc<Channel>, id: &str) -> Result<(), String> {
             Ok(())
         }
         "codex" => {
+            let turn = ch.codex.lock().ok().and_then(|st| st.children.get(id)?.turn.clone());
+            if let Some(turn) = turn {
+                // 子 Agent：停它自己那一轮，收尾由随后的通知改
+                return codex_request(ch, "turn/interrupt", |_| json!({ "threadId": id, "turnId": turn })).map(|_| ());
+            }
             codex_request(ch, "thread/backgroundTerminals/terminate", |t| json!({ "threadId": t, "processId": id }))?;
             feed(ch, one(ExtrasPatch::Task(TaskPatch { id: id.into(), status: Some("cancelled"), ..Default::default() })));
             Ok(())

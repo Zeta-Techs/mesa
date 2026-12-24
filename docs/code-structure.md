@@ -1910,9 +1910,11 @@ src-tauri/src/
   chat_channel/steer.rs      # ACP 家生成中插话（2026-12-24）：Kimi / Grok 扩展方法、CodeBuddy 同轮再发一次、Qwen 每步来取；没赶上的在这一轮结束后补发
   chat_channel/rewind.rs     # 连对话一起退回到某一句（2026-12-24）：五家接口各不相同，文件一律不动；Claude 只能从最后一句往回逐句退（命令 chat_channel_rewind）
   chat_channel/context_usage.rs # 对话开着时直接向 CLI 要上下文分类（2026-12-24）：Claude 控制请求、Qwen / Grok 的 ACP 扩展方法、CodeBuddy 用量帧，四个解析器都转成 ContextBreakdownDto；Grok 不推用量，回合结束后 poll_total 问一次总量（单测 context_usage/tests.rs，样本取自实测回包）
+  chat_channel/child.rs      # 子 Agent 在自己的线程 / 会话里跑（Codex、OpenCode 共用，2026-12-24）：认下子线程、把它的步骤挂到起它的那次调用下面、它要审批时主对话已结束就替它开一轮（origin 写明是谁要的），答完再收
   chat_channel/codex_ws.rs   # Codex app-server 本机最小 RFC 6455 WebSocket 客户端（握手、客户端掩码编码、分片拼接与 ping/pong，不另引外部依赖；2026-12-08 自 chat_channel.rs 拆出）
   chat_channel/codex_rpc.rs  # Codex app-server 状态结构（CodexState / CodexHeadlessBoot / CodexPendingApproval）、无头建线、权限与协作模式请求及结构化审批决策解析（2026-12-08 自 chat_channel.rs 拆出）
-  chat_channel/codex_events.rs # Codex app-server 通知与服务端请求 → Mesa `ChannelEvent` 映射纯函数 `map_codex`（2026-12-08 自 chat_channel.rs 拆出）
+  chat_channel/codex_events.rs # Codex app-server 通知与服务端请求 → Mesa `ChannelEvent` 映射纯函数 `map_codex`（2026-12-08 自 chat_channel.rs 拆出）；item_tool / item_status / item_output 把各种条目统一成一步，child_event 处理子线程
+  chat_channel/opencode_events.rs # OpenCode 1.x / 2.x 事件流 → `ChannelEvent`（`map_opencode` / `map_opencode2`，2026-12-24 自 chat_channel.rs 拆出）：含子会话的审批与步骤、待办、压缩；2.x 的子会话请求号写成 `ses/per`，split_request 拆回复地址
   chat_channel.rs            # 聊天层原生协议与结构化旁路（2026-10-20，docs/archive/design/design-chat-structured-channels.md & docs/archive/design/design-chat-native-mode.md）：pty_spawn 起进程前
                              #   prepare 按家改参数（原生模式下 7 家 ACP 与 Claude API/网关走 stdio_bridge，兼容与终端模式下 Claude / CodeBuddy --settings hooks、Qwen <0.28.4 Dual Output、OpenCode 1.x --port + 口令、
                              #   OpenCode 1.x/2.x 聊天模式无头起私有 serve（prepare_opencode_headless：1.x start_opencode1_server / 2.x start_opencode2_server，

@@ -59,6 +59,9 @@ pub struct ApprovalDto {
     /// 统一差异（Codex 的 fileChange 直接给差异）
     pub diff: Option<String>,
     pub detail: Option<String>,
+    /// 子 Agent 要的审批：是哪一个（它的任务名）；主对话自己要的没有
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
     /// 这家支持「本次会话都允许」时给出的文案
     pub always_label: Option<String>,
     /// 结构化审批选项（Codex 命令前缀 / 网络规则等）：非空时前端按它直接渲染并按精确 id 回传

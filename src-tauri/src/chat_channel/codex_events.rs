@@ -1,6 +1,176 @@
 //! Codex app-server 通知与服务端请求 → Mesa `ChannelEvent` 映射纯函数。
 
+use super::child::step;
+use super::extras::{ExtrasPatch, TaskPatch};
 use super::*;
+
+/// 条目 → （工具名, 参数）。名字尽量用会话文件里的那个，做完前后是同一步；不是工具的返回 None
+fn item_tool(item: &Value) -> Option<(String, Value)> {
+    let get = |k: &str| item.get(k).cloned().unwrap_or(Value::Null);
+    let ty = item.get("type").and_then(Value::as_str)?;
+    Some(match ty {
+        "commandExecution" => ("commandExecution".into(), json!({ "command": get("command") })),
+        "fileChange" => ("fileChange".into(), json!({ "changes": get("changes") })),
+        "mcpToolCall" | "dynamicToolCall" => (item.get("tool").and_then(Value::as_str).unwrap_or(ty).to_string(), get("arguments")),
+        "webSearch" => {
+            let action = item.get("action").unwrap_or(&Value::Null);
+            let mut input = serde_json::Map::new();
+            let query = item.get("query").and_then(Value::as_str).filter(|q| !q.is_empty());
+            input.extend(query.map(|q| ("query".to_string(), json!(q))));
+            for k in ["url", "pattern"] {
+                input.extend(action.get(k).filter(|v| v.is_string()).map(|v| (k.to_string(), v.clone())));
+            }
+            ("web_search".into(), Value::Object(input))
+        }
+        "imageGeneration" => ("image_generation".into(), json!({ "prompt": get("revisedPrompt") })),
+        "imageView" => ("view_image".into(), json!({ "path": get("path") })),
+        "collabAgentToolCall" => {
+            let name = match item.get("tool").and_then(Value::as_str)? {
+                "spawnAgent" => "spawn_agent",
+                "sendInput" => "send_input",
+                "resumeAgent" => "resume_agent",
+                "wait" => "wait_agent",
+                "closeAgent" => "close_agent",
+                "sendMessage" => "send_message",
+                "followupTask" => "followup_task",
+                "interruptAgent" => "interrupt_agent",
+                _ => "list_agents",
+            };
+            let prompt = get("prompt");
+            (name.into(), if prompt.is_null() { json!({}) } else { json!({ "message": prompt }) })
+        }
+        _ => return None,
+    })
+}
+
+/// 做完的条目：成没成
+fn item_status(item: &Value) -> &'static str {
+    let failed = item.get("success").and_then(Value::as_bool) == Some(false) || item.get("error").is_some_and(|e| !e.is_null());
+    match item.get("status").and_then(Value::as_str) {
+        Some("failed") => "failed",
+        Some("declined" | "interrupted") => "cancelled",
+        _ if failed => "failed",
+        _ => "completed",
+    }
+}
+
+/// 做完的条目带回来的文字
+fn item_output(item: &Value) -> Option<String> {
+    let texts = |list: Option<&Value>| {
+        let parts: Vec<&str> = list?.as_array()?.iter().filter_map(|c| c.get("text").and_then(Value::as_str)).collect();
+        (!parts.is_empty()).then(|| parts.join("\n"))
+    };
+    let said = |p: &str| item.pointer(p).and_then(Value::as_str).map(String::from);
+    said("/aggregatedOutput")
+        .or_else(|| said("/error/message"))
+        .or_else(|| texts(item.pointer("/result/content")))
+        .or_else(|| texts(item.get("contentItems")))
+        .or_else(|| {
+            let results = item.get("results")?.as_array()?;
+            let lines: Vec<String> = results
+                .iter()
+                .filter_map(|r| {
+                    let url = r.get("url").and_then(Value::as_str)?;
+                    Some(r.get("title").and_then(Value::as_str).map(|t| format!("{t} {url}")).unwrap_or_else(|| url.to_string()))
+                })
+                .collect();
+            Some(lines.join("\n"))
+        })
+        .filter(|s| !s.trim().is_empty())
+}
+
+/// 有些提醒每开一段对话都来一遍、又没法照着做什么，不打扰人
+fn is_noise(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    ["is deprecated", "model metadata for", "under-development features"].iter().any(|k| m.contains(k))
+}
+
+/// 协作工具与活动条目里出现的子线程：认下来（起它的那次调用、任务名）
+fn adopt_children(item: &Value, st: &mut CodexState) {
+    let text = |k: &str| item.get(k).and_then(Value::as_str);
+    let id = text("id");
+    let sender = text("senderThreadId").map(String::from);
+    match text("type") {
+        Some("collabAgentToolCall") => {
+            let spawn = text("tool") == Some("spawnAgent");
+            for sid in item.get("receiverThreadIds").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default() {
+                if let Some(sid) = sid.as_str() {
+                    st.children.adopt(sid, sender.as_deref(), id.filter(|_| spawn), text("prompt").filter(|_| spawn));
+                }
+            }
+        }
+        Some("subAgentActivity") if text("kind") == Some("started") => {
+            if let Some(sid) = text("agentThreadId") {
+                let name = text("agentPath").and_then(|p| p.rsplit('/').next()).filter(|n| !n.is_empty());
+                st.children.adopt(sid, None, id, name);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// 子 Agent 自己线程上的通知：步骤进右栏，起止当作一个后台任务
+fn child_event(method: &str, sid: &str, p: &Value, st: &mut CodexState) -> Vec<ChannelEvent> {
+    let row = st.children.row(sid);
+    let Some(child) = st.children.get_mut(sid) else { return Vec::new() };
+    let task = |child: &child::Child, status, output| {
+        ChannelEvent::Extras(ExtrasPatch::Task(TaskPatch {
+            id: sid.to_string(),
+            tool_use_id: Some(row.clone()),
+            kind: Some("agent"),
+            title: (!child.title.is_empty()).then(|| crate::sessions::redact_sensitive_text(&child.title)),
+            status: Some(status),
+            output,
+            background: Some(true),
+            ..Default::default()
+        }))
+    };
+    let item = p.get("item").unwrap_or(&Value::Null);
+    let item_id = item.get("id").or_else(|| p.get("itemId")).and_then(Value::as_str).unwrap_or_default().to_string();
+    match method {
+        "turn/started" => {
+            child.turn = p.pointer("/turn/id").and_then(Value::as_str).map(String::from);
+            vec![task(child, "running", None)]
+        }
+        "turn/completed" => {
+            child.turn = None;
+            let status = match p.pointer("/turn/status").and_then(Value::as_str) {
+                Some("failed") => "failed",
+                Some("interrupted") => "cancelled",
+                _ => "completed",
+            };
+            let why = p.pointer("/turn/error/message").and_then(Value::as_str).map(String::from);
+            let said = why.or_else(|| child.said.take()).map(|s| redact_cap(&s));
+            vec![task(child, status, said)]
+        }
+        "item/commandExecution/outputDelta" => match p.get("delta").and_then(Value::as_str) {
+            Some(d) => vec![ChannelEvent::LiveToolOutput { call_id: item_id, text: d.to_string(), replace: false }],
+            None => Vec::new(),
+        },
+        "item/completed" if item.get("type").and_then(Value::as_str) == Some("agentMessage") => {
+            child.said = item.get("text").and_then(Value::as_str).map(String::from);
+            Vec::new()
+        }
+        "item/started" | "item/completed" => {
+            adopt_children(item, st);
+            let Some((name, input)) = item_tool(item).filter(|_| !item_id.is_empty()) else { return Vec::new() };
+            let done = method == "item/completed";
+            if name == "fileChange" {
+                if done {
+                    st.child_changes.remove(&item_id);
+                } else {
+                    st.child_changes.insert(item_id.clone(), input.clone());
+                }
+            }
+            let mut out = vec![step(&item_id, &row, Some(name), Some(input), if done { item_status(item) } else { "running" })];
+            if let Some(text) = item_output(item).filter(|_| done) {
+                out.push(ChannelEvent::LiveToolOutput { call_id: item_id, text, replace: true });
+            }
+            out
+        }
+        _ => Vec::new(),
+    }
+}
 
 /// 返回（事件，要发出去的消息）
 pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>, Vec<Value>) {
@@ -171,7 +341,9 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
         }
         // 服务端请求（审批）
         (Some(m), Some(id)) => {
-            if !ours(st, &params) {
+            // 不是主对话的就是子 Agent 要的（别的线程不会发到这条连接上来）
+            let from = thread_of(&params).filter(|t| st.thread.as_ref().is_some_and(|main| main != t));
+            if from.is_none() && !ours(st, &params) {
                 return (out, send);
             }
             let key = rpc_id_key(id);
@@ -273,6 +445,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     }
                 }
                 "item/fileChange/requestApproval" => {
+                    let change = item.as_ref().and_then(|i| st.child_changes.get(i)).cloned().unwrap_or(Value::Null);
                     let (choices, options) = codex_file_change_approval_choices(&params);
                     st.pending.insert(
                         key.clone(),
@@ -287,13 +460,23 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                         request_id: Some(key.clone()),
                         call_id: item,
                         name: Some("fileChange".into()),
-                        input: Value::Null,
+                        input: change,
                         replyable: true,
                         detail: reason,
                     });
                     if !choices.is_empty() {
                         out.push(ChannelEvent::ApprovalChoices { request_id: key, choices });
                     }
+                }
+                "item/permissions/requestApproval" => {
+                    let (detail, choices, options) = codex_permission_grant(&params);
+                    let (rpc_id, method) = (id.clone(), m.to_string());
+                    st.pending.insert(key.clone(), CodexPendingApproval { rpc_id, method, options, question_keys: Vec::new() });
+                    out.push(ChannelEvent::ApprovalAsked {
+                        request_id: Some(key.clone()), call_id: item, name: Some("request_permissions".into()),
+                        input: json!({}), replyable: true, detail: Some(detail),
+                    });
+                    out.push(ChannelEvent::ApprovalChoices { request_id: key, choices });
                 }
                 m if m.ends_with("requestApproval") || m.ends_with("Approval") => {
                     st.pending.insert(
@@ -315,6 +498,9 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     })
                 }
                 _ => {}
+            }
+            if let Some(sid) = from.filter(|_| !out.is_empty()) {
+                out = st.children.ask(&sid, st.turn.is_some(), out);
             }
         }
         // 通知
@@ -345,12 +531,21 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     let key = rpc_id_key(id);
                     st.pending.remove(&key);
                     st.asks.remove(&key);
-                    out.push(ChannelEvent::ApprovalResolved {
-                        request_id: Some(key),
-                    });
+                    out.push(ChannelEvent::ApprovalResolved { request_id: Some(key.clone()) });
+                    out.extend(st.children.answered(&key));
                 }
             }
-            _ if !ours(st, &params) => {}
+            // 配置里写错了什么：不带线程号
+            "configWarning" => {
+                if let Some(text) = params.get("summary").and_then(Value::as_str).filter(|t| !is_noise(t)) {
+                    out.push(ChannelEvent::Notice(redact_cap(&format!("Codex 配置提醒：{text}"))));
+                }
+            }
+            _ if !ours(st, &params) => {
+                if let Some(sid) = thread_of(&params) {
+                    out = child_event(m, &sid, &params, st);
+                }
+            }
             "mcpServer/startupStatus/updated" => {
                 if thread_of(&params).is_some()
                     && params.get("environmentId").is_none_or(Value::is_null)
@@ -403,6 +598,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
             "turn/started" => {
                 st.has_rollout = true;
                 st.turn = params.pointer("/turn/id").and_then(Value::as_str).map(String::from);
+                st.children.main_started();
                 out.push(ChannelEvent::TurnStart);
             }
             "turn/completed" => {
@@ -421,6 +617,55 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 });
                 if let Some(message) = params.pointer("/turn/error/message").and_then(Value::as_str) {
                     out.push(ChannelEvent::ErrorDetail(message.to_string()));
+                }
+                out.extend(st.children.main_ended());
+            }
+            "warning" | "guardianWarning" => {
+                if let Some(text) = params.get("message").and_then(Value::as_str).filter(|t| !is_noise(t)) {
+                    out.push(ChannelEvent::Notice(redact_cap(&format!("Codex 提醒：{text}"))));
+                }
+            }
+            "model/rerouted" => {
+                let name = |k: &str| params.get(k).and_then(Value::as_str).unwrap_or("另一个模型").to_string();
+                out.push(ChannelEvent::Notice(format!("这一轮 {} 临时换成了 {}", name("fromModel"), name("toModel"))));
+            }
+            // 「帮我批准」档由 Codex 自己审：没放行的要让人知道
+            "item/autoApprovalReview/completed" => {
+                let status = params.pointer("/review/status").and_then(Value::as_str).unwrap_or("");
+                if matches!(status, "denied" | "timedOut" | "aborted") {
+                    let what = ["/action/command", "/action/program", "/action/target", "/action/toolName"]
+                        .iter()
+                        .find_map(|p| params.pointer(p).and_then(Value::as_str))
+                        .map(|c| format!("：{}", c.chars().take(120).collect::<String>()))
+                        .unwrap_or_default();
+                    let why = params.pointer("/review/rationale").and_then(Value::as_str).map(|r| format!("（{r}）")).unwrap_or_default();
+                    let head = if status == "denied" { "自动审查没有放行" } else { "自动审查没有结果，这一步没执行" };
+                    out.push(ChannelEvent::Notice(redact_cap(&format!("{head}{what}{why}"))));
+                }
+            }
+            "hook/completed" => {
+                let status = params.pointer("/run/status").and_then(Value::as_str).unwrap_or("");
+                if matches!(status, "failed" | "blocked") {
+                    let event = params.pointer("/run/eventName").and_then(Value::as_str).unwrap_or("");
+                    let why = params.pointer("/run/statusMessage").and_then(Value::as_str).map(|r| format!("：{r}")).unwrap_or_default();
+                    let head = if status == "blocked" { "拦下了这一步" } else { "运行失败" };
+                    out.push(ChannelEvent::Notice(redact_cap(&format!("钩子 {event} {head}{why}"))));
+                }
+            }
+            "item/commandExecution/outputDelta" => {
+                if let (Some(id), Some(d)) = (params.get("itemId").and_then(Value::as_str), params.get("delta").and_then(Value::as_str)) {
+                    out.push(ChannelEvent::LiveToolOutput { call_id: id.into(), text: d.into(), replace: false });
+                }
+            }
+            "item/mcpToolCall/progress" => {
+                if let (Some(id), Some(d)) = (params.get("itemId").and_then(Value::as_str), params.get("message").and_then(Value::as_str)) {
+                    out.push(ChannelEvent::LiveToolOutput { call_id: id.into(), text: format!("{d}\n"), replace: false });
+                }
+            }
+            // 边写补丁边报改到哪了
+            "item/fileChange/patchUpdated" => {
+                if let (Some(id), Some(changes)) = (params.get("itemId").and_then(Value::as_str), params.get("changes")) {
+                    out.push(ChannelEvent::ToolStart { call_id: Some(id.into()), name: "fileChange".into(), input: json!({ "changes": changes }) });
                 }
             }
             "item/agentMessage/delta" | "item/plan/delta" => {
@@ -487,37 +732,30 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 let id = item.get("id").and_then(|x| x.as_str()).map(String::from);
                 let ty = item.get("type").and_then(|x| x.as_str()).unwrap_or("");
                 let started = m == "item/started";
+                adopt_children(&item, st);
+                if let Some((name, input)) = item_tool(&item) {
+                    // 图片查看等只报「做完」、没报「开始」：补上开始，不然这一步看不见
+                    out.push(ChannelEvent::ToolStart { call_id: id.clone(), name, input });
+                    if started {
+                        return (out, send);
+                    }
+                    if let Some(call_id) = id.clone() {
+                        if let Some(text) = item_output(&item) {
+                            out.push(ChannelEvent::LiveToolOutput { call_id: call_id.clone(), text, replace: true });
+                        }
+                        let status = item_status(&item);
+                        if status != "completed" {
+                            out.push(ChannelEvent::LiveToolPatch {
+                                call_id, parent_id: None, name: None, input: None, status: Some(status), output_delta: None, diff: None,
+                            });
+                        }
+                    }
+                    out.push(ChannelEvent::ToolEnd { call_id: id });
+                    return (out, send);
+                }
                 match ty {
                     "agentMessage" | "plan" if started => out.push(ChannelEvent::TextBreak),
                     "reasoning" if started => out.push(ChannelEvent::ThinkingBreak),
-                    "commandExecution" | "fileChange" | "mcpToolCall" | "dynamicToolCall" => {
-                        if started {
-                            let (name, input) = match ty {
-                                "commandExecution" => (
-                                    "commandExecution".to_string(),
-                                    json!({ "command": item.get("command").cloned().unwrap_or(Value::Null) }),
-                                ),
-                                "fileChange" => (
-                                    "fileChange".to_string(),
-                                    json!({ "changes": item.get("changes").cloned().unwrap_or(Value::Null) }),
-                                ),
-                                _ => (
-                                    item.get("tool")
-                                        .and_then(|x| x.as_str())
-                                        .unwrap_or(ty)
-                                        .to_string(),
-                                    item.get("arguments").cloned().unwrap_or(Value::Null),
-                                ),
-                            };
-                            out.push(ChannelEvent::ToolStart {
-                                call_id: id,
-                                name,
-                                input,
-                            });
-                        } else {
-                            out.push(ChannelEvent::ToolEnd { call_id: id });
-                        }
-                    }
                     "contextCompaction" if started => {
                         out.push(ChannelEvent::StatusLine(Some("正在压缩上下文…".into())));
                     }

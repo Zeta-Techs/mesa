@@ -82,11 +82,22 @@ const NAMES: Array<[ActivityKind, string[]]> = [
   ["list", ["ls", "list", "listdirectory", "listdir", "listfiles"]],
   ["run", ["bash", "shell", "runshellcommand", "execcommand", "commandexecution", "runterminalcmd", "runcommand", "runterminalcommand", "localshell", "monitor", "commandstatus", "managetask"]],
   ["web", ["webfetch", "fetchurl", "fetch", "readurl", "readurlcontent", "websearch", "googlewebsearch", "searchweb"]],
-  ["task", ["task", "agent", "subagent", "dispatchagent", "invokesubagent", "definesubagent", "managesubagents", "sendmessage", "swarm", "schedule"]],
+  ["task", ["task", "agent", "subagent", "dispatchagent", "invokesubagent", "definesubagent", "managesubagents", "sendmessage", "swarm", "schedule", "spawnagent", "waitagent", "closeagent", "sendinput", "resumeagent", "followuptask", "interruptagent", "listagents"]],
   ["todo", ["todowrite", "todoread", "settodolist", "updateplan", "taskcreate", "taskupdate", "writetodos"]],
   ["ask", ["askuserquestion", "askquestion", "requestuserinput", "requestuserinputasync", "askuser", "askfollowupquestion"]],
   ["skill", ["skill"]],
 ];
+
+/** Codex 指挥子 Agent 的几个动作：参数里没有任务名，说清是哪个动作 */
+const AGENT_VERB: Record<string, string> = {
+  waitagent: "等待子任务",
+  closeagent: "结束子任务",
+  interruptagent: "停下子任务",
+  resumeagent: "继续子任务",
+  listagents: "查看子任务",
+  sendinput: "补充子任务",
+  followuptask: "补充子任务",
+};
 
 function normName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -638,8 +649,10 @@ export function toolActivities(
       }
       return [{ ...a, verb: "搜索网页", target: str(args, "query", "q", "search") ?? name, note: str(args, "domain") }];
     }
-    case "task":
-      return [{ ...a, target: str(args, "description", "Role", "Description", "Prompt", "brief", "Message", "prompt", "task", "Action", "action") ?? name }];
+    case "task": {
+      const target = str(args, "description", "Role", "Description", "Prompt", "brief", "Message", "prompt", "task", "task_name", "message", "Action", "action");
+      return [{ ...a, verb: AGENT_VERB[n] ?? a.verb, target: target ?? (AGENT_VERB[n] ? "" : name) }];
+    }
     case "todo": {
       const list = (args?.todos ?? args?.plan ?? args?.items) as unknown;
       const subject = str(args, "subject", "status");
@@ -653,6 +666,7 @@ export function toolActivities(
     case "skill":
       return [{ ...a, target: str(args, "skill", "name", "command") ?? name }];
     default: {
+      if (n === "imagegeneration") return [{ ...a, verb: "生成图片", target: firstLine(str(args, "prompt") ?? "") }];
       // 认不出的工具：照名字，参数里有路径 / 命令 / 关键词就挑一个当对象
       const command = commandOf(args);
       if (filePath) return [{ ...withPath(a, filePath, cwd, isWindows), verb: `调用 ${name}` }];

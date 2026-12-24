@@ -242,6 +242,19 @@ fn codex_message_content(p: &Value) -> Option<String> {
     merge_inline_image_paths(body, inline_paths)
 }
 
+/// 搜索条目的 action → 与实时通道同形的参数（关键词 / 打开的网页 / 页内查找）
+fn codex_web_search_input(action: Option<&Value>) -> Value {
+    let mut out = serde_json::Map::new();
+    if let Some(a) = action {
+        let first = a.pointer("/queries/0").and_then(Value::as_str);
+        out.extend(get_str(a, "query").or(first).map(|q| ("query".to_string(), serde_json::json!(q))));
+        for k in ["url", "pattern"] {
+            out.extend(get_str(a, k).map(|v| (k.to_string(), serde_json::json!(v))));
+        }
+    }
+    Value::Object(out)
+}
+
 /// Codex 工具返回若为含 `input_image` 的数组，把里面的内嵌 base64 还原成路径行，避免把几 MB base64 乱码塞进 tool_result
 fn codex_tool_output_text(output: Option<&Value>) -> String {
     if let Some(Value::Array(arr)) = output {
@@ -358,6 +371,46 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                                 timestamp: ts,
                                 usage: None,
                                 id: get_str(p, "id").map(String::from),
+                                cwd: None,
+                                model: current_model.clone(),
+                            });
+                        }
+                    }
+                    // CLI 自带的联网搜索与画图：不走 function_call，调用和结果在同一条里
+                    Some(kind @ ("web_search_call" | "image_generation_call")) => {
+                        let id = get_str(p, "id").map(String::from);
+                        let block = |kind: &str, text: String, tool: Option<&str>| BlockDto {
+                            kind: kind.into(),
+                            text,
+                            tool_name: tool.map(String::from),
+                            is_error: kind == "tool_result" && get_str(p, "status") == Some("failed"),
+                            call_id: id.clone(),
+                        };
+                        let (name, input) = if kind == "web_search_call" {
+                            ("web_search", codex_web_search_input(p.get("action")))
+                        } else {
+                            ("image_generation", serde_json::json!({ "prompt": get_str(p, "revised_prompt").unwrap_or("") }))
+                        };
+                        msgs.push(ChatMessageDto {
+                            role: "assistant".into(),
+                            blocks: vec![block("tool_use", input.to_string(), Some(name))],
+                            timestamp: ts.clone(),
+                            usage: None,
+                            id: id.clone(),
+                            cwd: None,
+                            model: current_model.clone(),
+                        });
+                        let image = get_str(p, "result").filter(|_| kind == "image_generation_call");
+                        let image = image.and_then(|raw| crate::clipboard::materialize_inline_image(None, raw));
+                        push_tool_result(&mut msgs, vec![block("tool_result", String::new(), None)], ts.clone());
+                        // 画好的图是给人看的回答，放进正文，不收在过程里
+                        if let Some(path) = image {
+                            msgs.push(ChatMessageDto {
+                                role: "assistant".into(),
+                                blocks: vec![text_block(path)],
+                                timestamp: ts,
+                                usage: None,
+                                id: None,
                                 cwd: None,
                                 model: current_model.clone(),
                             });

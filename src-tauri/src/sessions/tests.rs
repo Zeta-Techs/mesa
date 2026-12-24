@@ -1653,6 +1653,28 @@ fn codex_skips_mid_session_environment_context() {
     assert_eq!(texts, ["第一问", "第二问"]);
 }
 
+/// 0.180.0 实录：自带的搜索与画图不走 function_call，做完后也要是看得见的步骤，图进正文
+#[test]
+fn codex_web_search_and_generated_image_survive_reload() {
+    let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    let lines = s(&[
+        r#"{"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"查一下再画张图"}]}}"#,
+        r#"{"type":"response_item","payload":{"type":"web_search_call","id":"ws_1","status":"completed","action":{"type":"search","query":"mesa","queries":["mesa"]}}}"#,
+        &format!(r#"{{"type":"response_item","payload":{{"type":"image_generation_call","id":"ig_1","status":"completed","revised_prompt":"a dot","result":"{png}"}}}}"#),
+    ]);
+    let blocks: Vec<BlockDto> = parse_codex(&lines).into_iter().flat_map(|m| m.blocks).collect();
+    let got: Vec<(&str, Option<&str>, Option<&str>)> =
+        blocks.iter().map(|b| (b.kind.as_str(), b.tool_name.as_deref(), b.call_id.as_deref())).collect();
+    assert_eq!(got[1..5], [
+        ("tool_use", Some("web_search"), Some("ws_1")),
+        ("tool_result", None, Some("ws_1")),
+        ("tool_use", Some("image_generation"), Some("ig_1")),
+        ("tool_result", None, Some("ig_1")),
+    ]);
+    assert_eq!(blocks[1].text, r#"{"query":"mesa"}"#);
+    assert!(blocks[5].text.ends_with(".png") && blocks.iter().all(|b| !b.text.contains(png)));
+}
+
 #[test]
 fn codex_legacy_event_msg_fallback() {
     let lines = s(&[
