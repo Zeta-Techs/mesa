@@ -143,6 +143,7 @@ import { shellContextPlacement, shellMode } from "./shell-context";
 import RunCaret from "./components/RunCaret";
 import { RailPeek, useRailPeekTrigger } from "./components/RailPeek";
 import { useExitRender } from "./exit-animation";
+import { applyMotionPref } from "./motion-pref";
 import { resolveStartupNavMode } from "./nav-capsule";
 import { chromeOpacityScale } from "./chrome-opacity";
 import {
@@ -1564,6 +1565,7 @@ function App() {
   useEffect(() => {
     document.documentElement.style.setProperty("--ccode-ui-zoom", String(normalizeUiZoom(settings?.uiZoom)));
   }, [settings?.uiZoom]);
+  useEffect(() => applyMotionPref(settings?.motion), [settings?.motion]);
   // 连按 ⌘= 时 settings 还没回来：从上一次要的值接着挪，不从旧值重算（否则连按两下只挪一档）
   const uiZoomRef = useRef<number | null>(null);
   useEffect(() => {

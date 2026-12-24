@@ -27,12 +27,11 @@ import {
   isLightTheme,
 } from "../themes";
 import {
-  customThemeIdFromSeeds,
   deriveThemeTokens,
   normalizeCustomThemeCards,
   resolveCustomThemeCardId,
 } from "../custom-theme";
-import { followedTheme } from "../theme-follow";
+import { cardThemeKey, enableFollow, pickThemeNow } from "../theme-follow";
 import {
   PRESET_THEME_SWATCHES,
   themeSwatchFor,
@@ -85,6 +84,9 @@ export interface TopbarQuickActionsProps {
   onBeforeAction?: () => void;
   onOpenSettingsAppearance: () => void;
 }
+
+/** 主题跟随的判断要看整份设置（深浅各选了哪套、存了哪些色卡）；只在点击时取，不为它订阅整份设置 */
+const themeSettings = () => useAppStore.getState().settings ?? {};
 
 function systemPrefersDark(): boolean {
   return (
@@ -539,13 +541,9 @@ export default function TopbarQuickActions({
               data-theme-follow-toggle
               aria-pressed={themeFollowSystem}
               onClick={() => {
-                const nextFollow = !themeFollowSystem;
-                void updateSettings({
-                  themeFollowSystem: nextFollow,
-                  ...(nextFollow && !isCustomThemeId(effectiveTheme)
-                    ? { theme: followedTheme(effectiveTheme, systemPrefersDark()) }
-                    : {}),
-                });
+                void updateSettings(
+                  themeFollowSystem ? { themeFollowSystem: false } : enableFollow(themeSettings()),
+                );
               }}
               className={`inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2.5 text-micro transition-colors ${
                 themeFollowSystem
@@ -574,7 +572,6 @@ export default function TopbarQuickActions({
                   {items.map((t) => {
                     const selected = !isCustomThemeId(theme) && effectiveTheme === t.id;
                     const sw = themeSwatchFor(t.id, PRESET_THEME_SWATCHES);
-                    const isLightItem = "light" in t && t.light;
                     const shortName = t.name.replace(/ · 浅$/, "");
                     return (
                       <ThemeMiniCard
@@ -588,13 +585,7 @@ export default function TopbarQuickActions({
                         selected={selected}
                         dataAttr={{ "data-theme-option": t.id }}
                         onClick={() => {
-                          const oppositePolarity =
-                            themeFollowSystem && isLightItem === systemPrefersDark();
-                          void updateSettings({
-                            theme: t.id,
-                            customThemeCardId: "",
-                            ...(oppositePolarity ? { themeFollowSystem: false } : {}),
-                          });
+                          void updateSettings(pickThemeNow(themeSettings(), t.id, systemPrefersDark()));
                         }}
                       />
                     );
@@ -612,7 +603,6 @@ export default function TopbarQuickActions({
                   {customCards.map((card) => {
                     const selected = activeCustomCardId === card.id;
                     const derived = deriveThemeTokens(card);
-                    const seeds = { rail: card.rail, canvas: card.canvas, accent: card.accent };
                     return (
                       <ThemeMiniCard
                         key={card.id}
@@ -626,12 +616,9 @@ export default function TopbarQuickActions({
                         selected={selected}
                         dataAttr={{ "data-custom-theme-option": card.id }}
                         onClick={() => {
-                          void updateSettings({
-                            theme: customThemeIdFromSeeds(seeds),
-                            customTheme: seeds,
-                            customThemeCardId: card.id,
-                            themeFollowSystem: false,
-                          });
+                          void updateSettings(
+                            pickThemeNow(themeSettings(), cardThemeKey(card.id), systemPrefersDark()),
+                          );
                         }}
                       />
                     );

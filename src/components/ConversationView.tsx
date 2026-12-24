@@ -77,6 +77,7 @@ import {
   detectConnectionFailureRecoveryAction,
   foldLogKeepHeadAndTail,
 } from "../log-tail-excerpt";
+import { prefersReducedMotion } from "../motion-pref";
 
 /** 纯文本块：保留换行，超长不带空格的串（长 URL、一串 aaaa）在气泡内折行，不撑出气泡（2026-10-19 用户截图） */
 const WRAP_TEXT = "whitespace-pre-wrap [overflow-wrap:anywhere]";
@@ -674,9 +675,7 @@ export default function ConversationView({
     const isOutlineJump = (focusKeywords?.length ?? 0) === 0;
     const block = marked || !isOutlineJump ? "center" : "start";
     if (didFocusScroll.current !== focusToken) {
-      const reduced =
-        typeof window !== "undefined" &&
-        Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+      const reduced = prefersReducedMotion();
       (marked ?? el).scrollIntoView({
         block,
         behavior: isOutlineJump && !reduced ? "smooth" : "auto",

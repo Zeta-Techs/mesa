@@ -106,6 +106,7 @@ import {
   useTeamComposerStash,
   useTeamComposerVoice,
 } from "./TeamComposerTools";
+import { prefersReducedMotion } from "../motion-pref";
 
 /** 按扩展名认图片附件（选来的、读不出缩略图的也要算） */
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp|bmp|heic|heif|tiff?)$/i;
@@ -1225,7 +1226,7 @@ export default function ChatComposer({
     emptyWidthRef.current = null;
     const dy = from - el.getBoundingClientRect().top;
     // 沉底时 dy 为负（先拉回上方再滑下来），所以取绝对值判断
-    if (Math.abs(dy) < 8 || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (Math.abs(dy) < 8 || prefersReducedMotion()) {
       onEmptySlideSettledRef.current?.();
       return;
     }

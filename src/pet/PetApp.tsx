@@ -16,6 +16,7 @@ import { ArrowUp, ChevronDown, ChevronRight, X } from "lucide-react";
 import MesaBuddy, { type BuddyMotion, type BuddyStyle } from "../components/MesaBuddy";
 import { normalizeBuddyStyle } from "../buddy-sprite";
 import { buddyDayPart, buddyMood } from "../buddy-time";
+import { applyMotionPref } from "../motion-pref";
 import { isLightTheme } from "../themes";
 import {
   arrivalReaction,
@@ -52,6 +53,7 @@ interface PetSettings {
   deskPetSize?: Size;
   deskPetMotion?: "calm" | "lively";
   buddyStyle?: BuddyStyle;
+  motion?: string;
 }
 
 type Panel = { kind: "bubble"; item: PetItem; count: number } | { kind: "list" } | null;
@@ -102,6 +104,7 @@ export default function PetApp() {
 
   const loadSettings = useCallback(async () => {
     const s = await invoke<PetSettings>("get_settings").catch(() => ({}) as PetSettings);
+    applyMotionPref(s.motion);
     setSettings(s);
   }, []);
 

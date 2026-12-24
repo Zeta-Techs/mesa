@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { LoaderCircle, X } from "lucide-react";
 import { subscribeToastDismiss, subscribeToastPatch, subscribeToasts, type ToastNotice } from "../toast";
 import { noticeDurationMs, splitNoticeText } from "../notice-text";
-import { prefersReducedMotion } from "../exit-animation";
+import { prefersReducedMotion } from "../motion-pref";
 import { compactPrimaryActionClass, rowActionClass } from "./PageFrame";
 
 const TOAST_EXIT_MS = 150;

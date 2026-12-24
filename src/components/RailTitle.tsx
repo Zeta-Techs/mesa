@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { prefersReducedMotion } from "../motion-pref";
 
 type MarqueePhase = "idle" | "moving" | "end" | "returning";
 
@@ -87,7 +88,7 @@ export default function RailTitle({
         rafId = 0;
         const ov = measureOverflow();
         if (ov <= 1) return;
-        if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+        if (prefersReducedMotion()) return;
 
         timers.push(
           window.setTimeout(() => {

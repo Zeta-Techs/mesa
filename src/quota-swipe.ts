@@ -8,6 +8,7 @@ import {
   type PlanWheelState,
 } from "./plan-quota.ts";
 import type { PlanQuotaDto } from "./types.ts";
+import { prefersReducedMotion } from "./motion-pref.ts";
 
 /** 连续轮播轨跟手位移：可切换方向近 1:1 顺滑拖出下一张，到头方向阻尼回弹 */
 export function carouselDragOffset(dx: number, canGo: boolean, width: number): number {
@@ -105,9 +106,6 @@ export function useQuotaSwipe(opts: {
     animatingIdx: null as number | null,
   });
 
-  const reduced = () =>
-    typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-
   function applyTrack(idx: number, offsetPx: number, ms: number) {
     const el = trackRef.current;
     if (!el) return;
@@ -118,7 +116,7 @@ export function useQuotaSwipe(opts: {
 
   function scheduleDrag(dx: number) {
     const L = latestRef.current;
-    if (reduced()) return;
+    if (prefersReducedMotion()) return;
     const dir: 1 | -1 = dx < 0 ? 1 : -1;
     const next = planSwipeTarget(L.ids, L.current, dir);
     const canGo = next != null && next !== L.current;
@@ -140,7 +138,7 @@ export function useQuotaSwipe(opts: {
 
   function springBack() {
     cancelDragRaf();
-    applyTrack(latestRef.current.activeIdx, 0, reduced() ? 0 : SPRING_MS);
+    applyTrack(latestRef.current.activeIdx, 0, prefersReducedMotion() ? 0 : SPRING_MS);
   }
 
   function goToIndex(nextIdx: number) {
@@ -158,7 +156,7 @@ export function useQuotaSwipe(opts: {
     st.current.swipedAt = performance.now();
     st.current.animatingIdx = nextIdx;
     // 先把轨道直接推向目标槽位（GPU 合成器会从当前跟手像素无缝滑过去，不闪不跳），再通知 React 更新头标
-    applyTrack(nextIdx, 0, reduced() ? 0 : SLIDE_MS);
+    applyTrack(nextIdx, 0, prefersReducedMotion() ? 0 : SLIDE_MS);
     L.onChange(nextId);
     L.onSwiped?.();
   }

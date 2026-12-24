@@ -15,6 +15,7 @@ import {
   type BuddyStyle,
 } from "../buddy-sprite";
 import { useAppStore } from "../store";
+import { prefersReducedMotion } from "../motion-pref";
 
 export type { BuddyMotion, BuddyPose, BuddyProp, BuddyStyle };
 
@@ -97,7 +98,7 @@ export default function MesaBuddy({
       return;
     }
     setFrame(0);
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (prefersReducedMotion()) return;
     const repeat = motion === "calm" ? 1 : row.repeat;
     let i = 0;
     let loops = 0;

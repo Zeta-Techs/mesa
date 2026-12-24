@@ -289,6 +289,51 @@ test("隐藏页面不消费跳转请求，回到设置后仍直接打开目标�
   } finally { await view.close(); }
 });
 
+test("外观：跟随系统开着时深浅两排各选一套；导入配色存成色卡，乱粘报错不动设置", async () => {
+  const view = await renderSettings();
+  try {
+    await view.select("外观");
+    const pressed = () =>
+      Array.from(view.content().querySelectorAll<HTMLButtonElement>('button[aria-pressed="true"][title]')).map((b) => b.title);
+    assert.deepEqual(pressed(), ["切换到沉浸黑"], "没跟随时只有一个选中框");
+
+    await view.click("主题跟随系统深浅");
+    assert.deepEqual(view.patches.at(-1), {
+      themeFollowSystem: true, themeDark: "midnight", themeLight: "midnight-light",
+    });
+    await view.render();
+    assert.equal(pressed().length, 2, "跟随时深、浅各一个选中框");
+
+    // jsdom 没有 matchMedia，按系统浅色算：点深色一排只记下来，眼前换成浅色那套
+    const dark = Array.from(view.content().querySelectorAll<HTMLButtonElement>("button")).find((b) => b.title.startsWith("系统深色时用琥珀"))!;
+    assert.ok(dark, "跟随时色卡说明写清哪一边用");
+    await view.act(async () => dark.click());
+    assert.equal(view.patches.at(-1)!.themeDark, "ayu");
+    assert.equal(view.patches.at(-1)!.themeLight, "midnight-light");
+    await view.render();
+
+    const paste = async (text: string) => {
+      const input = view.content().querySelector<HTMLInputElement>('input[aria-label="粘贴配色文字"]')!;
+      await view.act(async () => {
+        Object.getOwnPropertyDescriptor(view.dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, text);
+        input.dispatchEvent(new view.dom.window.Event("input", { bubbles: true }));
+      });
+      await view.click("导入");
+    };
+    await view.click("导入配色");
+    const before = view.patches.length;
+    await paste("随便一句话");
+    assert.equal(view.patches.length, before);
+    assert.match(view.host.querySelector('[role="alert"]')!.textContent!, /没认出配色/);
+    await paste('mesa-theme:{"name":"青瓷","rail":"#1f2937","canvas":"#111827","accent":"#38bdf8"}');
+    const saved = view.patches.at(-1) as { customThemes: Array<{ id: string; name: string }>; themeDark: string };
+    assert.equal(saved.customThemes[0].name, "青瓷");
+    assert.equal(saved.themeDark, `card:${saved.customThemes[0].id}`, "跟随开着时导入的深色配色记成深色那边用的");
+  } finally {
+    await view.close();
+  }
+});
+
 test("设置保存与错误反馈保持原逻辑；网络输入仍按 Enter 提交", async () => {
   const view = await renderSettings();
   try {

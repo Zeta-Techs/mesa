@@ -12,13 +12,13 @@ import { pathWithin, revealFolderLabel, samePath } from "../path-utils";
 import { neighborFile, type ProjectFilePaneFile } from "../project-file-pane";
 import { DEFAULT_THEME_ID, isCustomThemeId, isLightTheme } from "../themes";
 import {
-  applyCustomThemeVars,
-  clearCustomThemeVars,
   DEFAULT_CUSTOM_THEME,
   deriveThemeTokens,
   normalizeCustomTheme,
-  type CustomThemeSeeds,
+  paintTheme,
 } from "../custom-theme";
+import { applyMotionPref } from "../motion-pref";
+import { themeFollowsSystem, type ThemeFollowSettings } from "../theme-follow";
 
 // 预览组件按需加载：入口块不静态打包 monaco / pdfjs / mermaid / mammoth / xlsx（entry-guard 守卫）
 const ProjectFilePreview = lazy(() => import("../components/ProjectFilePreview"));
@@ -44,29 +44,21 @@ export interface FileViewerState {
   nonce: number;
 }
 
-interface ViewerSettings {
-  theme?: string;
-  customTheme?: CustomThemeSeeds | null;
-  themeFollowSystem?: boolean;
+interface ViewerSettings extends ThemeFollowSettings {
+  highContrast?: boolean;
+  motion?: string;
 }
 
 function applyViewerTheme(s: ViewerSettings) {
-  const root = document.documentElement;
-  clearCustomThemeVars(root);
-  if (isCustomThemeId(s.theme ?? "")) {
-    const derived = deriveThemeTokens(normalizeCustomTheme(s.customTheme) ?? DEFAULT_CUSTOM_THEME);
-    root.dataset.theme = derived.themeId;
-    applyCustomThemeVars(root, derived.tokens);
-    void getCurrentWebviewWindow()
-      .setTheme(derived.light ? "light" : "dark")
-      .catch(() => {});
-    return;
-  }
-  const theme = s.theme || DEFAULT_THEME_ID;
-  root.dataset.theme = theme;
-  const light = isLightTheme(theme);
+  applyMotionPref(s.motion);
+  const derived = isCustomThemeId(s.theme ?? "")
+    ? deriveThemeTokens(normalizeCustomTheme(s.customTheme) ?? DEFAULT_CUSTOM_THEME)
+    : null;
+  const theme = derived?.themeId ?? (s.theme || DEFAULT_THEME_ID);
+  paintTheme(document.documentElement, theme, derived?.tokens ?? null, s.highContrast === true);
+  const light = derived?.light ?? isLightTheme(theme);
   void getCurrentWebviewWindow()
-    .setTheme(s.themeFollowSystem ? null : light ? "light" : "dark")
+    .setTheme(themeFollowsSystem(s) ? null : light ? "light" : "dark")
     .catch(() => {});
 }
 

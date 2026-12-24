@@ -17,6 +17,7 @@ pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 
 components/SettingsPrimitives.tsx # 设置页通用排版积木与独立外观子块（2026-12-08 自 SettingsPage.tsx 拆出）：SubHeading / Card / CardRow / Row / RowGroup / groupRows 版式原子，ColorChip / ThemeTile / TerminalPreview / AppIconPicker 外观预览件，DepStatusLine 依赖体检单行与 NoticesOverlay 开源许可浮层，TopbarQuickActionsSettingsCard 顶栏快捷操作排序与开关卡
 components/SettingsHotkeysAndRuntime.tsx # 设置页快捷键与运行时管理子块（2026-12-08 自 SettingsPage.tsx 拆出）：HotkeyCapture / HotkeysSection 窗口级互斥快捷键录制与冲突校验、TerminalShellRow 本机可用 Shell 选择、UninstallRow 二次输原名确认卸载、CustomRuntimeBlock 自定义 Runtime 增删改表单
 components/SettingsStatsBudgetSection.tsx # 设置页「用量与预算」分区与持久编辑状态控制器（useSettingsStatsBudget / SettingsStatsBudgetSection，自 SettingsPage.tsx 拆出）：汇率、每日花费安全上限启用开关与金额分离校验（防非法/空值误解除上限、回车失焦合并单次保存）以及自定义定价表格按请求代次与编辑版本锁防异步覆盖
+components/SettingsThemeSection.tsx # 设置 → 外观「主题与配色」（2026-12-24 自 SettingsPage.tsx 拆出）：内置十四套深浅两排、跟随开关、「我的配色」色卡增删改名、调色条、复制 / 导入配色
 components/SettingsStorageSection.tsx # 设置页「数据与存储」本机占用、可再生缓存清理与研究历史分项管理区块（自 SettingsPage.tsx 拆出，R30）：默认一键清缓存仅选 tmp 且保护未发草稿附件，独立列出侧聊/回退点/固定会话备份的项目、日期、用途与回收站恢复路径，占用或扫描不完整时如实反馈
 pages/TerminalPage.tsx     # 运行页：标签（Tab）管理、页面级布局、跨标签的请求与持久化；一个标签的内容交给 TerminalView；对外的 TabStatus 等类型从 TerminalView 转出（老导入路径不变）
 pages/TerminalView.tsx     # 运行页里一个标签：xterm 终端 + 聊天层 + 右栏（文件 / 改动 / 预览）+ 启动、会话联动与注意力；2026-11-07 从 TerminalPage.tsx 原样拆出（终端配色 XTERM_BG_FG 在这里，tests/theme-tokens.test.ts 读它；对外 TabStatus / FocusTabActions / SessionLinkState 等接口已外抽至 terminal-view-types.ts 并重导出）；未启动终端居中启动面板见 components/TerminalLaunchPanel.tsx
@@ -392,7 +393,7 @@ components/BackgroundTasksPanel.tsx  # 设置页「后台任务」卡（Settings
                              # MesaStatusLead = 聊天生成中那一行的 M▁ + 结构化状态词（纵轴翻牌 + 文件名虚下划线 / 命令胶囊 / 增删数，样式 App.css .ccode-status-lead）；
                              # MesaCaret = 实时预览末尾的插入符
   components/MesaThinkingDots.tsx # 聊天「回到最新」浮钮生成中的三枚琥珀光标：每 3.2s 随机换队形（jump-formations.ts），位置走 CSS translate 过渡，呼吸在 App.css .ccode-jump-dots；减弱动态效果时不换队
-  components/CommandPalette.tsx # ⌘K 面板：默认列表 快速操作/最近项目（list_projects 前 5）/页面（快捷键跟随设置）/外观/帮助；设置分区（SETTINGS_SEARCH_INDEX）、单个主题、较早项目、外链只在搜索时出现；「切换主题…」进主题网格（与设置页主题卡同长相、7 列深浅上下对齐、方向键四向移动、当前打勾；色样懒加载 App.css?raw；跟随系统只列与系统同深浅的一排并走 followedTheme）；输入法组词 Enter 不执行、↑↓ 循环、键盘移动跟随滚动；帮助类动作经 onHelp 交 App 的同一批弹窗（「上手引导」直接调 openOnboardingGuide）
+  components/CommandPalette.tsx # ⌘K 面板：默认列表 快速操作/最近项目（list_projects 前 5）/页面（快捷键跟随设置）/外观/帮助；设置分区（SETTINGS_SEARCH_INDEX）、单个主题、较早项目、外链只在搜索时出现；「切换主题…」进主题网格（与设置页主题卡同长相、7 列深浅上下对齐、方向键四向移动、当前打勾；色样懒加载 App.css?raw；跟随系统只列与系统同深浅的一排并走 pickThemeNow）；输入法组词 Enter 不执行、↑↓ 循环、键盘移动跟随滚动；帮助类动作经 onHelp 交 App 的同一批弹窗（「上手引导」直接调 openOnboardingGuide）
 settings-search.ts         # 设置页搜索索引单一出处（SettingSectionId 与 SettingsPage SETTING_NAV 一一对应）：每档带别名——写用户会打的词不写字段名（搜「代理」落「网络」、「卡顿」落「终端」）；searchSettings 四档排序＝档名命中 > 别名全等 > 别名包含 > 复合词拆半两半都命中（「依赖体检」这类连打词）；只搜到档不做逐行高亮——开关类设置高亮一半控件比多看一个分区更费解（CommandPalette 设置分区消费；tests/settings-search.test.ts）
   profiles-pane.ts           # 连接页左栏「打开某一项」请求的 localStorage 键（设置页「去连接页设置」→ 出图模型）；单独成文件，免得设置页静态引用整个连接页
   money-format.ts            # 金额千分位两位小数 groupedMoney（用量页费用、网关余额共用；币种与 ≥ ~ 前缀由调用方拼）
@@ -1411,11 +1412,15 @@ stats-trend.ts             # 用量页「每日用量」折线的自适应日期
   themes.ts                  # 主题清单单一出处 + isLightTheme() 亮暗判定单一出处 + DEFAULT_THEME_ID（首装琥珀，与 settings.rs 同步）（禁另造判定；
 chrome-opacity.ts          # 侧栏/顶栏罩色挡位（CHROME_OPACITIES 0–100 六档，100=主题原样也是缺省、0=全透文字直接压壁纸，由 hint 讲明不硬拦）：挡位数是「各主题罩色基数的倍率」不是不透明度；与 settings.rs KNOWN_CHROME_OPACITIES 白名单镜像（前端加选项 Rust 没跟上会被静默落回默认＝选了没反应）；chromeOpacityScale 只出倍率，42/78/28 基数留在 App.css（--ccode-chrome-scale，App.tsx 写入）；挡位不走滑块——能看清文字的下限只能一档一档比出来（App 与设置页消费；tests/chrome-opacity.test.ts）
                              #   custom / custom-light 不进十四套清单）
-  theme-follow.ts            # 主题跟随系统深浅：同名 twin（xxx ↔ xxx-light）换算；store 在设置读写后与系统
-                             #   外观变化时调用，把 theme 写成生效值；自定义配色不跟随（tests/theme-follow.test.ts）
+  theme-follow.ts            # 主题跟随系统深浅：深浅各记一套（themeDark / themeLight，主题键 = 内置 id 或 card:<色卡 id>），缺省取同名 twin；
+                             #   followTarget（系统变了换哪套）/ pickTheme（设置页点选）/ pickThemeNow（顶栏与命令面板点选）/ enableFollow；
+                             #   theme 始终是生效值；themeFollowsSystem ↔ settings.rs theme_follows_system 镜像（tests/theme-follow.test.ts）
+  motion-pref.ts             # 设置「动态效果」：运行时把样式表里的 prefers-reduced-motion 条件换成恒真 / 恒假（含后加载的样式表），
+                             #   prefersReducedMotion() 是脚本动画的唯一判断；主窗、文件查看窗、桌宠各自调用；档位与 settings.rs KNOWN_MOTION 镜像（tests/motion-pref.test.ts）
   theme-swatch.ts            # 设置页主题色卡预览色：从 App.css 源文本抽 rail/canvas/cta/l1，
                              #   禁止临时切 data-theme 再 getComputedStyle（tests/theme-swatch.test.ts）
-  custom-theme.ts            # 自定义主题：三色种子派生全套令牌（含热力图四档 OKLCH 梯子）+ 另存色卡列表
+  custom-theme.ts            # 自定义主题：三色种子派生全套令牌（含热力图四档 OKLCH 梯子）+ 另存色卡列表 + 配色文字导入导出；
+                             # paintTheme 把主题与「提高对比度」画到根元素（主窗与文件查看窗共用）
                              # （tests/custom-theme.test.ts）
   profile-copy.ts            # profile 跨 agent 复制纯逻辑
   resume-profile.ts          # 恢复会话的 profile 挑选纯逻辑：codex 内联 provider 会话（rollout 记

@@ -11,16 +11,16 @@ import { IS_WINDOWS } from "./hotkeys";
 import { pathKey } from "./path-utils";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { DEFAULT_THEME_ID, isCustomThemeId, isLightTheme } from "./themes";
-import { followedTheme } from "./theme-follow";
+import { followTarget, themeFollowsSystem } from "./theme-follow";
 import {
-  applyCustomThemeVars,
-  clearCustomThemeVars,
   DEFAULT_CUSTOM_THEME,
   deriveThemeTokens,
   normalizeCustomTheme,
+  paintTheme,
   type CustomThemeCard,
   type CustomThemeSeeds,
 } from "./custom-theme";
+import type { MotionPref } from "./motion-pref";
 import {
   cycleBrandState,
   enterChromeHidden,
@@ -203,9 +203,16 @@ export interface AppSettings {
   composerPet?: boolean;
   /** 新对话居中科研概览卡默认展开（默认开） */
   newChatOverview?: boolean;
-  /** 主题跟随系统深浅（缺省关）：开着时系统外观变化即把 theme 换成同名 twin 写回（theme-follow.ts）；
-   *  原生窗口外观交还系统（setTheme(null)），自定义配色不跟随 */
+  /** 主题跟随系统深浅（缺省关）：开着时系统外观变化即把 theme 换成那一边选定的一套写回（theme-follow.ts）；
+   *  原生窗口外观交还系统（setTheme(null)），还没存成色卡的自定义配色不跟随 */
   themeFollowSystem?: boolean;
+  /** 跟随系统时深、浅各用哪套：内置主题 id 或 `card:<色卡 id>`；没选过 = 同名那套。写空串 = 清掉 */
+  themeDark?: string;
+  themeLight?: string;
+  /** 提高对比度（缺省关）：次级文字与描边往正文色拉，内置主题和自定义配色都生效 */
+  highContrast?: boolean;
+  /** 减少动态效果（motion-pref.ts）：system 跟随系统（缺省）/ reduce 减少 / full 完整 */
+  motion?: MotionPref;
   /** 「停用」的 profile id（字段名沿用旧称）：软停用 = 不被自动路径挑中，手动指定仍可用 */
   hiddenProfiles?: string[];
   /** 「设为全局」追踪：agent id → 上次由 Mesa 写入该 Agent 全局配置的 profile id
@@ -317,6 +324,7 @@ export function applyTheme(
   id: string,
   customTheme?: CustomThemeSeeds | null,
   followSystem = false,
+  highContrast = useAppStore.getState().settings?.highContrast === true,
 ) {
   const root = document.documentElement;
   const isCustom = isCustomThemeId(id);
@@ -364,13 +372,7 @@ export function applyTheme(
     root.dataset.themeSwitching = "1";
   }
 
-  clearCustomThemeVars(root);
-  if (isCustom && derived) {
-    root.dataset.theme = nextTheme;
-    applyCustomThemeVars(root, derived.tokens);
-  } else {
-    root.dataset.theme = nextTheme;
-  }
+  paintTheme(root, nextTheme, derived?.tokens ?? null, highContrast);
   const shell = document.querySelector<HTMLElement>(".ccode-app-shell");
   if (shell) {
     shell.dataset.chrome = light ? "light" : "dark";
@@ -405,15 +407,15 @@ function systemPrefersDark(): boolean | null {
   return window.matchMedia("(prefers-color-scheme: dark)").matches;
 }
 
-/** 跟随系统深浅：theme 与系统深浅不符时写回同名 twin（无变化即停，不会自激）。
+/** 跟随系统深浅：theme 与系统深浅不符时写回那一边选定的一套（theme-follow.ts；无变化即停，不会自激）。
  *  调用点：设置读入/每次写入后（盖住命令面板直接切到反向主题），以及系统外观变化事件 */
 async function syncThemeWithSystem() {
   const s = useAppStore.getState().settings;
   if (!s?.themeFollowSystem) return;
   const dark = systemPrefersDark();
   if (dark === null) return;
-  const next = followedTheme(s.theme, dark);
-  if (next !== s.theme) await useAppStore.getState().updateSettings({ theme: next });
+  const next = followTarget(s, dark);
+  if (next) await useAppStore.getState().updateSettings(next);
 }
 
 let themeFollowListening = false;
@@ -1771,7 +1773,7 @@ export const useAppStore = create<AppState>((set, get) => {
     const prev = get().settings;
     ensureThemeFollowListener();
     if (prev && sameJsonValue(prev, s)) return;
-    applyTheme(s.theme, s.customTheme, s.themeFollowSystem === true);
+    applyTheme(s.theme, s.customTheme, themeFollowsSystem(s), s.highContrast === true);
     set({ settings: s });
     void syncThemeWithSystem().catch(() => {});
   },
@@ -1780,26 +1782,24 @@ export const useAppStore = create<AppState>((set, get) => {
     const touchesTheme =
       patch.theme !== undefined ||
       patch.customTheme !== undefined ||
+      patch.highContrast !== undefined ||
       patch.themeFollowSystem !== undefined;
     // 主题相关改动先乐观刷 DOM（不占主线程跑 React，让 WebKit 在首个 VSync 里同帧绘出侧栏与画布），
     // 落盘失败再回滚到旧主题。
     if (touchesTheme && prev && (patch.theme !== undefined || patch.customTheme !== undefined)) {
-      applyTheme(
-        patch.theme ?? prev.theme,
-        patch.customTheme !== undefined ? patch.customTheme : prev.customTheme,
-        (patch.themeFollowSystem ?? prev.themeFollowSystem) === true,
-      );
+      const next = { ...prev, ...patch };
+      applyTheme(next.theme, next.customTheme, themeFollowsSystem(next), next.highContrast === true);
     }
     let s: AppSettings;
     try {
       s = await invoke<AppSettings>("update_settings", { patch });
     } catch (err) {
       if (touchesTheme && prev) {
-        applyTheme(prev.theme, prev.customTheme, prev.themeFollowSystem === true);
+        applyTheme(prev.theme, prev.customTheme, themeFollowsSystem(prev), prev.highContrast === true);
       }
       throw err;
     }
-    applyTheme(s.theme, s.customTheme, s.themeFollowSystem === true);
+    applyTheme(s.theme, s.customTheme, themeFollowsSystem(s), s.highContrast === true);
     set({ settings: s });
     void syncThemeWithSystem().catch(() => {});
   },

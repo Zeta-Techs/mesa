@@ -532,6 +532,56 @@ export function clearCustomThemeVars(el: HTMLElement): void {
   }
 }
 
+/** 「提高对比度」只动文字三档与描边：越淡的档拉得越多，次序（l1 > l2 > l3 > l4）不变，底色与强调色不动 */
+const HIGH_CONTRAST_KEYS = ["l1", "l2", "l3", "l4", "canvas", "raised", "hairline", "field"] as const;
+type HighContrastInput = Record<(typeof HIGH_CONTRAST_KEYS)[number], string>;
+
+export function highContrastTokens(input: HighContrastInput): Partial<Record<CustomTokenKey, string>> | null {
+  const c = Object.fromEntries(
+    HIGH_CONTRAST_KEYS.map((k) => [k, parseHex(input[k])]),
+  ) as Record<(typeof HIGH_CONTRAST_KEYS)[number], Rgb | null>;
+  if (HIGH_CONTRAST_KEYS.some((k) => !c[k])) return null;
+  const ink = c.l1!;
+  // 画布与浮层里挑和字更接近的那个当底：两处都要读得清
+  const bg = contrast(ink, c.canvas!) <= contrast(ink, c.raised!) ? c.canvas! : c.raised!;
+  const lift = (fg: Rgb, min: number): Rgb => {
+    let out = fg;
+    for (let i = 1; i <= 20 && contrast(out, bg) < min; i++) out = mixRgb(fg, ink, i / 20);
+    return out;
+  };
+  const l2 = lift(mixRgb(c.l2!, ink, 0.45), 9);
+  const l3 = lift(c.l3!, 7);
+  const l4 = lift(c.l4!, 5.2);
+  const order = (weaker: Rgb, stronger: Rgb) => (contrast(weaker, bg) > contrast(stronger, bg) ? stronger : weaker);
+  const l3Safe = order(l3, l2);
+  return {
+    l2: formatHex(l2),
+    l3: formatHex(l3Safe),
+    l4: formatHex(order(l4, l3Safe)),
+    hairline: formatHex(mixRgb(c.hairline!, ink, 0.16)),
+    field: formatHex(mixRgb(c.field!, ink, 0.26)),
+  };
+}
+
+/** 把主题画到根元素：先清掉上一套的内联变量，再写自定义配色与「提高对比度」的几档。主窗口与文件查看窗共用 */
+export function paintTheme(
+  root: HTMLElement,
+  themeId: string,
+  customTokens: Record<CustomTokenKey, string> | null,
+  highContrast: boolean,
+): void {
+  clearCustomThemeVars(root);
+  root.dataset.theme = themeId;
+  if (customTokens) applyCustomThemeVars(root, customTokens);
+  if (!highContrast) return;
+  const cs = customTokens ? null : getComputedStyle(root);
+  const read = (k: CustomTokenKey) => customTokens?.[k] ?? normalizeHex(cs?.getPropertyValue(cssVarName(k))) ?? "";
+  const boosted = highContrastTokens(
+    Object.fromEntries(HIGH_CONTRAST_KEYS.map((k) => [k, read(k)])) as HighContrastInput,
+  );
+  for (const [k, v] of Object.entries(boosted ?? {})) root.style.setProperty(cssVarName(k as CustomTokenKey), v);
+}
+
 export function seedsFromComputed(cs: CSSStyleDeclaration): CustomThemeSeeds | null {
   return normalizeCustomTheme({
     rail: cs.getPropertyValue("--color-rail"),
@@ -649,4 +699,27 @@ export function resolveCustomThemeCardId(
 ): string | null {
   if (!id) return null;
   return list.some((c) => c.id === id) ? id : null;
+}
+
+const THEME_CODE_PREFIX = "mesa-theme:";
+
+/** 一套配色写成一行文字，发给别人或另一台电脑用 */
+export function exportThemeCode(name: string, seeds: CustomThemeSeeds): string {
+  return `${THEME_CODE_PREFIX}${JSON.stringify({ name, rail: seeds.rail, canvas: seeds.canvas, accent: seeds.accent })}`;
+}
+
+/** 认回一行配色文字：前缀可有可无，前后的空白与引号忽略；三个颜色缺一个或写错就不收 */
+export function parseThemeCode(raw: string): { name: string; seeds: CustomThemeSeeds } | null {
+  const text = raw.trim();
+  const start = text.indexOf("{");
+  const end = text.lastIndexOf("}");
+  if (start < 0 || end <= start || text.length > 2000) return null;
+  try {
+    const v = JSON.parse(text.slice(start, end + 1)) as Record<string, unknown>;
+    const pick = (k: string) => (typeof v[k] === "string" ? (v[k] as string) : undefined);
+    const seeds = normalizeCustomTheme({ rail: pick("rail"), canvas: pick("canvas"), accent: pick("accent") });
+    return seeds ? { name: pick("name") ?? "", seeds } : null;
+  } catch {
+    return null;
+  }
 }

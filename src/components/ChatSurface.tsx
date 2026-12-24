@@ -150,6 +150,7 @@ import {
 } from "../turn-checkpoints";
 import { nativeRuntime, nativeStopViaChannel } from "../chat-fidelity";
 import { approvalRisk } from "../approval-risk";
+import { prefersReducedMotion } from "../motion-pref";
 
 export default function ChatSurface({
   messages,
@@ -875,9 +876,7 @@ export default function ChatSurface({
   const [slidingFromEmpty, setSlidingFromEmpty] = useState(false);
   if (prevEmptyLayout !== emptyLayout) {
     setPrevEmptyLayout(emptyLayout);
-    const reduced =
-      typeof window !== "undefined" &&
-      Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+    const reduced = prefersReducedMotion();
     if (prevEmptyLayout && !emptyLayout && !reduced) {
       setSlidingFromEmpty(true);
     } else if (emptyLayout) {
@@ -909,7 +908,7 @@ export default function ChatSurface({
         if (r.width === 0) return [];
         return [{ el: node.cloneNode(true) as HTMLElement, top: r.top - rr.top, left: r.left - rr.left, width: r.width, height: r.height }];
       });
-    } else if (root && wasEmptyLayoutRef.current && !emptyStart && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    } else if (root && wasEmptyLayoutRef.current && !emptyStart && !prefersReducedMotion()) {
       for (const g of emptyGhostRef.current) {
         if (typeof g.el.animate !== "function") continue;
         Object.assign(g.el.style, {

@@ -1,0 +1,16 @@
+{
+  "说明": "主题此刻是否在跟随系统深浅：src/theme-follow.ts themeFollowsSystem 与 src-tauri/src/settings.rs theme_follows_system 共读，两边答案必须一致",
+  "customThemes": [
+    { "id": "c1", "name": "青瓷", "rail": "#1f2937", "canvas": "#111827", "accent": "#38bdf8" }
+  ],
+  "customTheme": { "rail": "#1f2937", "canvas": "#111827", "accent": "#38bdf8" },
+  "cases": [
+    { "name": "没开跟随", "settings": { "theme": "neutral", "themeFollowSystem": false }, "follows": false },
+    { "name": "没设置过", "settings": {}, "follows": false },
+    { "name": "内置主题开着跟随", "settings": { "theme": "ayu-light", "themeFollowSystem": true }, "follows": true },
+    { "name": "没存成色卡的自定义", "settings": { "theme": "custom", "themeFollowSystem": true, "themeDark": "neutral" }, "follows": false },
+    { "name": "色卡没选进任何一边", "settings": { "theme": "custom", "customThemeCardId": "c1", "themeFollowSystem": true, "themeDark": "neutral" }, "follows": false },
+    { "name": "色卡选进深色一边", "settings": { "theme": "custom", "customThemeCardId": "c1", "themeFollowSystem": true, "themeDark": "card:c1", "themeLight": "ayu-light" }, "follows": true },
+    { "name": "选进的是已删色卡", "settings": { "theme": "custom", "customThemeCardId": "gone", "themeFollowSystem": true, "themeDark": "card:gone" }, "follows": false }
+  ]
+}

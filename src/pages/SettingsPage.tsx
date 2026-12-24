@@ -45,11 +45,10 @@ import { safeListen } from "../safe-listen";
 import { isPermissionGranted, requestPermission } from "@tauri-apps/plugin-notification";
 import { openSystemPermissionGuide, SystemPermissionsPanel } from "../components/SystemPermissionDialog";
 import LocalSpeechSettingsCard from "../components/LocalSpeechSettingsCard";
-import { applyTheme, useAppStore } from "../store";
+import { useAppStore } from "../store";
 import type { AppSettings } from "../store";
 import {
   compactPrimaryActionClass,
-  hoverRevealClass,
   MenuSelect,
   PageFrame,
   PageHeader,
@@ -111,37 +110,17 @@ import {
   resolvePaletteId,
   themeDefaultPalette,
 } from "../terminal-palettes";
-import { THEMES, isCustomThemeId, isLightTheme } from "../themes";
-import { followedTheme } from "../theme-follow";
+import { isLightTheme } from "../themes";
 import {
   CARSI_URL,
   instSessionLabel,
   type InstSessionStatus,
 } from "../inst-access";
-import {
-  PRESET_THEME_SWATCHES,
-  themeSwatchFor,
-} from "../theme-swatch";
 import { confirmDialog } from "../components/ConfirmDialog";
 import FeedbackModal from "../components/FeedbackModal";
 import ResearchProfileSection from "../components/ResearchProfileSection";
 import { loadThirdPartyNotices } from "../components/ThirdPartyNotices";
-import {
-  addCustomThemeCard,
-  CUSTOM_THEME_CARDS_MAX,
-  customThemeIdFromSeeds,
-  DEFAULT_CUSTOM_THEME,
-  deriveThemeTokens,
-  nextCardName,
-  normalizeCustomTheme,
-  normalizeCustomThemeCards,
-  removeCustomThemeCard,
-  renameCustomThemeCard,
-  resolveCustomThemeCardId,
-  seedsFromComputed,
-  type CustomThemeCard,
-  type CustomThemeSeeds,
-} from "../custom-theme";
+import { MOTION_PREF_LABEL, MOTION_PREFS, normalizeMotionPref } from "../motion-pref";
 import {
   CHROME_OPACITIES,
   chromeOpacityLabel,
@@ -168,6 +147,7 @@ import {
 } from "../chat-style";
 import { toast } from "../toast";
 import InternalSessionsCard from "../components/InternalSessionsCard";
+import SettingsThemeSection from "../components/SettingsThemeSection";
 import SettingsStorageSection, {
   useSettingsStorage,
 } from "../components/SettingsStorageSection";
@@ -177,7 +157,6 @@ import {
   buildInfoSuffix,
   Card,
   CardRow,
-  ColorChip,
   DepStatusLine,
   fieldFixed,
   ghostActionClass,
@@ -187,9 +166,7 @@ import {
   rowActionClass,
   secondaryActionClass,
   SubHeading,
-  systemIsDark,
   TerminalPreview,
-  ThemeTile,
   TopbarQuickActionsSettingsCard,
 } from "../components/SettingsPrimitives";
 import {
@@ -499,12 +476,6 @@ export default function SettingsPage({
   const [scrollback, setScrollback] = useState("");
   const [outboundProxy, setOutboundProxy] = useState("");
   const [sharedEnvText, setSharedEnvText] = useState("");
-  const [customDraft, setCustomDraft] = useState<CustomThemeSeeds | null>(null);
-  const customPatchTimer = useRef<number | null>(null);
-  const [savingCard, setSavingCard] = useState(false);
-  const [cardNameDraft, setCardNameDraft] = useState("");
-  const [renamingId, setRenamingId] = useState<string | null>(null);
-  const [renameDraft, setRenameDraft] = useState("");
   const [outboundNoProxy, setOutboundNoProxy] = useState("");
 
 
@@ -762,141 +733,6 @@ export default function SettingsPage({
     } finally {
       setInstBusy(null);
     }
-  }
-
-  // 主题色卡：使用与 App.css 逐字对账的轻量色样表，不切正在显示的主题
-  const themeSwatches = useMemo(
-    () => THEMES.map((t) => ({ ...t, ...themeSwatchFor(t.id, PRESET_THEME_SWATCHES) })),
-    [],
-  );
-  const customCards = normalizeCustomThemeCards(settings?.customThemes);
-  const selectedCardId = resolveCustomThemeCardId(
-    customCards,
-    settings?.customThemeCardId,
-  );
-  const customSelected = isCustomThemeId(settings?.theme) && !selectedCardId;
-  const followSystem = settings?.themeFollowSystem === true;
-  const savedCustom = normalizeCustomTheme(settings?.customTheme);
-  const customSeeds =
-    customDraft ??
-    (customSelected ? savedCustom : null) ??
-    seedsFromComputed(getComputedStyle(document.documentElement)) ??
-    savedCustom ??
-    DEFAULT_CUSTOM_THEME;
-  const customDerived = useMemo(
-    () => deriveThemeTokens(savedCustom ?? customSeeds),
-    [
-      savedCustom?.rail,
-      savedCustom?.canvas,
-      savedCustom?.accent,
-      customSeeds.rail,
-      customSeeds.canvas,
-      customSeeds.accent,
-    ],
-  );
-  const pickerDerived = useMemo(
-    () => deriveThemeTokens(customSeeds),
-    [customSeeds.rail, customSeeds.canvas, customSeeds.accent],
-  );
-
-  function persistCustom(next: CustomThemeSeeds) {
-    const id = customThemeIdFromSeeds(next);
-    applyTheme(id, next);
-    void patch({ theme: id, customTheme: next, customThemeCardId: "" });
-  }
-
-  function liveCustom(next: CustomThemeSeeds) {
-    setCustomDraft(next);
-    applyTheme(customThemeIdFromSeeds(next), next);
-    if (customPatchTimer.current) window.clearTimeout(customPatchTimer.current);
-    customPatchTimer.current = window.setTimeout(() => {
-      persistCustom(next);
-    }, 180);
-  }
-
-  function commitCustom(next: CustomThemeSeeds) {
-    if (customPatchTimer.current) {
-      window.clearTimeout(customPatchTimer.current);
-      customPatchTimer.current = null;
-    }
-    setCustomDraft(next);
-    persistCustom(next);
-  }
-
-  // 进入自定义＝把正在显示的主题三色拷进来、外观不跳变；取不到才回落上次的自定义 / 默认
-  function activateCustom() {
-    const saved = normalizeCustomTheme(settings?.customTheme);
-    const computed = seedsFromComputed(getComputedStyle(document.documentElement));
-    commitCustom(computed ?? saved ?? DEFAULT_CUSTOM_THEME);
-  }
-
-  function applySavedCard(card: CustomThemeCard) {
-    if (customPatchTimer.current) {
-      window.clearTimeout(customPatchTimer.current);
-      customPatchTimer.current = null;
-    }
-    const seeds = {
-      rail: card.rail,
-      canvas: card.canvas,
-      accent: card.accent,
-    };
-    setCustomDraft(null);
-    applyTheme(customThemeIdFromSeeds(seeds), seeds);
-    void patch({
-      theme: customThemeIdFromSeeds(seeds),
-      customTheme: seeds,
-      customThemeCardId: card.id,
-    });
-  }
-
-  function startSaveCard() {
-    if (customCards.length >= CUSTOM_THEME_CARDS_MAX) return;
-    setCardNameDraft(nextCardName(customCards));
-    setSavingCard(true);
-  }
-
-  function confirmSaveCard() {
-    const result = addCustomThemeCard(customCards, customSeeds, cardNameDraft);
-    if (!result.ok) {
-      setError(result.reason);
-      return;
-    }
-    setSavingCard(false);
-    const seeds = {
-      rail: result.card.rail,
-      canvas: result.card.canvas,
-      accent: result.card.accent,
-    };
-    setCustomDraft(null);
-    applyTheme(customThemeIdFromSeeds(seeds), seeds);
-    void patch({
-      theme: customThemeIdFromSeeds(seeds),
-      customTheme: seeds,
-      customThemes: result.list,
-      customThemeCardId: result.card.id,
-    });
-  }
-
-  async function deleteSavedCard(card: CustomThemeCard) {
-    if (
-      !(await confirmDialog(`删除色卡「${card.name}」？`, {
-        danger: true,
-        confirmText: "删除",
-      }))
-    )
-      return;
-    const next = removeCustomThemeCard(customCards, card.id);
-    const patchBody: Parameters<typeof updateSettings>[0] = {
-      customThemes: next,
-    };
-    if (selectedCardId === card.id) patchBody.customThemeCardId = "";
-    void patch(patchBody);
-  }
-
-  function commitRename(card: CustomThemeCard) {
-    const next = renameCustomThemeCard(customCards, card.id, renameDraft);
-    setRenamingId(null);
-    void patch({ customThemes: next });
   }
 
   async function patch(p: Parameters<typeof updateSettings>[0]) {
@@ -1214,236 +1050,7 @@ export default function SettingsPage({
       {banners}
 
       <Section id="appearance" active={activeSection}>
-        {/* 主题卡：内置十四套按深浅两排成对 →「我的配色」同一网格（另存色卡 + 自定义入口）→ 选中时展开调色条 */}
-        <div data-setting-control="主题与配色" className="mb-4">
-          <div className="mb-2 flex items-center justify-between gap-3 px-0.5">
-            <h3 className="text-sm font-medium text-l1">主题与配色</h3>
-            <label className="flex shrink-0 cursor-pointer items-center gap-2 text-xs text-l2">
-              跟随系统深浅
-              <Toggle
-                label="主题跟随系统深浅"
-                checked={followSystem}
-                onChange={(v) => void patch({ themeFollowSystem: v })}
-              />
-            </label>
-          </div>
-          <div className="ccode-well rounded-xl border border-hairline p-4">
-          <div className="mb-1.5 text-micro font-medium text-l4">深色</div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(max(4.5rem,calc((100%-3rem)/7)),1fr))] gap-2">
-            {themeSwatches
-              .filter((t) => !isLightTheme(t.id))
-              .map((t) => (
-                <ThemeTile
-                  key={t.id}
-                  name={t.name}
-                  rail={t.rail}
-                  canvas={t.canvas}
-                  accent={t.accent}
-                  ink={t.ink}
-                  selected={settings?.theme === t.id}
-                  title={`切换到${t.name}`}
-                  onClick={() => {
-                    setCustomDraft(null);
-                    const darkNow = systemIsDark();
-                    const id = followSystem ? followedTheme(t.id, darkNow) : t.id;
-                    if (followSystem && id !== t.id) {
-                      toast(`已启用「跟随系统深浅」，自动切换为对应的${darkNow ? "深色" : "浅色"}配色`, "info");
-                    }
-                    void patch({ theme: id, customThemeCardId: "" });
-                  }}
-                />
-              ))}
-          </div>
-          <div className="mb-1.5 mt-3 text-micro font-medium text-l4">浅色</div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(max(4.5rem,calc((100%-3rem)/7)),1fr))] gap-2">
-            {themeSwatches
-              .filter((t) => isLightTheme(t.id))
-              .map((t) => (
-                <ThemeTile
-                  key={t.id}
-                  name={t.name.replace(/ · 浅$/, "")}
-                  rail={t.rail}
-                  canvas={t.canvas}
-                  accent={t.accent}
-                  ink={t.ink}
-                  selected={settings?.theme === t.id}
-                  title={`切换到${t.name}`}
-                  onClick={() => {
-                    setCustomDraft(null);
-                    const darkNow = systemIsDark();
-                    const id = followSystem ? followedTheme(t.id, darkNow) : t.id;
-                    if (followSystem && id !== t.id) {
-                      toast(`已启用「跟随系统深浅」，自动切换为对应的${darkNow ? "深色" : "浅色"}配色`, "info");
-                    }
-                    void patch({ theme: id, customThemeCardId: "" });
-                  }}
-                />
-              ))}
-          </div>
-
-          <div className="mb-1.5 mt-4 text-micro font-medium text-l4">我的配色</div>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(max(4.5rem,calc((100%-3rem)/7)),1fr))] gap-2">
-            {customCards.map((card) => {
-              const derived = deriveThemeTokens(card);
-              return (
-                <div key={card.id} className="group relative min-w-0">
-                  <ThemeTile
-                    name={card.name}
-                    rail={derived.tokens.rail}
-                    canvas={derived.tokens.canvas}
-                    accent={derived.tokens.cta}
-                    ink={derived.tokens.l1}
-                    selected={selectedCardId === card.id}
-                    title={`${card.name}（双击改名）`}
-                    onClick={() => {
-                      if (renamingId === card.id) return;
-                      applySavedCard(card);
-                    }}
-                    onDoubleClick={() => {
-                      setRenamingId(card.id);
-                      setRenameDraft(card.name);
-                    }}
-                    nameSlot={
-                      renamingId === card.id ? (
-                        <input
-                          className="w-full border-0 bg-transparent p-0 text-micro font-medium outline-none"
-                          style={{ color: derived.tokens.l1 }}
-                          value={renameDraft}
-                          autoFocus
-                          maxLength={12}
-                          aria-label="色卡名称"
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(e) => setRenameDraft(e.target.value)}
-                          onBlur={() => commitRename(card)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") e.currentTarget.blur();
-                            if (e.key === "Escape") {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setRenamingId(null);
-                            }
-                          }}
-                        />
-                      ) : undefined
-                    }
-                  />
-                  <button
-                    type="button"
-                    title="删除"
-                    aria-label={`删除色卡「${card.name}」`}
-                    className={`${hoverRevealClass} absolute right-1 top-1 z-10 inline-flex size-5 items-center justify-center rounded-md border border-hairline bg-canvas/90 text-micro text-l2 transition-colors hover:bg-hover hover:text-err-text`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void deleteSavedCard(card);
-                    }}
-                  >
-                    <X size={11} strokeWidth={2} aria-hidden="true" />
-                  </button>
-                </div>
-              );
-            })}
-            {customSelected ? (
-              <ThemeTile
-                name="自定义 · 未存"
-                rail={customDerived.tokens.rail}
-                canvas={customDerived.tokens.canvas}
-                accent={customDerived.tokens.cta}
-                ink={customDerived.tokens.l1}
-                selected
-                title="当前的自定义配色（还没另存成色卡）"
-                onClick={() => {}}
-              />
-            ) : (
-              <button
-                type="button"
-                onClick={activateCustom}
-                title="从当前主题的三个颜色出发，配一套自己的主题"
-                className="flex h-14 min-w-0 items-center justify-center rounded-md border border-dashed border-field text-micro text-l3 hover:border-l4 hover:text-l1"
-              >
-                ＋ 自定义
-              </button>
-            )}
-          </div>
-
-          {(customSelected || selectedCardId) && (
-            <div className="mt-3">
-              <p className="mb-1.5 text-micro leading-4 text-l4">
-                {selectedCardId
-                  ? "调色：改动后变成未存的自定义，满意了再另存为色卡"
-                  : "调色：点色块用系统取色器，立即生效"}
-              </p>
-              <div className="flex flex-wrap items-center gap-2">
-                <ColorChip
-                  label="左栏"
-                  value={customSeeds.rail}
-                  onLive={(hex) => liveCustom({ ...customSeeds, rail: hex })}
-                />
-                <ColorChip
-                  label="画布"
-                  value={customSeeds.canvas}
-                  onLive={(hex) => liveCustom({ ...customSeeds, canvas: hex })}
-                />
-                <ColorChip
-                  label="强调"
-                  value={customSeeds.accent}
-                  onLive={(hex) => liveCustom({ ...customSeeds, accent: hex })}
-                />
-                {savingCard ? (
-                  <span className="flex items-center gap-1.5">
-                    <input
-                      className={`${fieldFixed} w-28`}
-                      value={cardNameDraft}
-                      autoFocus
-                      maxLength={12}
-                      aria-label="新色卡名称"
-                      onChange={(e) => setCardNameDraft(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") confirmSaveCard();
-                        if (e.key === "Escape") {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          setSavingCard(false);
-                        }
-                      }}
-                    />
-                    <button type="button" className={rowActionClass} onClick={confirmSaveCard}>
-                      保存
-                    </button>
-                    <button
-                      type="button"
-                      className={ghostActionClass}
-                      onClick={() => setSavingCard(false)}
-                    >
-                      取消
-                    </button>
-                  </span>
-                ) : (
-                  customSelected && (
-                    <button
-                      type="button"
-                      className={`${rowActionClass} shrink-0 disabled:opacity-40`}
-                      disabled={customCards.length >= CUSTOM_THEME_CARDS_MAX}
-                      title={
-                        customCards.length >= CUSTOM_THEME_CARDS_MAX
-                          ? `最多 ${CUSTOM_THEME_CARDS_MAX} 套`
-                          : "把当前三个颜色存成一张可点的色卡"
-                      }
-                      onClick={startSaveCard}
-                    >
-                      另存为色卡
-                    </button>
-                  )
-                )}
-              </div>
-              {pickerDerived.warnings.length > 0 && customSelected && (
-                <p className="mt-1.5 text-micro text-l4">
-                  {pickerDerived.warnings.join("；")}
-                </p>
-              )}
-            </div>
-          )}
-          </div>
-        </div>
+        <SettingsThemeSection settings={settings} patch={patch} onError={setError} />
 
         <SubHeading title="窗口与显示" />
         <Row
@@ -1467,6 +1074,30 @@ export default function SettingsPage({
             }))}
             value={String(normalizeChromeOpacity(settings?.chromeOpacity))}
             onChange={(id) => void patch({ chromeOpacity: Number(id) })}
+          />
+        </Row>
+
+        <Row
+          label="提高对比度"
+          hint="次级文字和描边更深（深色主题下更亮），小字更好认；自己的配色也生效"
+        >
+          <Toggle
+            label="提高对比度"
+            checked={settings?.highContrast === true}
+            onChange={(checked) => void patch({ highContrast: checked })}
+          />
+        </Row>
+
+        <Row
+          label="动态效果"
+          hint="减少：弹层直接出现，不再滑动、呼吸和闪动；完整：系统开了「减少动态效果」也照常播放"
+        >
+          <SegTabs
+            variant="boxed"
+            size="sm"
+            items={MOTION_PREFS.map((id) => ({ id, label: MOTION_PREF_LABEL[id] }))}
+            value={normalizeMotionPref(settings?.motion)}
+            onChange={(id) => void patch({ motion: id })}
           />
         </Row>
 

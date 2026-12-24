@@ -10,11 +10,11 @@ import { nextTabIndex, tabNavDelta, tabStopIndex } from "../tab-keys";
 import {
   COLLAPSE_MS,
   nextCollapsePhase,
-  prefersReducedMotion,
   settledCollapsePhase,
   useExitRender,
   type CollapsePhase,
 } from "../exit-animation";
+import { prefersReducedMotion } from "../motion-pref";
 
 const WIDTHS = {
   narrow: "max-w-2xl",

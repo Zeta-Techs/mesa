@@ -120,6 +120,8 @@ const KNOWN_CHAT_FONT_SIZES: [&str; 4] = ["small", "normal", "large", "xlarge"];
 const KNOWN_CHAT_FONT_FAMILIES: [&str; 5] = ["system", "serif", "kai", "mono", "sans"];
 const KNOWN_CHAT_ACCENTS: [&str; 5] = ["off", "warm", "amber", "teal", "violet"];
 const KNOWN_CHAT_SCROLLBARS: [&str; 2] = ["auto", "always"];
+/// 与 src/motion-pref.ts MOTION_PREFS 同表（tests/motion-pref.test.ts 对账）
+const KNOWN_MOTION: [&str; 3] = ["system", "reduce", "full"];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
@@ -299,6 +301,14 @@ pub struct AppSettingsDto {
     /// 主题跟随系统深浅（2026-10-17，缺省关）：开着时前端在系统外观变化时把 theme 换成
     /// 同名 twin（xxx ↔ xxx-light）写回，theme 始终是生效值；自定义配色无 twin 不跟随
     pub theme_follow_system: Option<bool>,
+    /// 跟随系统时深 / 浅各用哪套（2026-12-24）：内置主题 id 或 `card:<色卡 id>`；缺省 = 同名 twin。
+    /// 深色位只收深色主题、浅色位只收浅色主题；色卡的深浅由前端按画布判断
+    pub theme_dark: Option<String>,
+    pub theme_light: Option<String>,
+    /// 提高对比度（缺省关）：前端把次级文字与描边往正文色拉（custom-theme.ts highContrastTokens）
+    pub high_contrast: Option<bool>,
+    /// 动态效果（KNOWN_MOTION）：system = 跟随系统「减少动态效果」（缺省）/ reduce / full
+    pub motion: Option<String>,
     /// 侧栏 / 顶栏罩色透明度（百分比挡位，见 KNOWN_CHROME_OPACITIES）。
     /// 乘在各主题自己的罩色基数上，所以这一个值同时管侧栏和顶栏、深浅两套；
     /// 100 = 各主题原有观感，是默认值，也就是「没调过和以前一模一样」。
@@ -966,6 +976,21 @@ fn known_or(v: Option<String>, table: &[&str], default: &str) -> String {
         .unwrap_or_else(|| default.to_string())
 }
 
+/// 跟随系统的深 / 浅位：内置主题要在白名单里且深浅对得上，色卡要还在；其余丢弃（回到同名 twin）
+fn sanitize_follow_theme(
+    v: Option<String>,
+    light: bool,
+    cards: Option<&[CustomThemeCardDto]>,
+) -> Option<String> {
+    let key = v?.trim().to_string();
+    if let Some(id) = key.strip_prefix("card:") {
+        let known = cards?.iter().any(|c| c.id.as_deref() == Some(id));
+        return known.then_some(key);
+    }
+    let builtin = KNOWN_THEMES.contains(&key.as_str()) && !matches!(key.as_str(), "custom" | "custom-light");
+    (builtin && theme_is_light(&key) == light).then_some(key)
+}
+
 /// 合并默认值：get_settings 永远返回完整对象；未知 theme 值回落默认
 fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
     let custom_theme = sanitize_custom_theme(s.custom_theme);
@@ -983,6 +1008,8 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
             None => DEFAULT_THEME.to_string(),
         }
     };
+    let theme_dark = sanitize_follow_theme(s.theme_dark, false, custom_themes.as_deref());
+    let theme_light = sanitize_follow_theme(s.theme_light, true, custom_themes.as_deref());
     let mut out = AppSettingsDto {
         terminal_font_size: s.terminal_font_size.or(Some(DEFAULT_TERMINAL_FONT_SIZE)),
         terminal_font_family: s
@@ -1071,6 +1098,10 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         composer_pet: Some(s.composer_pet.unwrap_or(true)),
         new_chat_overview: Some(s.new_chat_overview.unwrap_or(true)),
         theme_follow_system: Some(s.theme_follow_system.unwrap_or(DEFAULT_THEME_FOLLOW_SYSTEM)),
+        theme_dark,
+        theme_light,
+        high_contrast: Some(s.high_contrast.unwrap_or(false)),
+        motion: Some(known_or(s.motion, &KNOWN_MOTION, "system")),
         custom_theme,
         custom_themes,
         custom_theme_card_id,
@@ -1313,6 +1344,19 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     }
     if patch.theme_follow_system.is_some() {
         cur.theme_follow_system = patch.theme_follow_system;
+    }
+    // 空串 = 清掉，回到同名 twin
+    if patch.theme_dark.is_some() {
+        cur.theme_dark = patch.theme_dark.filter(|v| !v.trim().is_empty());
+    }
+    if patch.theme_light.is_some() {
+        cur.theme_light = patch.theme_light.filter(|v| !v.trim().is_empty());
+    }
+    if patch.high_contrast.is_some() {
+        cur.high_contrast = patch.high_contrast;
+    }
+    if patch.motion.is_some() {
+        cur.motion = patch.motion;
     }
     if patch.start_page.is_some() {
         cur.start_page = patch.start_page;
@@ -1715,13 +1759,25 @@ pub(crate) fn current_theme_is_light() -> bool {
     theme_is_light(&theme)
 }
 
-/// 启动时窗口外观要不要交还系统：跟随系统深浅开着（首装默认关）且不是自定义配色时，
-/// 前端会把主题校正成与系统同深浅的 twin（theme-follow.ts），此时强行按存的主题上外观，
-/// 系统浅色的机器首帧会先闪一下深色材质
+/// 启动时窗口外观要不要交还系统：跟随系统深浅开着（首装默认关）时，前端会把主题校正成与系统
+/// 同深浅的那一套（theme-follow.ts），此时强行按存的主题上外观，系统浅色的机器首帧会先闪一下深色材质
 pub(crate) fn current_theme_follows_system() -> bool {
-    let s = current_with_defaults();
-    let custom = matches!(s.theme.as_deref(), Some("custom" | "custom-light"));
-    s.theme_follow_system.unwrap_or(DEFAULT_THEME_FOLLOW_SYSTEM) && !custom
+    theme_follows_system(&current_with_defaults())
+}
+
+/// 与前端 themeFollowsSystem 同一口径：自定义配色只有存成色卡并选进深 / 浅其中一边才算在跟随
+fn theme_follows_system(s: &AppSettingsDto) -> bool {
+    if !s.theme_follow_system.unwrap_or(DEFAULT_THEME_FOLLOW_SYSTEM) {
+        return false;
+    }
+    if !matches!(s.theme.as_deref(), Some("custom" | "custom-light")) {
+        return true;
+    }
+    let Some(id) = s.custom_theme_card_id.as_deref() else {
+        return false;
+    };
+    let key = format!("card:{id}");
+    s.theme_dark.as_deref() == Some(key.as_str()) || s.theme_light.as_deref() == Some(key.as_str())
 }
 
 /// 开机套到主窗口的界面缩放（lib.rs setup，先于首帧，免得先按 100% 画一下再跳）
@@ -1871,7 +1927,7 @@ pub async fn update_settings(
 ) -> Result<AppSettingsDto, String> {
     let zoom_changed = patch.ui_zoom.is_some();
     let pet_changed = patch.desk_pet_enabled.is_some() || patch.desk_pet_size.is_some() || patch.desk_pet_say.is_some()
-        || patch.desk_pet_motion.is_some() || patch.buddy_style.is_some();
+        || patch.desk_pet_motion.is_some() || patch.buddy_style.is_some() || patch.motion.is_some();
     let proxy_changed = patch.outbound_proxy.is_some() || patch.outbound_no_proxy.is_some();
     let out = {
         // 与 profiles 共用同一把读-改-写锁，防并发 patch 互相覆盖；
@@ -2179,6 +2235,77 @@ mod tests {
         assert_eq!(full.chrome_opacity, Some(100));
         assert_eq!(full.startup_nav_mode, None);
         std::fs::remove_dir_all(p.parent().unwrap()).ok();
+    }
+
+    #[test]
+    fn follow_theme_slots_keep_valid_choices_only() {
+        let card = CustomThemeCardDto {
+            id: Some("c1".into()),
+            name: Some("青瓷".into()),
+            rail: Some("#1f2937".into()),
+            canvas: Some("#111827".into()),
+            accent: Some("#38bdf8".into()),
+        };
+        let mut cur = AppSettingsDto {
+            theme: Some("custom".into()),
+            custom_theme: Some(CustomThemeDto {
+                rail: card.rail.clone(),
+                canvas: card.canvas.clone(),
+                accent: card.accent.clone(),
+            }),
+            custom_themes: Some(vec![card]),
+            custom_theme_card_id: Some("c1".into()),
+            theme_follow_system: Some(true),
+            theme_dark: Some("card:c1".into()),
+            theme_light: Some("ayu-light".into()),
+            ..Default::default()
+        };
+        let full = with_defaults(cur.clone());
+        assert_eq!(full.theme_dark.as_deref(), Some("card:c1"));
+        assert_eq!(full.theme_light.as_deref(), Some("ayu-light"));
+        assert_eq!(full.high_contrast, Some(false));
+        assert!(theme_follows_system(&full), "选进深色位的色卡算在跟随");
+
+        // 深浅放反、色卡已删、自定义占位 id 都不收
+        cur.theme_dark = Some("ayu-light".into());
+        cur.theme_light = Some("card:gone".into());
+        let bad = with_defaults(cur.clone());
+        assert_eq!((bad.theme_dark.as_deref(), bad.theme_light.as_deref()), (None, None));
+        assert!(!theme_follows_system(&bad), "没选进跟随的自定义配色按自己的深浅定窗口外观");
+        cur.theme_dark = Some("custom".into());
+        assert_eq!(with_defaults(cur.clone()).theme_dark, None);
+
+        // 空串清掉
+        cur.theme_dark = Some("neutral".into());
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                theme_dark: Some(String::new()),
+                high_contrast: Some(true),
+                ..Default::default()
+            },
+        );
+        assert_eq!(cur.theme_dark, None);
+        assert_eq!(cur.high_contrast, Some(true));
+    }
+
+    /// 与 src/theme-follow.ts themeFollowsSystem 共读同一份用例
+    #[test]
+    fn theme_follow_cases_match_frontend() {
+        let raw: serde_json::Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/theme-follow.json")).unwrap();
+        for case in raw["cases"].as_array().unwrap() {
+            let mut v = case["settings"].clone();
+            v["customThemes"] = raw["customThemes"].clone();
+            v["customTheme"] = raw["customTheme"].clone();
+            let s: AppSettingsDto = serde_json::from_value(v).unwrap();
+            assert_eq!(
+                Some(theme_follows_system(&with_defaults(s))),
+                case["follows"].as_bool(),
+                "{}",
+                case["name"]
+            );
+        }
     }
 
     #[test]

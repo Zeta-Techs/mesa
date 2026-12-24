@@ -9,7 +9,9 @@ import {
   customThemeIdFromSeeds,
   DEFAULT_CUSTOM_THEME,
   deriveThemeTokens,
+  exportThemeCode,
   formatHex,
+  highContrastTokens,
   lum,
   nextCardName,
   normalizeCustomTheme,
@@ -17,6 +19,7 @@ import {
   normalizeHex,
   monacoEditorColors,
   parseHex,
+  parseThemeCode,
   relLum,
   removeCustomThemeCard,
   renameCustomThemeCard,
@@ -244,4 +247,46 @@ test("canvasIsLight / customThemeIdFromSeeds 跟画布走", () => {
     "custom-light",
   );
   assert.equal(customThemeIdFromSeeds(DEFAULT_CUSTOM_THEME), "custom");
+});
+
+test("提高对比度：十四套内置主题与自定义配色的次级文字都过线，次序不乱", () => {
+  const css = readFileSync(new URL("../src/App.css", import.meta.url), "utf8");
+  const keys = ["l1", "l2", "l3", "l4", "canvas", "raised", "hairline", "field"] as const;
+  type Input = Parameters<typeof highContrastTokens>[0];
+  const check = (name: string, input: Input) => {
+    const out = highContrastTokens(input);
+    assert.ok(out, `${name} 没算出结果`);
+    const bg = parseHex(input.canvas)!;
+    const ratio = (k: "l2" | "l3" | "l4") => contrast(parseHex(out[k]!)!, bg);
+    const before = (k: "l2" | "l3" | "l4") => contrast(parseHex(input[k])!, bg);
+    assert.ok(ratio("l4") >= 4.5, `${name} l4 只有 ${ratio("l4").toFixed(2)}`);
+    assert.ok(ratio("l3") >= 5.5, `${name} l3 只有 ${ratio("l3").toFixed(2)}`);
+    assert.ok(ratio("l2") >= ratio("l3") && ratio("l3") >= ratio("l4"), `${name} 文字梯队乱了`);
+    for (const k of ["l2", "l3", "l4"] as const) assert.ok(ratio(k) >= before(k) - 0.01, `${name} ${k} 反而变淡`);
+  };
+  let presets = 0;
+  for (const m of css.matchAll(/^\[data-theme="([\w-]+)"\]\s*\{([\s\S]*?)^\}/gm)) {
+    const read = (k: string) => normalizeHex(new RegExp(`--color-${k}:\\s*(#[0-9a-fA-F]{3,6})`).exec(m[2])?.[1]);
+    const input = Object.fromEntries(keys.map((k) => [k, read(k)]));
+    if (keys.some((k) => !input[k])) continue;
+    presets++;
+    check(m[1], input as Input);
+  }
+  assert.ok(presets >= 10, `只从 App.css 抠出 ${presets} 套主题，核对正则`);
+  for (const seeds of [DEFAULT_CUSTOM_THEME, { rail: "#efe9dd", canvas: "#faf6ee", accent: "#b4532a" }]) {
+    check(seeds.canvas, deriveThemeTokens(seeds).tokens);
+  }
+  assert.equal(highContrastTokens({ l1: "", l2: "", l3: "", l4: "", canvas: "", raised: "", hairline: "", field: "" }), null);
+});
+
+test("配色文字：复制再导入得到同一套；带聊天前后缀也认，缺颜色或乱写不收", () => {
+  const seeds = { rail: "#1f2937", canvas: "#111827", accent: "#38bdf8" };
+  const code = exportThemeCode("青瓷", seeds);
+  assert.ok(!code.includes("\n"));
+  assert.deepEqual(parseThemeCode(code), { name: "青瓷", seeds });
+  assert.deepEqual(parseThemeCode(`给你：${code} `), { name: "青瓷", seeds });
+  assert.equal(parseThemeCode('{"rail":"#fff","canvas":"#000"}'), null);
+  assert.equal(parseThemeCode('{"rail":"red","canvas":"#000","accent":"#111"}'), null);
+  assert.equal(parseThemeCode("mesa-theme:"), null);
+  assert.equal(parseThemeCode(""), null);
 });

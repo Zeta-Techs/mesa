@@ -302,6 +302,8 @@
   l3 向 l2 收 35%、l4 向 l3 收 50%——浅色压深、深色提亮，`[data-platform="windows"][data-theme=…]` 每主题一块，
   14 块紧挨着放在 macOS 块之前（深色 shadcn 的 l3/l4 块须排在其强调色块之前，测试取首个匹配块）。
   效果：浅色 l3 ≈ 6–7:1、l4 ≈ 4.4–5.2:1；深色 l3 ≈ 6.3–8.3:1、l4 ≈ 3.9–5:1。自定义配色走内联变量，不受影响。
+  **「提高对比度」（2026-12-24，`highContrast`）**：`custom-theme.ts highContrastTokens` 从当前主题的令牌现算 l2/l3/l4 与 hairline/field 写内联变量，l3 ≥ 7:1、l4 ≥ 5.2:1、
+  次序不变，底色与强调色不动；内置、平台加深档、自定义配色同走 `paintTheme`，**禁止为它另写一套 CSS 主题块**。
   **Windows 正文 l2 也抬（2026-10-26 用户对照 Claude 客户端：整体发暗发糊）**：同一组平台块里 l2 向 l1 收 50%
   （对画布约 9–10.6:1 → 10.5–12.8:1，浅色压深、深色提亮），l1 与 l3/l4 不动，`tests/theme-contrast.test.ts` 钉「原值 < Windows l2 < l1、> Windows l3」。
   侧栏子树 l3 抬到 l2 从浅色扩到深浅都做（`[data-platform="windows"] .ccode-app-rail`）。
@@ -317,7 +319,7 @@
   曾尝试包进 `@layer base` 修复，全站按钮整体变小一档，用户实测「还不如之前」否决，已回退。
   局部块要统一字号的做法：给容器定字号、让按钮继承（不要再给按钮单独标 `text-*`）。
 - **动效口径**：弹层入场 `ccode-pop`（150ms 只淡入，已绑在 `.ccode-float-surface` 上，弹层零额外接入；**2026-10-26 起不再缩放**——原 scale .98→1 以中心缩放，WKWebView 实测聊天「＋」菜单右侧提示字 150ms 里内缩 2.6px 再滑回，用户看到「后面的字符缩进一下」；退场 `ccode-pop-out` 同改只淡出。**文字浮层禁缩放入场**，要位移只平移整数像素外层；同日追加：Mac 上 `.ccode-float-surface` 设 `scrollbar-width: thin` 走系统原生浮层滚动条——自绘 6px 滚动条会在打开后才占宽，右侧字内缩 6px、截断多吃一个字）；
-  遮罩入场 `ccode-fade`（120ms 透明度）；统一 `--ccode-motion-ease`，UI 反馈都在 200ms 内；`prefers-reduced-motion` 全局关闭。
+  遮罩入场 `ccode-fade`（120ms 透明度）；统一 `--ccode-motion-ease`，UI 反馈都在 200ms 内；`prefers-reduced-motion` 全局关闭（设置「动态效果」可单独选减少 / 完整：`motion-pref.ts` 运行时改写样式表里的这个媒体条件，新样式照常写媒体查询即可；脚本动画一律问 `prefersReducedMotion()`，不直接问 matchMedia）。
   **大面积 `filter: blur` 只能静止，禁叠常驻动画（2026-12-23）**：新对话光晕曾带 12s 呼吸缩放，Windows（WebView2）实测画面层反复丢失、整块对话区变白（内容其实还在），停掉动画即消失。
   **阅读区侧栏收起滑动（2026-10-14）**：`ccode-reader-panel`（200ms 负 margin 滑出 + visibility 参与过渡）——
   栏块常挂载、栏宽不变，Monaco/xterm 宿主零重排；重排类面板动画一律先问「内容是否逐帧重排」，
@@ -963,7 +965,8 @@ aria-live）。上下文圆环说明改自绘浮层（portal + 外层定位 / �
   （快捷键「恢复」「禁用」）固定占位、不适用时 `invisible`，「禁用」这类低频动作悬停才现。低频成组编辑器默认收起表单
   （自定义运行时：卡头「＋ 添加」才展开）。主题区＝内置十四套 → 「我的配色」同一网格（另存色卡 + 「＋ 自定义」虚线入口）
   → 选中自定义/色卡才展开调色条；取色块是输入框形态（色块 + 名 + 色值），不得与主题小窗同形；「跟随系统深浅」开关在主题
-  卡头，跟随态把 theme 写成同名 twin（theme-follow.ts），窗口外观交还系统（`setTheme(null)`），自定义配色不跟随。终端分区
+  卡头，窗口外观交还系统（`setTheme(null)`）。**2026-12-24 起深浅各记一套**（`themeDark` / `themeLight`，值是内置 id 或 `card:<色卡 id>`，缺省取同名 twin；
+  两排各一个选中框，`theme` 仍是生效值）；自己的配色要存成色卡并选进其中一边才跟随，前端 `themeFollowsSystem` ↔ 后端 `theme_follows_system` 同口径。终端分区
   顶部常驻预览（当前字体/字号/生效调色板）；调色板每套标名。按功能 AI 配置按用途分组、每行一句「用在哪」，选项写 agent 展示名。
   信息性内容不占 Row 右列冒充设置值。「关于」同日二次收拢（用户「看着有点乱」）：正文只答「装的是什么」（身份卡）与「出事找谁」
   （反馈行）；GitHub 主页与开源许可降为身份卡右侧两个 ghost 链接；致谢与文献数据来源并进「开源许可与致谢」浮层（清单前的 dl）；

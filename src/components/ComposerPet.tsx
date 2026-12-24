@@ -27,6 +27,7 @@ import {
 } from "../composer-pet";
 import { getPetDesk, subscribePetDesk, updatePetDesk } from "../composer-pet-desk";
 import { useAppStore } from "../store";
+import { prefersReducedMotion } from "../motion-pref";
 
 /** 小桌机头顶晶体随思考档位同步变色，和滑块与棱镜边保持同一套光学语义 */
 const BOT_CRYSTAL_BY_TONE: Record<EffortTone, string> = {
@@ -307,7 +308,7 @@ export default function ComposerPet({
 
       const { tracker, emitSpark } = nextKeyBurstState(keyBurstRef.current, Date.now());
       keyBurstRef.current = tracker;
-      if (emitSpark && !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+      if (emitSpark && !prefersReducedMotion()) {
         sparkSeqRef.current += 1;
         setKeySpark({ seq: sparkSeqRef.current, side: keyboardTapSide(nextStep) });
         if (sparkTimerRef.current) window.clearTimeout(sparkTimerRef.current);
@@ -348,7 +349,7 @@ export default function ComposerPet({
     hasKeyboard && running && !userKeyActive && !sleeping && !draggingDir && !pokeActive && !awaiting;
   useEffect(() => {
     if (!aiKeyboardTapping) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (prefersReducedMotion()) return;
     const id = window.setInterval(() => setAiTapPhase((p) => (p === 0 ? 1 : 0)), PET_AI_TAP_INTERVAL_MS);
     return () => window.clearInterval(id);
   }, [aiKeyboardTapping]);
@@ -406,7 +407,7 @@ export default function ComposerPet({
       return;
     }
     if (stretching || autoWalkDir || roamOffsetX !== 0) return;
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (prefersReducedMotion()) return;
     const delay = nextAutonomousDelayMs(Math.random());
     autonomousTimerRef.current = window.setTimeout(() => {
       autonomousTimerRef.current = null;
@@ -454,7 +455,7 @@ export default function ComposerPet({
       setAuroraPhase(null);
       return;
     }
-    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const reduced = prefersReducedMotion();
     setAuroraPhase(0);
     if (reduced) return;
     const id = window.setInterval(() => setAuroraPhase((p) => (p ?? 0) + 1), 120);
@@ -526,7 +527,7 @@ export default function ComposerPet({
     setMenuOpen(false);
     setIdleSleeping(false);
     setLullaby(false);
-    if (window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+    if (prefersReducedMotion()) {
       updatePetDesk({ offsetX: 0 });
       applyPropToPet(target);
       return;

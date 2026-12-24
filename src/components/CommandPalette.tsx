@@ -43,7 +43,7 @@ import {
   type PaletteCommand,
 } from "../command-palette";
 import { DEFAULT_THEME_ID, THEMES } from "../themes";
-import { followedTheme } from "../theme-follow";
+import { cardThemeKey, pickThemeNow } from "../theme-follow";
 import {
   customThemeIdFromSeeds,
   DEFAULT_CUSTOM_THEME,
@@ -305,9 +305,8 @@ export default function CommandPalette({
         keywords: [t.id, t.name],
         current: currentThemeKey === t.id,
         apply: () => {
-          // 跟随系统时只选配色，深浅交给系统（与设置页主题卡同口径）
-          const id = followSystem ? followedTheme(t.id, systemIsDark()) : t.id;
-          void updateSettings({ theme: id, customThemeCardId: "" });
+          // 跟随系统时记成那一边（深 / 浅）用的，与设置页主题卡同口径
+          void updateSettings(pickThemeNow(settings ?? {}, t.id, systemIsDark()));
         },
       };
     });
@@ -329,11 +328,11 @@ export default function CommandPalette({
         keywords,
         current: currentThemeKey === (cardId ? `card:${cardId}` : "custom"),
         apply: () =>
-          void updateSettings({
-            theme: customThemeIdFromSeeds(seeds),
-            customTheme: seeds,
-            customThemeCardId: cardId,
-          }),
+          void updateSettings(
+            cardId
+              ? pickThemeNow(settings ?? {}, cardThemeKey(cardId), systemIsDark())
+              : { theme: customThemeIdFromSeeds(seeds), customTheme: seeds, customThemeCardId: "" },
+          ),
       };
     };
     const savedCustom = normalizeCustomTheme(settings?.customTheme) ?? DEFAULT_CUSTOM_THEME;

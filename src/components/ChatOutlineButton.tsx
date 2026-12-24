@@ -41,6 +41,7 @@ import {
 } from "../chat-outline";
 import type { ChatScrollController } from "../chat-scroll-controller";
 import MesaThinkingDots from "./MesaThinkingDots";
+import { prefersReducedMotion } from "../motion-pref";
 
 /** 与轨道容器 py-2 一致（根字号 14px 下 0.5rem = 7px），用于居中与浮卡定位 */
 const RAIL_PADDING_Y = 7;
@@ -859,9 +860,7 @@ export function flashOutlineLanding(node: HTMLElement | null) {
 export function scrollToOutlineIndex(scrollEl: HTMLElement | null, idx: number) {
   const node = scrollEl?.querySelector<HTMLElement>(`[data-outline-msg="${idx}"]`);
   if (!node) return;
-  const reduced =
-    typeof window !== "undefined" &&
-    Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
+  const reduced = prefersReducedMotion();
   node.scrollIntoView({ block: "start", behavior: reduced ? "auto" : "smooth" });
   flashOutlineLanding(node);
 }

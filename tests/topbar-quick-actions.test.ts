@@ -259,7 +259,7 @@ test("TopbarQuickActions UI：「切换主题」弹层列出 14 套内置主题�
       customOpt.click();
     });
     assert.equal(patches[1]?.customThemeCardId, "c1");
-    assert.equal(patches[1]?.themeFollowSystem, false);
+    assert.equal(useAppStore.getState().settings.themeFollowSystem, false, "上一步已退出跟随，选色卡不会重新打开它");
 
     // 3) 按 Esc 关闭浮层，全程零多余 toast
     await act(async () => {

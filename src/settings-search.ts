@@ -253,8 +253,10 @@ function makeCtrl(
  */
 export const SETTING_CONTROLS_INDEX: readonly SettingControlEntry[] = [
   // 外观
-  makeCtrl("appearance:theme", "appearance", "主题与配色", ["主题", "深色", "浅色", "配色", "跟随系统深浅", "我的配色"]),
+  makeCtrl("appearance:theme", "appearance", "主题与配色", ["主题", "深色", "浅色", "配色", "跟随系统深浅", "深浅各选一套", "我的配色", "导入配色", "复制配色", "分享主题"]),
   makeCtrl("appearance:opacity", "appearance", "侧栏 / 顶栏透明度", ["毛玻璃", "磨砂", "侧栏透明", "顶栏透明", "opacity"]),
+  makeCtrl("appearance:high-contrast", "appearance", "提高对比度", ["高对比度", "对比度", "字太淡", "看不清", "contrast"]),
+  makeCtrl("appearance:motion", "appearance", "动态效果", ["减少动态效果", "减弱动效", "动画", "过渡", "晕", "motion"]),
   makeCtrl("appearance:ui-zoom", "appearance", "界面大小", ["界面缩放", "放大", "缩小", "高分屏", "字太小", "zoom"]),
   makeCtrl("appearance:app-icon", "appearance", "应用图标", ["Dock 图标", "程序坞图标", "托盘图标"], "macos"),
   makeCtrl("appearance:rail-quota-style", "appearance", "侧栏用量圆环", ["用量圆环", "全部圆环", "极简单环", "左下角", "侧栏额度", "单环", "多环"]),

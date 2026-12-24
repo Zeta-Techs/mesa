@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { prefersReducedMotion } from "./motion-pref.ts";
 
 /**
  * 弹层退场动效（apple-motion 手感批 2026-10-12）。
@@ -34,14 +35,6 @@ export function nextExitRenderState(
   if (open) return { render: true, exiting: false };
   if (durMs <= 0) return { render: false, exiting: false };
   return { render: prev.render, exiting: prev.render };
-}
-
-export function prefersReducedMotion(): boolean {
-  return (
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  );
 }
 
 /** 折叠区展开 / 收起时长（ms）：同侧栏收起 200ms，UI 反馈都在 200ms 内 */
