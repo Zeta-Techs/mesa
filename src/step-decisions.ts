@@ -26,8 +26,8 @@ export type DecisionStatus = keyof typeof DECISION_STATUS;
 
 /** 界面短标签：同一闭集，不另造状态。 */
 export const DECISION_STATUS_ASK: Record<DecisionStatus, string> = {
-  approve: "可以写",
-  prepare: "只准备，先不写正文",
+  approve: "同意",
+  prepare: "先只做准备",
   wait: "证据还不够",
   reject: "先别做这步",
 };
@@ -42,7 +42,22 @@ export const DRAFT_EVIDENCE_DEFAULT =
 const DECISION_ASK: Record<string, string> = {
   [DRAFT_EVIDENCE_DECISION_Q]:
     "初稿可以依据哪些已经评过的笔记？结论能写到哪一步？",
+  "确认的研究问题与范围（填写 G1 评阅依据和批准版本）":
+    "研究问题和范围定了吗？按哪一版？",
+  "批准运行的设计版本、范围及必要授权依据（未获批不得填写为已批准）":
+    "可以按这版设计开跑吗？跑哪些、有没有要先拿到的许可？",
+  "已确认的字段口径、分析单元和敏感数据处理依据（未知项列明不可处理范围）":
+    "字段含义和分析单元都对吗？哪些字段先不处理？",
+  "批准用于分析的清洗规则与数据版本（影响主分析的待确认规则必须先解决）":
+    "用哪一版清洗规则和数据做分析？",
 };
+
+/** 「写一句范围」的示例：初稿那题有自己的默认说法，其他批准类题说的是版本和范围。 */
+export function decisionPlaceholder(q: string): string {
+  return q.trim() === DRAFT_EVIDENCE_DECISION_Q
+    ? `例如：${DRAFT_EVIDENCE_DEFAULT}`
+    : "例如：同意方案 A，按 design.md 第 2 版";
+}
 
 export function decisionAsk(q: string): string {
   const t = q.trim();
@@ -393,6 +408,15 @@ export function unansweredDecisions(
 }
 
 export type DecisionGapReason = "unanswered" | "legacy" | "stale" | "wait" | "reject";
+
+/** 拦开工时跟在题目后的原因；没答的不用解释。 */
+export const DECISION_GAP_NOTE: Record<DecisionGapReason, string> = {
+  unanswered: "",
+  legacy: "（旧答案，需重选）",
+  stale: "（依据变了，需重选）",
+  wait: "（证据还不够）",
+  reject: "（选了先别做）",
+};
 
 function gapReason(
   record: DecisionRecord | undefined,

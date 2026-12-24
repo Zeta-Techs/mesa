@@ -22,8 +22,7 @@ export default function UpstreamResearchAcceptance({ projectRoot, stepName, deci
   }, [projectRoot, stepName]);
   if (!rows.length && !error) return null;
   return <section aria-label="引用上游验收" className="my-2 rounded ccode-well p-3 text-xs">
-    <h3 className="font-medium text-l2">上游验收状态与结论范围</h3>
-    <p className="text-l3">引用既有依据，不自动批准本步。</p>
+    <h3 className="font-medium text-l2" title="上一步审阅时写下的结论；引用它不等于批准这一步">上一步的审阅结论</h3>
     {error && <InlineNotice tone="warn">{error}</InlineNotice>}
     {decisions.length > 1 && <Select value={question} onChange={(e) => setQuestion(e.target.value)} className="mt-1 max-w-full rounded border border-field bg-canvas p-1">{decisions.map((d) => <option key={d.q} value={d.q}>{d.q}</option>)}</Select>}
     {rows.map((row) => <div key={`${row.stepName}:${row.createdAt}`} className="mt-2">

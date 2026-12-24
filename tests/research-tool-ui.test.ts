@@ -43,19 +43,28 @@ test("流程编辑器选择 Origin 后交付技能、工程、图和项目偏好
   } finally { await ui.close(); }
 });
 
-test("工具预检先阻止未就绪开工，刷新后根据真实返回释放，不自动分发", async () => {
+test("工具预检：库里没有的先拦，没启用的不拦、只把名单交给确认开工", async () => {
   const ui = await harness("export {default as Preflight} from './src/components/ResearchToolPreflight';");
-  const blocked: boolean[] = []; let available = false; const invokes: string[] = [];
-  Object.assign(ui.dom.window, { __TAURI_INTERNALS__: { invoke: async (command: string) => { invokes.push(command); assert.equal(command,"research_tool_preflight"); return [{name:"origin-plot",status:available?"available":"missing",detail:available?"已启用":"未分发",blocking:!available}]; } } });
+  const blocked: boolean[] = []; let status = "missing"; const invokes: string[] = [];
+  Object.assign(ui.dom.window, { __TAURI_INTERNALS__: { invoke: async (command: string) => { invokes.push(command); assert.equal(command,"research_tool_preflight"); return [{name:"origin-plot",status,detail:status==="available"?"已启用":"技能未安装；请到技能页安装",blocking:status!=="available"}]; } } });
   const onBlocked = (v: boolean) => blocked.push(v);
+  let pending: string[] = [];
+  const onPending = (names: string[]) => { pending = names; };
   try {
-    await ui.act(async () => ui.root.render(ui.createElement(ui.Preflight,{projectRoot:"/fixture",stepName:"分析",skills:["origin-plot"],agent:"codex",onBlocked})));
-    assert.equal(blocked.at(-1),true);assert.match(ui.host.textContent!,/未分发/);
-    // 本步技能没分发：给「现在装上」，但人点之前不分发
-    assert.ok([...ui.host.querySelectorAll("button")].some((b) => b.textContent === "现在装上"));
-    available=true;await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => b.textContent === "重新检测") as HTMLButtonElement).click());
+    await ui.act(async () => ui.root.render(ui.createElement(ui.Preflight,{projectRoot:"/fixture",stepName:"分析",skills:["origin-plot"],agent:"codex",onBlocked,onPending})));
+    assert.equal(blocked.at(-1),true);assert.match(ui.host.textContent!,/技能未安装/);assert.deepEqual(pending,[]);
+    assert.ok([...ui.host.querySelectorAll("button")].some((b) => b.textContent === "打开技能页"));
+    const recheck = () => [...ui.host.querySelectorAll("button")].find((b) => b.textContent === "重新检测") as HTMLButtonElement;
+    // 库里有、只是没启用：不拦，也不在检查时动手启用
+    status="not-enabled";await ui.act(async () => recheck().click());
+    assert.equal(blocked.at(-1),false);assert.deepEqual(pending,["origin-plot"]);
+    assert.match(ui.host.textContent!,/开始时启用 1 项给 Codex/);
+    assert.equal(recheck(),undefined);
+    await ui.act(async () => ui.root.render(ui.createElement(ui.Preflight,{key:"again",projectRoot:"/fixture",stepName:"分析",skills:["origin-plot"],agent:"codex",onBlocked,onPending})));
+    status="available";await ui.act(async () => ui.root.render(ui.createElement(ui.Preflight,{key:"ready",projectRoot:"/fixture",stepName:"分析",skills:["origin-plot"],agent:"codex",onBlocked,onPending})));
+    assert.deepEqual(pending,[]);
     assert.equal(blocked.at(-1),false);assert.match(ui.host.textContent!,/已启用/);
-    assert.deepEqual(invokes,["research_tool_preflight","research_tool_preflight"]);
+    assert.deepEqual([...new Set(invokes)],["research_tool_preflight"]);
   } finally { await ui.close(); }
 });
 

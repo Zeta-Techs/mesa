@@ -4511,17 +4511,29 @@ pub struct StepInputChipDto {
     pub preview_path: Option<String>,
 }
 
-fn count_list_lines(path: &Path) -> u32 {
-    fs::read_to_string(path)
-        .map(|text| {
-            text.lines()
-                .filter(|l| {
-                    let t = l.trim();
-                    !t.is_empty() && !t.starts_with('#')
-                })
-                .count() as u32
+/// 清单里已纳入的篇数：以同目录 included.json 的判定为准；没有 json（旧项目、手写清单）才数行，
+/// 篇数说明句、「（无）」和「待确认清单」一节都不是已纳入的文献。
+fn included_paper_count(list: &Path) -> u32 {
+    let from_json = fs::read_to_string(list.with_file_name("included.json"))
+        .ok()
+        .and_then(|raw| crate::research_followup::count_included_records_in_json(&raw))
+        .filter(|n| *n > 0);
+    if let Some(n) = from_json {
+        return n as u32;
+    }
+    let Ok(text) = fs::read_to_string(list) else {
+        return 0;
+    };
+    text.lines()
+        .map(str::trim)
+        .take_while(|line| !(line.starts_with('#') && line.contains("待确认")))
+        .filter(|line| {
+            !line.is_empty()
+                && !line.starts_with('#')
+                && !line.starts_with("（无")
+                && !line.starts_with("终判纳入")
         })
-        .unwrap_or(0)
+        .count() as u32
 }
 
 fn chips_for_patterns(root: &Path, patterns: &[String], role: &str) -> Vec<StepInputChipDto> {
@@ -4535,10 +4547,7 @@ fn chips_for_patterns(root: &Path, patterns: &[String], role: &str) -> Vec<StepI
         let mut count = files.len() as u32;
         if p.replace('\\', "/").ends_with("included.md") {
             if let Some(f) = files.first() {
-                let n = count_list_lines(f);
-                if n > 0 {
-                    count = n;
-                }
+                count = included_paper_count(f);
             }
         }
         let preview_path = files.first().map(|f| f.to_string_lossy().into_owned());

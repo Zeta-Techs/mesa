@@ -5,7 +5,7 @@ import { build } from "esbuild";
 import { renderTaskMd } from "../src/task-md.ts";
 import { PIPELINE_TEMPLATES, settingsForTemplateApply } from "../src/pipeline-presets.ts";
 import { KEEP_WORKING_CLAUSE } from "../src/step-decisions.ts";
-import { accumulationChip, formatKickoffChip } from "../src/kickoff-inputs.ts";
+import { accumulationChip, formatKickoffChip, fulltextGap } from "../src/kickoff-inputs.ts";
 import {
   countNonCommentLines,
   intakeBridgeHits,
@@ -218,6 +218,15 @@ test("积累芯片：N 条才出场，标签固定「积累 N 条」", () => {
   assert.equal(chip.present, true);
   assert.equal(chip.previewPath, "/p/papers/reading-list.md");
   assert.deepEqual(formatKickoffChip(chip), { label: "积累 3 条", missing: false });
+
+test("开工前提示：要读全文的步骤说清缺多少篇，不读全文的步骤不提", () => {
+  const chip = (pattern: string, count: number) => ({ pattern, role: "required" as const, present: count > 0, count });
+  const notes = { inputs: ["papers/included.md"], optionalInputs: ["papers/*.pdf"] };
+  assert.equal(fulltextGap(notes, [chip("papers/included.md", 9)])?.label, "全文 0/9");
+  assert.equal(fulltextGap(notes, [chip("papers/included.md", 9), chip("papers/*.pdf", 4)])?.label, "全文 4/9");
+  assert.equal(fulltextGap(notes, [chip("papers/included.md", 9), chip("papers/*.pdf", 12)]), null);
+  assert.equal(fulltextGap({ inputs: ["papers/included.md"] }, [chip("papers/included.md", 9)]), null);
+});
 });
 
 /**

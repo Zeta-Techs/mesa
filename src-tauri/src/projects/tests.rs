@@ -2580,6 +2580,26 @@ fn inspect_step_inputs_counts_included_lines_and_notes() {
     assert_eq!(notes.count, 2);
     let missing = chips.iter().find(|c| c.pattern == "outline.md").unwrap();
     assert!(!missing.present);
+
+    // 脚本生成的清单带篇数说明句和待确认一节：只数已纳入的，json 在就以 json 为准
+    let generated = "# 纳入文献清单\n\n终判纳入 1 篇；待确认 2 篇。\n\n## 纳入清单\n\nPaper A — a\n\n\
+                     ## 待确认清单\n\nPaper B — b\nPaper C — c\n";
+    fs::write(root.join("papers/included.md"), generated).unwrap();
+    let count = |root: &Path| {
+        inspect_step_inputs_at(root, "精读")
+            .unwrap()
+            .into_iter()
+            .find(|c| c.pattern.ends_with("included.md"))
+            .unwrap()
+            .count
+    };
+    assert_eq!(count(&root), 1);
+    fs::write(
+        root.join("papers/included.json"),
+        r#"[{"id":"a","decision":"included"},{"id":"b","decision":"include"},{"id":"c","decision":"pending"}]"#,
+    )
+    .unwrap();
+    assert_eq!(count(&root), 2);
     std::fs::remove_dir_all(&dir).ok();
 }
 

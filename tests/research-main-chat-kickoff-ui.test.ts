@@ -878,7 +878,7 @@ test("【T09 · A20】门槛不能绕：主对话 S04「直接开始」（含「
     await ui1.act(async () => newChatBtn.click());
     await ui1.flush();
 
-    assert.match(ui1.body.textContent ?? "", /硬暂停.*不能开工/);
+    assert.match(ui1.body.textContent ?? "", /先定好这 1 项才能开始/);
     const confirmStart1 = findButton(ui1.body, "确认开始");
     assert.ok(confirmStart1, "应打开 KickoffConfirmDialog");
     assert.equal(confirmStart1.disabled, true, "关键决定缺失时确认按钮必须禁用");
@@ -953,7 +953,7 @@ test("【T09 · A20】门槛不能绕：主对话 S04「直接开始」（含「
     await ui1.flush();
 
     assert.match(ui1.body.textContent ?? "", /继续原任务/);
-    assert.match(ui1.body.textContent ?? "", /硬暂停.*不能开工/);
+    assert.match(ui1.body.textContent ?? "", /先定好这 1 项才能开始/);
     const confirmResume1 = findButton(ui1.body, "继续原任务")!;
     assert.ok(confirmResume1);
     assert.equal(confirmResume1.disabled, true, "「继续原任务」同样受关键决定硬拦禁用");

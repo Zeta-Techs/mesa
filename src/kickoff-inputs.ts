@@ -32,6 +32,20 @@ export function accumulationChip(
   };
 }
 
+export const FULLTEXT_PATTERN = "papers/*.pdf";
+
+/** 要读全文的步骤里，已纳入的文献还差多少篇 PDF；不差（或这一步不读清单与全文）返回 null。
+ *  只比数量：文件名随意，哪个 PDF 对哪一篇由精读步的脚本按 DOI 认。 */
+export function fulltextGap(
+  step: { inputs?: string[]; optionalInputs?: string[] },
+  chips: readonly KickoffInputChip[],
+): { have: number; total: number; label: string } | null {
+  if (![...(step.inputs ?? []), ...(step.optionalInputs ?? [])].includes(FULLTEXT_PATTERN)) return null;
+  const total = chips.find((c) => c.pattern === "papers/included.md")?.count ?? 0;
+  const have = Math.min(total, chips.find((c) => c.pattern === FULLTEXT_PATTERN)?.count ?? 0);
+  return have < total ? { have, total, label: `全文 ${have}/${total}` } : null;
+}
+
 export function chipFileName(pattern: string): string {
   const n = pattern.replace(/\\/g, "/").replace(/\/+$/, "");
   const parts = n.split("/").filter(Boolean);

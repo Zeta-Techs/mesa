@@ -82,6 +82,7 @@ import {
   DECISION_STATUS,
   DECISION_STATUS_ASK,
   decisionAsk,
+  decisionPlaceholder,
   formatDecisionAnswer,
   isTaskMdStub,
   parseDecisionAnswer,
@@ -3729,9 +3730,9 @@ export default function StepFlow({
                           value={writeOwn.status}
                           onChange={(e) => setWriteOwn({ ...writeOwn, status: e.target.value as DecisionStatus | "" })}
                           className="rounded-sm border border-field bg-canvas px-1.5 py-0.5 text-xs text-l1"
-                          title="可以写 = 按你写下的范围开写正文；只准备 = 还不准写正文"
+                          title="同意 = 按你写下的范围正式做；先只做准备 = 还不算正式开工"
                         >
-                          <option value="">能不能写？</option>
+                          <option value="">选一个</option>
                           {(Object.keys(DECISION_STATUS) as DecisionStatus[]).map((key) => (
                             <option key={key} value={key}>{DECISION_STATUS_ASK[key]}</option>
                           ))}
@@ -3745,7 +3746,7 @@ export default function StepFlow({
                           onKeyDown={(e) => {
                             if (e.key === "Escape") setWriteOwn(null);
                           }}
-                          placeholder="例如：按已精读笔记写，没全文的只写到摘要"
+                          placeholder={decisionPlaceholder(writeOwn.q)}
                           className="min-w-0 flex-1 rounded-sm border border-field bg-canvas px-1.5 py-0.5 text-xs text-l1 outline-none focus:border-cta-bd"
                         />
                         <button

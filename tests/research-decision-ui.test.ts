@@ -81,7 +81,7 @@ test("手写依据 UI：不提供默认批准，保存原文与依据后才满�
     await act(async () => button("写一句…").click());
     assert.ok(button("记下").disabled, "没有填写不得提交空答案");
     await pickOption(act, host.querySelector(SELECT)!, "approve");
-    const input = host.querySelector<HTMLInputElement>('input[placeholder="例如：按已精读笔记写，没全文的只写到摘要"]')!;
+    const input = host.querySelector<HTMLInputElement>('input[placeholder^="例如：同意方案 A"]')!;
     const answer = "批准 design-v3 的范围 A；伦理许可 E-1，证据见人工评阅记录";
     await act(async () => {
       Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(input, answer);
@@ -94,7 +94,7 @@ test("手写依据 UI：不提供默认批准，保存原文与依据后才满�
     assert.equal(parseDecisions(disk).get(s.decisions![0].q), formatDecisionAnswer("approve", answer));
     assert.equal(decisionGate(s, disk).blocked, false);
     await render();
-    assert.ok(host.textContent!.includes("可以写"), "父级刷新后显示刚保存的依据，而不是默认同意");
+    assert.ok(host.textContent!.includes("同意"), "父级刷新后显示刚保存的依据，而不是默认同意");
     assert.equal(button("全部用推荐值"), undefined);
   } finally {
     await act(async () => root.unmount());

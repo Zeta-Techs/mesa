@@ -105,7 +105,7 @@ components/HumanTasksList.tsx # 人工事项清单与共享逻辑 useHumanTasks�
 components/KickoffConfirmDialog.tsx # 开工确认弹层（KickoffHost 唯一挂载，主对话 / 右栏 / ProjectGroup 共用，1600+ 行）：支持常规开工、缺 TASK.md 的「在原工作区补写任务书并继续」与已有会话的「继续原任务」三态（保留决策门、上游未保存门与研究工具预检），读入 / 产出 / 执行连接 / 思考档 / 技能 / 权限 / 任务书一行一项，分路计划（fan_out_plan）、
                              # 上次花费、未提交改动软门、人工事项、技能与工具预检（ResearchToolPreflight / FigureVisionNotice）、上游验收提醒（research-acceptance.ts）
 components/KickoffHost.tsx  # 正式开工共用宿主与主对话后台开工状态卡（T09/T10，ProjectGroup / ResearchMainStartCard / RightPaneTaskDraftSection 挂载 KickoffHost，ChatTimeline 挂载 ResearchKickoffStatusCards）：原地渲染 S07 执行方式选择（「在这里做」与「新对话执行」按步骤类型标出推荐项 /「继续原任务」/「在原工作区补写任务书并继续」/「稍后」）、TASK.md 写盘失败定位条（「打开工作区目录」reveal_in_folder +「重试补写」）、Portal 挂载 KickoffConfirmDialog，以及「新对话执行」时不写 CLI 会话文件的可收起 Mesa 状态卡（「进入对话」切到后台任务标签；tests/research-main-chat-kickoff-ui.test.ts、tests/research-main-chat-inline-task-ui.test.ts）
-components/ResearchToolPreflight.tsx # 开工前只读检查本步技能与外部工具（research_tool_preflight）：全就绪一行小字，不就绪可就地分发；不拦开工的提醒只一行
+components/ResearchToolPreflight.tsx # 开工前只读检查本步技能与外部工具（research_tool_preflight）：全就绪一行小字；库里有、没启用的（not-enabled）不拦，名单经 onPending 交弹层随「确认开始」启用；库里没有的才成块拦下
 components/FigureVisionNotice.tsx # 开工弹层「技能」行下一行小字：步骤要拼图而所选模型看不了图（model_capabilities）时提醒，不拦开工
 components/StepSkillsChips.tsx # 步骤技能胶囊（KickoffConfirmDialog / PipelineEditor）：挂载 / 必需 / 可选、推荐 MCP 标记，可编辑时从已安装技能里选
 components/PipelineEditor.tsx # 研究流程编辑器（ProjectGroup）：逐步改简报、输入、人工事项、决策暂停策略、技能；从模板 / 我的任务追加（apply_pipeline_template）；草稿口径在 pipeline-step-draft.ts
@@ -145,7 +145,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
                              # 2026-10-17 版式：KickoffRow 标签列（读入/产出/执行/思考档/技能/权限/任务书）同列对齐，按钮字号靠容器继承；
                              # 上游未保存软门：unsavedUpstream（ProjectGroup 按步进器状态算）置顶 + 「去评审」，与收尾软门共用二击；
                              # 工作区名在标题行，不挂弹层 title（会悬浮压正文））、
-                             # ResearchToolPreflight（开工技能/工具只读预检：全部就绪只出一行「已启用到 X」，有缺口才展开带「现在装上」/分发/重测的块；「现在装上」经 skill-install.ts 只装本步没就绪的技能）、
+                             # ResearchToolPreflight（开工技能/工具只读预检：全部就绪只出一行「已启用到 X」，没启用的一行「开始时启用 N 项」、点「确认开始」经 skill-install.ts enableStepSkills 启用，库里没有的才展开块）、
                              # FigureVisionNotice（开工弹层「技能」行下：步骤挂 review-figures 而所选模型能力库查到不能看图 / 查不到时提醒一行，文案在 figure-vision.ts）、
                              # StepSkillsChips（步骤推荐技能 chip 区：只读/可编辑两态 + 产物冲突/跨步骤链路 ⚠ 警告行；bare = 不画标题行，供开工弹层标签列用）、
                              # HumanTasksList（人工事项清单 + useHumanTasks 共享逻辑；待确认清完且未手动取消才自动勾）、StepFlow（步骤内协同流程线；付费墙行已登录显示「已登录」，未登录才是「登录学校账号」（直接调起浏览器，点「登录好了」记本机标记，见 inst-access）；拖进待获取清单按文件名、DOI、PDF 元数据里的 DOI 和 PDF 内标题对条目）、
@@ -488,7 +488,7 @@ components/FileTree.tsx      # 聊天文件树与共享节点；承载新建、�
   components/PathMoveImpactModal.tsx # 重命名与移动前的链接影响预览弹窗、行内关联复核定位横幅（PathMoveFollowupBanner）、四种版本覆盖范围说明卡（VersionScopeSummaryCard）与共用控制器（usePathMoveController）（tests/file-versions-ui.test.ts）
 components/ProjectFilePreview.tsx  # 项目文件预览按类型分流；版本入口原位切换 FileVersionsPanel，未保存编辑先确认，历史预览传只读原因且不嵌套版本操作，hideReadOnlyToolbar 交文本预览隐藏重复标题栏
 components/FilePreviewEditor.tsx  # 文件阅读与Monaco编辑；版本宿主可用 hideReadOnlyToolbar 隐藏只读阅读态工具栏，保留正文、目录和查找快捷键，可编辑预览不受影响
-components/ResearchDecisionFields.tsx  # 开工弹层「你的决定」决策字段（KickoffConfirmDialog）：逐项选状态再写一句范围，经 setDecisionAnswer 写回任务书文本（解析/格式化与 step-decisions.ts 同一出处）；证据版本变了旧 approve/prepare 标过期不沿用（tests/research-panels.test.ts）
+components/ResearchDecisionFields.tsx  # 开工弹层「你的决定」决策字段（KickoffConfirmDialog）：题目带选项的直接点选，不带的选状态再写一句范围，经 setDecisionAnswer 写回任务书文本（解析/格式化与 step-decisions.ts 同一出处）；证据版本变了旧 approve/prepare 标过期不沿用（tests/research-panels.test.ts）
 components/ResearchEvidencePanel.tsx  # 开工与评审共用的只读报告查看（KickoffConfirmDialog / WorkspaceReviewView）：按模式扫报告、逐节 details 展开看原文（256KB 预览通道），onFingerprint 回 evidenceFingerprint 供决策绑定证据版本；注明「状态为报告自述，未经系统质量认证」（tests/research-panels.test.ts）
 components/TemplatePicker.tsx  # 研究流程模板选择器（内联面板；ProjectGroup 空流程引导与「更换模板」共用的唯一实例）：内置 PIPELINE_TEMPLATES（每行「另存为我的版本」记 based_on）+ 我的任务（MyPacksSection），投稿与返修模板另选初稿/返修与轮次；内置选中只抛 steps（TemplatePickItem），我的任务抛整个包（onApplyPack），写回 project.toml 与覆盖确认归父组件；打开时把现在的内置经 normalize_pack_steps 归一，没改过的我的版本直接跟新版——目标空态「套一整套流程…」打开的是另一个 TemplatePickModal（带全局设定屏）
   components/MyPacksSection.tsx # 模板库「我的任务」一栏：使用 / 导出 zip / 删除 / 导入…；「内置有更新」展开逐步看内置旧版 → 新版（你改过的附你的版本），勾选后 save_task_pack 带新 based_on
@@ -1486,7 +1486,7 @@ gateway-catalog.ts         # 网关目录刷新合并 mergeGatewayCatalog（Gate
                              #   （stepEvidenceSummaryOf：未决标记只数稿件正文，审查报告/改动记录里「描述」的不算）
                              # （报告自述，不是系统认证；tests/step-evidence.test.ts）
   review-save-copy.ts        # 科研保存链白话：保存进项目；不是编程合进基准、不是科研验收决定
-  kickoff-inputs.ts          # 开步确认弹层「上一步接到的输入」芯片；isDeclaredStepInput 排除已声明输入，不进未登记列表；
+  kickoff-inputs.ts          # 开步确认弹层「上一步接到的输入」芯片；isDeclaredStepInput 排除已声明输入，不进未登记列表；fulltextGap = 已纳入文献还差多少篇 PDF；
 kickoff-launch.ts          # 开工启动挑选纯逻辑：pickKickoffLaunch（指定绑定 > 记忆三元组 > 名册第一条；模型只在同一条连接名单里才沿用记忆值——别家连接的模型名带过来会启动失败）、codingTerminalLaunch（编程开工/进入工作树：项目绑了 Agents 直接拉起 autoStart）、kickoffLaunchLabel；开工项目级记忆 ccode.kickoffLast.<projectRoot>（2026-09-15 B1：与问 AI 的 ccode.askAi 彻底分键、此前两处互相覆写 useDefault；effort 是本次覆盖不入记忆；缺失时只读回落 loadAskAiRemembered 首跑预填不回写）；开工权限档 KickoffPermission / pickKickoffPermission（本项目上次 ask|auto > 本机设置 > auto > ask，完全访问不记）与 ccode.kickoffPerm.<root>（KickoffConfirmDialog / ProjectGroup / CodingProjectView / pipeline-start 消费；tests/kickoff-launch.test.ts）
                              #   unsavedUpstreamSteps：前面哪些步骤（进行中/待评审/有冲突）的产物与本步必读输入重叠、还没保存进项目
                              #   （模式按首个 * 前缀互相覆盖判定，宁多认；tests/kickoff-upstream.test.ts）

@@ -28,6 +28,7 @@ mod snapshot;
 mod verdicts;
 
 pub(crate) use planner::create_followup_chain_at;
+pub(crate) use snapshot::count_included_records_in_json;
 pub use snapshot::{FollowupUpstreamDriftDto, FrozenStepSnapshotManifestDto};
 use snapshot::{
     capture_check_report_baseline, capture_frozen_snapshot_at, check_report_problem,

@@ -120,13 +120,20 @@ pub async fn research_tool_preflight(
         } else if skill.is_none() {
             "技能未安装；请到技能页安装"
         } else if skill.is_some_and(|s| s.stale_copies.contains(&agent)) {
-            "分发给所选 Agent 的副本已过期；点击一键启用同步"
+            "分发给所选 Agent 的副本已过期"
         } else {
-            "已安装但未启用到所选 Agent；点击一键启用"
+            "已安装但未启用到所选 Agent"
         };
         out.push(check(
             name,
-            if available { "available" } else { "missing" },
+            if available {
+                "available"
+            } else if skill.is_none() {
+                "missing"
+            } else {
+                // 库里有：确认开工时可以就地启用，不必去技能页
+                "not-enabled"
+            },
             detail,
             required && !available,
         ));

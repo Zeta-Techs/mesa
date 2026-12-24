@@ -34,7 +34,7 @@ fn read_git_head_readonly(root: &Path) -> Option<String> {
     (!sha.is_empty()).then_some(sha)
 }
 
-fn count_included_records_in_json(raw: &str) -> Option<usize> {
+pub(crate) fn count_included_records_in_json(raw: &str) -> Option<usize> {
     let val: serde_json::Value = serde_json::from_str(raw).ok()?;
     let arr = if let Some(a) = val.as_array() {
         Some(a)

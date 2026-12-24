@@ -69,7 +69,7 @@ test("科研界面：摘要来源/缺失/截断、决定编辑撤回、复现确
   });
   try{
     await act(async()=>root.render(h(Evidence,{root:'/project',patterns:['report.md'],kind:'acceptance'})));
-    assert.match(host.textContent!,/缺全文/);assert.match(host.textContent!,/状态为报告自述/);
+    assert.match(host.textContent!,/缺全文/);assert.match(host.querySelector('h3')!.title,/Mesa 没有替你核验/);
     assert.equal(host.querySelector('img'),null);
     assert.ok(button('查看原文：report.md'));
     await act(async()=>button('查看原文：report.md').click());assert.match(host.textContent!,/not summary/);
@@ -104,6 +104,20 @@ test("科研界面：摘要来源/缺失/截断、决定编辑撤回、复现确
     await input(answer,'方案 A ');assert.equal(answer.value,'方案 A ');
     assert.match(parseDecisions(task).get('A')!,/批准指定范围/);
     await input(answer,'');assert.equal(decisionGate({decisionMode:'hard_pause',decisions:[{q:'A',options:[]}]},task).blocked,true);assert.ok(task.includes('保留正文'));
+    // 模板给了选项的是选择题：点一下就算定了，再点撤回；「其他…」自己写
+    const choice={decisionMode:'hard_pause',decisions:[{q:'敏感字段怎么处理',options:['先脱敏再分析','无敏感字段，照常处理']}]};
+    task='## 已定方向\n\n保留正文';
+    function Choice(){const [text,setText]=useState(task);return h(Decisions,{decisions:choice.decisions,text,onChange:(next:string)=>{task=next;setText(next);}});}
+    await act(async()=>root.render(h(Choice)));
+    assert.doesNotMatch(host.textContent!,/选一个/);
+    await act(async()=>button('无敏感字段，照常处理').click());
+    assert.equal(decisionGate(choice,task).blocked,false);
+    assert.match(parseDecisions(task).get('敏感字段怎么处理')!,/无敏感字段，照常处理/);
+    await act(async()=>button('无敏感字段，照常处理').click());assert.equal(decisionGate(choice,task).blocked,true);
+    await act(async()=>button('其他…').click());
+    await input(host.querySelector('input')!,'只删姓名列');
+    assert.match(parseDecisions(task).get('敏感字段怎么处理')!,/只删姓名列/);assert.equal(decisionGate(choice,task).blocked,false);
+    assert.ok(task.includes('保留正文'));
     const props={workspace:{id:'w1',name:'exp-run',repoPath:'/project',worktreePath:'/tree',status:'active'},step:{name:'实验',workspaceName:'exp-run',brief:'',expectedArtifacts:['experiments/reproduce.py'],skills:[],run:[]},onLaunched:()=>{}};
     await act(async()=>root.render(h('div',null,h(Reproduction,props),h(ConfirmDialogHost))));
     assert.equal(terminals.length,0);

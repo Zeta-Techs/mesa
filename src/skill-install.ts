@@ -205,7 +205,7 @@ export function summarizeTargetReceipts(receipts: readonly SkillTargetReceiptDto
   };
 }
 
-/** 就地把库里的技能装给一家 Agent（上手向导「装上内置技能」、开工弹层「现在装上」共用）：
+/** 就地把库里的技能装给一家 Agent（上手向导「装上内置技能」、开工弹层「确认开始」共用）：
  *  没启用的走 apply_skill 打开，已启用但复制件过期的仅修复目标 Agent 一份副本（不触碰其他 Agent 副本！）；
  *  库里没有的装不了，交给调用方提示去技能页。写的是该 Agent 的技能目录，只在人点按钮后调用。 */
 export interface SkillInstallPlan {
@@ -259,4 +259,12 @@ export async function runSkillInstall(plan: SkillInstallPlan, agent: string): Pr
       throw new Error(failed.message);
     }
   }
+}
+
+/** 开工时启用本步缺的技能；库里没有的返回名单，由调用方决定拦不拦。 */
+export async function enableStepSkills(names: string[], agent: string): Promise<string[]> {
+  if (names.length === 0) return [];
+  const plan = planSkillInstall(await invoke<SkillDto[]>("list_skills"), names, agent);
+  await runSkillInstall(plan, agent);
+  return plan.missing;
 }

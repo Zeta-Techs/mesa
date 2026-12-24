@@ -45,12 +45,11 @@ export default function ResearchEvidencePanel({ root, patterns, kind, refreshKey
   }
   return <section aria-label={kind === "decision" ? "决策摘要" : "验收摘要与未决项"} className="my-3 rounded-md ccode-well p-3 text-xs">
     <div className="mb-2 flex items-center justify-between gap-2">
-      <h3 className="font-medium text-l1">{kind === "decision" ? "先看方案，再决定" : "验收摘要与未决项"}</h3>
+      <h3 className="font-medium text-l1" title="摘自项目里的报告原文；状态是报告自己写的，Mesa 没有替你核验">{kind === "decision" ? "先看方案，再决定" : "验收摘要与未决项"}</h3>
       <button type="button" className="text-l3 hover:text-l1" onClick={() => setReload((n) => n + 1)}>刷新摘要</button>
     </div>
-    <p className="mb-2 text-micro text-l4">文件当前内容；状态为报告自述，未经系统质量认证。</p>
     {!value ? <p className="text-l3">正在读取报告…</p> : <>
-      {!value.reports.length && <p className="text-l3">{kind === "decision" ? "未找到决策摘要或验收摘要。请先查看上游报告或让 Agent 补方案、证据、代价及等待边界；不会自动填入批准。" : "未找到验收摘要。文件已生成不代表通过，请查看原始报告及未决问题。"}</p>}
+      {!value.reports.length && <p className="text-l3">{kind === "decision" ? "上一步的报告里没有写方案摘要，请打开原文看过再定。" : "未找到验收摘要，请打开原文核对。"}</p>}
       {value.reports.map((report) => <article key={report.path} className="mb-3 last:mb-0">
         <button type="button" onClick={() => void open(report.path)} className="mb-1 break-all text-left text-cta-pill-text hover:underline">查看原文：{report.path}</button>
         {report.sections.map((section) => <details key={`${section.line}-${section.heading}`} open className="mb-1">

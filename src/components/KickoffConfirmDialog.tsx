@@ -59,6 +59,8 @@ import {
   chipFileName,
   expectedDeliverNames,
   formatKickoffChip,
+  FULLTEXT_PATTERN,
+  fulltextGap,
   isFlowDeclaredPath,
   isOwnDeliverable,
   type KickoffInputChip,
@@ -75,7 +77,8 @@ import {
   renderTaskMd,
   type IntakeBridgeDecision,
 } from "../pipeline-start";
-import { decisionGate, isTaskMdStub, resolveTaskMdSource } from "../step-decisions";
+import { DECISION_GAP_NOTE, decisionAsk, decisionGate, isTaskMdStub, resolveTaskMdSource } from "../step-decisions";
+import { enableStepSkills } from "../skill-install";
 import { RESOURCE_TYPE_LABELS } from "../pipeline-presets";
 import { IS_WINDOWS } from "../hotkeys";
 import { fanOutSummary } from "../fan-out";
@@ -304,6 +307,9 @@ export default function KickoffConfirmDialog({
   );
   const [editorReady, setEditorReady] = useState(false);
   const [toolsBlocked, setToolsBlocked] = useState(false);
+  /** 库里有、还没启用给所选 Agent 的本步技能：点「确认开始」时一起启用 */
+  const [pendingSkills, setPendingSkills] = useState<string[]>([]);
+  const [enablingSkills, setEnablingSkills] = useState(false);
   const [evidenceRevision, setEvidenceRevision] = useState<string | null>(null);
   useEffect(() => { setEvidenceRevision(null); }, [stepNow.workspaceName]);
   const gate = decisionGate(stepNow, editor.text, evidenceRevision);
@@ -908,10 +914,16 @@ export default function KickoffConfirmDialog({
     () => accumulationChip(accCount, `${rootDir}/papers/reading-list.md`),
     [accCount, rootDir],
   );
+  const fulltext = useMemo(() => fulltextGap(stepNow, inputChips ?? []), [stepNow, inputChips]);
   const chipsView = useMemo(
     () => (inputChips && accChip ? [...inputChips, accChip] : inputChips),
     [inputChips, accChip],
   );
+  function previewInput(label: string, path: string) {
+    invoke<{ text: string }>("read_file_preview", { path, root: projectPath })
+      .then((p) => setChipPreview({ path: label, text: p.text.slice(0, 2000) }))
+      .catch(() => setChipPreview({ path: label, text: "无法预览这个文件。" }));
+  }
   async function saveDirtyHits(): Promise<boolean> {
     const blocked = historySaveBlockedReason(dirtyHits, mainDirtyMerging);
     if (blocked) {
@@ -948,7 +960,20 @@ export default function KickoffConfirmDialog({
    *  ② 勾「存为本步骤默认」才写 step 槽——不勾槽原样不动（临时换一次不毁绑定）；
    *  ③ 不再写全局问 AI 记忆（那是 AskAiModal 自管的键）。
    *  把接驳决定随第四参交回调用方（无命中传 undefined；透传给 startPipelineStep） */
-  function confirmKickoff() {
+  async function confirmKickoff() {
+    if (pendingSkills.length > 0) {
+      setEnablingSkills(true);
+      setSkillError(null);
+      try {
+        const missing = await enableStepSkills(pendingSkills, agentId);
+        if (missing.length > 0) throw new Error(`技能库里没有 ${missing.join("、")}`);
+      } catch (reason) {
+        setSkillError(`技能没启用成：${String(reason)}`);
+        return;
+      } finally {
+        setEnablingSkills(false);
+      }
+    }
     if (launch) {
       saveKickoffLast(projectPath, {
         agentId: launch.agentId,
@@ -1063,6 +1088,7 @@ export default function KickoffConfirmDialog({
             <div className="flex flex-wrap gap-1 text-micro">
               {chipsView.map((chip) => {
                 if (isOwnDeliverable(chip.pattern, stepNow.expectedArtifacts)) return null;
+                if (fulltext && chip.pattern === FULLTEXT_PATTERN) return null; // 后面的「全文 M/N」已经说了
                 const view = formatKickoffChip(chip);
                 if (!view) return null;
                 return (
@@ -1072,23 +1098,7 @@ export default function KickoffConfirmDialog({
                     disabled={!chip.previewPath}
                     title={chip.pattern}
                     onClick={() => {
-                      if (!chip.previewPath) return;
-                      invoke<{ text: string }>("read_file_preview", {
-                        path: chip.previewPath,
-                        root: projectPath,
-                      })
-                        .then((p) =>
-                          setChipPreview({
-                            path: chip.pattern,
-                            text: p.text.slice(0, 2000),
-                          }),
-                        )
-                        .catch(() =>
-                          setChipPreview({
-                            path: chip.pattern,
-                            text: "无法预览这个文件。",
-                          }),
-                        );
+                      if (chip.previewPath) previewInput(chip.pattern, chip.previewPath);
                     }}
                     className={`rounded-sm px-1.5 py-0.5 ${
                       view.missing
@@ -1100,6 +1110,16 @@ export default function KickoffConfirmDialog({
                   </button>
                 );
               })}
+              {fulltext && (
+                <button
+                  type="button"
+                  onClick={() => previewInput("papers/to-fetch.md", `${rootDir}/papers/to-fetch.md`)}
+                  title="没有全文的只能按摘要写笔记。点开看还缺哪些；下载后放进项目的 papers/，文件名随意"
+                  className="rounded-sm bg-warn px-1.5 py-0.5 text-warn-text"
+                >
+                  {fulltext.label}
+                </button>
+              )}
             </div>
             {chipPreview && (
               <pre className="mt-1.5 max-h-24 overflow-auto rounded-md bg-inset p-2 font-mono text-micro text-l3">
@@ -1128,8 +1148,11 @@ export default function KickoffConfirmDialog({
         {staleTools && <InlineNotice tone="warn" className="my-2">旧任务书的工具合同与当前选择不同。请展开 TASK.md 对照，或「恢复默认拼装」后重新确认；未覆盖你的草稿。</InlineNotice>}
         {(stepNow.decisions?.length ?? 0) > 0 && <>
           <UpstreamResearchAcceptance projectRoot={projectPath} stepName={stepNow.name} decisions={stepNow.decisions ?? []} text={editor.text} evidenceRevision={evidenceRevision} onChange={(text) => dispatchEditor({ type: "edit", text })} />
-          <ResearchEvidencePanel key={`${projectPath}:${stepNow.workspaceName}`} root={projectPath} patterns={researchReportPatterns(stepNow, "decision")} kind="decision"
-            onFingerprint={setEvidenceRevision} />
+          {/* 只有「批不批准」这类题才需要先看上游方案；选哪个文档类、数据敏不敏感看选项就能答 */}
+          {(stepNow.decisions ?? []).some((d) => d.options.length === 0) && (
+            <ResearchEvidencePanel key={`${projectPath}:${stepNow.workspaceName}`} root={projectPath} patterns={researchReportPatterns(stepNow, "decision")} kind="decision"
+              onFingerprint={setEvidenceRevision} />
+          )}
           <ResearchDecisionFields decisions={stepNow.decisions ?? []} text={editor.text} disabled={busy || !editorReady}
             evidenceRevision={evidenceRevision}
             onChange={(text) => dispatchEditor({ type: "edit", text })} />
@@ -1315,7 +1338,7 @@ export default function KickoffConfirmDialog({
           />
           {/* 技能预检跟随弹层当前选的 agentId（不依赖 launch——无连接时也展示，
               切换 Agent 后重查；key 含 agentId 使组件重挂刷新检查结果） */}
-          {stepNow.skills.length > 0 && <ResearchToolPreflight key={`${stepNow.name}:${stepNow.skills.join(",")}:${agentId}`} projectRoot={projectPath} stepName={stepNow.name} skills={stepNow.skills} agent={agentId} onBlocked={setToolsBlocked} />}
+          {stepNow.skills.length > 0 && <ResearchToolPreflight key={`${stepNow.name}:${stepNow.skills.join(",")}:${agentId}`} projectRoot={projectPath} stepName={stepNow.name} skills={stepNow.skills} agent={agentId} onBlocked={setToolsBlocked} onPending={setPendingSkills} />}
           <FigureVisionNotice skills={stepNow.skills} model={model} gatewayId={selected?.gatewayId ?? null} />
           {skillError && (
             <InlineNotice tone="err" className="mt-1">{skillError}</InlineNotice>
@@ -1522,11 +1545,7 @@ export default function KickoffConfirmDialog({
                 ? blockingHumanTasks(humanStates, step.name)
                 : [];
               return blocking.length > 0 ? (
-                <p className="mb-1.5 text-xs text-warn-text">
-                  开始前还有 {blocking.length}{" "}
-                  件必办（{blocking.map((t) => t.title).join("、")}
-                  ）。现在开始也可以。
-                </p>
+                <p className="mb-1.5 text-xs text-warn-text">建议先做完这 {blocking.length} 件再开始</p>
               ) : null;
             })()}
             <HumanTasksList
@@ -1612,12 +1631,11 @@ export default function KickoffConfirmDialog({
         )}
         {(gate.blocked || gate.needsAck) && (
           <p className="mb-3 shrink-0 rounded-md ccode-well px-3 py-2 text-xs leading-5 text-warn-text">
-            待拍板：{gate.missing.join("、")}。
             {gate.blocked
-              ? `硬暂停：${gate.gaps.map((g) => `${g.q}（${g.reason === "legacy" ? "旧纯文本需重选状态" : g.reason === "stale" ? "依据已变，需重新确认" : g.reason === "wait" ? "待补证据" : g.reason === "reject" ? "不批准" : "未选择状态并填写说明"}）`).join("、")}。待补或不批准不能开工。`
+              ? `先定好这 ${gate.gaps.length} 项才能开始：${gate.gaps.map((g) => `${decisionAsk(g.q)}${DECISION_GAP_NOTE[g.reason]}`).join("、")}`
               : gate.prepareOnly
-                ? "当前决定只允许准备，不能当作正式开工授权。"
-                : "软暂停：建议先回答；再次确认只允许先做不依赖这些答案的工作。"}
+                ? "这次只做准备，不算正式开工。"
+                : `还没定：${gate.missing.map(decisionAsk).join("、")}。再点一次只做不依赖它们的部分。`}
           </p>
         )}
 
@@ -1634,7 +1652,7 @@ export default function KickoffConfirmDialog({
           </button>
           <button
             type="button"
-            disabled={busy || dirtySaving || !editorReady || !launch || gate.blocked || staleTools || (stepNow.skills.length > 0 && toolsBlocked)}
+            disabled={busy || dirtySaving || enablingSkills || !editorReady || !launch || gate.blocked || staleTools || (stepNow.skills.length > 0 && toolsBlocked)}
             onClick={() => {
               if (needsDecisionAck) {
                 setDecisionAck(decisionSignature);
@@ -1646,15 +1664,15 @@ export default function KickoffConfirmDialog({
               }
               if (dirtyHits.length > 0) {
                 void saveDirtyHits().then((saved) => {
-                  if (saved) confirmKickoff();
+                  if (saved) void confirmKickoff();
                 });
                 return;
               }
-              confirmKickoff();
+              void confirmKickoff();
             }}
             className={primaryActionClass}
           >
-            {busy || dirtySaving
+            {busy || dirtySaving || enablingSkills
               ? "开始中…"
               : !launch
                 ? "先加连接"
