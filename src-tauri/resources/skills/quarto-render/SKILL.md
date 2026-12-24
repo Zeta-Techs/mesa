@@ -46,7 +46,7 @@ quarto render manuscript/<稿件>.md --to pdf --output-dir ../output
 环境和依赖问题直接修；内容问题（引用键、交叉引用、语法）改源稿，不在命令行加参数掩盖。
 
 - `citation not found`：回 `references.bib` 补条目或改键，**不删引用来消错**。
-- **`Failed to spawn … Invalid handle`**（Codex 在 Windows 沙箱里）：不是没装好，Quarto 在这里起不了子进程。别重装、别自己写渲染脚本，改跑 `scripts/render_without_quarto.py <稿件>.md --to docx,pdf --output-dir output`（目录相对项目根）：同一份源稿和 YAML，交叉引用、字体、文献表照常。交付时写一句用了它。
+- **`Failed to spawn … Invalid handle`**（Codex 在 Windows 沙箱里）：不是没装好，Quarto 在这里起不了子进程。别重装、别自己写渲染脚本，改跑 `scripts/render_without_quarto.py <稿件>.md --to docx,pdf`（在项目根跑，成品落 `output/`）：同一份源稿和 YAML，交叉引用、字体、文献表照常。交付时写一句用了它。
 - 缺 LaTeX 包：装包，不删图表、不改格式、不去公式来躲。
 - 改一轮就完整重渲一次，数一数还剩几个错：变少继续；不变就换思路，不重复同一种修法；变多就撤回。三轮还不干净就停下，报告剩下的错误和试过的办法。引用类警告常在完整重渲后自己消失，重渲后还在的才算真错。
 
