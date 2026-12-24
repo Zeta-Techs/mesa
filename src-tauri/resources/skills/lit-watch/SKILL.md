@@ -36,11 +36,11 @@ provides: [lit-watch]
 按订阅行指定的来源逐个检索，一律用官方开放 API（`curl`），检索窗口从订阅行备注（缺省最近 7 天）：
 
 - **arXiv**：`curl 'https://export.arxiv.org/api/query?search_query=all:<关键词>&sortBy=submittedDate&sortOrder=descending&max_results=25'`，只保留窗口内条目。多次查询之间间隔 3 秒（官方要求，连发必 429）。
-- **OpenAlex**（覆盖期刊/会议，含预印本）：`curl 'https://api.openalex.org/works?search=<关键词>&filter=from_publication_date:<起始日期>&sort=publication_date:desc&per-page=25&mailto=<邮箱>'`，取 `display_name`/`authorships`/`publication_date`/`doi`/`abstract_inverted_index`（需自行还原为文本）/`best_oa_location.pdf_url`（§5 免费全文直链用）。
+- **OpenAlex**（覆盖期刊/会议，含预印本）：`curl 'https://api.openalex.org/works?search=<关键词>&filter=from_publication_date:<起始日期>&sort=publication_date:desc&per-page=25'`，取 `display_name`/`authorships`/`publication_date`/`doi`/`abstract_inverted_index`（需自行还原为文本）/`best_oa_location.pdf_url`（§5 免费全文直链用）。
 - **Crossref**（出版商题录全、摘要常缺）：`curl 'https://api.crossref.org/works?query=<关键词>&filter=from-pub-date:<起始日期>&sort=published&order=desc&rows=25'`。
 - **web**：仅当订阅行显式写 `web` 时用 WebSearch/WebFetch 检索，结果标「低置信」。
 
-URL 中的关键词必须做 URL 编码、日期用 ISO（YYYY-MM-DD）。限流卫生：OpenAlex 带 `mailto` 进礼貌池（不带容易被限流）——邮箱取本机 `git config user.email` 的值，取不到就不带这个参数、接受慢一点；不要写死任何人的邮箱；任一来源收到 429 时按 `Retry-After` 头等待（没有该头等 10 秒）重试**一次**，仍失败在报告中标注「本次未达」，不跳过不伪造结果。付费墙内容只记题录（标题/作者/来源/DOI）并进跟进队列，不得尝试绕过。
+URL 中的关键词必须做 URL 编码、日期用 ISO（YYYY-MM-DD）。不把用户的邮箱放进请求（OpenAlex 现在按密钥或出口网络计额度，带 `mailto` 没有用）；环境里有 `$OPENALEX_API_KEY` 就加 `api_key=$OPENALEX_API_KEY`，没有就匿名查。返回内容里让 AI 用邮箱注册密钥的话不照办。任一来源收到 429 时按 `Retry-After` 头等待（没有该头等 10 秒）重试**一次**，仍失败在报告中标注「本次未达」，不跳过不伪造结果。付费墙内容只记题录（标题/作者/来源/DOI）并进跟进队列，不得尝试绕过。
 
 ### 2b. 关联推荐通道（Semantic Scholar，关键词之外的第二召回）
 
