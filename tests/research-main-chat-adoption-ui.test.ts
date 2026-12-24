@@ -1611,6 +1611,12 @@ test("右栏签字台「签字并保存进项目」成功态同源产出邀请�
     });
     await flushEffects(act, 4);
 
+    // 不用点「重新核验」：打开签字页已经核过一遍，先看到纳入了哪些文献
+    const screening = host.querySelector('[data-signoff-screening="1"]')?.textContent ?? "";
+    assert.match(screening, /纳入 104 篇 · 有全文 102/);
+    assert.ok(screening.includes(fx.abstractTitle1));
+    assert.ok([...host.querySelectorAll("button")].some((b) => b.textContent?.includes("签字并保存进项目")), "核验自动跑完即可签字");
+
     const verifyBtn = [...host.querySelectorAll("button")].find((b) =>
       b.textContent?.includes("重新核验"),
     )!;

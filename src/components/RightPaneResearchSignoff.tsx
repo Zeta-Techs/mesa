@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   ClipboardCheck, ExternalLink, ListChecks,
-  Maximize2, RefreshCw, ShieldAlert, Sparkles,
+  Maximize2, RefreshCw, ShieldAlert,
 } from "lucide-react";
 import {
   finalizeResearchAdoption,
@@ -48,7 +48,7 @@ import { subscribeResearchPaneTab, useResearchChecklist } from "../use-research-
 import { buildGuidanceCard } from "../workspace-flow";
 import { sealWritingDraftGate } from "../writing-draft-gate";
 import type { PartialAdoptionOutcome } from "./AdoptionOutcomeBanners";
-import { ResearchStepList, RightPaneSignoffTabBody } from "./RightPaneSignoffParts";
+import { GuidanceActions, ResearchStepList, RightPaneSignoffTabBody, ToFetchInlineList } from "./RightPaneSignoffParts";
 import { SignoffTargetMissing, useSignoffRequest } from "./useSignoffRequest";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
 import PaywallModal, { loadPaywallTarget } from "./PaywallModal";
@@ -57,7 +57,7 @@ import { ChecklistInProgressSection } from "./InlineTaskBlock";
 import RightPaneTaskDraftSection from "./RightPaneTaskDraftSection";
 import { errorText } from "../mesa-errors";
 import { ResearchMaterialsImportModal } from "./ZoteroImportPanel";
-import type { ProjectConfigReadDto, WorkspaceDiffDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
+import type { GitCommitResultDto, ProjectConfigReadDto, WorkspaceDiffDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
 type InnerTab = "tasks" | "signoff";
 
@@ -130,6 +130,7 @@ export default function RightPaneResearchSignoff({
   const [reviewed, setReviewed] = useState<{ sha: string; token: string; copiesDraft: boolean } | null>(null);
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
+  const [uncommitted, setUncommitted] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedCheckIds, setSelectedCheckIds] = useState<ReadonlySet<string>>(() => new Set());
   const [reworkNote, setReworkNote] = useState("");
@@ -465,6 +466,7 @@ export default function RightPaneResearchSignoff({
     verifySeqRef.current += 1;
     setVerifying(false);
     setVerifyError(null);
+    setUncommitted(false);
     setSelectedStepName(stepName);
     const step = projectCfgRead?.config.steps.find((s) => s.name === stepName);
     const ws = step
@@ -502,6 +504,7 @@ export default function RightPaneResearchSignoff({
     setReviewed(null);
     setVerifying(true);
     setVerifyError(null);
+    setUncommitted(false);
     // 上一次保存被拦的提示说的是旧候选，重新核验后不能还挂着
     setAdoptError(null);
     try {
@@ -509,7 +512,10 @@ export default function RightPaneResearchSignoff({
       const ws = workspaces.find((w) => w.id === lock.dataWsId && !lock.saved);
       const health = ws && await invoke<WorkspaceHealthDto>("workspace_health", { id: ws.id });
       if (isStale()) return;
-      if (health?.uncommitted) throw new Error("工作区还有未提交改动。请先提交，再重新核验。");
+      if (health?.uncommitted) {
+        setUncommitted(true);
+        return;
+      }
       const sha = health?.worktreeHead ?? null;
       if (ws && !/^[0-9a-f]{40}$/i.test(sha ?? "")) throw new Error("无法读取工作区的提交 SHA，请检查 Git 状态。");
       const delivery = ws && await invoke<WorkspaceDeliverableReviewDto>("workspace_review_deliverables", { id: ws.id });
@@ -544,6 +550,34 @@ export default function RightPaneResearchSignoff({
       if (!isStale()) setVerifying(false);
     }
   }
+
+  async function commitAndVerify() {
+    if (!lock?.dataWsPath || verifying || adopting) return;
+    setVerifying(true);
+    try {
+      const done = await invoke<GitCommitResultDto>("git_commit", {
+        cwd: lock.dataWsPath,
+        message: `${lock.stepName}：保存这一步的成果`,
+        push: false,
+      });
+      if (!done.committed) throw new Error(done.message);
+      setUncommitted(false);
+    } catch (reason) {
+      setUncommitted(false);
+      setVerifyError(errorText(reason));
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  // 打开签字页就先核一遍，不用再点一次；出错、有未提交改动或正在保存时停下等人
+  const autoVerify =
+    active && innerTab === "signoff" && !signoffRequest.hold && signoffRequest.missing === null &&
+    Boolean(lock?.dataWsId && lock.dataWsPath) && lockedStepAdoption !== "archived_unadopted" &&
+    !receipt && !verifying && !verifyError && !uncommitted && !adopting && !partialAdoption;
+  useEffect(() => {
+    if (autoVerify) void runIndependentVerification();
+  }, [autoVerify, lock?.dataWsId]);
 
   function toggleCheck(id: string) {
     setSelectedCheckIds((prev) => {
@@ -1010,35 +1044,19 @@ export default function RightPaneResearchSignoff({
             onPrefillPrompt={onPrefillPrompt ?? onInsertReworkToChat}
           />
 
-          {/* 紧凑「开始研究」入口（T03 自顶部工作指引收拢至此，T06/T07 再迁入聊天卡片） */}
-          <div className="space-y-1.5">
-            <p className="inline-flex items-center gap-1 text-micro font-medium text-l3">
-              <Sparkles size={11} className="text-cta" aria-hidden="true" />
-              开始研究
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {guidance.actions.map((act) => (
-                <button
-                  key={act.id}
-                  type="button"
-                  title={act.hint}
-                  onClick={() => {
-                    const prefill = onPrefillPrompt ?? onInsertReworkToChat;
-                    if (act.id === "open_signoff") setInnerTab("signoff");
-                    else if (act.id === "open_desk") onOpenDesk?.();
-                    else if (act.id === "discuss_task") {
-                      prefill?.("我们先一起讨论并确认当前课题/步骤的任务书目标、边界与交付清单。");
-                    } else if (act.id === "import_zotero") {
-                      setImportModalOpen(true);
-                    }
-                  }}
-                  className="rounded-md border border-hairline bg-canvas px-2 py-1 text-micro text-l2 transition-colors hover:border-field hover:bg-hover hover:text-l1"
-                >
-                  {act.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          <GuidanceActions
+            actions={guidance.actions}
+            onAction={(id) => {
+              const prefill = onPrefillPrompt ?? onInsertReworkToChat;
+              if (id === "open_signoff") setInnerTab("signoff");
+              else if (id === "open_desk") onOpenDesk?.();
+              else if (id === "discuss_task") {
+                prefill?.("我们先一起讨论并确认当前课题/步骤的任务书目标、边界与交付清单。");
+              } else if (id === "import_zotero") {
+                setImportModalOpen(true);
+              }
+            }}
+          />
 
           <div className="border-t border-hairline pt-2.5">
             <div className="mb-1.5 flex items-center justify-between">
@@ -1078,40 +1096,11 @@ export default function RightPaneResearchSignoff({
             ) : checklist.toFetchEntries.length === 0 ? (
               <p className="text-micro text-l4">暂无待获取全文条目。</p>
             ) : (
-              <ul className="space-y-1">
-                {checklist.toFetchEntries.slice(0, 30).map((row) => (
-                  <li
-                    key={`${row.line}-${row.title}`}
-                    className="flex items-center justify-between gap-2 rounded border border-hairline px-2 py-1"
-                  >
-                    <span
-                      className={`min-w-0 flex-1 truncate ${
-                        row.done ? "line-through text-l4" : row.skipped ? "text-l4" : "text-l1"
-                      }`}
-                    >
-                      {row.title}
-                    </span>
-                    {row.done ? (
-                      <span className="shrink-0 text-micro text-done">
-                        {row.matchedPdf ? "✓ 已存" : "✓"}
-                      </span>
-                    ) : row.skipped ? (
-                      <span className="shrink-0 rounded-sm bg-inset px-1.5 py-0.5 text-micro text-l4">
-                        仅摘要
-                      </span>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={toFetchBusy}
-                        onClick={() => void removeToFetchEntry(row)}
-                        className="shrink-0 rounded border border-field px-1.5 py-0.5 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-50"
-                      >
-                        移出
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
+              <ToFetchInlineList
+                entries={checklist.toFetchEntries}
+                busy={toFetchBusy}
+                onRemove={(row) => void removeToFetchEntry(row)}
+              />
             )}
           </div>
         </div>
@@ -1126,6 +1115,16 @@ export default function RightPaneResearchSignoff({
           projectRoot={projectRoot}
           lock={lock}
           lockedStepAdoption={lockedStepAdoption}
+          screening={
+            checklist.status === "ready" && checklist.hasIncludedFile && lock?.stepName === checklist.searchStepName
+              ? {
+                  rows: checklist.includedRows,
+                  pendingCount: checklist.pendingConfirmCount,
+                  onOpenPending: () => void openPendingConfirmInPlace(),
+                }
+              : null
+          }
+          uncommitted={uncommitted}
           verifying={verifying}
           adopting={adopting}
           reviewedReady={Boolean(reviewed)}
@@ -1143,6 +1142,7 @@ export default function RightPaneResearchSignoff({
           reworkNote={reworkNote}
           onChangeReworkNote={setReworkNote}
           onRunVerification={() => void runIndependentVerification()}
+          onCommitAndVerify={() => void commitAndVerify()}
           onRetryPartialLedger={() => void retrySignoffPartialLedger()}
           onToggleCheck={toggleCheck}
           onClearAsideCarryNote={onClearAsideCarryNote}

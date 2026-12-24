@@ -20,7 +20,12 @@ import {
   resolveLedgerReadRoots,
   resolveLedgerWriteRoot,
 } from "./research-signoff.ts";
-import { parseIncludedRecords } from "./screening-review.ts";
+import {
+  displayCitationTitle,
+  includedRecordKey,
+  includedRecordMeta,
+  parseIncludedRecords,
+} from "./screening-review.ts";
 import {
   isPaywallTaskTitle,
   isPendingConfirmTaskTitle,
@@ -188,6 +193,13 @@ export interface ChecklistCandidateDiffSummary {
   summaryText: string;
 }
 
+export interface ChecklistIncludedRow {
+  key: string;
+  title: string;
+  meta: string;
+  hasFulltext: boolean;
+}
+
 export interface ResearchChecklistSnapshot {
   status: "loading" | "ready" | "error";
   projectRoot: string;
@@ -215,6 +227,8 @@ export interface ResearchChecklistSnapshot {
   missingFulltextCount: number;
   /** 采纳前候选副本相对项目根正式清单的差异摘要（尚无正式基线或无活跃候选时为 null） */
   candidateDiff: ChecklistCandidateDiffSummary | null;
+  /** 检索步读源里判为纳入的文献（签字页直接列出来，不让人去翻文件） */
+  includedRows: ChecklistIncludedRow[];
   /** 检索步读源里是否已有 `papers/included.json`；没有 = 还没有检索结果，不能说成「已清零」 */
   hasIncludedFile: boolean;
   /** 是否已存在 `papers/to-fetch.md` */
@@ -248,6 +262,7 @@ export function createLoadingChecklistSnapshot(projectRoot: string): ResearchChe
     pendingConfirmCount: 0,
     missingFulltextCount: 0,
     candidateDiff: null,
+    includedRows: [],
     hasIncludedFile: false,
     hasToFetchFile: false,
     toFetchEntries: [],
@@ -428,10 +443,18 @@ export function deriveResearchChecklist(
     ? formalProg.withPdf
     : (searchProg?.withPdf ?? 0);
 
-  const pendingConfirmCount =
-    match?.hasPendingTask && input.includedJsonText != null
-      ? parseIncludedRecords(input.includedJsonText).filter((r) => r.decision === "pending").length
-      : 0;
+  const sourceRecords = input.includedJsonText != null ? parseIncludedRecords(input.includedJsonText) : [];
+  const includedRows: ChecklistIncludedRow[] = sourceRecords
+    .filter((r) => r.decision === "included")
+    .map((r) => ({
+      key: includedRecordKey(r),
+      title: displayCitationTitle(r.title),
+      meta: includedRecordMeta(r),
+      hasFulltext: Boolean(r.pdf) || effectiveFoundIds.has(r.id),
+    }));
+  const pendingConfirmCount = match?.hasPendingTask
+    ? sourceRecords.filter((r) => r.decision === "pending").length
+    : 0;
 
   const missingFulltextCount =
     match?.hasPaywallTask && input.toFetchText != null
@@ -503,6 +526,7 @@ export function deriveResearchChecklist(
     pendingConfirmCount,
     missingFulltextCount,
     candidateDiff,
+    includedRows,
     hasIncludedFile: input.includedJsonText != null,
     hasToFetchFile: input.toFetchText != null,
     toFetchEntries,

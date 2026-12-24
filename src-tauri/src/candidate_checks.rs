@@ -472,7 +472,8 @@ fn collect_sci_docs(root: &Path, cur: &Path, out: &mut Vec<PathBuf>) {
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let name = e.file_name().to_string_lossy().into_owned();
-        if SKIP_DIRS.contains(&name.as_str()) {
+        // 任务书和各家 CLI 的技能目录（隐藏目录）不是成果，里面的数字不算「数值变动」
+        if name.starts_with('.') || SKIP_DIRS.contains(&name.as_str()) || (cur == root && name == "TASK.md") {
             continue;
         }
         let p = e.path();
@@ -1345,7 +1346,12 @@ mod tests {
         // 核验后在工作树追加哪怕 1 行未提交修改 → 立即失效
         fs::write(proj.join("manuscript/draft.md"), "Adsorption energy is 2.99 eV [@Li2025].
 ").unwrap();
+        // 任务书与技能目录里的数字不算成果变动
+        fs::write(proj.join("TASK.md"), "先读 120 篇，纳入 30 篇。\n").unwrap();
+        fs::create_dir_all(proj.join(".claude/skills/lit-search")).unwrap();
+        fs::write(proj.join(".claude/skills/lit-search/SKILL.md"), "快筛 50 篇。\n").unwrap();
         let changed = verify_candidate_in_base(&receipts, &proj, &proj, Some("main"), &[], &policy).unwrap();
+        assert_eq!(changed.sci_diffs.len(), 1);
         assert_eq!(changed.sci_diffs[0].numbers_changed[0].before, "2.35 eV");
         assert_eq!(changed.sci_diffs[0].numbers_changed[0].after, "2.99 eV");
         assert!(!changed.attribution.snapshot_before_send);
