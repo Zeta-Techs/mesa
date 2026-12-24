@@ -21,6 +21,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
     let join = |st: &mut CodexState, id: String, path: Option<String>, out: &mut Vec<ChannelEvent>, send: &mut Vec<Value>| {
         st.calls.clear();
         st.pending.clear();
+        st.asks.clear();
         st.summarized.clear();
         st.subscribed = false;
         st.plan_mode_applied = false;
@@ -220,17 +221,26 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     }
                 }
                 "mcpServer/elicitation/request" => {
-                    st.pending.insert(
-                        key.clone(),
-                        CodexPendingApproval {
-                            rpc_id: id.clone(),
-                            method: m.to_string(),
-                            options: Vec::new(),
-                            question_keys: Vec::new(),
-                        },
-                    );
-                    out.push(ChannelEvent::ApprovalAsked { request_id: Some(key), call_id: item,
-                        name: Some("elicitation".into()), input: params.clone(), replyable: false, detail: None });
+                    if let Some((name, input, choices, options)) = codex_mcp_tool_approval(&params) {
+                        let (rpc_id, method) = (id.clone(), m.to_string());
+                        st.pending.insert(
+                            key.clone(),
+                            CodexPendingApproval { rpc_id, method, options, question_keys: Vec::new() },
+                        );
+                        let detail = params.pointer("/_meta/tool_description").and_then(Value::as_str).map(String::from);
+                        out.push(ChannelEvent::ApprovalAsked {
+                            request_id: Some(key.clone()), call_id: item, name: Some(name), input, replyable: true, detail,
+                        });
+                        out.push(ChannelEvent::ApprovalChoices { request_id: key, choices });
+                    } else {
+                        let asked = ask::from_mcp(id.clone(), ask::Shape::Codex, &params);
+                        st.asks.insert(key.clone(), asked.pending);
+                        out.push(ChannelEvent::ApprovalAsked {
+                            request_id: Some(key.clone()), call_id: item, name: Some("elicitation".into()),
+                            input: json!({ "message": asked.message }), replyable: true, detail: None,
+                        });
+                        out.push(ChannelEvent::ApprovalQuestions { request_id: key, questions: asked.questions });
+                    }
                 }
                 "item/commandExecution/requestApproval" => {
                     let (choices, options) = codex_command_approval_choices(&params);
@@ -333,6 +343,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                 if let Some(id) = params.get("requestId") {
                     let key = rpc_id_key(id);
                     st.pending.remove(&key);
+                    st.asks.remove(&key);
                     out.push(ChannelEvent::ApprovalResolved {
                         request_id: Some(key),
                     });

@@ -985,7 +985,7 @@ skill-diff.ts              # 内置技能「本机与新版对照」diff（Skill
                              # > 会话里还没回结果的调用（已有那一行时 M▁ 直接领衔该行，状态栏不重复）/ 计划进行中一项（activeForm）/ 刚落盘的思考
                              # > CLI 自己报的现状 statusLine（程序状态旁路，只等于「在等 / 在想」的不用）> 「思考中」（一发出就写）；
                              # settleStatus 状态字最短停留 800ms、statusCaretMotion / activityCaretMotion 五态光标编舞、chatStatusParts 结构化语义片段；
-  native-ask.ts              # 原生模式 Claude 的提问表单（2026-11-26，tests/native-ask.test.ts）：AskUserQuestion 题目结构 → 终端模式同一种 ClaudeAsk 表单，表单操作 → 已选 / 最终答案（单题单选选了就交，多题多选到确认页交）
+  native-ask.ts              # 原生模式的提问表单（各家题目由后端 chat_channel/ask.rs 统一成同一结构；2026-11-26，tests/native-ask.test.ts）：AskUserQuestion 题目结构 → 终端模式同一种 ClaudeAsk 表单，表单操作 → 已选 / 最终答案（单题单选选了就交，多题多选到确认页交）
   chat-fidelity.ts           # 聊天层对十家能做到哪一步（2026-10-22，tests/chat-fidelity.test.ts，docs/archive/design/design-chat-fidelity.md）：CHAT_FIDELITY 分档
                              # 单一出处、parseVersion / verifiedVersion（本平台基线优先）/ versionTrust（比核对过的新 = newer）/
                              # baselineKey（OpenCode 2.x 比 opencode2 那份基线）；nativeModeAvailable = 能开「原生模式」的家（全十家均已接入：7 家 ACP + Claude API/网关双向 stream-json + Codex/OpenCode 无头服务；Claude 官方订阅与 agy 第三方网关回落兼容模式，
@@ -1878,6 +1878,7 @@ src-tauri/src/
   stdio_bridge.rs            # 原生模式的 stdio 桥（2026-11-26，docs/archive/design/design-chat-native-mode.md）：mesa_helper stdio-bridge -- <CLI>，连回 Mesa 的 127.0.0.1 一次性口（令牌经 MESA_BRIDGE_TOKEN），接 CLI 标准输入输出，标准错误打到终端页；不监听、不读密钥
   chat_channel/claude_native.rs # 原生模式的 Claude Code（2026-11-26，只对 API 密钥 / 中转网关连接）：prepare（桥里起 claude -p 双向 stream-json）、run（读 system / stream_event / assistant / user / control_request / result）、map_message / result_events / permission_reply / session_only（纯函数，单测）、send / cancel（interrupt）/ reply（带提问表单答案）
   chat_channel/acp.rs        # 原生模式的 ACP 客户端（2026-11-26 首家 Kimi，现覆盖 Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity 官方号 / Qwen ≥0.28.4 七家）：prepare（PTY 改起桥）、run（等桥连回、initialize 先发 v2 协商并回落 v1（negotiate，2026-11-28）/ session/new|load|resume / set_mode / 模型核对）、map_update / approval_event / pick_option / normalize_permission / idle_end_events / turn_busy（纯函数，单测；v1 / v2 消息形状与回合占用按 AcpState.protocol 分支）、send / cancel / reply
+  chat_channel/ask.rs        # 弹问与提问（2026-12-24）：各家「请用户选一项 / 填点东西」的请求（Claude elicitation、ACP elicitation/create、Grok 两个扩展方法、Codex MCP 弹问、OpenCode question）→ 同一种提问表单，答案按各家形状回；open / withdraw / cancel_all / try_reply，解析与回包是纯函数（单测样本取自实测）
   chat_channel/context_usage.rs # 对话开着时直接向 CLI 要上下文分类（2026-12-24）：Claude 控制请求、Qwen / Grok 的 ACP 扩展方法、CodeBuddy 用量帧，四个解析器都转成 ContextBreakdownDto；Grok 不推用量，回合结束后 poll_total 问一次总量（单测 context_usage/tests.rs，样本取自实测回包）
   chat_channel/codex_ws.rs   # Codex app-server 本机最小 RFC 6455 WebSocket 客户端（握手、客户端掩码编码、分片拼接与 ping/pong，不另引外部依赖；2026-12-08 自 chat_channel.rs 拆出）
   chat_channel/codex_rpc.rs  # Codex app-server 状态结构（CodexState / CodexHeadlessBoot / CodexPendingApproval）、无头建线、权限与协作模式请求及结构化审批决策解析（2026-12-08 自 chat_channel.rs 拆出）

@@ -226,7 +226,7 @@ fn retry_and_question_events_keep_truthful_waiting_state() {
     for ev in map_opencode(&json!({"type":"question.asked","properties":{"sessionID":"s","id":"q","questions":[{"question":"选择哪种？","options":[{"label":"A"},{"label":"B"}]}]}}), &mut st) { t.apply(ev, 2); }
     assert_eq!(t.snap.turn.as_ref().unwrap().status, "awaiting_approval");
     let a = t.snap.approval.as_ref().unwrap();
-    assert!(!a.replyable);
+    assert!(a.replyable && a.questions.is_some(), "题目齐全就能在聊天里答");
     assert!(a.detail.as_ref().unwrap().contains("选择哪种？"));
     for ev in map_opencode(&json!({"type":"question.replied","properties":{"sessionID":"s","requestID":"other"}}), &mut st) { t.apply(ev, 3); }
     assert!(t.snap.approval.is_some());
@@ -239,23 +239,47 @@ fn retry_and_question_events_keep_truthful_waiting_state() {
 
 #[test]
 fn codex_blocking_input_and_mcp_forms_wait_without_fabricated_approval_choices() {
-    for method in ["item/tool/requestUserInput", "mcpServer/elicitation/request"] {
+    // (方法, 能不能在聊天里答)：题目没给 id 的 requestUserInput 拼不出回包，仍去终端答；MCP 弹问照表单答
+    for (method, replyable) in [("item/tool/requestUserInput", false), ("mcpServer/elicitation/request", true)] {
         let mut st = CodexState::default();
         st.thread = Some("s".into());
         let mut t = tracker();
         let req = json!({"id":9,"method":method,"params":{"threadId":"s","itemId":"i","isBlocking":true,
-            "message":"请补充信息", "questions":[{"question":"选择哪种？"}]}});
+            "message":"请补充信息", "questions":[{"question":"选择哪种？"}],
+            "requestedSchema":{"type":"object","properties":{"name":{"type":"string"}},"required":["name"]}}});
         for ev in map_codex(&req, &mut st).0 { t.apply(ev, 1); }
         assert_eq!(t.snap.turn.as_ref().unwrap().status, "awaiting_approval");
-        assert!(!t.snap.approval.as_ref().unwrap().replyable);
+        let a = t.snap.approval.as_ref().unwrap();
+        assert_eq!(a.replyable, replyable);
+        assert!(a.choices.is_empty());
+        assert_eq!((a.questions.is_some(), st.asks.len()), (replyable, usize::from(replyable)));
         for ev in map_codex(&json!({"method":"serverRequest/resolved","params":{"threadId":"s","requestId":9}}), &mut st).0 { t.apply(ev, 2); }
-        assert!(t.snap.approval.is_none());
+        assert!(t.snap.approval.is_none() && st.asks.is_empty());
     }
     let mut st = CodexState::default();
     st.thread = Some("s".into());
     assert!(map_codex(&json!({"id":10,"method":"item/tool/requestUserInput","params":{"threadId":"s","isBlocking":false}}), &mut st).0.is_empty());
     let events = map_codex(&json!({"method":"error","params":{"threadId":"s","willRetry":true,"error":{"message":"busy"}}}), &mut st).0;
     assert!(matches!(&events[0], ChannelEvent::Retrying(message) if message.contains("busy")));
+}
+
+/// Codex 0.180.0 实录：用不用某个 MCP 工具也走弹问请求，按审批画、回包带要记多久
+#[test]
+fn codex_mcp_tool_approval_is_a_choice_card_not_a_form() {
+    let mut st = CodexState::default();
+    st.thread = Some("s".into());
+    let mut t = tracker();
+    let req = json!({"id":4,"method":"mcpServer/elicitation/request","params":{"threadId":"s","serverName":"fake","mode":"form",
+        "_meta":{"codex_approval_kind":"mcp_tool_call","persist":["session","always"],"tool_name":"ask","tool_description":"ask user","tool_params":{"q":"x"}},
+        "message":"Allow the fake MCP server to run tool \"ask\"?","requestedSchema":{"type":"object","properties":{}}}});
+    for ev in map_codex(&req, &mut st).0 { t.apply(ev, 1); }
+    let a = t.snap.approval.clone().unwrap();
+    assert_eq!((a.tool_name.as_deref(), a.replyable, a.questions.is_none()), (Some("mcp__fake__ask"), true, true));
+    assert_eq!(a.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["允许", "本会话都允许", "以后都允许", "拒绝"]);
+    let pending = st.pending.values().next().unwrap();
+    assert_eq!(codex_resolve_decision(pending, "codex:1").unwrap(), json!({"action":"accept","content":{},"_meta":{"persist":"session"}}));
+    assert_eq!(codex_resolve_decision(pending, "allow").unwrap(), json!({"action":"accept","content":{},"_meta":null}));
+    assert_eq!(codex_resolve_decision(pending, "deny").unwrap(), json!({"action":"decline"}));
 }
 
 #[test]
@@ -342,6 +366,7 @@ fn test_channel(tab: &str) -> Arc<Channel> {
         opencode: Mutex::new(OpenCodeRuntime::default()),
         acp: Mutex::new(acp::AcpState::default()),
         claude: Mutex::new(claude_native::ClaudeState::default()),
+        asks: Mutex::default(),
         sidecar_pid: Mutex::new(None),
         dir: None,
     })

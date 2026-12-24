@@ -11,7 +11,7 @@
 
 use super::context_usage;
 use super::{
-    feed, now_ms, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
+    ask, feed, now_ms, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
     LiveToolDiffDto, NativeConfigDto, Prepared, Replier,
 };
 use serde_json::{json, Value};
@@ -522,13 +522,14 @@ pub(crate) fn negotiate(requested: u64, reply: &Value) -> InitVerdict {
 fn initialize_params(version: u64) -> Value {
     let mut p = json!({
         "protocolVersion": version,
-        "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false },
+        // elicitation：不声明的话，Kimi / Qwen 的提问会改走普通审批，点「允许」等于替人选了第一项（见 ask.rs）
+        "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false, "elicitation": { "form": {} } },
         "clientInfo": { "name": "mesa", "title": "Mesa", "version": env!("CARGO_PKG_VERSION") }
     });
     if version >= 2 {
-        // v2：info 必填（name + version），capabilities 里不声明终端登录与 elicitation（Mesa 都不接）
+        // v2：info 必填（name + version），capabilities 里不声明终端登录（Mesa 不接）
         p["info"] = json!({ "name": "mesa", "version": env!("CARGO_PKG_VERSION") });
-        p["capabilities"] = json!({});
+        p["capabilities"] = json!({ "elicitation": { "form": {} } });
     }
     p
 }
@@ -1426,8 +1427,13 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                 context_usage::poll_total(ch);
             }
         }
-        // 对方的请求：只认审批，别的一律回「不支持」（初始化时也没声明文件 / 终端能力）
+        // 对方的请求：只认审批与提问，别的一律回「不支持」（初始化时也没声明文件 / 终端能力）
         (Some(m), Some(id)) => {
+            let p = msg.get("params").unwrap_or(&Value::Null);
+            if let Some(ask) = ask::from_acp(m, id, p) {
+                let call_id = p.get("toolCallId").and_then(Value::as_str).map(String::from);
+                return ask::open(ch, rpc_key(id), call_id, "elicitation", ask);
+            }
             if m != "session/request_permission" {
                 let _ = write_line(
                     writer,
@@ -1468,11 +1474,20 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                     t.always_labels.insert(key.clone(), label);
                 }
             }
-            feed(ch, vec![approval_event(&key, &params)]);
+            let choices = permission_choices(&params);
+            let mut events = vec![approval_event(&key, &params)];
+            if !choices.is_empty() {
+                events.push(ChannelEvent::ApprovalChoices { request_id: key, choices });
+            }
+            feed(ch, events);
         }
         // v2：对方撤回了一条还挂着的审批（如这一轮被取消）——按规格回 cancelled 并收掉审批卡
         (Some("$/cancel_request"), None) => {
             let Some(key) = msg.pointer("/params/requestId").map(rpc_key) else { return };
+            if ask::withdraw(ch, &key) {
+                feed(ch, vec![ChannelEvent::ApprovalResolved { request_id: Some(key) }]);
+                return;
+            }
             let Some((rid, _)) = ch.acp.lock().ok().and_then(|mut s| s.pending.remove(&key)) else { return };
             let _ = write_line(writer, &cancelled(&rid));
             feed(ch, vec![ChannelEvent::ApprovalResolved { request_id: Some(key) }]);
@@ -1896,6 +1911,31 @@ fn permission_options(params: &Value) -> Vec<(String, String)> {
         .unwrap_or_default()
 }
 
+/// 送回来的精确选项：`acp:<optionId>`
+pub(super) const CHOICE_PREFIX: &str = "acp:";
+
+/// 「允许这一次」有好几项 = 其实是让人挑一个（没声明 elicitation 的提问、「按哪种方式开工」）：
+/// 只给一个「允许」等于替人选第一项，照原样逐项列出来
+fn permission_choices(params: &Value) -> Vec<ApprovalChoiceDto> {
+    let list = params.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
+    let of = |o: &Value, k: &str| o.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    if list.iter().filter(|o| o["kind"] == "allow_once").count() < 2 {
+        return Vec::new();
+    }
+    list.iter()
+        .filter_map(|o| {
+            let kind = match o["kind"].as_str()? {
+                "allow_once" => "allow",
+                "allow_always" => "allow_always",
+                _ => "deny",
+            };
+            let id = of(o, "optionId")?;
+            let label = of(o, "name").unwrap_or_else(|| id.clone());
+            Some(ApprovalChoiceDto { id: format!("{CHOICE_PREFIX}{id}"), label, kind, ..Default::default() })
+        })
+        .collect()
+}
+
 fn is_mutating(params: &Value) -> bool {
     let call = params.get("toolCall").unwrap_or(&Value::Null);
     match call.get("kind").and_then(Value::as_str) {
@@ -2048,6 +2088,9 @@ fn is_safe_mesa_coord_command_str(raw: &str) -> bool {
 
 /// 用户点的（allow | allow_always | deny）→ 这家给的选项编号
 pub(crate) fn pick_option(options: &[(String, String)], decision: &str) -> Option<String> {
+    if let Some(exact) = decision.strip_prefix(CHOICE_PREFIX) {
+        return options.iter().find(|(id, _)| id == exact).map(|(id, _)| id.clone());
+    }
     let want: &[&str] = match decision {
         "allow" => &["allow_once", "allow_always"],
         "allow_always" => &["allow_always", "allow_once"],
@@ -2384,6 +2427,7 @@ pub(crate) fn cancel(ch: &Channel) -> Result<(), String> {
         (st.session.clone().ok_or("还没开好这段对话")?, st.protocol)
     };
     write_line(&writer, &json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": { "sessionId": sid } }))?;
+    ask::cancel_all(ch);
     // v2 改由对方用 $/cancel_request 撤回挂着的审批（迁移清单 Clients 第 14 条），客户端不再逐条回 cancelled
     if protocol >= 2 {
         return Ok(());
@@ -2406,6 +2450,22 @@ pub(crate) fn cancel(ch: &Channel) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 没声明 elicitation 的提问（旧版 Kimi / Qwen）：几个选项都是 allow_once，逐项列出来，不能只给一个「允许」
+    #[test]
+    fn several_allow_once_options_are_listed_one_by_one() {
+        let p = json!({ "options": [
+            { "optionId": "a", "name": "Red", "kind": "allow_once" }, { "optionId": "b", "name": "Green", "kind": "allow_once" },
+            { "optionId": "x", "name": "Skip", "kind": "reject_once" }] });
+        let choices = permission_choices(&p);
+        assert_eq!(choices.iter().map(|c| (c.id.as_str(), c.label.as_str(), c.kind)).collect::<Vec<_>>(),
+            [("acp:a", "Red", "allow"), ("acp:b", "Green", "allow"), ("acp:x", "Skip", "deny")]);
+        assert_eq!(pick_option(&permission_options(&p), "acp:b").as_deref(), Some("b"));
+        assert!(pick_option(&permission_options(&p), "acp:zz").is_none());
+        // 平常的审批（允许一次 / 总是 / 拒绝）不走这条，按钮照旧
+        assert!(permission_choices(&json!({ "options": [
+            { "optionId": "1", "kind": "allow_once" }, { "optionId": "2", "kind": "allow_always" }, { "optionId": "3", "kind": "reject_once" }] })).is_empty());
+    }
 
     #[test]
     fn qwen_rides_acp_with_modes_args_honest_always_and_transcript() {

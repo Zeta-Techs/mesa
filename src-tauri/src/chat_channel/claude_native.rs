@@ -16,7 +16,7 @@ use super::acp::{
     accept, extract_prompt_images, write_line, writer_of, AcpPrep, PromptImage,
 };
 use super::{
-    feed, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier,
+    ask, feed, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -456,6 +456,11 @@ fn extract_init_mcp_events(raw: &Value) -> Vec<ChannelEvent> {
     out
 }
 
+fn unsupported_request(rid: &str, subtype: &str) -> Value {
+    json!({ "type": "control_response", "response": {
+        "subtype": "error", "request_id": rid, "error": format!("Mesa 不支持这个请求: {subtype}") } })
+}
+
 fn handle(ch: &Arc<Channel>, msg: &Value) {
     match msg.get("type").and_then(Value::as_str) {
         Some("system") if msg.get("subtype").and_then(Value::as_str) == Some("init") => {
@@ -495,10 +500,22 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
         }
         Some("control_request") => {
             let req = msg.get("request").cloned().unwrap_or(Value::Null);
-            if req.get("subtype").and_then(Value::as_str) != Some("can_use_tool") {
-                return;
-            }
             let Some(rid) = msg.get("request_id").and_then(Value::as_str).map(String::from) else { return };
+            match req.get("subtype").and_then(Value::as_str) {
+                Some("can_use_tool") => {}
+                // MCP 服务要用户填点东西：不回话那个工具会一直挂着
+                Some("elicitation") => {
+                    let ask = ask::from_mcp(json!(rid), ask::Shape::Claude, &req);
+                    return ask::open(ch, rid, None, "elicitation", ask);
+                }
+                // 认不出的请求照协议回「不支持」，别让 CLI 干等
+                other => {
+                    if let Ok(writer) = writer_of(ch) {
+                        let _ = write_line(&writer, &unsupported_request(&rid, other.unwrap_or("")));
+                    }
+                    return;
+                }
+            }
             let input = req.get("input").cloned().unwrap_or(Value::Null);
             let suggestions = req.get("permission_suggestions").cloned().unwrap_or(Value::Null);
             let has_always = suggestions.as_array().is_some_and(|a| !a.is_empty());
@@ -552,6 +569,7 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
                 if let Ok(mut st) = ch.claude.lock() {
                     st.pending.remove(rid);
                 }
+                ask::withdraw(ch, rid);
                 feed(ch, vec![ChannelEvent::ApprovalResolved { request_id: Some(rid.to_string()) }]);
             }
         }
@@ -888,6 +906,7 @@ pub(crate) fn cancel(ch: &Channel) -> Result<(), String> {
         let _ = write_line(&writer, &deny);
     }
     feed(ch, stale.into_iter().map(|(k, _)| ChannelEvent::ApprovalResolved { request_id: Some(k) }).collect());
+    ask::cancel_all(ch);
     Ok(())
 }
 

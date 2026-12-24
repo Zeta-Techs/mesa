@@ -669,6 +669,18 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
   2. **Claude Code 双向 `stream-json`**（`src-tauri/src/chat_channel/claude_native.rs`）：API 密钥与网关连接默认走双向 `stream-json` 原生通道（支持流式正文/思考块、结构化工具审批与热切模型/权限档）；官方订阅与网关兼容模式按需落 PTY + `--settings` hooks；
   3. **Codex 与 OpenCode 无头服务 + 按需零重启挂 TUI**（`src-tauri/src/chat_channel.rs`）：Codex 默认只起 `codex app-server` WebSocket 服务、OpenCode（1.x / 2.x）默认只起 `opencode serve` HTTP+SSE 服务；平时零隐藏终端进程，用户点「终端」时再按需起 PTY 挂载同一会话（Codex `--remote` / OpenCode `--server`），零重启不断流。
 
+**提问与 MCP 弹问（2026-12-24，本机假网关 + 会弹问的假 MCP 逐家实测，`chat_channel/ask.rs`）**：
+
+| CLI（实测版本） | 请求 | 回包 | 不处理会怎样 |
+|---|---|---|---|
+| claude-code 2.1.357 | `control_request {subtype: elicitation, mcp_server_name, message, mode, requested_schema, property_order}` | `control_response` 里 `{action: accept\|decline\|cancel, content}` | 那个工具一直挂着（V） |
+| kimi 2.11.0、qwen 0.31.0 | 初始化声明 `clientCapabilities.elicitation.form` 后，提问工具发 ACP `elicitation/create {toolCallId, mode, message, requestedSchema}`，题目键 `q0…`，选项在 `oneOf[{const,title}]`（Qwen 把选项说明拼在 description 里） | `{action, content: {q0: const}}` | 没声明时改发 `session/request_permission`，每个选项的 kind 都是 `allow_once`（V）。Kimi 的 MCP 弹问不转给客户端 |
+| grok 1.0.116 | `_x.ai/ask_user_question {questions: [{question, options, multiSelect}]}`（声不声明都发）；MCP 弹问 `_x.ai/mcp/elicit` | 提问回 `{outcome: accepted, answers: {题目原文: [选项]}}` 或 `{outcome: cancelled}`；弹问回 `{outcome: accept\|decline\|cancel, content}`——两者用词不同，写错当没答 | 回「不支持」时工具直接报错（V） |
+| codex 0.180.0 | `mcpServer/elicitation/request {serverName, mode, message, requestedSchema, _meta}`；`_meta.codex_approval_kind = mcp_tool_call` 是工具审批，`_meta.persist` 列出能记多久 | `{action, content, _meta: {persist: session\|always}}` | 只能去终端答 |
+| opencode 1.19.6 | `question.asked {id, questions: [{question, header, options, multiple, custom}]}` | `POST /question/<id>/reply {answers: [[选项]]}`，不答 `POST /question/<id>/reject` | 只能去终端答 |
+| opencode 2.x | `form.created` | 本机没装 2.x，没测，仍只提示、去终端答 | — |
+| codebuddy 2.191.5 | ACP 模式下提问工具不可用 | — | — |
+
 ### 14.1 终端模式与结构化旁路（2026-10-20 起，PTY 共存与兼容回退链）
 
 **目标**：TUI 照常跑在 PTY 里，同时让 CLI 自己把「会话是哪个、这一轮在哪步、在等批准什么、正在写什么」用结构化事件交给 Mesa；

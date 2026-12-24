@@ -1,5 +1,6 @@
 /**
- * 原生模式结构化提问表单（Claude `AskUserQuestion` 与 Codex `item/tool/requestUserInput`，tests/native-ask.test.ts）。
+ * 原生模式结构化提问表单（Claude `AskUserQuestion`、Codex `item/tool/requestUserInput`，以及后端 chat_channel/ask.rs
+ * 统一过的各家提问与 MCP 弹问，tests/native-ask.test.ts）。
  *
  * 终端模式下提问表单是读屏认出来的（tui-ask.ts），答一题要按键；原生模式下由通道直接把题目结构给过来
  * （ApprovalDto.questions），答案经通道一次交回（Claude 按题目文本作键，Codex 按 question.id 作键）。

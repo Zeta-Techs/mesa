@@ -74,6 +74,8 @@ pub(crate) struct CodexState {
     pub(super) writable_roots: Vec<String>,
     /// 未答的服务端请求：字符串化 id → (原 id, 方法, 可选结构化决策映射)
     pub(super) pending: HashMap<String, CodexPendingApproval>,
+    /// MCP 服务弹出来、还没答的表单（ask.rs）
+    pub(super) asks: HashMap<String, ask::PendingAsk>,
     /// 我们发出的请求 id → 用途
     pub(super) calls: HashMap<i64, &'static str>,
     pub(super) next_id: i64,
@@ -743,6 +745,51 @@ pub(super) fn codex_resolve_decision(pending: &CodexPendingApproval, decision: &
             .unwrap_or_else(|| json!("decline"))),
         _ => Err(format!("不认识的选择: {decision}")),
     }
+}
+
+/// 「能不能用这个 MCP 工具」也走 `mcpServer/elicitation/request`（0.180.0 实测：`_meta.codex_approval_kind` = `mcp_tool_call`，
+/// `_meta.persist` 列出能记多久），不是让人填表：按审批画。选项里存的是整个回包
+pub(super) fn codex_mcp_tool_approval(
+    params: &Value,
+) -> Option<(String, Value, Vec<ApprovalChoiceDto>, Vec<(String, &'static str, bool, Value)>)> {
+    let meta = params.get("_meta")?;
+    if meta.get("codex_approval_kind").and_then(Value::as_str) != Some("mcp_tool_call") {
+        return None;
+    }
+    let text = |v: Option<&Value>| v.and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(String::from);
+    let server = text(params.get("serverName")).unwrap_or_default();
+    let tool = text(meta.get("tool_name")).unwrap_or_default();
+    let persist: Vec<&str> = match meta.get("persist") {
+        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect(),
+        Some(Value::String(s)) => vec![s.as_str()],
+        _ => Vec::new(),
+    };
+    let accept = |keep: Option<&str>| json!({ "action": "accept", "content": {}, "_meta": keep.map(|k| json!({ "persist": k })) });
+    let mut rows: Vec<(&'static str, bool, &str, Option<&str>, Value)> = vec![("allow", false, "允许", None, accept(None))];
+    if persist.contains(&"session") {
+        rows.push(("allow_always", false, "本会话都允许", Some("这段对话里再用这个工具不再问"), accept(Some("session"))));
+    }
+    if persist.contains(&"always") {
+        rows.push(("allow_always", true, "以后都允许", Some("写进 Codex 自己的配置，以后的对话用这个工具也不再问"), accept(Some("always"))));
+    }
+    rows.push(("deny", false, "拒绝", None, json!({ "action": "decline" })));
+    let mut choices = Vec::new();
+    let mut options = Vec::new();
+    for (i, (kind, persistent, label, title, body)) in rows.into_iter().enumerate() {
+        let id = format!("codex:{i}");
+        choices.push(ApprovalChoiceDto {
+            id: id.clone(),
+            label: label.into(),
+            kind,
+            persistent,
+            title: title.map(String::from),
+            primary: i == 0,
+            ..Default::default()
+        });
+        options.push((id, kind, persistent, body));
+    }
+    let input = meta.get("tool_params").cloned().unwrap_or(Value::Null);
+    Some((format!("mcp__{server}__{tool}"), input, choices, options))
 }
 
 /// 解析 Codex `item/tool/requestUserInput` 的题目表：要求至少有一道带非空 `id` 与 `question` 的题目，

@@ -25,6 +25,8 @@ use tauri::{AppHandle, Emitter};
 
 /// 原生模式的 ACP 客户端（Kimi 起）：没有 TUI，聊天层经桥直接说 ACP
 mod acp;
+/// 弹问与提问：各家的「请用户填点东西」统一成提问表单
+mod ask;
 /// 原生模式的 Claude Code（`claude -p` 双向 stream-json，只对 API 密钥 / 中转网关连接）
 mod claude_native;
 /// 对话开着时向 CLI 要上下文分类
@@ -2129,10 +2131,17 @@ pub(crate) fn map_opencode(ev: &Value, st: &mut OpenCodeState) -> Vec<ChannelEve
                 out.push(ChannelEvent::ErrorDetail(message.to_string()));
             }
         }
-        "question.asked" => out.push(ChannelEvent::ApprovalAsked {
-            request_id: p.get("id").and_then(Value::as_str).map(String::from),
-            call_id: None, name: Some("question".into()), input: p.clone(), replyable: false, detail: None,
-        }),
+        "question.asked" => {
+            let id = p.get("id").and_then(Value::as_str).map(String::from);
+            let asked = ask::from_questions(Value::Null, ask::Shape::OpenCode, &p["questions"]).filter(|_| id.is_some());
+            out.push(ChannelEvent::ApprovalAsked {
+                request_id: id.clone(), call_id: None, name: Some("question".into()), input: p.clone(),
+                replyable: asked.is_some(), detail: None,
+            });
+            if let (Some(request_id), Some(a)) = (id, asked) {
+                out.push(ChannelEvent::ApprovalQuestions { request_id, questions: a.questions });
+            }
+        }
         "question.replied" | "question.rejected" => {
             if let Some(id) = p.get("requestID").and_then(Value::as_str) {
                 out.push(ChannelEvent::ApprovalResolved { request_id: Some(id.into()) });
@@ -2564,6 +2573,7 @@ struct Channel {
     opencode: Mutex<OpenCodeRuntime>,
     acp: Mutex<acp::AcpState>,
     claude: Mutex<claude_native::ClaudeState>,
+    asks: Mutex<HashMap<String, ask::PendingAsk>>,
     sidecar_pid: Mutex<Option<u32>>,
     dir: Option<PathBuf>,
 }
@@ -3638,6 +3648,7 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         opencode: Mutex::new(initial_opencode_runtime),
         acp: Mutex::new(acp::AcpState::default()),
         claude: Mutex::new(claude_native::ClaudeState::default()),
+        asks: Mutex::default(),
         sidecar_pid: Mutex::new(codex.as_ref().map(|c| c.pid).or(sidecar)),
         dir,
     });
@@ -5171,10 +5182,14 @@ async fn reply_impl(
 ) -> Result<(), String> {
     let (tab_id, request_id, decision) = (tab_id.to_string(), request_id.to_string(), decision.to_string());
     let ch = channel_for_tab(&tab_id).ok_or("这个标签没有可回复的旁路")?;
+    if let Some(done) = ask::try_reply(&ch, &request_id, &decision, answers).await {
+        return done;
+    }
     let allow = matches!(decision.as_str(), "allow" | "allow_always");
     let always = decision == "allow_always";
     let is_codex_choice = decision.starts_with("codex:");
-    if !allow && decision != "deny" && !is_codex_choice {
+    let is_acp_choice = decision.starts_with(acp::CHOICE_PREFIX);
+    if !allow && decision != "deny" && !is_codex_choice && !is_acp_choice {
         return Err(format!("不认识的选择: {decision}"));
     }
     enum Plan {
@@ -5195,7 +5210,7 @@ async fn reply_impl(
             None => return Err("这一家只能在终端菜单里回答".into()),
         }
     };
-    if is_codex_choice && !matches!(plan, Plan::Codex(_)) {
+    if (is_codex_choice && !matches!(plan, Plan::Codex(_))) || (is_acp_choice && !matches!(plan, Plan::Acp)) {
         return Err(format!("不认识的选择: {decision}"));
     }
     match plan {
@@ -5289,14 +5304,14 @@ async fn reply_impl(
                 feed(&ch, vec![ChannelEvent::ApprovalResolved { request_id: Some(request_id.clone()) }]);
                 return Ok(());
             }
-            if !pending.method.ends_with("requestApproval") {
+            // MCP 工具审批的选项里存的就是整个回包，其余的只存 decision
+            let whole = pending.method == "mcpServer/elicitation/request";
+            if !whole && !pending.method.ends_with("requestApproval") {
                 return Err("这类请求请在终端里回答".into());
             }
             let resolved = codex_resolve_decision(&pending, &decision)?;
-            ws_send(
-                &stream,
-                &json!({ "jsonrpc": "2.0", "id": pending.rpc_id, "result": { "decision": resolved } }),
-            )?;
+            let result = if whole { resolved } else { json!({ "decision": resolved }) };
+            ws_send(&stream, &json!({ "jsonrpc": "2.0", "id": pending.rpc_id, "result": result }))?;
         }
     }
     // 卡片等 CLI 回「已处理」再撤；这里先标一下，免得用户连点
