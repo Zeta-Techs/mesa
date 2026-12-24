@@ -120,7 +120,7 @@ import type { AskAction } from "../tui-ask";
 import { applyNativeAsk, initialNativeAsk, nativeAskForm, parseNativeQuestions, type NativeAskState } from "../native-ask";
 import { classifierBillingNotice, classifierNoticeText, setClassifierNoticeAutoSkip } from "../cli-notices";
 import { isPlanMenu, latestPlanText, planCardChoices, planChoice, planFeedbackText, planMenuTitle } from "../plan-approval";
-import {
+import { supportsConversationRewind,
   channelContextUsage,
   channelDeliversLiveText,
   channelInfersApproval,
@@ -1751,6 +1751,7 @@ export default function ChatSurface({
   const imageMissNotice = imageGen.missedNotice((said) => setSeedInsert({ text: said, paths: [] }));
   const rewind = useCheckpointRewind({
     generating,
+    conversation: supportsConversationRewind(channel, Boolean(nativeOn)) ? { tabId: channel!.tabId, messages } : null,
     onPreviewCheckpoint,
     onRestoreCheckpoint,
     onRestoreTextToComposer: (userText) => {
@@ -2737,6 +2738,8 @@ export default function ChatSurface({
           onToggleSelectAll={rewind.toggleSelectAll}
           onRefreshPreview={rewind.refreshPreview}
           onToggleRestoreToComposer={rewind.setRestoreToComposer}
+          conversation={rewind.modalState.conversation}
+          onToggleConversation={rewind.setConversation}
           onConfirm={() => void rewind.confirmRewind()}
           onClose={rewind.closeDialog}
         />

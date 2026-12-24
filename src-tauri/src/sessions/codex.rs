@@ -100,6 +100,15 @@ pub(super) fn codex_last_request_usage(v: &Value) -> Option<TokenUsageDto> {
     })
 }
 
+/// 跳过注入的指令块和粘贴的导出历史，取真实提问作标题
+fn codex_prompt_title(v: &Value) -> Option<String> {
+    let p = v.get("payload").filter(|p| get_str(v, "type") == Some("response_item") && get_str(p, "role") == Some("user"))?;
+    let text = codex_message_text(p)?;
+    let t = text.trim();
+    let skip = t.starts_with('<') || is_injected_context_message(t) || t.starts_with("The following is the ");
+    if skip { None } else { usable_title(t) }
+}
+
 /// 返回值附带 forked_from_id（resume/fork 链的父线程 id，可能不存在），供扫描时合并链
 pub(super) fn codex_file_meta(
     path: &Path,
@@ -141,22 +150,15 @@ pub(super) fn codex_file_meta(
                 }
             }
         }
-        if title.is_none() && get_str(&v, "type") == Some("response_item") {
-            if let Some(p) = v.get("payload") {
-                if get_str(p, "role") == Some("user") {
-                    if let Some(t) = codex_message_text(p) {
-                        let t = t.trim();
-                        // 跳过注入的指令块和粘贴的导出历史，取第一条真实提问作标题
-                        if !t.starts_with('<')
-                            && !is_injected_context_message(t)
-                            && !t.starts_with("The following is the ")
-                        {
-                            title = usable_title(t);
-                        }
-                    }
-                }
-            }
+        if title.is_none() {
+            title = codex_prompt_title(&v);
         }
+    }
+    // 退回过的对话换了新文件，标题仍取最初那句；分叉出来的只在自己还没说话时借原对话的
+    if forked_from_id.is_none() || title.is_none() {
+        let first = super::body::codex_first_segment(path).and_then(|p| read_head_only(&p, 256 * 1024));
+        let asked = first.and_then(|l| l.iter().find_map(|l| codex_prompt_title(&serde_json::from_str(l).ok()?)));
+        title = asked.or(title);
     }
     // 归档懒解压路径没有尾窗：token_usage 宁缺毋滥给 None（head 里翻出来的是
     // 会话中段的旧计数，不是最终值，展示出来是错数据）

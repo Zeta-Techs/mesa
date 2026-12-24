@@ -308,6 +308,8 @@ fn head_tail_lines(bytes: &[u8], budget: usize) -> (Vec<String>, Vec<String>) {
 
 // ===== 各家会话解析：一家一个子模块（sessions/<家>.rs），父模块整体接回 =====
 
+/// 会话正文现在这条线：接上前段、剔掉撤掉的轮次
+mod body;
 mod claude;
 mod codex;
 mod gemini;
@@ -316,6 +318,7 @@ mod kimi;
 mod opencode;
 mod agy;
 
+pub(crate) use body::{hide_until_next, prompts_from, PromptRef};
 pub(crate) use claude::*;
 pub(crate) use codex::*;
 use gemini::*;
@@ -3288,7 +3291,9 @@ fn plain_conversation_page(
     before: Option<u64>,
     around: Option<u64>,
 ) -> Result<ConversationPageDto, String> {
-    let (mut file, len) = open_session_body(path)?;
+    let opened = body::open(agent, path)?;
+    let around = around.map(|at| opened.place(at));
+    let (mut file, len) = (opened.file, opened.len);
     if let Some(at) = around {
         let half = CONVERSATION_PAGE_BYTES / 2;
         let mut start = at.saturating_sub(half);
@@ -3529,7 +3534,7 @@ pub(crate) fn conversation_rest_impl(
         } else {
             find_snapshot(agent, &source).ok_or("会话文件已不存在，且没有可用快照")?
         };
-        let (mut file, len) = open_session_body(&path)?;
+        let body::Body { mut file, len, .. } = body::open(agent, &path)?;
         let win = read_jsonl_window(&mut file, 0, before.min(len))?;
         let mut messages = parse_session_lines(agent, &win.lines);
         redact_conversation(&mut messages);
@@ -3597,13 +3602,11 @@ pub(crate) fn conversation_impl_raw(agent: &str, file_path: &str) -> Vec<ChatMes
             return messages;
         }
     }
-    let bytes = read_session_bytes(&path)
-        .or_else(|| find_snapshot(&agent, &path).and_then(|p| read_session_bytes(&p)));
-    let Some(bytes) = bytes else {
-        return Vec::new();
-    };
-    let lines = to_lines(&String::from_utf8_lossy(&bytes));
-    parse_session_lines(agent, &lines)
+    let lines = body::lines(agent, &path).or_else(|| {
+        let bytes = read_session_bytes(&find_snapshot(agent, &path)?)?;
+        Some(to_lines(&String::from_utf8_lossy(&bytes)))
+    });
+    parse_session_lines(agent, &lines.unwrap_or_default())
 }
 
 // ===== 导出 Markdown =====
@@ -4981,6 +4984,8 @@ fn codex_member_files_in(roots: &[PathBuf], member_ids: &[String]) -> Vec<PathBu
             .strip_suffix(".jsonl.zst")
             .or_else(|| name.strip_suffix(".jsonl"))
             .unwrap_or(&name);
+        // 退回过的对话另有 `rollout-<时间>-<线程号>_<段号>` 的文件，按线程号认
+        let stem = stem.split_once('_').map_or(stem, |(head, _)| head);
         let hit = member_ids.iter().any(|id| {
             stem == id
                 || (stem.len() > id.len()
@@ -5016,6 +5021,11 @@ pub(crate) fn delete_session_files(
     } else if agent == "agy" {
         delete_agy_session_dir(file_path, &session_data_dirs(), permanent)?;
     } else {
+        if agent == "codex" {
+            let mut ids = chain_members.get(session_id).cloned().unwrap_or_default();
+            ids.push(session_id.to_string());
+            body::codex_fork_needs(&ids)?;
+        }
         delete_source_file_mode(file_path, permanent)?;
         if agent == "codex" || agent == "grok" || agent == "claude-code" {
             // resume/fork 链：只删代表文件会让链换个代表重新出现，成员文件一并删除

@@ -452,7 +452,7 @@ export default function ConversationView({
   /** 对话是否处于分页裁剪态（未加载最早页时检查点仅按唯一标题匹配） */
   hasOlder?: boolean;
   /** 点击用户气泡「回退到此步」：打开差异预览与确认回退弹窗 */
-  onRewindTurn?: (checkpoint: CheckpointEntry, userText: string) => void;
+  onRewindTurn?: (checkpoint: CheckpointEntry, userText: string, message: ChatMessageDto) => void;
   /** 排队气泡下那一行怎么写（聊天层按这家 CLI 的真实行为传，mid-turn-send.ts）；action 只挂在最后一条排着的气泡上 */
   queuedNote?: {
     text: string;
@@ -579,9 +579,9 @@ export default function ConversationView({
           <button
             type="button"
             className={btn}
-            onClick={() => onRewindTurn(checkpoint, text)}
+            onClick={() => onRewindTurn(checkpoint, text, m)}
             aria-label="回退到此步"
-            title="回退到此步：预览并将工作区文件恢复到发送这句之前的状态"
+            title="回退到此步：把文件恢复到发送这句之前的状态，对话也可以一起退回"
           >
             <RotateCcw size={13} strokeWidth={1.8} aria-hidden="true" />
           </button>

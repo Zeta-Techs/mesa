@@ -296,7 +296,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   去掉独立圆角框与转圈，直接复用 ConversationView 的平铺过程行、DiffView / OutputView 与 M▁ 五态单主角光标；渲染进行中/刚结束步骤、流式输出尾段、ACP 行内 diff 与子 Agent 折叠进展，已落盘普通步骤按 callId 自动让位并经共享 expandedCallIds 跨落盘继承展开态
   components/TurnDiffCard.tsx # 每轮改动摘要卡（2026-11-30）：
                              #   挂在已完成并修改过文件的助手回答下方，默认折叠成「本轮改动 · N 个文件 +X −Y」，展开支持逐文件 diff、跳转预览/改动面板以及对任意差异行写行内批注并一键带入输入框
-  components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗与状态控制器（useCheckpointRewind，2026-11-30 / R03）：
+  components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗与状态控制器（useCheckpointRewind，2026-11-30 / R03；2026-12-24 起可勾「对话一起退回」，tests/conversation-rewind-ui.test.ts）：
                              #   展示带磁盘文件指纹的 checkpoint_preview 差异文件清单（支持按文件勾选恢复子集）、绑定预览凭据提交回退并在外部编辑导致预览过期时拦截提示「重新预览最新差异」、展示回退前可恢复备份回执与部分失败明细，并可选同时把原提问放回输入框修改
   components/ImageModelMark.tsx # 聊天出图模式里出图模型的标识：vendorForModel 认得出画 VendorIcon，认不出 / 没选画 Lucide Palette（不用图片图标，
                              #   放「+」旁像附件）；胶囊、「+」菜单「画图」、消息上方「出图 · 模型」三处共用；尺寸只收 12/13/14（Tailwind 类名写死）
@@ -1908,6 +1908,7 @@ src-tauri/src/
   chat_channel/mcp_live.rs   # 这段对话里 MCP 的真实连接与重连（2026-12-24）：直接问正在跑的 CLI，五家回包转成 LiveMcpDto；不接对话内开关（命令 chat_channel_mcp_status / chat_channel_mcp_reconnect）
   chat_channel/goal.rs       # CLI 自己的目标与 Codex 代码审查（2026-12-24）：Codex thread/goal/*、Qwen goal 控制接口 → GoalDto；拦下 Codex 的 /goal、/review；停止时一并暂停（命令 chat_channel_goal）
   chat_channel/steer.rs      # ACP 家生成中插话（2026-12-24）：Kimi / Grok 扩展方法、CodeBuddy 同轮再发一次、Qwen 每步来取；没赶上的在这一轮结束后补发
+  chat_channel/rewind.rs     # 连对话一起退回到某一句（2026-12-24）：五家接口各不相同，文件一律不动；Claude 只能从最后一句往回逐句退（命令 chat_channel_rewind）
   chat_channel/context_usage.rs # 对话开着时直接向 CLI 要上下文分类（2026-12-24）：Claude 控制请求、Qwen / Grok 的 ACP 扩展方法、CodeBuddy 用量帧，四个解析器都转成 ContextBreakdownDto；Grok 不推用量，回合结束后 poll_total 问一次总量（单测 context_usage/tests.rs，样本取自实测回包）
   chat_channel/codex_ws.rs   # Codex app-server 本机最小 RFC 6455 WebSocket 客户端（握手、客户端掩码编码、分片拼接与 ping/pong，不另引外部依赖；2026-12-08 自 chat_channel.rs 拆出）
   chat_channel/codex_rpc.rs  # Codex app-server 状态结构（CodexState / CodexHeadlessBoot / CodexPendingApproval）、无头建线、权限与协作模式请求及结构化审批决策解析（2026-12-08 自 chat_channel.rs 拆出）
@@ -1953,6 +1954,7 @@ src-tauri/src/
                              #   另认 QWEN_RUNTIME_DIR / runtimeOutputDir、CURSOR_DATA_DIR；扫描、删除白名单、导入、瘦身同源，禁写 home.join(".xxx")，2026-11-01）、
                              #   各家会话文件的解析一家一个子模块 sessions/{claude,codex,gemini,qwen,kimi,codebuddy,cursor,grok,opencode,agy}.rs
                              #   （2026-11-07 拆出；子模块 use super::*，父模块 use <家>::* 接回，改某家解析只开那一个文件）、
+  sessions/body.rs           # 会话正文「现在这条线」（2026-12-24）：接上 Codex 引用的前段、剔掉 Claude / CodeBuddy / Qwen 撤掉的轮次，再交给分页与解析；也管「界面上这一句在文件里是哪条」
   sessions/claude.rs 等十份   # 各家会话格式解析，一家一份（claude.rs、codex.rs、gemini.rs、qwen.rs、opencode.rs、kimi.rs、agy.rs 留在主包，纯逻辑零 Tauri 依赖的 codebuddy.rs、cursor.rs、grok.rs 连同会话共享 DTO / JSONL 与 zstd 窗口读取 / 标题清洗 / 密钥打码原语及跨平台 dirs.rs、paths.rs、util.rs 已拆至独立 Workspace 子包 src-tauri/crates/mesa-session-parse）：
                              #   标题候选、正文与工具块、用量、时间、文件元数据；OpenCode 读 SQLite（opencode_db_candidates），agy 最大（多数据根与 brain/ 目录）
 scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_meta_cache）：sessions.rs 六张 meta 缓存表（plain/chained/claude/kimi/snapshot/kimi_snapshot）按「键＋文件指纹」整表落盘，新进程首轮扫描前 load_once 装回——指纹未变的文件一个字节不重读（实测冷扫描 3.2s→约 0.8s）。schema 演进靠 SCAN_CACHE_VER 整表作废（serde 对缺字段静默取默认值，逐行跳过拦不住，对照 usage.rs USAGE_SCHEMA_VERSION 先例；SessionMetaDTO 增删/改派生字段必须 bump）、真坏行逐行跳过自愈、app.db 打不开/写不进静默退回无落盘绝不阻塞扫描主路径；save_once 首轮扫描后落一次、out 为空不落（防把好数据清成空表）。已知局限（当日实测口径）：plain 表「每段整表替换」的既有语义使落盘只对 chained/claude/kimi 完整生效，gemini 等明文段每进程重走 seek 头窗读（亚秒级，改共享热路径不值）；opencode_db/grok_summary 不落盘（外部状态指纹、解析便宜）；消费点仅 sessions.rs 两处（首轮扫描前后）

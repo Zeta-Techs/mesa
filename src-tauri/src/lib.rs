@@ -1397,6 +1397,7 @@ pub fn run() {
             chat_channel::context_usage::chat_channel_context_usage,
             chat_channel::extras::chat_channel_stop_task,
             chat_channel::goal::chat_channel_goal,
+            chat_channel::rewind::chat_channel_rewind,
             chat_channel::session_options::chat_channel_set_option,
             chat_channel::mcp_live::chat_channel_mcp_status,
             chat_channel::mcp_live::chat_channel_mcp_reconnect,

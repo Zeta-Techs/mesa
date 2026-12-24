@@ -102,6 +102,7 @@
 - **M4 长跑托管、边算边写与 SSH 远程执行（2026-12-15 三方联合定案）**：不建「长作业中心」「SSH 控制台」或第二张签字台，`HostJob` 收口为既有 `runs` 账本的一种执行形态（`task_kind = "host_job"`），脱离 Mesa 退出存活且监工自持防休眠，独立锁放 `ccode/hostjobs/locks/`、`reconcile_stale_runs_detail` 排除 `host_job`；探针全为内置声明式只读（0 子进程、禁 `status_probe_cmd`），弹性间隔只做零 Token 规则检查，睡眠/重启后严禁自动补跑任何花 Token 的 AI 调用；执行落盘用不可变 `attempts/<seq>-<uuid>/` + 冻结脚本副本 + 三级诚实边算边写降级 + 正向登记 `ManagedScratch` 人工确认精确清理；SSH 远程执行用纯 Rust 静态配置解析 + 10 秒只读体检 + 钉死 SHA-256 的 Python 3 远端代理，结果经 R10 门与 `remote-inbox` 独立复核再进签字台；永久不做跨屏鼠标接管（推荐 Deskflow）与常驻系统剪贴板同步。
 - **对话里的 MCP 只做状态与重连（2026-12-24）**：不接各家「在对话里关掉服务」的接口（Qwen `mcp.excluded`、Grok `disabled_mcp_servers` 会落进全局配置）。
 - **停止 = 连目标一起停（2026-12-24）**：对话里有进行中的 CLI 目标时，点停止同时把目标改成暂停；要接着做由用户点「继续」。
+- **连对话退回只接不碰文件的接口（2026-12-24）**：文件一律由 Mesa 的检查点恢复（逐个勾选、过期检查、先备份）。OpenCode 1.x 的 `/revert` 会自己改文件，不接。
 
 ---
 

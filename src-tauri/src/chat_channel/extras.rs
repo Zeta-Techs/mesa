@@ -42,6 +42,13 @@ pub struct NativeExtrasDto {
     /// 生成中能不能插话（steer.rs）
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_steer: bool,
+    /// 这段对话退回过几次：前端看它变了就整份重读
+    #[serde(skip_serializing_if = "is_zero")]
+    pub rewinds: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -101,6 +108,7 @@ pub(crate) enum ExtrasPatch {
     Suggestion(Option<String>),
     Goal(Option<GoalDto>),
     CanSteer(bool),
+    Rewound,
 }
 
 impl NativeExtrasDto {
@@ -125,6 +133,10 @@ impl NativeExtrasDto {
             ExtrasPatch::Suggestion(s) => self.suggestion = s,
             ExtrasPatch::Goal(g) => self.goal = g,
             ExtrasPatch::CanSteer(on) => self.can_steer = on,
+            ExtrasPatch::Rewound => {
+                self.rewinds += 1;
+                self.suggestion = None;
+            }
             ExtrasPatch::Task(p) => self.upsert(p, now),
             ExtrasPatch::Tasks(list) => list.into_iter().for_each(|p| self.upsert(p, now)),
             ExtrasPatch::Running(list) => {

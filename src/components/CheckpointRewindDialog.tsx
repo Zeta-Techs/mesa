@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { RotateCcw, X } from "lucide-react";
 import {
@@ -10,6 +10,7 @@ import {
   type CheckpointRestoreOptions,
   type CheckpointRestoreResult,
 } from "../turn-checkpoints";
+import type { ChatMessageDto } from "../types";
 
 export interface CheckpointRewindController {
   modalState: {
@@ -23,25 +24,42 @@ export interface CheckpointRewindController {
     lastBackupId: string | null;
     restoring: boolean;
     restoreToComposer: boolean;
+    /** 对话也退回到这一句之前；done = 已经退了、文件还没恢复；null = 这家退不了 */
+    conversation: boolean | "done" | null;
   } | null;
   notice: string | null;
   clearNotice: () => void;
-  openDialog: (checkpoint: CheckpointEntry, userText: string) => void;
+  openDialog: (checkpoint: CheckpointEntry, userText: string, message?: ChatMessageDto) => void;
   refreshPreview: () => void;
   toggleSelectPath: (path: string) => void;
   toggleSelectAll: () => void;
   setRestoreToComposer: (checked: boolean) => void;
+  setConversation: (checked: boolean) => void;
   confirmRewind: () => Promise<void>;
   closeDialog: () => void;
 }
 
+/** 后面还有几句一模一样的提问：会话记录里按它认是哪一句 */
+export function laterSamePrompts(messages: readonly ChatMessageDto[], message: ChatMessageDto): number {
+  const said = (m: ChatMessageDto) => userMessageText(m).replace(/\s+/g, "");
+  const want = said(message);
+  return messages.slice(messages.indexOf(message) + 1).filter((m) => m.role === "user" && said(m) === want).length;
+}
+
+function userMessageText(m: ChatMessageDto): string {
+  return m.blocks.filter((b) => b.kind === "text").map((b) => b.text).join("\n");
+}
+
 export function useCheckpointRewind({
   generating,
+  conversation = null,
   onPreviewCheckpoint,
   onRestoreCheckpoint,
   onRestoreTextToComposer,
 }: {
   generating: boolean;
+  /** 能连对话一起退回时给（chat-channel.ts supportsConversationRewind） */
+  conversation?: { tabId: string; messages: readonly ChatMessageDto[] } | null;
   onPreviewCheckpoint?: (cp: CheckpointEntry) => Promise<CheckpointPreview>;
   onRestoreCheckpoint?: (
     cp: CheckpointEntry,
@@ -51,6 +69,8 @@ export function useCheckpointRewind({
 }): CheckpointRewindController {
   const [modalState, setModalState] = useState<CheckpointRewindController["modalState"]>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const targetRef = useRef<ChatMessageDto | null>(null);
+  const canConversation = Boolean(conversation);
 
   useEffect(() => {
     if (!notice) return;
@@ -93,7 +113,8 @@ export function useCheckpointRewind({
   );
 
   const openDialog = useCallback(
-    (checkpoint: CheckpointEntry, userText: string) => {
+    (checkpoint: CheckpointEntry, userText: string, message?: ChatMessageDto) => {
+      targetRef.current = message ?? null;
       setModalState({
         checkpoint,
         userText,
@@ -105,10 +126,11 @@ export function useCheckpointRewind({
         lastBackupId: null,
         restoring: false,
         restoreToComposer: true,
+        conversation: canConversation && message ? false : null,
       });
       loadPreviewFor(checkpoint);
     },
-    [loadPreviewFor],
+    [loadPreviewFor, canConversation],
   );
 
   const refreshPreview = useCallback(() => {
@@ -148,6 +170,10 @@ export function useCheckpointRewind({
     setModalState((cur) => (cur ? { ...cur, restoreToComposer: checked } : null));
   }, []);
 
+  const setConversation = useCallback((checked: boolean) => {
+    setModalState((cur) => (cur && typeof cur.conversation === "boolean" ? { ...cur, conversation: checked } : cur));
+  }, []);
+
   const closeDialog = useCallback(() => {
     setModalState(null);
   }, []);
@@ -157,12 +183,27 @@ export function useCheckpointRewind({
     const { checkpoint, userText, preview, selectedPaths, restoreToComposer } = modalState;
     if (!preview) return;
     const hasFileDiff = preview.files.length > 0 && selectedPaths.length > 0;
-    if (hasFileDiff && generating) return;
-    if (!hasFileDiff && !restoreToComposer) return;
+    const target = targetRef.current;
+    const back = modalState.conversation === true && conversation && target ? { ...conversation, target } : null;
+    if ((hasFileDiff || back) && generating) return;
+    if (!hasFileDiff && !restoreToComposer && !back) return;
 
     setModalState((cur) => (cur ? { ...cur, restoring: true, error: null } : null));
+    let backed = false;
     try {
       let summary = "";
+      // 先退对话：没退成就什么都不动
+      if (back) {
+        await invoke("chat_channel_rewind", {
+          tabId: back.tabId,
+          text: userMessageText(back.target),
+          messageId: back.target.id ?? null,
+          laterSame: laterSamePrompts(back.messages, back.target),
+        });
+        backed = true;
+        summary = "对话已退回到这一句之前";
+        setModalState((cur) => (cur ? { ...cur, conversation: "done" } : null));
+      }
       if (hasFileDiff) {
         const options: CheckpointRestoreOptions = {
           expectedPreview: preview,
@@ -175,7 +216,7 @@ export function useCheckpointRewind({
               checkpointId: checkpoint.id,
               options,
             });
-        summary = formatRestoreSummary(res);
+        summary = [summary, formatRestoreSummary(res)].filter(Boolean).join("；");
         if (res.failedPaths && res.failedPaths.length > 0) {
           setModalState((cur) =>
             cur
@@ -198,10 +239,16 @@ export function useCheckpointRewind({
       if (summary) setNotice(summary);
     } catch (err) {
       setModalState((cur) =>
-        cur ? { ...cur, restoring: false, error: `回退工作区文件失败：${String(err)}` } : null,
+        cur
+          ? {
+              ...cur,
+              restoring: false,
+              error: backed ? `对话已经退回，文件没有恢复：${String(err)}` : back ? String(err) : `回退工作区文件失败：${String(err)}`,
+            }
+          : null,
       );
     }
-  }, [modalState, generating, onRestoreCheckpoint, onRestoreTextToComposer]);
+  }, [modalState, generating, conversation, onRestoreCheckpoint, onRestoreTextToComposer]);
 
   return {
     modalState,
@@ -212,6 +259,7 @@ export function useCheckpointRewind({
     toggleSelectPath,
     toggleSelectAll,
     setRestoreToComposer,
+    setConversation,
     confirmRewind,
     closeDialog,
   };
@@ -220,6 +268,7 @@ export function useCheckpointRewind({
 /**
  * 聊天回合检查点回退确认弹窗（Topic 7 / P2-C / R03）：
  * 先展示将要恢复 / 找回 / 删除的文件清单（支持按文件勾选子集），再绑定预览文件指纹确认回退；
+ * 有接口的几家还能把对话一起退回（默认不勾，退掉的几轮模型不再看得到）；
  * 预览后磁盘若发生外部改动则停止覆盖并引导「重新预览最新差异」。
  */
 export default function CheckpointRewindDialog({
@@ -234,6 +283,8 @@ export default function CheckpointRewindDialog({
   restoring,
   generating,
   restoreToComposer,
+  conversation = null,
+  onToggleConversation,
   onToggleSelectPath,
   onToggleSelectAll,
   onRefreshPreview,
@@ -252,6 +303,9 @@ export default function CheckpointRewindDialog({
   restoring: boolean;
   generating: boolean;
   restoreToComposer: boolean;
+  /** done = 对话已经退回；null = 这家不能连对话一起退回 */
+  conversation?: boolean | "done" | null;
+  onToggleConversation?: (checked: boolean) => void;
   onToggleSelectPath?: (path: string) => void;
   onToggleSelectAll?: () => void;
   onRefreshPreview?: () => void;
@@ -280,12 +334,16 @@ export default function CheckpointRewindDialog({
     !restoring &&
     !error &&
     preview !== null &&
-    (!generating || noFileDiff || noSelectedFiles) &&
-    ((files.length > 0 && selectedSet.size > 0) || restoreToComposer);
+    (!generating || (conversation !== true && (noFileDiff || noSelectedFiles))) &&
+    ((files.length > 0 && selectedSet.size > 0) || restoreToComposer || conversation === true);
 
   const confirmLabel = restoring
     ? "正在回退…"
-    : (noFileDiff || noSelectedFiles) && restoreToComposer
+    : conversation === true
+      ? noFileDiff || noSelectedFiles
+        ? "确认退回对话"
+        : `确认退回对话和文件（${selectedSet.size}）`
+      : (noFileDiff || noSelectedFiles) && restoreToComposer
       ? "把这句放回输入框"
       : `确认回退文件（${selectedSet.size}）`;
 
@@ -329,12 +387,13 @@ export default function CheckpointRewindDialog({
 
         <div className="space-y-3 px-4 py-3 text-xs">
           <p className="rounded-md border border-hairline bg-inset px-2.5 py-1.5 text-l3">
-            仅恢复工作区文件，不改写各家 CLI 的原始对话记录，自动留存回退前备份，也不改动 Git 暂存区、分支或提交历史。
+            恢复文件前自动留存备份，不改动 Git 暂存区、分支或提交历史。
+            {conversation === null ? "对话记录保持不变。" : conversation === "done" ? "对话已经退回。" : "对话默认不动，需要时在下面勾选。"}
           </p>
 
-          {generating && !noFileDiff && !noSelectedFiles && (
+          {generating && (conversation === true || (!noFileDiff && !noSelectedFiles)) && (
             <p role="alert" className="rounded-md border border-warn-text/30 bg-warn px-2.5 py-1.5 text-caution-text">
-              AI 正在回复中，请先停止当前回合，再执行文件回退。
+              AI 正在回复中，请先停止当前回合，再回退。
             </p>
           )}
 
@@ -437,6 +496,22 @@ export default function CheckpointRewindDialog({
                 </div>
               ) : null}
             </>
+          )}
+
+          {typeof conversation === "boolean" && onToggleConversation && (
+            <label className="flex cursor-pointer items-start gap-2 text-xs text-l2 select-none">
+              <input
+                type="checkbox"
+                checked={conversation}
+                disabled={restoring}
+                onChange={(e) => onToggleConversation(e.target.checked)}
+                className="mt-0.5 size-3.5 rounded border-field accent-cta"
+              />
+              <span>
+                对话一起退回
+                <span className="block text-micro leading-4 text-l4">这一句和它后面的内容，AI 不再看得到；退回后不能撤销</span>
+              </span>
+            </label>
           )}
 
           <label className="flex cursor-pointer items-center gap-2 text-xs text-l2 select-none">

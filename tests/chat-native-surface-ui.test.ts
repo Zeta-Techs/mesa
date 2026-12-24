@@ -2137,7 +2137,7 @@ test("回合工作区检查点（Checkpoint / Rewind）：用户气泡回退按�
     });
     const busyDialog = env.rootEl.querySelector("[data-checkpoint-dialog='1']") as HTMLElement | null;
     assert.ok(busyDialog, "点击回退按钮应弹出差异预览确认框");
-    assert.ok(busyDialog.textContent?.includes("仅恢复工作区文件，不改写各家 CLI 的原始对话记录"));
+    assert.ok(busyDialog.textContent?.includes("对话记录保持不变"));
     assert.ok(busyDialog.textContent?.includes("先停止当前回合"));
     const busyConfirm = findButton(busyDialog, "确认回退文件")!;
     assert.equal(busyConfirm.disabled, true, "生成中不应允许直接回退工作区文件");

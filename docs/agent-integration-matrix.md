@@ -708,6 +708,17 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 
 **生成中插话（2026-12-24，本机假网关实测，`chat_channel/steer.rs`）**：Kimi 2.11.0 `_session/steering` → `outcome: injected`；Grok 1.0.116 `_x.ai/interject`；CodeBuddy 2.191.5 在这一轮里再发一次 `session/prompt`，立刻回包并入同一轮，那个回包不是一轮的结束；Qwen 0.31.0 反过来由它每走一步来取（`craft/drainMidTurnQueue`），再发 `session/prompt` 会取消这一轮（均 V）。四家都把插进去的话当用户消息写进会话文件。Gemini、Cursor、Antigravity 没有接口。
 
+**退回对话（2026-12-24，本机假网关实测退回后模型收到的历史，`chat_channel/rewind.rs`、`sessions/body.rs`）**：
+
+| CLI（实测版本） | 请求 | 会话文件里怎么体现 |
+|---|---|---|
+| claude-code 2.1.357 | `rewind_conversation {target_message_uuid}`，一次只能退最后一句，否则回 `rewound: false`、`stale_target`（V） | 不写；下一句的 `parentUuid` 指回更早处（V） |
+| codex 0.180.0 | `thread/revert {threadId, beforeTurnId}` → `thread.path`（V） | 换新文件 `rollout-<时间>-<线程号>_<段号>.jsonl`，首行 `history_base {thread_id, end_byte_offset}` 引用旧文件；`thread/fork` 同样只存引用（V） |
+| grok 1.0.116 | `_x.ai/rewind/execute {sessionId, targetPromptIndex, mode: conversation_only, force}`（V） | 改写 `chat_history.jsonl`（V） |
+| qwen 0.31.0 | `qwen/control/session/rewind {sessionId, promptId, rewindFiles: false}`（V） | 写一行 `subtype: rewind`，父节点指回更早处（V） |
+| codebuddy 2.191.5 | `_codebuddy.ai/session/rollback {sessionId, targetMessageId, files: false, reason: resend_edit}`（V） | 不写；下一句的 `parentId` 指回更早处（V） |
+| opencode 1.19.6 | `/session/{id}/revert` 会一并改回文件，不接 | — |
+
 ### 14.1 终端模式与结构化旁路（2026-10-20 起，PTY 共存与兼容回退链）
 
 **目标**：TUI 照常跑在 PTY 里，同时让 CLI 自己把「会话是哪个、这一轮在哪步、在等批准什么、正在写什么」用结构化事件交给 Mesa；

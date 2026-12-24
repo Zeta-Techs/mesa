@@ -11,6 +11,9 @@
 - Codex 可以在聊天里打 `/goal 要做到的事`，它会一轮接一轮做到完成；Qwen Code 用它自己的 `/goal`。输入框上方一直显示目标、状态和已用量，可以随时暂停、继续或清除；点停止会同时暂停目标
 - Codex 在聊天里打 `/review` 直接开始代码审查，不用切到终端
 - Kimi Code、Qwen Code、Grok Build、CodeBuddy 也能「插进这一轮」：AI 还在做的时候补一句，不打断它，下一步就能看到
+- 「回退到此步」可以连对话一起退回：退回后 AI 看不到那一句和它后面的内容，适合换个说法重来。支持 Claude Code（API 连接）、Codex、Grok Build、Qwen Code、CodeBuddy，默认只恢复文件
+- 修好 Codex 分叉出来的对话重开后看不到分叉前的内容；在 Codex 里退回过的对话，撤掉的几轮不再混在正文里
+- 删除 Codex 对话时，如果有别的对话是从它分叉出去的、还要用它的历史，会先提醒，不再直接删坏那一段
 - 修好几家 Agent 的提问在聊天里答不了：Qwen Code、Kimi Code 的提问以前只有「允许 / 拒绝」，点允许等于替你选第一项；Grok Build 的提问直接失败；现在都是能选能填的表单，OpenCode、Codex 也不用再去终端回答
 - MCP 服务要你补充信息时，聊天里直接出表单；以前 Claude Code 会一直等下去。Codex 询问能不能用某个 MCP 工具时，可以选「本会话都允许」或「以后都允许」
 - 右栏「后台任务」显示后台命令和子 Agent 的真实状态，不再刚启动就写「已完成」；每一项可以单独停止，不影响对话。支持 Claude Code、Codex、Qwen Code、Grok Build、CodeBuddy

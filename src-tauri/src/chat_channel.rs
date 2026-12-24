@@ -42,6 +42,8 @@ pub(crate) mod goal;
 /// 这段对话里 MCP 服务的真实状态与重连
 pub(crate) mod mcp_live;
 /// CLI 自己给的会话选项
+/// 连对话一起退回
+pub(crate) mod rewind;
 pub(crate) mod session_options;
 /// 生成中插话
 mod steer;

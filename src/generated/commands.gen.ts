@@ -1,7 +1,7 @@
 // 本文件由 `scripts/gen-commands.mjs` 从 `src-tauri/src/lib.rs` 自动生成，请勿手改。
 // 刷新命令：`npm run gen:contracts`（或 `node scripts/gen-commands.mjs`）。
 
-export const MESA_REGISTERED_COMMAND_COUNT = 913 as const;
+export const MESA_REGISTERED_COMMAND_COUNT = 914 as const;
 
 export type MesaCommandName =
   | "academic_mcp_login_status"
@@ -76,6 +76,7 @@ export type MesaCommandName =
   | "chat_channel_mcp_reconnect"
   | "chat_channel_mcp_status"
   | "chat_channel_reply"
+  | "chat_channel_rewind"
   | "chat_channel_send"
   | "chat_channel_set_effort"
   | "chat_channel_set_model"

@@ -144,6 +144,8 @@ export interface ChannelExtras {
   goal?: ChannelGoal;
   /** 生成中能插话（Kimi / Grok / CodeBuddy / Qwen；Claude、Codex、OpenCode 另有自己的通道，不看这项） */
   canSteer?: boolean;
+  /** 这段对话退回过几次：变了就整份重读会话记录 */
+  rewinds?: number;
 }
 
 export interface ChannelGoal {
@@ -384,6 +386,16 @@ export function interruptRoute(opts: {
     return { viaChannel: true, sessionId: snap?.sessionId ?? null };
   }
   return { viaChannel: false, sessionId: null };
+}
+
+/** 能连对话一起退回的家（后端 chat_channel/rewind.rs 同一份名单） */
+export function supportsConversationRewind(snap: ChatChannelSnapshot | null | undefined, native: boolean): boolean {
+  return (
+    native &&
+    snap?.connection === "connected" &&
+    Boolean(snap.transcriptPath) &&
+    ["claude-code", "codex", "grok", "qwen", "codebuddy"].includes(snap.agent)
+  );
 }
 
 /** Codex 的 /goal、/review：后端直接调它的接口，不是对话里的一句话，不画用户气泡，也不必拉起终端 */

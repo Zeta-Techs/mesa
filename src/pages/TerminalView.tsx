@@ -5919,6 +5919,16 @@ export const TerminalView = memo(function TerminalView({
     }
   }
 
+  /** 已接上的各页作废，下次整份重读 */
+  function resetConversationPages() {
+    olderRef.current = [];
+    latestWindowRef.current = [];
+    prevParsedRef.current = [];
+    restForRef.current = null;
+    convCursorRef.current = null;
+    setConvCursor(null);
+  }
+
   /** 会话文件锁定：登记 liveSessions（会话页「进行中」+ 反向跳转） */
   function lockLink(
     filePath: string,
@@ -5932,10 +5942,7 @@ export const TerminalView = memo(function TerminalView({
     ctx.sessionId = sessionId;
     if (localRecordsRef.current.file === "") localRecordsRef.current.file = filePath;
     if (createdAt) ctx.createdAt = createdAt;
-    olderRef.current = [];
-    latestWindowRef.current = [];
-    prevParsedRef.current = [];
-    restForRef.current = null;
+    resetConversationPages();
     // 摆着的那份正是这一份：已接齐的更早记录原样放回（不然接回那一下整段缩回最近一页、再从头接一遍）
     const carry = carryOlderRef.current;
     carryOlderRef.current = null;
@@ -5943,8 +5950,6 @@ export const TerminalView = memo(function TerminalView({
       olderRef.current = carry.older;
       restForRef.current = `${ctx.agentId}\n${filePath}`;
     }
-    convCursorRef.current = null;
-    setConvCursor(null);
     setSessionFile(filePath);
     setLinkedSessionId(sessionId);
     setLinkedSessionTitle(title);
@@ -6047,13 +6052,8 @@ export const TerminalView = memo(function TerminalView({
     // 换对象使上一会话尚未返回的读取失效；新文件没出现时也不能继续展示旧会话。
     linkCtxRef.current = { ...ctx, filePath: null, sessionId: null, hint: sessionId, createdAt: null };
     conversationRequestRef.current++;
-    olderRef.current = [];
-    latestWindowRef.current = [];
-    prevParsedRef.current = [];
-    restForRef.current = null;
+    resetConversationPages();
     carryOlderRef.current = null;
-    convCursorRef.current = null;
-    setConvCursor(null);
     setSessionFile(null);
     setLinkedSessionId(null);
     setLinkedSessionTitle(null);
@@ -6233,6 +6233,12 @@ export const TerminalView = memo(function TerminalView({
         if (ctx.filePath) relinkTo(null, rel.sessionId, snap.sessionSource);
         else linkCtxRef.current = { ...ctx, hint: rel.sessionId };
       }
+    }
+    // 对话退回了一截：撤掉的几轮要从画面上去掉（Codex 会换一个新的记录文件）
+    if (ctx?.filePath && prev && (snap.extras?.rewinds ?? 0) > (prev.extras?.rewinds ?? 0)) {
+      resetConversationPages();
+      if (snap.transcriptPath) retargetLinkFile(snap.transcriptPath);
+      void fetchConversation(true);
     }
     // 回合状态 → 标签注意力（working / confirm / done）
     const att = channelAttention(snap);
@@ -6494,12 +6500,7 @@ export const TerminalView = memo(function TerminalView({
       keepPreviewConvRef.current && previewSrcRef.current && olderRef.current.length > 0
         ? { filePath: previewSrcRef.current.filePath, older: olderRef.current }
         : null;
-    olderRef.current = [];
-    latestWindowRef.current = [];
-    prevParsedRef.current = [];
-    restForRef.current = null;
-    convCursorRef.current = null;
-    setConvCursor(null);
+    resetConversationPages();
     setLoadingOlder(false);
     setSessionFile(null);
     setLinkedSessionId(null);
