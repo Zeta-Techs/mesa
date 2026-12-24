@@ -139,6 +139,10 @@ export interface AppSettings {
   notificationsEnabled: boolean;
   /** 一轮做完时要不要发系统通知（notify.ts），缺省 off */
   turnDoneNotify?: TurnDoneNotify;
+  /** 有 Agent 在跑时不让电脑空闲睡眠（sleep_guard.rs），缺省 true */
+  keepAwake?: boolean;
+  /** 用电池时也保持唤醒，缺省 true */
+  keepAwakeOnBattery?: boolean;
   /** 会话自动命名（默认开）：聊完起名 + 打开对话页补名去重；关 = 全停，手改标题不受影响 */
   autoTitleSessions?: boolean;
   /** 关主窗口时留在后台（默认开；Mac 藏窗口、Windows 收进托盘）；false = 关窗口即退出。见 window_close.rs */

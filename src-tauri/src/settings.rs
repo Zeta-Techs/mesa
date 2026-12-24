@@ -339,6 +339,10 @@ pub struct AppSettingsDto {
     pub chat_width: Option<String>,
     /// 一轮做完时要不要发系统通知（KNOWN_TURN_DONE_NOTIFY），缺省 off
     pub turn_done_notify: Option<String>,
+    /// 有 Agent 在跑时不让电脑空闲睡眠（sleep_guard.rs），缺省 true
+    pub keep_awake: Option<bool>,
+    /// 用电池时也保持唤醒，缺省 true
+    pub keep_awake_on_battery: Option<bool>,
     /// 聊天输入框的发送键（KNOWN_SEND_KEYS），缺省 enter
     pub chat_send_key: Option<String>,
     /// 听写词典原文：每行一个词，`词 = 听错的写法、…`；识别后由前端改写
@@ -1122,6 +1126,8 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         chat_scrollbar: Some(known_or(s.chat_scrollbar, &KNOWN_CHAT_SCROLLBARS, "auto")),
         chat_width: Some(known_or(s.chat_width, &KNOWN_CHAT_WIDTHS, "auto")),
         turn_done_notify: Some(known_or(s.turn_done_notify, &KNOWN_TURN_DONE_NOTIFY, "off")),
+        keep_awake: Some(s.keep_awake.unwrap_or(true)),
+        keep_awake_on_battery: Some(s.keep_awake_on_battery.unwrap_or(true)),
         chat_send_key: Some(known_or(s.chat_send_key, &KNOWN_SEND_KEYS, "enter")),
         dictation_terms: Some(
             s.dictation_terms
@@ -1379,6 +1385,12 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     }
     if patch.turn_done_notify.is_some() {
         cur.turn_done_notify = patch.turn_done_notify;
+    }
+    if patch.keep_awake.is_some() {
+        cur.keep_awake = patch.keep_awake;
+    }
+    if patch.keep_awake_on_battery.is_some() {
+        cur.keep_awake_on_battery = patch.keep_awake_on_battery;
     }
     if patch.chat_send_key.is_some() {
         cur.chat_send_key = patch.chat_send_key;
@@ -1991,6 +2003,7 @@ pub async fn update_settings(
     let pet_changed = patch.desk_pet_enabled.is_some() || patch.desk_pet_size.is_some() || patch.desk_pet_say.is_some()
         || patch.desk_pet_motion.is_some() || patch.buddy_style.is_some() || patch.motion.is_some();
     let proxy_changed = patch.outbound_proxy.is_some() || patch.outbound_no_proxy.is_some();
+    let awake_changed = patch.keep_awake.is_some() || patch.keep_awake_on_battery.is_some();
     let out = {
         // 与 profiles 共用同一把读-改-写锁，防并发 patch 互相覆盖；
         // 本函数持锁期间不再获取其他锁，与全局写入（GLOBAL_CONFIG_MUTEX 内不调 profiles）锁序一致
@@ -2032,6 +2045,11 @@ pub async fn update_settings(
     }
     if proxy_changed {
         crate::route_check::invalidate_cache();
+    }
+    // 正在跑的任务当场按新设置放开或重新拦住睡眠；要起 / 收子进程，不占调用线程
+    if awake_changed {
+        let policy = crate::sleep_guard::AwakePolicy::from_settings(&out);
+        tauri::async_runtime::spawn_blocking(move || crate::sleep_guard::set_policy(policy));
     }
     Ok(out)
 }
@@ -2352,20 +2370,23 @@ mod tests {
     }
 
     #[test]
-    fn turn_done_notify_defaults_off_and_validates() {
+    fn notify_and_awake_settings_default_validate_and_merge() {
         let full = with_defaults(AppSettingsDto::default());
         assert_eq!(full.turn_done_notify.as_deref(), Some("off"));
+        assert_eq!((full.keep_awake, full.keep_awake_on_battery), (Some(true), Some(true)), "沿用原来的行为");
 
         let mut cur = AppSettingsDto::default();
         merge(
             &mut cur,
             AppSettingsDto {
                 turn_done_notify: Some("always".into()),
+                keep_awake_on_battery: Some(false),
                 ..Default::default()
             },
         );
         let full = with_defaults(cur);
         assert_eq!(full.turn_done_notify.as_deref(), Some("always"));
+        assert_eq!((full.keep_awake, full.keep_awake_on_battery), (Some(true), Some(false)));
         let unknown = AppSettingsDto { turn_done_notify: Some("loud".into()), ..Default::default() };
         assert_eq!(with_defaults(unknown).turn_done_notify.as_deref(), Some("off"));
     }

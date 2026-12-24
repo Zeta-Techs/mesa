@@ -27,19 +27,27 @@ export function useRunActivity(): RunActivitySummary {
 export function useSleepGuardSync(): void {
   const running = useRunActivity().running;
   const setActive = useAppStore((s) => s.setSleepGuardActive);
+  const keepAwake = useAppStore((s) => s.settings?.keepAwake ?? true);
+  const onBattery = useAppStore((s) => s.settings?.keepAwakeOnBattery ?? true);
+  // 只在插电时保持：拔插电源后生效态会变，后端每分钟看一次，这里跟着问，免得芯片写着防睡眠其实已放开
+  const powerMatters = keepAwake && !onBattery && running > 0;
   useEffect(() => {
     let cancelled = false;
-    invoke<boolean>("sleep_guard_set_interactive", { activeRuns: running })
-      .then((active) => {
-        if (!cancelled) setActive(Boolean(active));
-      })
-      .catch(() => {
-        if (!cancelled) setActive(false);
-      });
+    const sync = () =>
+      invoke<boolean>("sleep_guard_set_interactive", { activeRuns: running })
+        .then((active) => {
+          if (!cancelled) setActive(Boolean(active));
+        })
+        .catch(() => {
+          if (!cancelled) setActive(false);
+        });
+    void sync();
+    const timer = powerMatters ? window.setInterval(() => void sync(), 60_000) : undefined;
     return () => {
       cancelled = true;
+      window.clearInterval(timer);
     };
-  }, [running, setActive]);
+  }, [running, setActive, keepAwake, powerMatters]);
   useEffect(
     () => () => {
       void invoke("sleep_guard_set_interactive", { activeRuns: 0 }).catch(() => {});

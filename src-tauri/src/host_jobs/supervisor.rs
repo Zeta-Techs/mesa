@@ -42,6 +42,14 @@ pub fn parse_cli_arg() -> Option<String> {
     None
 }
 
+/// 多久按设置与电源重算一次要不要拦睡眠
+const AWAKE_RECHECK: Duration = Duration::from_secs(60);
+
+/// 单元测试里不读本机设置
+fn awake_wanted() -> bool {
+    cfg!(test) || crate::sleep_guard::AwakePolicy::current().allows_now()
+}
+
 /// 监工自持防睡眠守卫（脱离 Mesa 主进程：退出 Mesa 不掉防休眠；监工退出自动释放）
 pub(crate) struct SupervisorSleepGuard {
     #[cfg(target_os = "macos")]
@@ -332,8 +340,8 @@ pub(crate) fn run_supervisor_in_dirs(
         return Err(receipt.reason);
     };
 
-    // 2. 监工自持防休眠（直到监工退出才释放）
-    let sleep_guard = SupervisorSleepGuard::acquire();
+    // 2. 监工自持防休眠（直到监工退出才释放）；用户关了「运行时保持唤醒」就不拦，随心跳按最新设置与电源重算
+    let mut sleep_guard = awake_wanted().then(SupervisorSleepGuard::acquire);
 
     let sup_pid = std::process::id();
     let sup_id = query_native_process_identity(sup_pid).unwrap_or(NativeProcessIdentity {
@@ -384,7 +392,7 @@ pub(crate) fn run_supervisor_in_dirs(
         workload_exe: workload_id.as_ref().map(|w| w.exe_path.clone()),
         descendant_pids: Vec::new(),
         heartbeat_epoch_ms: chrono::Utc::now().timestamp_millis(),
-        sleep_guard_active: sleep_guard.is_active(),
+        sleep_guard_active: sleep_guard.as_ref().is_some_and(SupervisorSleepGuard::is_active),
     };
     let identity_path = attempt_dir.join("identity.json");
     let _ = write_json_atomic(&identity_path, &identity);
@@ -411,6 +419,7 @@ pub(crate) fn run_supervisor_in_dirs(
     let mut watchdog = AdaptiveWatchdog::new();
     let mut last_probe: Option<Instant> = None;
     let mut last_hb = Instant::now();
+    let mut last_awake_check = Instant::now();
     let mut last_watchdog = Instant::now();
     let mut last_wall_epoch = chrono::Utc::now().timestamp();
     let stop_grace = Duration::from_millis(spec.stop_grace_ms.unwrap_or(DEFAULT_STOP_GRACE_MS));
@@ -535,6 +544,13 @@ pub(crate) fn run_supervisor_in_dirs(
         if last_hb.elapsed() >= Duration::from_millis(HEARTBEAT_INTERVAL_MS) {
             identity.heartbeat_epoch_ms = chrono::Utc::now().timestamp_millis();
             identity.descendant_pids = tracked_descendants.keys().copied().collect();
+            if last_awake_check.elapsed() >= AWAKE_RECHECK {
+                last_awake_check = Instant::now();
+                if awake_wanted() != sleep_guard.is_some() {
+                    sleep_guard = sleep_guard.is_none().then(SupervisorSleepGuard::acquire);
+                }
+                identity.sleep_guard_active = sleep_guard.as_ref().is_some_and(SupervisorSleepGuard::is_active);
+            }
             let _ = write_json_atomic(&identity_path, &identity);
             last_hb = Instant::now();
         }

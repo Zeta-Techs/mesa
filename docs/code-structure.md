@@ -19,7 +19,7 @@ components/SettingsHotkeysAndRuntime.tsx # 设置页快捷键与运行时管理�
 components/SettingsStatsBudgetSection.tsx # 设置页「用量与预算」分区与持久编辑状态控制器（useSettingsStatsBudget / SettingsStatsBudgetSection，自 SettingsPage.tsx 拆出）：汇率、每日花费安全上限启用开关与金额分离校验（防非法/空值误解除上限、回车失焦合并单次保存）以及自定义定价表格按请求代次与编辑版本锁防异步覆盖
 components/SettingsInputRows.tsx # 设置里的输入行（2026-12-24）：发送键（SendKeyRow，聊天分区）、听写词典（DictationTermsRow，通用分区，失焦保存）
 components/SettingsReadingRows.tsx # 设置 → 聊天里的阅读行（2026-12-24）：正文宽度、代码字体与字号（ReadingLayoutRows）、默认显示的过程（ChatProcessRow）
-components/SettingsSystemRows.tsx # 设置 → 通用里的系统类行（2026-12-24）：一轮做完时提醒
+components/SettingsSystemRows.tsx # 设置 → 通用里的系统类行（2026-12-24）：登录时启动（状态从系统现查，不存 Mesa 设置）、一轮做完时提醒、运行时保持唤醒与用电池时也保持
 components/SettingsThemeSection.tsx # 设置 → 外观「主题与配色」（2026-12-24 自 SettingsPage.tsx 拆出）：内置十四套深浅两排、跟随开关、「我的配色」色卡增删改名、调色条、复制 / 导入配色
 components/SettingsStorageSection.tsx # 设置页「数据与存储」本机占用、可再生缓存清理与研究历史分项管理区块（自 SettingsPage.tsx 拆出，R30）：默认一键清缓存仅选 tmp 且保护未发草稿附件，独立列出侧聊/回退点/固定会话备份的项目、日期、用途与回收站恢复路径，占用或扫描不完整时如实反馈
 pages/TerminalPage.tsx     # 运行页：标签（Tab）管理、页面级布局、跨标签的请求与持久化；一个标签的内容交给 TerminalView；对外的 TabStatus 等类型从 TerminalView 转出（老导入路径不变）
@@ -2571,7 +2571,9 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   reviewer/submission/revision_edits.rs # 将历史阻塞意见锚定在原稿位置，对照新版定位并核对同版独立证据席及作者裁决
   reviewer/submission/tests.rs # 综述定稿的同版评审、换版定位、作者裁决、原件缺失与语气回归
   experts.rs                 # 项目顾问与流程外专家管理（P4 §17.6–17.7 & 附录 A）：`.ccode/experts/<id>.md` 读写、内置目录按项目类型给（科研 8 位 / 编程代码审查、安全审查 / 办公文稿把关、数据核对，`builtin_catalog_for`）、添加撞标识拒收（`replace` 才覆盖）、移除时清掉 `expert:<id>` 绑定、导入 `.claude/agents/*.md` / `.codex/agents/*.toml` 自动剥除 model/tools/sandbox/hooks 并明示、顾问强锁只读 `discuss`、每项目上限 6 位与密钥拦截、流程外专家单路任务状态落盘；暴露 8 个 async Tauri 命令
-  sleep_guard.rs             # 全应用引用计数防睡眠守卫（P1a K2）：统一管理后台定时/无头租约（SleepLease，供 scheduler::AwakeGuard 复用）与前台运行会话计数（sleep_guard_set_interactive）；macOS 单例 caffeinate -i -w <pid>，Windows 专用后台守护线程持 SetThreadExecutionState；单测跳过真实 OS 调用
+  login_start.rs             # 登录时启动（2026-12-24）：只写 / 只删系统登录启动项里 Mesa 自己这一条（Windows Run 键、macOS LaunchAgent 用 open 打开应用包、Linux autostart）；
+                             #   真实状态在系统里，不进 settings.json；开发版身份不登记。Windows 的值名与安装包产品名同为 Mesa，卸载时由安装包清掉
+  sleep_guard.rs             # 全应用引用计数防睡眠守卫（P1a K2；2026-12-24 起受 AwakePolicy 管：总开关、只在插电时，后者有任务在跑期间每分钟看一次电源）：统一管理后台定时/无头租约（SleepLease，供 scheduler::AwakeGuard 复用）与前台运行会话计数（sleep_guard_set_interactive）；macOS 单例 caffeinate -i -w <pid>，Windows 专用后台守护线程持 SetThreadExecutionState；单测跳过真实 OS 调用
   consult.rs                 # 历史研讨记录读取与追问回放（2026-11-11；2026-12-16 T19d 退役新研讨创建命令 consult_create / consult_cost_stats，新发起统一并入 desk_broker/review.rs 独立会审）：记录 .ccode/consults/<id>.jsonl（meta / msg / title 行，同 id 消息后写覆盖、人改的标题不被自动覆盖）；回答尾段解析（结论 / 依据 / 没把握的）、依据路径核对（ok / missing / unseen）、@ 解析、[PASS]、提示词；保留 consult_list / consult_read / consult_send / consult_stop / consult_retry / consult_rename / consult_delete / consult_existing_files / consult_attach_session / consult_record_adoption 供「协作 → 历史研讨记录」、对话管理页及研究档案采纳记录只读回看与清理
                              # 都在配置目录 project-assistant/<项目路径哈希>/，不写项目；
                              # 带 inspect 时走 ai::ai_inspect_readonly（项目根进程级只读：Claude Code / Codex / Kimi Code / Grok Build）；带 images（粘贴目录里的图、≤4）也走这条：

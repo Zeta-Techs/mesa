@@ -128,6 +128,7 @@ mod unified_delivery;
 mod experts;
 mod reviewer;
 mod sleep_guard;
+mod login_start;
 mod stdio_bridge;
 mod image_gen;
 mod image_gen_chat;
@@ -1216,6 +1217,8 @@ pub fn run() {
             experts::experts_import_file,
             experts::specialist_task_resolve,
             sleep_guard::sleep_guard_set_interactive,
+            login_start::login_start_status,
+            login_start::login_start_set,
             consult::consult_read,
             consult::consult_list,
             consult::consult_send,
