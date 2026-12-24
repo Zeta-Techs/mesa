@@ -21,6 +21,8 @@ import {
   type CustomThemeSeeds,
 } from "./custom-theme";
 import type { MotionPref } from "./motion-pref";
+import type { ChatWidth } from "./chat-style";
+import type { ChatProcessLevel } from "./chat-process";
 import {
   cycleBrandState,
   enterChromeHidden,
@@ -213,6 +215,14 @@ export interface AppSettings {
   highContrast?: boolean;
   /** 减少动态效果（motion-pref.ts）：system 跟随系统（缺省）/ reduce 减少 / full 完整 */
   motion?: MotionPref;
+  /** 对话正文宽度（chat-style.ts CHAT_WIDTHS），缺省 auto */
+  chatWidth?: ChatWidth;
+  /** 默认显示多少过程（chat-process.ts），缺省 compact = 做完后收成一行 */
+  chatProcess?: ChatProcessLevel;
+  /** 代码字体（code-font.ts）：空 = 各处原样；"terminal" = 和终端一样；其余是字体族名 */
+  codeFontFamily?: string;
+  /** 代码字号（像素），0 = 自动 */
+  codeFontSize?: number;
   /** 「停用」的 profile id（字段名沿用旧称）：软停用 = 不被自动路径挑中，手动指定仍可用 */
   hiddenProfiles?: string[];
   /** 「设为全局」追踪：agent id → 上次由 Mesa 写入该 Agent 全局配置的 profile id

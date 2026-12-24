@@ -3871,7 +3871,7 @@ select:focus-visible {
   background: transparent;
   border: none;
   padding: 0;
-  font-size: 0.85em;
+  font-size: var(--ccode-code-fs, 0.85em); /* 变量由 code-font.ts 写，没调过不存在 */
   line-height: 1.55;
   color: inherit;
 }
@@ -4144,7 +4144,7 @@ select:focus-visible {
   );
 }
 .ccode-chat-code {
-  font-size: calc(var(--ccode-chat-fs, var(--chat-base)) * 0.86);
+  font-size: var(--ccode-code-fs, calc(var(--ccode-chat-fs, var(--chat-base)) * 0.86));
   line-height: 1.6;
 }
 /* 过程里的中途说明（回答之前「我先看看…」那些话）：降一级字色与字号，回答才是这一轮最醒目的字。
@@ -4185,7 +4185,7 @@ select:focus-visible {
 .ccode-outline-rail {
   margin-left: clamp(
     -5px,
-    calc((100cqi - var(--ccode-chat-fs, var(--chat-base)) * 52 - 1rem) / 2 - 26px),
+    calc((100cqi - var(--ccode-chat-col, calc(var(--ccode-chat-fs, var(--chat-base)) * 52 + 1rem))) / 2 - 26px),
     7px
   );
 }
@@ -4193,12 +4193,16 @@ select:focus-visible {
    常规窗口、分屏或开侧栏时守住字号 × 52 + 1rem（Mac 默认 768px、约 52 汉字）；
    对话区超过约 1600px 时按容器宽 48% 平滑舒展，封顶字号 × 68 + 1rem（Mac 默认 1000px、约 68 汉字，
    大屏全屏占比约 40%–43%），换大字号栏跟着变宽。对话流、输入框、底部状态栏、项目群、私聊、研讨与回放共用。
+   设置里选了固定宽度（窄 / 中 / 宽）时用 --ccode-chat-col（chat-style.ts chatColumnWidth），自动档没有这个变量。
    对话流不再在栏内另加内边距（2026-10-25）：正文左缘＝输入框左缘、气泡右缘＝输入框右缘；+1rem 给输入框 ＋ 与发送块留位 */
 .ccode-chat-column {
-  max-width: clamp(
-    calc(var(--ccode-chat-fs, var(--chat-base)) * 52 + 1rem),
-    48cqi,
-    calc(var(--ccode-chat-fs, var(--chat-base)) * 68 + 1rem)
+  max-width: var(
+    --ccode-chat-col,
+    clamp(
+      calc(var(--ccode-chat-fs, var(--chat-base)) * 52 + 1rem),
+      48cqi,
+      calc(var(--ccode-chat-fs, var(--chat-base)) * 68 + 1rem)
+    )
   );
 }
 /* 还没开聊时输入框是 45rem：上方卡片跟它同宽，左右边才对得齐（2026-12-23） */

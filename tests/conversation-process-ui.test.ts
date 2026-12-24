@@ -92,6 +92,7 @@ async function mount() {
     button,
     click,
     store: useAppStore,
+    act,
     close: async () => {
       await act(async () => root.unmount());
       dom.window.close();
@@ -183,6 +184,56 @@ test("点一行看细节：编辑画差异、能跳到改动面板；命令给�
     assert.match(ui.el.textContent ?? "", /\$ npm test# pass 12/);
     await ui.click("思考");
     assert.match(ui.el.textContent ?? "", /Let me look at the card first\./);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("默认显示的过程：显示思考列出每步并露出思考正文；全部展开连命令输出和差异一起露出；人收起的不再弹开", async () => {
+  const ui = await mount();
+  try {
+    ui.store.setState({ settings: { chatProcess: "thinking" } });
+    await ui.render({ messages: MESSAGES, cwd: CWD });
+    assert.equal(ui.button("已工作").getAttribute("aria-expanded"), "true");
+    let text = ui.el.textContent ?? "";
+    assert.match(text, /Let me look at the card first\./);
+    assert.match(text, /运行跑前端测试npm test/);
+    assert.doesNotMatch(text, /# pass 12/, "命令输出仍要点开");
+
+    await ui.click("思考");
+    // 收起有 200ms 动画、正文还在 DOM 里，按展开状态判断
+    assert.equal(ui.button("思考").getAttribute("aria-expanded"), "false", "点一下就收起");
+
+    await ui.act(async () => ui.store.setState({ settings: { chatProcess: "full" } }));
+    text = ui.el.textContent ?? "";
+    assert.match(text, /\$ npm test# pass 12/);
+    assert.match(text, /已在流程清单，还没加入积累/);
+    assert.equal(ui.button("思考").getAttribute("aria-expanded"), "false", "换档不翻开自己收起过的");
+
+    await ui.click("已工作");
+    assert.equal(ui.button("已工作").getAttribute("aria-expanded"), "false");
+  } finally {
+    await ui.close();
+  }
+});
+
+test("全部展开：读文件、搜索仍只列出查了哪些，不把内容铺出来", async () => {
+  const ui = await mount();
+  try {
+    ui.store.setState({ settings: { chatProcess: "full" } });
+    const read = (name: string, s: number) =>
+      m("assistant", [
+        block("tool_use", JSON.stringify({ file_path: `${CWD}/${name}` }), "Read"),
+        block("tool_result", `内容-${name}`),
+      ], s);
+    await ui.render({
+      messages: [m("user", [block("text", "看看")], 0), read("a.ts", 1), read("b.ts", 2), m("assistant", [block("text", "看完了。")], 5)],
+      cwd: CWD,
+    });
+    const text = ui.el.textContent ?? "";
+    assert.match(text, /a\.ts/);
+    assert.match(text, /b\.ts/);
+    assert.doesNotMatch(text, /内容-a\.ts/);
   } finally {
     await ui.close();
   }

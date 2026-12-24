@@ -3,6 +3,7 @@ import * as monaco from "monaco-editor";
 import editorWorker from "monaco-editor/editor/editor.worker.js?worker";
 import { MONACO_THEME, monacoThemeData } from "../themes";
 import { readEditorFont } from "../editor-font";
+import { followCodeFont } from "../code-font";
 import { foldUnchanged, lineDiff } from "../tool-activity";
 import { pairIntraline } from "../diff-intraline";
 
@@ -48,12 +49,13 @@ export default function TextVersionCompare({ before, after }: { before: string; 
     });
     editor.setModel({ original, modified });
     editorRef.current = editor;
+    const unfollowFont = followCodeFont(editor, () => monaco.editor.remeasureFonts());
     const observer = new ResizeObserver(() => editor.updateOptions({ renderSideBySide: host.clientWidth >= 640 }));
     observer.observe(host);
     const themeObserver = new MutationObserver(syncTheme);
     themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "style"] });
     return () => {
-      observer.disconnect(); themeObserver.disconnect(); editor.dispose(); original.dispose(); modified.dispose(); editorRef.current = null;
+      observer.disconnect(); themeObserver.disconnect(); unfollowFont(); editor.dispose(); original.dispose(); modified.dispose(); editorRef.current = null;
     };
   }, [before, after, mode]);
   useEffect(() => editorRef.current?.updateOptions({ hideUnchangedRegions: { enabled: onlyChanges } }), [onlyChanges, before, after, mode]);

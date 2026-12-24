@@ -17,6 +17,7 @@ pages/SettingsPage.tsx     # 设置页：左导航＋分区内容，SETTING_NAV 
 components/SettingsPrimitives.tsx # 设置页通用排版积木与独立外观子块（2026-12-08 自 SettingsPage.tsx 拆出）：SubHeading / Card / CardRow / Row / RowGroup / groupRows 版式原子，ColorChip / ThemeTile / TerminalPreview / AppIconPicker 外观预览件，DepStatusLine 依赖体检单行与 NoticesOverlay 开源许可浮层，TopbarQuickActionsSettingsCard 顶栏快捷操作排序与开关卡
 components/SettingsHotkeysAndRuntime.tsx # 设置页快捷键与运行时管理子块（2026-12-08 自 SettingsPage.tsx 拆出）：HotkeyCapture / HotkeysSection 窗口级互斥快捷键录制与冲突校验、TerminalShellRow 本机可用 Shell 选择、UninstallRow 二次输原名确认卸载、CustomRuntimeBlock 自定义 Runtime 增删改表单
 components/SettingsStatsBudgetSection.tsx # 设置页「用量与预算」分区与持久编辑状态控制器（useSettingsStatsBudget / SettingsStatsBudgetSection，自 SettingsPage.tsx 拆出）：汇率、每日花费安全上限启用开关与金额分离校验（防非法/空值误解除上限、回车失焦合并单次保存）以及自定义定价表格按请求代次与编辑版本锁防异步覆盖
+components/SettingsReadingRows.tsx # 设置 → 聊天里的阅读行（2026-12-24）：正文宽度、代码字体与字号（ReadingLayoutRows）、默认显示的过程（ChatProcessRow）
 components/SettingsThemeSection.tsx # 设置 → 外观「主题与配色」（2026-12-24 自 SettingsPage.tsx 拆出）：内置十四套深浅两排、跟随开关、「我的配色」色卡增删改名、调色条、复制 / 导入配色
 components/SettingsStorageSection.tsx # 设置页「数据与存储」本机占用、可再生缓存清理与研究历史分项管理区块（自 SettingsPage.tsx 拆出，R30）：默认一键清缓存仅选 tmp 且保护未发草稿附件，独立列出侧聊/回退点/固定会话备份的项目、日期、用途与回收站恢复路径，占用或扫描不完整时如实反馈
 pages/TerminalPage.tsx     # 运行页：标签（Tab）管理、页面级布局、跨标签的请求与持久化；一个标签的内容交给 TerminalView；对外的 TabStatus 等类型从 TerminalView 转出（老导入路径不变）
@@ -855,6 +856,11 @@ components/ReviewEntryStart.tsx # 主对话引导卡的综述任务书预填与�
   html-preview.ts            # html 沙箱预览：stylesheet / 本地脚本内联、本地图、补文档骨架
 document-html.ts           # DOMPurify 文档清洗：sanitizeDocumentHtml（md 阅读版式/聊天 Markdown/docx/幻灯/笔记本/更新说明/许可浮层等渲染共用——白名单标签，链接只放行本地与 http(s)/mailto/tel，class 只留 md-* 有限集防文档借 fixed/inset/z-index 盖工作台，checkbox 一律禁用）（html 文件预览 2026-11-20 起不再消毒，隔离见 html_preview.rs）；本地路径只决定能否读文件、不决定其中 HTML 可信（tests/document-html.test.ts）
   md-find.ts                 # md 阅读态页内查找：按块拼文字找、跨行内元素逐节点包 mark、清除复原；跳过 .md-cite（tests/md-find.test.ts）
+  code-font.ts               # 代码字体与字号（2026-12-24）：代码块、工具输出、改动差异、文件预览共用；字体写根元素内联 --font-mono、字号写 --ccode-code-fs，
+                             #   没调过两个都不写；编辑器经 followCodeFont 跟随。终端不跟（terminal-font.ts 见到内联值就用自己的回退链）；
+                             #   字号档与 settings.rs KNOWN_CODE_FONT_SIZES 镜像（tests/code-font.test.ts）
+  chat-process.ts            # 「默认显示的过程」三档（收起 / 显示思考 / 全部展开）与展开状态：人点开、点收起过的各记一份，其余按默认；
+                             #   ConversationView 与 LiveTurnTimeline 共用，档位与 settings.rs KNOWN_CHAT_PROCESS 镜像（tests/chat-process.test.ts）
   editor-font.ts             # 文件预览编辑器字号（本机存储 + CustomEvent 广播，10–22 一档一像素）（tests/editor-font.test.ts）
   md-render.ts               # 文档版 md 渲染：splitMdFrontmatter 拆 YAML 头（画成 MdFrontmatterCard）、脚注扩展只在 withDocMode 内生效，
                              # renderMarkdownDocument / lexMarkdownDocument 渲染与块映射同口径（tests/md-render.test.ts）
@@ -1141,7 +1147,7 @@ terminal-font.ts           # 终端字体族单一出处（设置页下拉与 xt
   upstream-note.ts           # brew 最新但上游 npm 更高版本的提示
 update-routing.ts          # CLI 自更新路由 interactiveUpdatePrefill（ProfilesPage 消费）：interactiveTui 家（opencode upgrade、0.43.0 以前的 kimi upgrade 这类方向键选择界面；本机版本带免确认参数的由后端 unattended_self_update 改跑、不置 interactiveTui）配置页行输入（updater_write 只应答 [y/n]）操作不了，命中时返回预填完整终端的自更新命令（与官方账号登录同款开终端机制）；未命中返回 null 走原 run_streaming_pty 实时终端，普通渠道行为不变（tests/update-routing.test.ts）
   trust-prompt.ts            # 启动「是否信任这个目录」菜单识别（读 xterm 可视区文本；认 Claude / Kimi / CodeBuddy 方框 / Gemini 四种形态，信任只选范围最窄的那项）+ 代答按键序列（方向键挪到目标项再回车）；认不出返回 null，卡住时聊天层出「终端在等你」卡
-  chat-style.ts              # 聊天层阅读体验：字号档 / 字体 / 行内代码强调色 / 滚动条四张表（与 settings.rs KNOWN_CHAT_* 逐表镜像）+ 壳上内联变量 chatStyleVars（标准/系统档不写变量）；
+  chat-style.ts              # 聊天层阅读体验：字号档 / 字体 / 行内代码强调色 / 滚动条 / 正文宽度五张表（与 settings.rs KNOWN_CHAT_* 逐表镜像）+ 壳上内联变量 chatStyleVars（标准/系统档不写变量）；
                              # 颜色与滚动条行为都在 App.css（data-chat-accent / data-chat-scrollbar / .ccode-chat-scroll / .ccode-chat-user，tests/chat-style.test.ts）
   profile-connection-ui.ts   # 连接页行状态列（profileStatusCell：只说要处理的例外，2026-10-31）、能测的行悬停给「测试」（canProbeProfile，测过的也给，用来重测）、同组重名（duplicateNameIds）、「同步目录」是否出现、官方账号连接冲突分档（agentConflictState / MESA_OVERRIDES_OFFICIAL，2026-11-24）
   chat-empty-start.ts        # 聊天空态纯逻辑（2026-12-04 撤除输入框下方整排起手提示 / 接着做 / 请几家研讨胶囊，保持新会话界面干净）：目录展开（resolveChatCwd）+ 目录类型识别（starterContextFor）+ 时段问候（chatGreeting）；UI 在 components/ChatEmptyStart.tsx（仅恢复占位标签渲染「这段对话还没接回」一行链接；输入框居中版式在 ChatSurface）；输入框目录芯片文字在 terminal-welcome.ts cwdChipLabel，右下「模型 · 思考」菜单在 components/ChatModelMenu.tsx（2026-12-07 方案 1：左轨纯 Agent 图标 + 右上角 ★|🔍 合体速达直打秒搜 + 配置微卡带 + 模型列表 + 底部星光尘轨 / 对话中跨家接力底舱，纯逻辑在 chat-model-picker.ts），左下权限四档在 components/ChatPermissionBadge.tsx，对话末尾「等你决定」卡在 components/ChatDecisionCard.tsx（所有弹出卡片一个骨架 CardShell，主按钮 ⌘↵；口径 design-system.md 对话页 ③，设计稿 docs/archive/design/design-chat-layer.md）

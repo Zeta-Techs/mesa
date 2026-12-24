@@ -50,6 +50,7 @@ import { extractToolResultImagePaths } from "../chat-reply";
 import { useAppStore } from "../store";
 import {
   exploreLabel,
+  isExploreKind,
   detailTargets,
   formatSeconds,
   groupConversationSegments,
@@ -78,6 +79,7 @@ import {
   foldLogKeepHeadAndTail,
 } from "../log-tail-excerpt";
 import { prefersReducedMotion } from "../motion-pref";
+import { EMPTY_OPEN_STATE, isOpen as isOpenState, normalizeChatProcess, processOpenByDefault, setOpen as setOpenState } from "../chat-process";
 
 /** 纯文本块：保留换行，超长不带空格的串（长 URL、一串 aaaa）在气泡内折行，不撑出气泡（2026-10-19 用户截图） */
 const WRAP_TEXT = "whitespace-pre-wrap [overflow-wrap:anywhere]";
@@ -651,7 +653,10 @@ export default function ConversationView({
       </div>
     );
   }
-  const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  // 默认展开多少由设置定；用户点开 / 点收起过的以点的为准（chat-process.ts）
+  const processLevel = useAppStore((s) => normalizeChatProcess(s.settings?.chatProcess));
+  const [openState, setOpenKeys] = useState(EMPTY_OPEN_STATE);
+  const turnsOpen = processOpenByDefault(processLevel, "turn");
   const [detailTarget, setDetailTarget] = useState<{ key: string; seq: number } | null>(null);
   const detailRef = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
@@ -693,18 +698,13 @@ export default function ConversationView({
     return `${m.role}:${m.timestamp ?? `#${mi}`}:${m.blocks.length}:${firstText.length}:${firstText.slice(0, 24)}`;
   }
 
-  function toggleExpand(key: string) {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
+  function toggleExpand(key: string, byDefault = false) {
+    setOpenKeys((prev) => setOpenState(prev, [key], !isOpenState(prev, key, byDefault)));
   }
 
   /** 长文本截断渲染，key 用于记录展开状态；短文本/已展开走围栏代码拆分 */
   function richText(key: string, text: string, cls: string, forceOpen = false) {
-    const isOpen = forceOpen || expanded.has(key);
+    const isOpen = forceOpen || isOpenState(openState, key);
     if (text.length > TEXT_CAP && !isOpen) {
       return (
         <div className={cls}>
@@ -790,9 +790,9 @@ export default function ConversationView({
       // 输入框发出去的文档附件（整行一个路径）画成文件卡，不当正文
       const { text: userText, docs } = splitDocPaths(bodyText);
       const packKey = `${key}:pack`;
-      const packOpen = forceOpen || expanded.has(packKey);
+      const packOpen = forceOpen || isOpenState(openState, packKey);
       const stateKey = `${key}:mesa-state`;
-      const stateOpen = forceOpen || expanded.has(stateKey);
+      const stateOpen = forceOpen || isOpenState(openState, stateKey);
       return (
         <div key={key} className="my-1">
           {pack && (
@@ -902,6 +902,8 @@ export default function ConversationView({
       problem?: string | null;
       failed?: boolean;
       forceOpen?: boolean;
+      /** 按「默认显示多少过程」这一行本来就开着 */
+      defaultOpen?: boolean;
       searchHit?: boolean;
       /** 还在跑（进行中的一轮里没回结果的调用） */
       pending?: boolean;
@@ -916,10 +918,10 @@ export default function ConversationView({
       detail?: () => ReactNode;
     },
   ) {
-    const open = expanded.has(key) || Boolean(row.openOverride) || Boolean(row.forceOpen);
+    const open = isOpenState(openState, key, row.defaultOpen) || Boolean(row.openOverride) || Boolean(row.forceOpen);
     const toggleRow = () => {
       if (row.onToggleOverride) row.onToggleOverride();
-      else toggleExpand(key);
+      else toggleExpand(key, row.defaultOpen);
     };
     const Icon = row.icon;
     // 还没回结果的一行：最后一条在跑的顶层步骤直接由 M▁ 领衔（动作合一，不再下面空挂一行无字 M▁）；
@@ -1042,6 +1044,7 @@ export default function ConversationView({
     const problem = resultStatusLabel(t.status);
     // 进行中这一轮里还没回结果的调用：正在跑（或等你批准）
     const pending = live && t.result === null && a.verb !== "工具结果";
+    const defaultOpen = !pending && !isExploreKind(a.kind) && processOpenByDefault(processLevel, "detail");
     const inCwd = Boolean(cwd && a.path && a.dir !== null && !/^[~/]|^[A-Za-z]:/.test(a.dir));
     const file = onOpenFile ? activityFile(a, cwd ?? null, IS_WINDOWS) : null;
     const detail = () => {
@@ -1145,14 +1148,9 @@ export default function ConversationView({
     const callExpanded = Boolean(callId && expandedCallIds?.has(callId));
     const toggleCall = callId && onToggleCallId
       ? () => {
-          const currentlyOpen = expanded.has(key) || callExpanded;
+          const currentlyOpen = isOpenState(openState, key, defaultOpen) || callExpanded;
           if (callExpanded === currentlyOpen) onToggleCallId(callId);
-          setExpanded((prev) => {
-            const next = new Set(prev);
-            if (currentlyOpen) next.delete(key);
-            else next.add(key);
-            return next;
-          });
+          setOpenKeys((prev) => setOpenState(prev, [key], !currentlyOpen));
         }
       : undefined;
     const deskCmd = a.kind === "run" ? parseDeskShellCommand(a.command) : null;
@@ -1193,6 +1191,7 @@ export default function ConversationView({
         isLeadPending,
         liveMotion: activityCaretMotion(a.kind),
         openOverride: callExpanded,
+        defaultOpen,
         onToggleOverride: toggleCall,
         detail: () => detail(),
       });
@@ -1215,6 +1214,7 @@ export default function ConversationView({
       isLeadPending,
       liveMotion: activityCaretMotion(a.kind),
       openOverride: callExpanded,
+      defaultOpen,
       onToggleOverride: toggleCall,
       openTarget: file && onOpenFile ? { title: `在右侧预览打开 ${file.path}`, open: () => onOpenFile(file) } : null,
       detail: () => <>{detail()}{searching && a.kind !== "run" && a.kind !== "other" && a.kind !== "mcp" && containsSearch(a.input) && <details open><summary>调用参数</summary><OutputView text={prettyInput(a.input)} full /></details>}</>,
@@ -1228,6 +1228,7 @@ export default function ConversationView({
         verb: "思考",
         note: item.seconds !== null ? formatSeconds(item.seconds) : null,
         forceOpen: searching && containsSearch(item.text),
+        defaultOpen: processOpenByDefault(processLevel, "thinking"),
         searchHit: searching && focusIndex >= item.index && focusIndex <= (item.endIndex ?? item.index),
         detail: () =>
           richText(
@@ -1257,6 +1258,7 @@ export default function ConversationView({
       isLeadPending,
       liveMotion: "read",
       forceOpen: searching && item.tools.some((t) => containsSearch(t.result) || containsSearch(t.activity.input)),
+      defaultOpen: processOpenByDefault(processLevel, "detail"),
       detail: () => <div>{item.tools.map((t, i) => toolRow(`${key}:${i}`, t, live, searching, false))}</div>,
     });
   }
@@ -1264,7 +1266,7 @@ export default function ConversationView({
   function renderTurn(seg: Extract<ConversationSegment, { kind: "turn" }>) {
     const key = `turn:${msgKey(messages[seg.start], seg.start)}`;
     const hit = segmentContainsIndex(seg, focusIndex);
-    const open = seg.live || hit || expanded.has(key);
+    const open = seg.live || hit || isOpenState(openState, key, turnsOpen);
     const summary = turnSummary(seg.items);
     const plan = turnPlan(seg.items);
     // 有计划卡就不再一行行列「更新待办」（同一份清单反复改，画最新那份就够）
@@ -1296,7 +1298,7 @@ export default function ConversationView({
     const problems = records.filter(({ tool }) => tool.status !== "ok");
     const revealRecord = (record: (typeof records)[number]) => {
       const target = `${key}:${record.row}`;
-      setExpanded((prev) => new Set([...prev, key, target, ...(record.parent ? [`${key}:${record.parent}`] : [])]));
+      setOpenKeys((prev) => setOpenState(prev, [key, target, ...(record.parent ? [`${key}:${record.parent}`] : [])], true));
       setDetailTarget((prev) => ({ key: target, seq: (prev?.seq ?? 0) + 1 }));
     };
     const answerKey = `${key}:answer`;
@@ -1327,7 +1329,7 @@ export default function ConversationView({
           <button
             type="button"
             aria-expanded={open}
-            onClick={() => toggleExpand(key)}
+            onClick={() => toggleExpand(key, turnsOpen)}
             className={`flex max-w-full items-center gap-1.5 min-h-8 ${rowText} text-l3 hover:text-l1`}
           >
             <span className="shrink-0">{label}</span>
@@ -1452,8 +1454,8 @@ export default function ConversationView({
       for (const idx of candidateIndices) {
         const seg = segments[idx];
         const turnKey = segmentKeys[idx];
-        if (!seg || seg.kind !== "turn" || seg.live || expanded.has(turnKey)) continue;
-        const hasLocalDetail = [...expanded].some((k) => k.startsWith(`${turnKey}:`));
+        if (!seg || seg.kind !== "turn" || seg.live || isOpenState(openState, turnKey, turnsOpen)) continue;
+        const hasLocalDetail = [...openState.opened].some((k) => k.startsWith(`${turnKey}:`));
         const hasCallDetail = Boolean(
           expandedCallIds &&
             expandedCallIds.size > 0 &&
@@ -1468,7 +1470,7 @@ export default function ConversationView({
         if (hasLocalDetail || hasCallDetail) keepOpen.push(turnKey);
       }
       if (keepOpen.length > 0) {
-        setExpanded((prev) => new Set([...prev, ...keepOpen]));
+        setOpenKeys((prev) => setOpenState(prev, keepOpen, true));
       }
     }
     setPrevLiveState({ working: curWorking, liveTurns: curLiveTurns });
@@ -1489,7 +1491,7 @@ export default function ConversationView({
       : -1;
   const view = useVirtualWindow({
     keys: segmentKeys,
-    estimate: (i) => estimateSegmentHeight(segments[i]),
+    estimate: (i) => estimateSegmentHeight(segments[i], turnsOpen),
     pin: pinSegment >= 0 ? pinSegment : restorePinSegment,
     stickToTail: stickToBottom,
   });

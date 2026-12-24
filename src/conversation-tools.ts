@@ -94,6 +94,8 @@ function secondsBetween(from: string | null, to: string | null): number | null {
 }
 
 const EXPLORE = new Set(["read", "search", "list"]);
+/** 查阅类（读、搜、列目录）：过程里收成一行；「全部展开」也只列出查了哪些，读来的整份文件不铺 */
+export const isExploreKind = (kind: string): boolean => EXPLORE.has(kind);
 
 function buildItems(
   messages: readonly ChatMessageDto[],

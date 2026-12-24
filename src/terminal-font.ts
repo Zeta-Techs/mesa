@@ -55,10 +55,12 @@ export function normalizeTerminalFontFamily(family?: string | null): string {
 }
 
 /** 取回退链：优先读 App.css 的 `--font-mono`（与全局等宽同一出处），读不到用字面量。
- *  读 CSS 变量而非写死第二份串，是为了字体链只改一处就全局生效（见 App.css @theme 注释）。 */
+ *  读 CSS 变量而非写死第二份串，是为了字体链只改一处就全局生效（见 App.css @theme 注释）。
+ *  用户选了代码字体时根元素上有内联的 `--font-mono`（code-font.ts），那一份不归终端用，回到字面量。 */
 export function monoFallbackStack(): string {
   if (typeof document === "undefined") return MONO_FALLBACK_STACK;
   try {
+    if (document.documentElement.style.getPropertyValue("--font-mono")) return MONO_FALLBACK_STACK;
     const v = getComputedStyle(document.documentElement)
       .getPropertyValue("--font-mono")
       .trim();

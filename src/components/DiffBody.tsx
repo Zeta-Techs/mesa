@@ -88,7 +88,7 @@ export default function DiffBody({
   useEffect(() => () => commentImeRef.current.dispose(), []);
 
   return (
-    <div className="ccode-diff-code font-mono text-[11.5px] leading-[19.5px]">
+    <div className="ccode-diff-code font-mono text-[length:var(--ccode-code-fs,11.5px)] leading-[max(19.5px,1.5em)]">
       {lines.map((line, index) => {
         const key = `${index}:${line.slice(0, 24)}`;
         const n = numbers[index];

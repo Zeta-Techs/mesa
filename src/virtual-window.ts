@@ -119,8 +119,8 @@ export function adjustTopPad(input: {
   return Math.max(floor, raw);
 }
 
-/** 按内容结构估算一段的高度（px）；画过的用量出来的实高 */
-export function estimateSegmentHeight(seg: ConversationSegment): number {
+/** 按内容结构估算一段的高度（px）；画过的用量出来的实高。processOpen = 设置里让过程默认展开 */
+export function estimateSegmentHeight(seg: ConversationSegment, processOpen = false): number {
   const textBlocksHeight = (blocks: { kind: string; text: string }[]) =>
     blocks.filter((b) => b.kind === "text").reduce((n, b) => n + estimateMarkdownHeight(b.text), 0);
   if (seg.kind === "message") {
@@ -153,7 +153,7 @@ export function estimateSegmentHeight(seg: ConversationSegment): number {
           it.tool.activity.kind === "delete"),
     );
   const answerPx = seg.answer ? 28 + Math.max(24, textBlocksHeight(seg.answer.blocks)) : 0;
-  const liveItemsPx = seg.live ? seg.items.length * 32 : 0;
+  const liveItemsPx = seg.live || processOpen ? seg.items.length * 32 : 0;
   const diffCardPx = hasEdits ? 88 : 0;
   return 40 + answerPx + liveItemsPx + diffCardPx;
 }

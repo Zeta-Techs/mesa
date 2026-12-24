@@ -18,6 +18,12 @@ export type ChatAccent = (typeof CHAT_ACCENTS)[number];
 export const CHAT_SCROLLBARS = ["auto", "always"] as const;
 export type ChatScrollbar = (typeof CHAT_SCROLLBARS)[number];
 
+/** 对话正文宽度（2026-12-24）：auto = 按字数并随宽屏舒展（App.css .ccode-chat-column）；其余三档固定，窗口再宽也不变 */
+export const CHAT_WIDTHS = ["auto", "narrow", "medium", "wide"] as const;
+export type ChatWidth = (typeof CHAT_WIDTHS)[number];
+/** 一行大约多少个汉字 */
+const CHAT_WIDTH_CHARS: Record<Exclude<ChatWidth, "auto">, number> = { narrow: 42, medium: 60, wide: 84 };
+
 export const DEFAULT_CHAT_FONT_SIZE: ChatFontSize = "normal";
 export const DEFAULT_CHAT_FONT_FAMILY: ChatFontFamily = "system";
 export const DEFAULT_CHAT_ACCENT: ChatAccent = "off";
@@ -39,6 +45,13 @@ export const normalizeChatAccent = (v: unknown) =>
   pick(CHAT_ACCENTS, v, DEFAULT_CHAT_ACCENT);
 export const normalizeChatScrollbar = (v: unknown) =>
   pick(CHAT_SCROLLBARS, v, DEFAULT_CHAT_SCROLLBAR);
+export const normalizeChatWidth = (v: unknown) => pick(CHAT_WIDTHS, v, "auto");
+
+/** 栏宽 → max-width。自动档返回 null = 不写变量，用 App.css 里那条 clamp */
+export function chatColumnWidth(v: unknown): string | null {
+  const w = normalizeChatWidth(v);
+  return w === "auto" ? null : `calc(var(--ccode-chat-fs, var(--chat-base)) * ${CHAT_WIDTH_CHARS[w]} + 1rem)`;
+}
 
 /** 字号档 → 正文像素。标准档返回 null = 不写变量，沿用 --chat-base（14px，2026-10-28 起 Mac 与 Windows 同）。
  *  Windows 取整数像素（半像素在 DirectWrite 下发糊，2026-10-31）；Mac 照旧 */
@@ -90,6 +103,7 @@ export function chatStyleVars(
   settings: {
     chatFontSize?: unknown;
     chatFontFamily?: unknown;
+    chatWidth?: unknown;
   },
   isWindows = false,
 ): Record<string, string> {
@@ -98,6 +112,8 @@ export function chatStyleVars(
   if (px !== null) vars["--ccode-chat-fs"] = `${px}px`;
   const ff = chatFontFamilyStack(settings.chatFontFamily, isWindows);
   if (ff !== null) vars["--ccode-chat-ff"] = ff;
+  const col = chatColumnWidth(settings.chatWidth);
+  if (col !== null) vars["--ccode-chat-col"] = col;
   return vars;
 }
 
@@ -106,6 +122,12 @@ export const CHAT_FONT_SIZE_LABEL: Record<ChatFontSize, string> = {
   normal: "标准",
   large: "大",
   xlarge: "特大",
+};
+export const CHAT_WIDTH_LABEL: Record<ChatWidth, string> = {
+  auto: "自动",
+  narrow: "窄",
+  medium: "中",
+  wide: "宽",
 };
 export const CHAT_FONT_FAMILY_LABEL: Record<ChatFontFamily, string> = {
   system: "系统",

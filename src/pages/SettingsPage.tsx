@@ -148,6 +148,7 @@ import {
 import { toast } from "../toast";
 import InternalSessionsCard from "../components/InternalSessionsCard";
 import SettingsThemeSection from "../components/SettingsThemeSection";
+import { ChatProcessRow, ReadingLayoutRows } from "../components/SettingsReadingRows";
 import SettingsStorageSection, {
   useSettingsStorage,
 } from "../components/SettingsStorageSection";
@@ -1154,7 +1155,7 @@ export default function SettingsPage({
       </Section>
 
       <Section id="chat" active={activeSection}>
-        <SubHeading title="阅读排版" hint="只影响聊天正文与对话回放，代码块始终保持等宽" />
+        <SubHeading title="阅读排版" hint="聊天正文与对话回放；代码字体和字号也管文件预览" />
         <Row
           label="聊天字号"
           labelTitle="管聊天层和对话回放里的正文（你的提问与 AI 回复）。标题、行内代码跟着按比例变；终端字号在「终端」里单独调"
@@ -1235,6 +1236,8 @@ export default function SettingsPage({
           />
         </Row>
 
+        <ReadingLayoutRows settings={settings} patch={patch} />
+
         <Row label="实时预览" align="start">
           <div className="md-body md-chat max-w-md rounded-lg border border-hairline bg-inset px-3 py-2">
             <p>
@@ -1244,6 +1247,9 @@ export default function SettingsPage({
             <p>
               Hello, <strong>Mesa</strong> 的对话正文会随字号与字体一起变化。
             </p>
+            <pre>
+              <code>const n = rows.filter((r) =&gt; r.ok).length;</code>
+            </pre>
           </div>
         </Row>
 
@@ -1266,6 +1272,8 @@ export default function SettingsPage({
             }
           />
         </Row>
+
+        <ChatProcessRow settings={settings} patch={patch} />
 
         <Row
           label="底部状态栏"

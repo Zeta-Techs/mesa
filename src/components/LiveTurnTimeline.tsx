@@ -9,6 +9,9 @@ import {
   type LiveToolNode,
 } from "../live-turn";
 import { activityFile, toolActivities } from "../tool-activity";
+import { isExploreKind } from "../conversation-tools";
+import { normalizeChatProcess, processOpenByDefault } from "../chat-process";
+import { useAppStore } from "../store";
 import { activityCaretMotion } from "../chat-status";
 import { IS_WINDOWS } from "../hotkeys";
 import type { ChatMessageDto } from "../types";
@@ -56,11 +59,16 @@ function LiveToolRow({
   const hasDiff = Boolean(tool.diff);
   const hasDetail = hasOutput || hasDiff;
   // 失败带输出默认展开；其余跟随跨落盘共享的 expandedCallIds，无共享回调时退回本地态
-  const [localOpen, setLocalOpen] = useState(tool.status === "failed" && hasOutput);
+  // 设置里选了「全部展开」时，有结果的行也默认开着；与落盘后的 ConversationView 同口径，查阅类不铺内容
+  const openAll = useAppStore((s) => processOpenByDefault(normalizeChatProcess(s.settings?.chatProcess), "detail"));
+  const autoOpen =
+    (tool.status === "failed" && hasOutput) ||
+    (openAll && hasDetail && !isExploreKind(act.kind) && tool.status !== "running");
+  const [localOpen, setLocalOpen] = useState(autoOpen);
   const [dismissedAutoFail, setDismissedAutoFail] = useState(false);
   const [subOpen, setSubOpen] = useState(true);
   const open = expandedCallIds
-    ? expandedCallIds.has(tool.callId) || (tool.status === "failed" && hasOutput && !dismissedAutoFail)
+    ? expandedCallIds.has(tool.callId) || (autoOpen && !dismissedAutoFail)
     : localOpen;
 
   const toggleOpen = () => {

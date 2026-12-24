@@ -18,6 +18,7 @@ import {
   paintTheme,
 } from "../custom-theme";
 import { applyMotionPref } from "../motion-pref";
+import { applyCodeFont } from "../code-font";
 import { themeFollowsSystem, type ThemeFollowSettings } from "../theme-follow";
 
 // 预览组件按需加载：入口块不静态打包 monaco / pdfjs / mermaid / mammoth / xlsx（entry-guard 守卫）
@@ -47,10 +48,14 @@ export interface FileViewerState {
 interface ViewerSettings extends ThemeFollowSettings {
   highContrast?: boolean;
   motion?: string;
+  codeFontFamily?: string;
+  codeFontSize?: number;
+  terminalFontFamily?: string;
 }
 
 function applyViewerTheme(s: ViewerSettings) {
   applyMotionPref(s.motion);
+  applyCodeFont(s);
   const derived = isCustomThemeId(s.theme ?? "")
     ? deriveThemeTokens(normalizeCustomTheme(s.customTheme) ?? DEFAULT_CUSTOM_THEME)
     : null;

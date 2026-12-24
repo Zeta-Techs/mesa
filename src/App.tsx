@@ -144,6 +144,7 @@ import RunCaret from "./components/RunCaret";
 import { RailPeek, useRailPeekTrigger } from "./components/RailPeek";
 import { useExitRender } from "./exit-animation";
 import { applyMotionPref } from "./motion-pref";
+import { applyCodeFont } from "./code-font";
 import { resolveStartupNavMode } from "./nav-capsule";
 import { chromeOpacityScale } from "./chrome-opacity";
 import {
@@ -1566,6 +1567,10 @@ function App() {
     document.documentElement.style.setProperty("--ccode-ui-zoom", String(normalizeUiZoom(settings?.uiZoom)));
   }, [settings?.uiZoom]);
   useEffect(() => applyMotionPref(settings?.motion), [settings?.motion]);
+  useEffect(
+    () => applyCodeFont(settings ?? {}),
+    [settings?.codeFontFamily, settings?.codeFontSize, settings?.terminalFontFamily],
+  );
   // 连按 ⌘= 时 settings 还没回来：从上一次要的值接着挪，不从旧值重算（否则连按两下只挪一档）
   const uiZoomRef = useRef<number | null>(null);
   useEffect(() => {

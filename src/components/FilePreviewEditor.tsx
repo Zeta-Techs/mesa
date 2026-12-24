@@ -102,6 +102,7 @@ import {
   writeEditorFont,
   writeReadingFont,
 } from "../editor-font";
+import { useFollowCodeFont } from "../code-font";
 import { focusMdText, linkifyPdfRefs, pdfRefFromTarget } from "../md-pdf-refs";
 import type { PdfJumpRef } from "../reader-note";
 import { isPreviewableImagePath } from "../file-icons";
@@ -1531,6 +1532,7 @@ function TextFilePreviewEditor({
   const [saveAsUtf8, setSaveAsUtf8] = useState(false);
   const [fontSize, setFontSize] = useState(readEditorFont);
   useEffect(() => onEditorFontChange(setFontSize), []);
+  useFollowCodeFont(monacoEditor, () => monaco.editor.remeasureFonts());
   useEffect(() => {
     editorRef.current?.updateOptions({ fontSize });
   }, [fontSize]);

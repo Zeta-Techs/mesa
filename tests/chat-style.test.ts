@@ -6,6 +6,8 @@ import {
   CHAT_FONT_FAMILIES,
   CHAT_FONT_SIZES,
   CHAT_SCROLLBARS,
+  CHAT_WIDTHS,
+  chatColumnWidth,
   chatFontFamilyStack,
   chatFontSizePx,
   chatStyleVars,
@@ -32,6 +34,7 @@ test("前端各表与 Rust 白名单一致", () => {
   assert.deepEqual(rustTable("KNOWN_CHAT_FONT_FAMILIES"), [...CHAT_FONT_FAMILIES]);
   assert.deepEqual(rustTable("KNOWN_CHAT_ACCENTS"), [...CHAT_ACCENTS]);
   assert.deepEqual(rustTable("KNOWN_CHAT_SCROLLBARS"), [...CHAT_SCROLLBARS]);
+  assert.deepEqual(rustTable("KNOWN_CHAT_WIDTHS"), [...CHAT_WIDTHS]);
 });
 
 test("没调过：不写任何内联变量，保证与改版前同一个样子", () => {
@@ -40,6 +43,18 @@ test("没调过：不写任何内联变量，保证与改版前同一个样子",
     chatStyleVars({ chatFontSize: "normal", chatFontFamily: "system" }),
     {},
   );
+});
+
+test("正文宽度：自动不写变量；三档递增，随聊天字号变；栏宽与左缘刻度轨都认这个变量", () => {
+  assert.equal(chatColumnWidth("auto"), null);
+  assert.equal(chatColumnWidth("huge"), null);
+  const chars = (["narrow", "medium", "wide"] as const).map((w) => Number(/\* (\d+)/.exec(chatColumnWidth(w)!)![1]));
+  assert.ok(chars[0] < chars[1] && chars[1] < chars[2], chars.join());
+  assert.match(chatStyleVars({ chatWidth: "wide" })["--ccode-chat-col"], /--ccode-chat-fs/);
+  for (const sel of ["ccode-chat-column", "ccode-outline-rail"]) {
+    const rule = new RegExp(`\\.${sel} \\{[^}]*\\}`).exec(css)![0];
+    assert.match(rule, /--ccode-chat-col\b/, sel);
+  }
 });
 
 test("非法值落回默认", () => {
@@ -127,7 +142,7 @@ test("CSS：聊天字号阶梯都从 --ccode-chat-fs 取比例，Windows 不被 
   }
   assert.match(
     css,
-    /\.ccode-chat-column \{\s*max-width: clamp\(\s*calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* 52 \+ 1rem\),\s*48cqi,\s*calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* 68 \+ 1rem\)\s*\);/,
+    /\.ccode-chat-column \{\s*max-width: var\(\s*--ccode-chat-col,\s*clamp\(\s*calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* 52 \+ 1rem\),\s*48cqi,\s*calc\(var\(--ccode-chat-fs, var\(--chat-base\)\) \* 68 \+ 1rem\)\s*\)\s*\);/,
   );
   // 输入框宽度过渡仅挂在开聊沉底滑动窗口内，常驻 max-width 过渡会导致系统缩放 / 全屏逐帧顿挫
   assert.match(css, /\.ccode-composer-col\[data-sliding="1"\] \{\s*transition: max-width 260ms/);

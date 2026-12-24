@@ -120,6 +120,12 @@ const KNOWN_CHAT_FONT_SIZES: [&str; 4] = ["small", "normal", "large", "xlarge"];
 const KNOWN_CHAT_FONT_FAMILIES: [&str; 5] = ["system", "serif", "kai", "mono", "sans"];
 const KNOWN_CHAT_ACCENTS: [&str; 5] = ["off", "warm", "amber", "teal", "violet"];
 const KNOWN_CHAT_SCROLLBARS: [&str; 2] = ["auto", "always"];
+/// 与 src/chat-style.ts CHAT_WIDTHS 同表
+const KNOWN_CHAT_WIDTHS: [&str; 4] = ["auto", "narrow", "medium", "wide"];
+/// 与 src/chat-process.ts CHAT_PROCESS_LEVELS 同表
+const KNOWN_CHAT_PROCESS: [&str; 3] = ["compact", "thinking", "full"];
+/// 与 src/code-font.ts CODE_FONT_SIZES 同表；0 = 自动
+const KNOWN_CODE_FONT_SIZES: [u16; 7] = [0, 11, 12, 13, 14, 15, 16];
 /// 与 src/motion-pref.ts MOTION_PREFS 同表（tests/motion-pref.test.ts 对账）
 const KNOWN_MOTION: [&str; 3] = ["system", "reduce", "full"];
 
@@ -323,6 +329,14 @@ pub struct AppSettingsDto {
     pub chat_accent: Option<String>,
     /// 聊天滚动条（KNOWN_CHAT_SCROLLBARS）：auto = 闲置淡出，always = 常显；缺省 auto
     pub chat_scrollbar: Option<String>,
+    /// 对话正文宽度（KNOWN_CHAT_WIDTHS）：auto = 按字数并随宽屏舒展（缺省），其余固定
+    pub chat_width: Option<String>,
+    /// 一轮做完后默认显示多少过程（KNOWN_CHAT_PROCESS），缺省 compact = 收成一行
+    pub chat_process: Option<String>,
+    /// 代码字体：空 = 各处原样；"terminal" = 和终端一样；其余为字体族名
+    pub code_font_family: Option<String>,
+    /// 代码字号（KNOWN_CODE_FONT_SIZES），0 = 自动
+    pub code_font_size: Option<u16>,
     /// 新对话极简地平光晕背景（默认开，可在设置 → 外观关闭）
     pub new_chat_horizon: Option<bool>,
     /// 输入框右上沿边栖息互动宠物（默认开，可在设置 → 外观关闭）
@@ -1094,6 +1108,14 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         )),
         chat_accent: Some(known_or(s.chat_accent, &KNOWN_CHAT_ACCENTS, "off")),
         chat_scrollbar: Some(known_or(s.chat_scrollbar, &KNOWN_CHAT_SCROLLBARS, "auto")),
+        chat_width: Some(known_or(s.chat_width, &KNOWN_CHAT_WIDTHS, "auto")),
+        chat_process: Some(known_or(s.chat_process, &KNOWN_CHAT_PROCESS, "compact")),
+        code_font_family: Some(s.code_font_family.map(|v| v.trim().to_string()).unwrap_or_default()),
+        code_font_size: Some(
+            s.code_font_size
+                .filter(|n| KNOWN_CODE_FONT_SIZES.contains(n))
+                .unwrap_or(0),
+        ),
         new_chat_horizon: Some(s.new_chat_horizon.unwrap_or(true)),
         composer_pet: Some(s.composer_pet.unwrap_or(true)),
         new_chat_overview: Some(s.new_chat_overview.unwrap_or(true)),
@@ -1332,6 +1354,18 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     }
     if patch.chat_scrollbar.is_some() {
         cur.chat_scrollbar = patch.chat_scrollbar;
+    }
+    if patch.chat_width.is_some() {
+        cur.chat_width = patch.chat_width;
+    }
+    if patch.chat_process.is_some() {
+        cur.chat_process = patch.chat_process;
+    }
+    if patch.code_font_family.is_some() {
+        cur.code_font_family = patch.code_font_family;
+    }
+    if patch.code_font_size.is_some() {
+        cur.code_font_size = patch.code_font_size;
     }
     if patch.new_chat_horizon.is_some() {
         cur.new_chat_horizon = patch.new_chat_horizon;
@@ -2287,6 +2321,31 @@ mod tests {
         );
         assert_eq!(cur.theme_dark, None);
         assert_eq!(cur.high_contrast, Some(true));
+    }
+
+    #[test]
+    fn reading_settings_default_validate_and_merge() {
+        let full = with_defaults(AppSettingsDto::default());
+        assert_eq!(full.chat_width.as_deref(), Some("auto"));
+        assert_eq!(full.chat_process.as_deref(), Some("compact"));
+        assert_eq!((full.code_font_family.as_deref(), full.code_font_size), (Some(""), Some(0)));
+
+        let mut cur = AppSettingsDto::default();
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                chat_width: Some("wide".into()),
+                chat_process: Some("loud".into()),
+                code_font_family: Some(" terminal ".into()),
+                code_font_size: Some(99),
+                ..Default::default()
+            },
+        );
+        let full = with_defaults(cur);
+        assert_eq!(full.chat_width.as_deref(), Some("wide"));
+        assert_eq!(full.chat_process.as_deref(), Some("compact"), "认不出的档位回到默认");
+        assert_eq!(full.code_font_family.as_deref(), Some("terminal"));
+        assert_eq!(full.code_font_size, Some(0), "不在档位里的字号按自动");
     }
 
     /// 与 src/theme-follow.ts themeFollowsSystem 共读同一份用例
