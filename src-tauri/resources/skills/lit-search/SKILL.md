@@ -101,7 +101,7 @@ Windows PowerShell 写 `& $env:MESA_PYTHON $env:MESA_LIT_RECORDS …`；变量�
 ### 7. 全文
 
 - 只为已纳入的找全文，存到**项目根 `papers/`**（不是工作区，工作区的会丢）。待确认的不下。
-- 只下接口给出的直链，先取正式发表版，其次机构库的录用稿；arXiv、Research Square、bioRxiv、ChemRxiv、SSRN 等预印本版本只在标准允许时才下，看托管处，不看版本标签。连续 3 次 403 就停，剩下的进 `to-fetch.md`。
+- 用 `fetch` 取，它先查 PMC 开放数据集，再试接口给出的直链；先取正式发表版，其次机构库的录用稿；报告里点名「已撤稿」的，移出纳入或写明为什么仍要引；arXiv、Research Square、bioRxiv、ChemRxiv、SSRN 等预印本版本只在标准允许时才下，看托管处，不看版本标签。连续 3 次 403 就停，剩下的进 `to-fetch.md`。
 - **付费墙的交给人**：不用 curl、脚本或浏览器去出版商网站下（会被拦，还会连累学校账号），也不换别的办法绕。
 - 人放进来的 PDF 文件名随意，**不改名、不移动**，下一步按 DOI 和标题认。
 

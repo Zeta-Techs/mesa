@@ -777,9 +777,10 @@ tried = []
 def fake_candidates(doi, allow_preprint=False):
     if doi == "10.1000/nolink": return []
     return [f"https://a.test/{doi}.pdf", f"https://b.test/{doi}.pdf"]
-def fake_download(url, dest):
+def fake_download(url, dest, md5=""):
     tried.append(url)
     raise m.Forbidden()
+m.pmc_open_pdf = lambda doi: None
 m.oa_candidates = fake_candidates
 m.download_pdf = fake_download
 m.cmd_fetch(types.SimpleNamespace(json=sys.argv[2], root=sys.argv[3], allow_preprint=False))
@@ -797,6 +798,68 @@ print("TRIED=" + ",".join(tried))
     assert.match(r.stdout, /连续 3 次 403，已停止其余下载/);
     // 每篇只试第 1 条链（a.test），绝不换链试 b.test，且停手后不再请求 after
     assert.match(r.stdout, /TRIED=https:\/\/a\.test\/10\.1000\/f1\.pdf,https:\/\/a\.test\/10\.1000\/f2\.pdf,https:\/\/a\.test\/10\.1000\/f3\.pdf$/m);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("fetch：先取 PMC 开放数据集，403 停手后仍照取，撤稿点名；DOI 对不上不认", () => {
+  const root = mkdtempSync(join(tmpdir(), "mesa-lit-pmc-"));
+  try {
+    mkdirSync(join(root, "papers"), { recursive: true });
+    const cache = join(root, "cache");
+    mkdirSync(cache);
+    const mk = (id: string, title: string, doi: string) => ({
+      id, title, decision: "included", reason: "纳入", doi,
+      authors: ["Li, Na"], year: "2025", venue: "Nano Energy", url: `https://doi.org/${doi}`,
+    });
+    const rows = [
+      mk("p1", "Forbidden One", "10.1000/f1"),
+      mk("p2", "Forbidden Two", "10.1000/f2"),
+      mk("p3", "Forbidden Three", "10.1000/f3"),
+      mk("p4", "Open Dataset Paper", "10.1000/Open"),
+      mk("p5", "Wrong Match Paper", "10.1000/wrong"),
+    ];
+    writeFileSync(join(root, "papers", "included.json"), JSON.stringify(rows, null, 2));
+    const epmc = (doi: string) =>
+      "https://www.ebi.ac.uk/europepmc/webservices/rest/search?" +
+      `query=${encodeURIComponent(`DOI:"${doi}"`)}&format=json&resultType=lite`;
+    const list = (id: string) => `https://pmc-oa-opendata.s3.amazonaws.com/?list-type=2&prefix=${id}.&max-keys=1000`;
+    for (const d of ["10.1000/f1", "10.1000/f2", "10.1000/f3"]) cacheBody(cache, epmc(d), { resultList: { result: [] } });
+    cacheBody(cache, epmc("10.1000/open"), { resultList: { result: [{ pmcid: "PMC77", doi: "10.1000/open" }] } });
+    cacheBody(cache, epmc("10.1000/wrong"), { resultList: { result: [{ pmcid: "PMC88", doi: "10.1000/other" }] } });
+    // 两个版本取最新的一个
+    cacheBody(cache, list("PMC77"), "<Key>PMC77.1/PMC77.1.json</Key><Key>PMC77.2/PMC77.2.json</Key>");
+    cacheBody(cache, "https://pmc-oa-opendata.s3.amazonaws.com/PMC77.2/PMC77.2.json", {
+      doi: "10.1000/open", is_retracted: true, is_manuscript: false,
+      pdf_url: `s3://pmc-oa-opendata/PMC77.2/PMC77.2.pdf?md5=${"a".repeat(32)}`,
+    });
+    const code = `
+import sys, types, pathlib
+sys.path.insert(0, sys.argv[1])
+import lit_records as m
+m.utf8_stdio()
+m.Net.cache = pathlib.Path(sys.argv[4]); m.Net.offline = True
+tried = []
+def fake_download(url, dest, md5=""):
+    tried.append(url + "#" + md5[:3])
+    if "a.test" in url: raise m.Forbidden()
+    dest.write_bytes(b"%PDF-1.4")
+m.oa_candidates = lambda doi, allow_preprint=False: [f"https://a.test/{doi}.pdf"]
+m.download_pdf = fake_download
+m.cmd_fetch(types.SimpleNamespace(json=sys.argv[2], root=sys.argv[3], allow_preprint=False))
+print("TRIED=" + ",".join(tried))
+`;
+    const r = spawnSync(
+      python,
+      ["-c", code, resolve(script, ".."), join(root, "papers", "included.json"), root, cache],
+      { encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(r.status, 0, r.stderr + r.stdout);
+    assert.match(r.stdout, /已下：papers\/Li2025-Open-Dataset-Paper\.pdf（PMC 开放数据集）/);
+    assert.match(r.stdout, /停止后未尝试：Wrong Match Paper/);
+    assert.match(r.stdout, /已撤稿（PMC 登记）.*10\.1000\/open/);
+    assert.match(r.stdout, /f3\.pdf#,https:\/\/pmc-oa-opendata\.s3\.amazonaws\.com\/PMC77\.2\/PMC77\.2\.pdf#aaa$/m);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

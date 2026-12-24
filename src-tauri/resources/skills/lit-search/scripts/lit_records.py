@@ -547,9 +547,43 @@ def oa_candidates(doi, allow_preprint):
         if preprint and not allow_preprint:
             continue
         rank = {"publishedVersion": 0, "acceptedVersion": 1}.get(version, 2)
-        locs.append((rank, url))
-    locs.sort(key=lambda x: x[0])
-    return [u for _, u in locs]
+        # 同一版本先取机构库的：出版商站点对脚本常年回 403
+        publisher = (loc.get("source") or {}).get("type") != "repository"
+        locs.append((rank, publisher, url))
+    locs.sort(key=lambda x: x[:2])
+    return [u for _, _, u in locs]
+
+
+EPMC_SEARCH = "https://www.ebi.ac.uk/europepmc/webservices/rest/search?"
+PMC_BUCKET = "https://pmc-oa-opendata.s3.amazonaws.com/"
+
+
+def pmc_open_pdf(doi):
+    """PMC 开放数据集里的全文，没有返回 None。数据集供程序批量取，不挡脚本，还带 MD5；
+    同一篇在出版商站点多半回 403（2026-12-25 实测）。只认 DOI 完全一致的那条，取最新版本。"""
+    query = urllib.parse.urlencode({"query": f'DOI:"{doi}"', "format": "json", "resultType": "lite"})
+    found = http_json(EPMC_SEARCH + query, 20, 2)
+    for hit in (found.get("resultList") or {}).get("result") or []:
+        pmcid = as_text(hit.get("pmcid"))
+        if not re.fullmatch(r"PMC\d+", pmcid) or bare_doi(hit.get("doi")).lower() != doi.lower():
+            continue
+        listing = _fetch(PMC_BUCKET + "?" + urllib.parse.urlencode({"list-type": 2, "prefix": pmcid + ".", "max-keys": 1000}), "application/xml", 20, 2)
+        versions = [int(v) for v in re.findall(rf"<Key>{pmcid}\.(\d+)/{pmcid}\.\1\.json</Key>", listing.decode("utf-8", "replace"))]
+        if not versions:
+            continue
+        name = f"{pmcid}.{max(versions)}"
+        meta = http_json(f"{PMC_BUCKET}{name}/{name}.json", 20, 2)
+        source = as_text(meta.get("pdf_url"))
+        if not source or bare_doi(meta.get("doi")).lower() != doi.lower():
+            continue
+        md5 = re.search(r"[?&]md5=([0-9a-f]{32})", source)
+        return {
+            "url": f"{PMC_BUCKET}{name}/{name}.pdf",
+            "md5": md5.group(1) if md5 else "",
+            "manuscript": bool(meta.get("is_manuscript")),
+            "retracted": bool(meta.get("is_retracted")),
+        }
+    return None
 
 
 class Forbidden(Exception):
@@ -580,7 +614,7 @@ def _curl_body(url, tmp):
     return tmp.read_bytes()
 
 
-def download_pdf(url, dest):
+def download_pdf(url, dest, md5=""):
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_name(dest.name + ".part")
     try:
@@ -598,6 +632,8 @@ def download_pdf(url, dest):
                 body = alt
         if body is None or b"%PDF-" not in body[:1024]:
             raise ValueError("拿到的不是 PDF（多半是登录页或验证页）")
+        if md5 and hashlib.md5(body).hexdigest() != md5:
+            raise ValueError("文件校验值对不上，没有保存")
         tmp.write_bytes(body)
         os.replace(tmp, dest)
     finally:
@@ -763,7 +799,7 @@ def cmd_fetch(args):
     root = project_root(args.root)
     records = read_records(path)
     taken = {p.name.lower() for p in (root / "papers").glob("*.pdf")} if (root / "papers").is_dir() else set()
-    report, forbidden = [], 0
+    report, forbidden, retracted, pmc_misses = [], 0, [], 0
     stopped = False
     downloaded = no_url = failed = skipped_stopped = no_doi = 0
     for rec in records:
@@ -775,13 +811,35 @@ def cmd_fetch(args):
             continue
         rec.pop("pdf", None)
         doi = record_doi(rec)
-        if stopped:
-            skipped_stopped += 1
-            report.append(f"- 停止后未尝试：{as_text(rec.get('title'))[:60]}（连续 3 次 403 已停）")
-            continue
         if not doi:
             no_doi += 1
             report.append(f"- 无 DOI 未尝试：{as_text(rec.get('title'))[:60]}")
+            continue
+        name = pdf_name(rec)
+        base, n = name[:-4], 2
+        while name.lower() in taken:
+            name = f"{base}-{n}.pdf"
+            n += 1
+        dest = root / "papers" / name
+        # 先问 PMC 开放数据集；没有或没取到再走 OpenAlex 给的直链。连不上两次就不再每篇干等
+        if pmc_misses < 2:
+            try:
+                pmc = pmc_open_pdf(doi)
+                pmc_misses = 0
+                if pmc and pmc["retracted"]:
+                    retracted.append(doi)
+                if pmc:
+                    download_pdf(pmc["url"], dest, pmc["md5"])
+                    taken.add(name.lower())
+                    rec["pdf"] = f"papers/{name}"
+                    downloaded += 1
+                    report.append(f"- 已下：papers/{name}（PMC 开放数据集{'，录用稿' if pmc['manuscript'] else ''}）")
+                    continue
+            except Exception:
+                pmc_misses += 1
+        if stopped:
+            skipped_stopped += 1
+            report.append(f"- 停止后未尝试：{as_text(rec.get('title'))[:60]}（连续 3 次 403 已停）")
             continue
         try:
             urls = oa_candidates(doi, args.allow_preprint)
@@ -793,12 +851,6 @@ def cmd_fetch(args):
             no_url += 1
             report.append(f"- 无合规直链：{doi}（接口没给{'' if args.allow_preprint else '正式版或已录用稿的'} PDF 直链）")
             continue
-        name = pdf_name(rec)
-        base, n = name[:-4], 2
-        while name.lower() in taken:
-            name = f"{base}-{n}.pdf"
-            n += 1
-        dest = root / "papers" / name
         # 每篇只试第 1 条合规直链，失败不换链重试；连续 3 次实际 HTTP 403 即停
         url = urls[0]
         try:
@@ -828,6 +880,8 @@ def cmd_fetch(args):
         parts.append(f"无 DOI {no_doi}")
     print(f"开放获取：已纳入 {total} 篇，有全文 {got} 篇（{'，'.join(parts)}），其余进 to-fetch。{'连续 3 次 403，已停止其余下载。' if stopped else ''}")
     print("\n".join(report))
+    if retracted:
+        print("已撤稿（PMC 登记），请移出纳入清单或说明为什么仍要引：" + "、".join(retracted))
     return 0
 
 
