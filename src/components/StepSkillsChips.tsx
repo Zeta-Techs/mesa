@@ -200,9 +200,8 @@ export default function StepSkillsChips({
       {skills
         .filter((name) => mcpRecommended?.includes(name))
         .map((name) => (
-          <p key={`mcp-${name}`} className="mt-1 text-micro text-l4">
-            · 技能「{name}」说明里推荐配合 MCP 工具（可选，不配也能跑）——配置在左侧
-            MCP 页
+          <p key={`mcp-${name}`} className="mt-1 text-micro text-l4" title="在左侧 MCP 页配置">
+            {name} 可以配合 MCP 工具，不配也能跑
           </p>
         ))}
       {outputConflicts.map((c) => (

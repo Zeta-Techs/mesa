@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { marked } from "marked";
 import { sanitizeDocumentHtml } from "../document-html";
@@ -214,7 +215,7 @@ export default function TaskDraftInlineModal({
 
   const displayError = editor.saveError ?? draftEdit.loadError;
 
-  return (
+  const modal = (
     <div
       data-task-draft-modal={readOnly ? "preview" : "edit"}
       className="ccode-fade fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
@@ -301,15 +302,15 @@ export default function TaskDraftInlineModal({
           />
         )}
 
-        <p className="mt-2 shrink-0 text-micro text-l4">
-          {readOnly
-            ? "以上为按当前课题设定组装的任务书预览（关闭不会在磁盘生成草稿文件；点击「一起讨论」时才初始化草稿）。"
-            : runStatus !== "pending"
-              ? "注意：这一步已开工，此处保存只更新下次重开用的任务书草稿，正在运行的工作区看不到；要让当前这一轮 AI 调整做法，请点「回到对话」或评审里的「退回修改」。"
+        {!readOnly && (
+          <p className="mt-2 shrink-0 text-micro text-l4">
+            {runStatus !== "pending"
+              ? "这一步已开工，这里保存只影响下次重开；要改当前这一轮，回对话里说或在评审里退回。"
               : draftEdit.fromTemplate
-                ? "当前是模板默认拼装，还没改过；保存后开工就以这份为准。"
-                : "开工时这份内容将落成工作区的 TASK.md（项目规则、文献来源、项目知识等动态小节会自动同步）。"}
-        </p>
+                ? "还是模板默认的内容；保存后开工就以这份为准。"
+                : "开工时按这份写进工作区的 TASK.md，项目规则、文献来源等小节会自动同步。"}
+          </p>
+        )}
 
         <div className="mt-3 flex shrink-0 items-center gap-2">
           {!readOnly && !draftEdit.fromTemplate && onOpenInTerminal && (
@@ -335,7 +336,7 @@ export default function TaskDraftInlineModal({
               <button
                 type="button"
                 onClick={onClose}
-                className={primaryActionClass}
+                className={secondaryActionClass}
               >
                 关闭
               </button>
@@ -381,4 +382,6 @@ export default function TaskDraftInlineModal({
       </div>
     </div>
   );
+  // 挂到 body：主对话的卡片在时间线层里，留在原处会被输入框压住下沿
+  return typeof document === "undefined" ? modal : createPortal(modal, document.body);
 }

@@ -35,14 +35,11 @@ export default function ResearchToolPreflight({ projectRoot, stepName, skills, a
   if (!error && !checks) return <p className="mt-1 text-micro text-l4">正在检查技能…</p>;
   const rows = checks ?? [];
   const pending = rows.filter(enableLater);
-  const ready = rows.filter((c) => c.status === "available" && !c.blocking);
   const notes = rows.filter((c) => c.status !== "available" && !c.blocking && !enableLater(c));
   const blocking = rows.filter((c) => c.blocking && !enableLater(c));
   return <>
     {pending.length > 0 ? (
       <p className="mt-1 text-micro text-l3" title={pending.map((c) => c.name).join("、")}>开始时启用 {pending.length} 项给 {agentLabel}</p>
-    ) : ready.length > 0 && blocking.length === 0 && !error ? (
-      <p className="mt-1 text-micro text-l4" title={ready.map((c) => `${c.name}：${c.detail}`).join("\n")}>已启用到 {agentLabel}</p>
     ) : null}
     {(error || blocking.length > 0) && <section aria-label="开工工具检查" className="mt-1.5 rounded ccode-well p-2.5 text-xs">
       <div className="flex items-center justify-between gap-2">

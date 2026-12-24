@@ -1312,8 +1312,7 @@ export default function KickoffConfirmDialog({
           );
         })()}
 
-        {/* 技能：挂载芯片（增删写回步骤定义）+ 只读预检。预检全部就绪只留一行小字，
-            有缺口才展开成块——原先就绪时也摆一整块，和技能芯片把同一件事说两遍 */}
+        {/* 技能：挂载芯片（增删写回步骤定义）+ 只读预检。预检全部就绪什么都不说，有缺口才展开成块 */}
         <KickoffRow label="技能" title="增删会写回这一步的技能，以后开工都用这份">
           <StepSkillsChips
             bare
@@ -1322,9 +1321,10 @@ export default function KickoffConfirmDialog({
             requiredSkills={stepNow.requiredSkills}
             skillMeta={skillMeta}
             available={skillLib?.map((s) => s.name)}
-            mcpRecommended={skillLib
-              ?.filter((s) => s.mentionsMcp)
-              .map((s) => s.name)}
+            // 下面「可选准备」已经列了配 MCP 的事项时，这里不再说一遍
+            mcpRecommended={(stepNow.humanTasks ?? []).some((h) => h.title.includes("MCP"))
+              ? undefined
+              : skillLib?.filter((s) => s.mentionsMcp).map((s) => s.name)}
             skillLib={skillLib}
             chainSupply={chainSupply}
             expectedArtifacts={stepNow.expectedArtifacts}

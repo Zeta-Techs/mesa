@@ -672,13 +672,14 @@ export default function ResearchMainStartCard({
             stepCount={stepCount}
             busy={discussBusy}
             starting={kickoff.startingIndex !== null}
+            choosing={kickoff.s07State !== null}
             error={inviteError}
             onDiscuss={() => void startDiscussInMainChat(invitation)}
             onStart={() => void kickoff.openS07Choice({ stepIndex: 0, stepName: invitation.firstStep?.name })}
             onPreview={() => setPreviewOpen(true)}
             onLater={() => closeInvitation(invitation)}
           >
-            <KickoffHost controller={kickoff} />
+            <KickoffHost controller={kickoff} embedded />
             <TaskDraftInlineModal
               open={previewOpen}
               readOnly

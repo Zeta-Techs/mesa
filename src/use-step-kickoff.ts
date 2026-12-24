@@ -266,7 +266,7 @@ export function deriveS07KickoffOptions(
       {
         id: "repair_task_md",
         label: "在原工作区补写任务书并继续",
-        description: `原工作区已创建（${probe.activeWorkspace.worktreePath}），补写 TASK.md 后继续启动，不再重复创建工作区`,
+        description: "上次开到一半，任务书没写成；补上就能接着做",
         recommended: true,
         worktreePath: probe.activeWorkspace.worktreePath,
       },
@@ -278,7 +278,7 @@ export function deriveS07KickoffOptions(
       {
         id: "resume_task",
         label: "继续原任务",
-        description: `原工作区（${probe.activeWorkspace.worktreePath}）已有进行中的任务对话，确认后接回跟进`,
+        description: "这一步已有对话在做，回到那段对话",
         recommended: true,
         worktreePath: probe.activeWorkspace.worktreePath,
       },
@@ -311,7 +311,7 @@ export function deriveS07KickoffOptions(
       {
         id: "resume_task",
         label: "继续原任务",
-        description: `接回原工作区（${probe.activeWorkspace.worktreePath}）上次的任务对话继续执行`,
+        description: "接着上次的任务对话做",
         worktreePath: probe.activeWorkspace.worktreePath,
       },
       { id: "later", label: "稍后" },

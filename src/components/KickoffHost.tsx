@@ -64,10 +64,13 @@ async function enterKickoffConversation(card: MesaKickoffStatusCardItem): Promis
 export default function KickoffHost({
   controller,
   compact = false,
+  embedded = false,
 }: {
   controller: StepKickoffController;
   /** 右栏窄面板内渲染紧凑样式 */
   compact?: boolean;
+  /** 嵌在邀请卡里：不再套一层框，标题由外面那张卡写 */
+  embedded?: boolean;
 }) {
   const {
     s07State,
@@ -102,6 +105,9 @@ export default function KickoffHost({
         existingWorkspace={dialogState.existingWorkspace}
       />
     ) : null;
+
+  const s07Choices = s07State?.options.filter((opt) => opt.id !== "later") ?? [];
+  const leadChoice = s07Choices.find((opt) => opt.recommended) ?? s07Choices[0] ?? null;
 
   const portalTarget = typeof document !== "undefined" ? document.body : null;
 
@@ -161,76 +167,47 @@ export default function KickoffHost({
         <section
           data-s07-kickoff-choice="1"
           aria-label={`选择「${s07State.step.name}」的开工方式`}
-          className={`rounded-xl border border-hairline bg-canvas/85 ${
-            compact ? "p-2.5 space-y-2" : "px-3.5 py-3 space-y-2.5"
-          }`}
+          className={
+            embedded
+              ? "mt-3 space-y-2.5"
+              : `space-y-2 rounded-xl border border-hairline bg-canvas/85 ${compact ? "p-2.5" : "px-3.5 py-3"}`
+          }
         >
-          <div className="flex items-center justify-between gap-2">
-            <div className="min-w-0">
-              <span className={`${compact ? "text-micro" : "text-xs"} font-medium text-l1`}>
-                选择「{s07State.step.name}」的执行方式
-              </span>
-              <span className="ml-2 text-micro text-l3">下一步可按需切换模型与权限</span>
-            </div>
+          {!embedded && (
+            <p className={`${compact ? "text-micro" : "text-sm"} font-medium text-l1`}>
+              「{s07State.step.name}」在哪里做？
+            </p>
+          )}
+          {leadChoice?.description && (
+            <p className={`${compact ? "text-micro" : "text-xs"} break-words text-l3`}>{leadChoice.description}</p>
+          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {s07Choices.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                data-s07-option={opt.id}
+                disabled={s07State.loading || startingIndex !== null}
+                title={[opt.description, opt.worktreePath].filter(Boolean).join("\n") || undefined}
+                onClick={() => void controller.selectS07Option(opt.id)}
+                className={
+                  opt.id === leadChoice?.id
+                    ? compact ? compactPrimaryActionClass : primaryActionClass
+                    : secondaryActionClass
+                }
+              >
+                {s07State.loading ? "准备中…" : opt.label}
+              </button>
+            ))}
             <button
               type="button"
               disabled={s07State.loading}
               onClick={controller.closeS07}
-              className={quietActionClass}
+              className={`${quietActionClass} ml-auto`}
             >
-              关闭
+              返回
             </button>
           </div>
-
-          <div className="space-y-1.5">
-            {s07State.options
-              .filter((opt) => opt.id !== "later")
-              .map((opt) => (
-                <div
-                  key={opt.id}
-                  className={`flex flex-wrap items-center justify-between gap-2.5 rounded-lg border px-3 py-2 ${
-                    opt.recommended
-                      ? "border-cta-bd/60 bg-cta/[0.06]"
-                      : "border-hairline bg-inset/40"
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    {opt.recommended && (
-                      <span className="mr-1.5 inline-block rounded-full bg-cta-pill px-1.5 py-0.5 text-micro font-medium text-cta-pill-text">
-                        推荐
-                      </span>
-                    )}
-                    {opt.description && (
-                      <span className="break-words text-micro leading-4 text-l3">
-                        {opt.description}
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    data-s07-option={opt.id}
-                    disabled={s07State.loading || startingIndex !== null}
-                    onClick={() => void controller.selectS07Option(opt.id)}
-                    className={opt.recommended ? compactPrimaryActionClass : secondaryActionClass}
-                  >
-                    {s07State.loading ? "准备中…" : opt.label}
-                  </button>
-                </div>
-              ))}
-          </div>
-
-          {s07State.options.some((opt) => opt.id === "later") && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                disabled={s07State.loading}
-                onClick={() => void controller.selectS07Option("later")}
-                className={secondaryActionClass}
-              >
-                稍后
-              </button>
-            </div>
-          )}
         </section>
       )}
 

@@ -741,7 +741,7 @@ test("【T09 单测】use-step-kickoff：防重键与同 tick 在途合并、恢
       ["repair_task_md", "later"],
     );
     assert.equal(optsRepair[0].label, "在原工作区补写任务书并继续");
-    assert.match(optsRepair[0].description ?? "", /C:\\wt\\lit-search/);
+    assert.equal(optsRepair[0].worktreePath, "C:\\wt\\lit-search");
 
     const baseSess: SessionMetaDto = {
       agent: "claude-code",
@@ -1457,16 +1457,17 @@ test("【T09 · A21】同 tick 双击确认仅调 1 次 create_workspace；TASK.
     await ui.act(async () => findButton(ui.body, "保存设定并应用")!.click());
     await ui.flush();
 
-    // 1. 先点 S04「直接开始」→ S07「稍后」：零写盘、零建工作区
+    // 1. 先点 S04「直接开始」→ S07「返回」：零写盘、零建工作区
     const callsBeforeLater = sb.calls.length;
     await ui.act(async () => findButton(ui.body, "直接开始")!.click());
     await ui.flush();
     const s07Box = ui.body.querySelector("[data-s07-kickoff-choice='1']") as HTMLElement;
     assert.ok(s07Box, "原地出现 S07 选择区");
+    assert.equal(Boolean(findButton(ui.body, "一起讨论")), false, "选在哪里做时邀请卡原来的按钮收起，只留一个主按钮");
     assert.match(s07Box.textContent ?? "", /检索会产生较多中间记录，建议单独开一段对话/);
-    await ui.act(async () => findButton(s07Box, "稍后")!.click());
+    await ui.act(async () => findButton(s07Box, "返回")!.click());
     await ui.flush();
-    assert.equal(ui.body.querySelector("[data-s07-kickoff-choice='1']"), null, "点稍后立即收起 S07");
+    assert.equal(ui.body.querySelector("[data-s07-kickoff-choice='1']"), null, "点返回立即收起 S07");
     const postLaterCalls = sb.calls.slice(callsBeforeLater).map((c) => c.cmd);
     assert.equal(postLaterCalls.includes("create_workspace"), false);
     assert.equal(postLaterCalls.includes("write_task_draft"), false);
@@ -1550,8 +1551,8 @@ test("【T09 · A21】同 tick 双击确认仅调 1 次 create_workspace；TASK.
     assert.ok(repairOptionBtn, "S07 必须出现「在原工作区补写任务书并继续」");
     assert.equal((repairOptionBtn.textContent ?? "").trim(), "在原工作区补写任务书并继续");
     assert.ok(
-      (s07Recovery.textContent ?? "").includes(createdWs.worktreePath),
-      "S07 恢复说明显示原工作区路径",
+      repairOptionBtn.title.includes(createdWs.worktreePath),
+      "原工作区路径放在按钮的悬停说明里（确认弹层会再明写一次）",
     );
 
     await ui.act(async () => repairOptionBtn.click());

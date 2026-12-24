@@ -43,7 +43,7 @@ export interface StepPlacementRecommendation {
 }
 
 const INLINE_PLACEMENT_DESCRIPTION =
-  "在独立工作区运行，结果回到这里；原时间线内直接展开进展与补充要求";
+  "在独立工作区运行，结果回到这里";
 
 /**
  * 按 §05「什么时刻才建议换会话」第 3、4 条判定步骤推荐的执行展示方式（纯函数）：

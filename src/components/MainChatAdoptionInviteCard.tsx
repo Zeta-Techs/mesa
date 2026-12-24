@@ -428,37 +428,39 @@ export default function MainChatAdoptionInviteCard({
 
           {actionError && <NoticeBar tone="err">{actionError}</NoticeBar>}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-adoption-action="discuss"
-              disabled={actionBusy}
-              onClick={() => void handleDiscussNextStep()}
-              className={primaryActionClass}
-            >
-              {actionBusy ? "准备中…" : "一起讨论"}
-            </button>
-            <button
-              type="button"
-              data-adoption-action="kickoff"
-              disabled={actionBusy || kickoff.startingIndex !== null}
-              onClick={() => void handleConfirmKickoff()}
-              className={secondaryActionClass}
-            >
-              直接开始
-            </button>
-            <button
-              type="button"
-              data-adoption-action="later"
-              disabled={actionBusy}
-              onClick={() => void handleLater()}
-              className={`${quietActionClass} ml-auto`}
-            >
-              稍后
-            </button>
-          </div>
+          {!kickoff.s07State && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-adoption-action="discuss"
+                disabled={actionBusy}
+                onClick={() => void handleDiscussNextStep()}
+                className={primaryActionClass}
+              >
+                {actionBusy ? "准备中…" : "一起讨论"}
+              </button>
+              <button
+                type="button"
+                data-adoption-action="kickoff"
+                disabled={actionBusy || kickoff.startingIndex !== null}
+                onClick={() => void handleConfirmKickoff()}
+                className={secondaryActionClass}
+              >
+                直接开始
+              </button>
+              <button
+                type="button"
+                data-adoption-action="later"
+                disabled={actionBusy}
+                onClick={() => void handleLater()}
+                className={`${quietActionClass} ml-auto`}
+              >
+                稍后
+              </button>
+            </div>
+          )}
 
-          <KickoffHost controller={kickoff} />
+          <KickoffHost controller={kickoff} embedded />
         </section>
       </div>
     </div>
