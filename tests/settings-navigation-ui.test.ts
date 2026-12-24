@@ -503,6 +503,23 @@ test("听写词典失焦才保存；自动收尾与提交信息风格写进本�
   } finally { await view.close(); }
 });
 
+test("听写词典写到一半按 Esc 关掉设置：没有失焦也会存下来", async () => {
+  const view = await renderSettings();
+  let open = true;
+  try {
+    await view.select("通用");
+    const dict = view.content().querySelector<HTMLTextAreaElement>('textarea[aria-label="听写词典"]')!;
+    await view.act(async () => {
+      Object.getOwnPropertyDescriptor(view.dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(dict, "CRISPR");
+      dict.dispatchEvent(new view.dom.window.Event("input", { bubbles: true }));
+    });
+    assert.deepEqual(view.patches, []);
+    await view.close();
+    open = false;
+    assert.deepEqual(view.patches, [{ dictationTerms: "CRISPR" }]);
+  } finally { if (open) await view.close(); }
+});
+
 test("更新与关于页身份卡 GitHub 链接：打开仓库", async () => {
   const view = await renderSettings();
   try {

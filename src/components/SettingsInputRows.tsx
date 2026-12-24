@@ -30,7 +30,7 @@ export function SendKeyRow({ settings, patch }: RowProps) {
   );
 }
 
-/** 设置 → 通用「本地语音识别」：听写词典。失焦时保存 */
+/** 设置 → 通用「本地语音识别」：听写词典。失焦时保存；按 Esc 直接关掉设置时没有失焦，卸载前补存 */
 export function DictationTermsRow({ settings, patch }: RowProps) {
   const saved = settings?.dictationTerms ?? "";
   const [draft, setDraft] = useState(saved);
@@ -38,6 +38,14 @@ export function DictationTermsRow({ settings, patch }: RowProps) {
   useEffect(() => {
     if (!dirtyRef.current) setDraft(saved);
   }, [saved]);
+  const save = () => {
+    if (!dirtyRef.current) return;
+    dirtyRef.current = false;
+    if (draft !== saved) void patch({ dictationTerms: draft });
+  };
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  useEffect(() => () => saveRef.current(), []);
   const count = parseDictationTerms(draft).length;
   return (
     <Row
@@ -59,11 +67,7 @@ export function DictationTermsRow({ settings, patch }: RowProps) {
             dirtyRef.current = true;
             setDraft(e.target.value);
           }}
-          onBlur={() => {
-            if (!dirtyRef.current) return;
-            dirtyRef.current = false;
-            if (draft !== saved) void patch({ dictationTerms: draft });
-          }}
+          onBlur={save}
         />
         {count > 0 && <p className="mt-1 text-micro text-l4">共 {count} 个词</p>}
       </div>
