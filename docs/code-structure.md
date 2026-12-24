@@ -1237,6 +1237,11 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   client-open.ts             # 客户端接力前端纯逻辑：目标 DTO、needsDialog（全部通过才免弹层）、检查项排序、主按钮文案、按钮/弹层标题措辞（项目级写「打开项目」）；预检与深链全在后端 client_open.rs
   switch-strategy.ts         # 运行中换模型 / 思考档走命令还是重开接回：SWITCH_PERSISTS 记哪几家的切换命令会写回自己的全局配置（实测表），
                              # 会写回且启动时注得进的改走 relaunchWith（runtime-model-effort.ts 消费；tests/switch-strategy.test.ts）
+  auto-compact.ts            # 上下文卡「自动压缩阈值」纯逻辑（2026-12-24）：标签状态 → 圆环要的标签信息 contextTarget、下拉选项、压缩点换算、说明文案、改完没重开的对话仍按旧值算 autoCompactAtRun（tests/auto-compact.test.ts）
+  context-live.ts            # 上下文卡两个取数 hook：useLiveContext（通道连着时每轮落地 / 点开浮层向 CLI 要一次分类）、useAutoCompact（读写阈值、判断要不要重开）；后端是 chat_channel/context_usage.rs 与 auto_compact.rs
+  components/AutoCompactControl.tsx # 上下文卡底部的「自动压缩阈值」下拉框：写 CLI 配置的家先确认，改完给「现在重开」（tests/context-ring-ui.test.ts）
+  components/ContextDetails.tsx # 上下文卡的延迟加载行与逐项明细（一次展开一类）
+  components/ChatContextRing.tsx # 聊天输入框里的上下文圆环：把标签状态、旁路快照、还没启动时选的连接拼成 ContextRing 的参数
   components/ContextRing.tsx # 上下文用量圆环：模型芯片左边（状态栏在时由聊天底栏展示，14px MicroRing；7 家有逐轮用量的 CLI 常显 0% 起，Grok/CodeBuddy/Cursor 不占位；模型窗口未知时以 token 读数触发）与终端底栏右区共用；接入输入框 onMeterPreview 时改为「悬停在输入框上方光学刻度尺实时点亮读数、点击才展开完整详情浮层」（终端底栏等未接输入框处保留悬停直出浮层），全 7 家零等待秒出纯本地估算分类色条、缓存复用/本步新增拆解与压缩次数，Antigravity 同步秒读本地子智能体库，Claude/Qwen 在继续/运行会话空闲后静默校准一次 `/context` 并由 projectCalibratedBreakdown 跨轮实时投射（历史预览不起进程、无手动校准按钮）
   components/ChatQuotaRing.tsx # 聊天底栏「订阅余量 / 网关余额」静默单环（紧挨上下文圆环右侧、模型芯片左侧，不画竖线）：14px MicroRing + 窗口标签（5h / 7d）+ 最紧窗口**剩余**百分比（2026-12-03 起写剩余；2026-12-04 起预付钱包与限额密钥统一走 MicroRing + 余额，比例由 chat-quota.ts walletRingRemainPct 计算）；接入输入框 onMeterPreview 时改为「悬停在输入框上方光学刻度尺实时点亮读数、点击才展开 .ccode-float-surface 详情卡」（顶栏「X 用量」+ 更新时间、右侧套餐档位与刷新；每窗「N 限额 …… 剩余积分」+ 40 格剩余刻度条 QuotaTicks +「剩余 N% …… planResetClock 短重置时刻」）；复用 store.planQuotaRows / walletBalanceRows 与本地快照秒出，并导出 ensurePlanQuotaFresh / ensureWalletBalanceFresh / fetchPlanQuota / fetchWalletBalance / QuotaTicks 供侧栏各家用量条共用
   rail-quota.ts              # 侧栏底部「各家用量圆环」纯逻辑与样式偏好（2026-12-04，2026-12-18 支持全部圆环/极简单环双样式）：buildRailQuotaItems 汇总各家订阅套餐与合并后的钱包网关并遵守用量页隐藏/排序偏好与隐私遮罩，compactWalletCaption 紧凑金额格式，shouldFetchRailQuotas 按本机配置与已装 CLI 按需拉取，railQuotaScrollMask 提供多环溢出渐隐遮罩，pickPrimaryRailQuotaItem / sortRailQuotaItemsForOverview 负责单环选主与总览排序，getRailQuotaStyleSnapshot / setRailQuotaStyle / subscribeRailQuotaStyle / normalizeRailQuotaStyle 持久化 `multi`（全部圆环）与 `single`（极简单环）偏好（tests/rail-quota.test.ts）
@@ -1869,9 +1874,11 @@ src-tauri/src/
                              #   一个请求可分段写（段间 2ms，回执等待随段数加长）
   context_breakdown.rs       # 上下文分类明细（2026-10-20；2026-12-08 加文件指纹内存缓存）：用标签同一套启动参数在后台跑 CLI 自带的 /context（Claude Code `-p --resume --no-session-persistence`，
                              # 关 hooks；Qwen `-p --resume`），解析分类表；不调用模型、不改会话文件；同会话文件长度与修改时间未变时直接命中缓存免重起 CLI。只有这两家能无头跑，其余家前端只显示总量
+  auto_compact.rs            # 自动压缩阈值（2026-12-24）：launch 档按「Agent/模型」记在应用设置里，agents::launch_plan 收尾时 apply 带进这一个进程；cli 档（Gemini / Grok / Kimi 官方账号）改用户配置文件里的一个键，走 global_config::write_user_edit；命令 auto_compact_state / auto_compact_set（单测 auto_compact/tests.rs）
   stdio_bridge.rs            # 原生模式的 stdio 桥（2026-11-26，docs/archive/design/design-chat-native-mode.md）：mesa_helper stdio-bridge -- <CLI>，连回 Mesa 的 127.0.0.1 一次性口（令牌经 MESA_BRIDGE_TOKEN），接 CLI 标准输入输出，标准错误打到终端页；不监听、不读密钥
   chat_channel/claude_native.rs # 原生模式的 Claude Code（2026-11-26，只对 API 密钥 / 中转网关连接）：prepare（桥里起 claude -p 双向 stream-json）、run（读 system / stream_event / assistant / user / control_request / result）、map_message / result_events / permission_reply / session_only（纯函数，单测）、send / cancel（interrupt）/ reply（带提问表单答案）
   chat_channel/acp.rs        # 原生模式的 ACP 客户端（2026-11-26 首家 Kimi，现覆盖 Kimi / Gemini / CodeBuddy / Grok / Cursor / Antigravity 官方号 / Qwen ≥0.28.4 七家）：prepare（PTY 改起桥）、run（等桥连回、initialize 先发 v2 协商并回落 v1（negotiate，2026-11-28）/ session/new|load|resume / set_mode / 模型核对）、map_update / approval_event / pick_option / normalize_permission / idle_end_events / turn_busy（纯函数，单测；v1 / v2 消息形状与回合占用按 AcpState.protocol 分支）、send / cancel / reply
+  chat_channel/context_usage.rs # 对话开着时直接向 CLI 要上下文分类（2026-12-24）：Claude 控制请求、Qwen / Grok 的 ACP 扩展方法、CodeBuddy 用量帧，四个解析器都转成 ContextBreakdownDto；Grok 不推用量，回合结束后 poll_total 问一次总量（单测 context_usage/tests.rs，样本取自实测回包）
   chat_channel/codex_ws.rs   # Codex app-server 本机最小 RFC 6455 WebSocket 客户端（握手、客户端掩码编码、分片拼接与 ping/pong，不另引外部依赖；2026-12-08 自 chat_channel.rs 拆出）
   chat_channel/codex_rpc.rs  # Codex app-server 状态结构（CodexState / CodexHeadlessBoot / CodexPendingApproval）、无头建线、权限与协作模式请求及结构化审批决策解析（2026-12-08 自 chat_channel.rs 拆出）
   chat_channel/codex_events.rs # Codex app-server 通知与服务端请求 → Mesa `ChannelEvent` 映射纯函数 `map_codex`（2026-12-08 自 chat_channel.rs 拆出）

@@ -9,6 +9,7 @@
 //! 终端 `--yolo`（Ask When Needed，Mesa「帮我批准」）= ACP `auto`，终端 `--auto`（Never Ask，Mesa「完全访问」）= ACP `yolo`；
 //! plan 模式下跑命令仍发审批请求，「只讨论」档由这里直接拒；`session/load` 先把历史逐条回放成 session/update，回放期间不当实时事件。
 
+use super::context_usage;
 use super::{
     feed, now_ms, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
     LiveToolDiffDto, NativeConfigDto, Prepared, Replier,
@@ -66,8 +67,8 @@ pub(crate) struct AcpPrep {
 
 #[derive(Default)]
 pub(crate) struct AcpState {
-    session: Option<String>,
-    agent: String,
+    pub(super) session: Option<String>,
+    pub(super) agent: String,
     next_id: i64,
     waiters: HashMap<i64, mpsc::Sender<Value>>,
     /// 我们发出的 session/prompt：它的回包 = 这一轮结束
@@ -100,6 +101,8 @@ pub(crate) struct AcpState {
     cwd: String,
     /// initialize 协商出的图片多模态支持（v1 agentCapabilities.promptCapabilities.image / v2 capabilities.prompt.image）
     supports_image: bool,
+    /// 最近一帧用量自带的上下文分类（CodeBuddy）
+    pub(super) context: Option<crate::context_breakdown::ContextBreakdownDto>,
 }
 
 /// 剥掉 Windows `fs::canonicalize` 可能带入的 `\\?\` 前缀，保证 `session/new` / `session/load` 收到干净路径
@@ -432,7 +435,7 @@ pub(super) fn writer_of(ch: &Channel) -> Result<Arc<Mutex<TcpStream>>, String> {
 }
 
 /// 发请求等回包；返回整条回包
-fn call(ch: &Channel, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+pub(super) fn call(ch: &Channel, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
     let writer = writer_of(ch)?;
     let (tx, rx) = mpsc::channel();
     let (id, msg) = {
@@ -710,7 +713,7 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
         expect_effort.as_deref(),
         &mcp_servers,
     ) {
-        Ok(()) => {}
+        Ok(()) => context_usage::poll_total(&ch),
         Err(err) => {
             feed(
                 &ch,
@@ -1420,6 +1423,7 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                     events.push(ev);
                 }
                 feed(ch, events);
+                context_usage::poll_total(ch);
             }
         }
         // 对方的请求：只认审批，别的一律回「不支持」（初始化时也没声明文件 / 终端能力）
@@ -1504,6 +1508,7 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                                 events.push(ev);
                             }
                             feed(ch, events);
+                            context_usage::poll_total(ch);
                         }
                         return;
                     }
@@ -1525,6 +1530,7 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                     }
                     return;
                 }
+                context_usage::remember(ch, update);
                 let mut events = map_update(update);
                 if let Some(patch) = map_live_tool_patch(update, None) {
                     events.push(patch);

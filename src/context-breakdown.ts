@@ -22,6 +22,26 @@ export interface SubagentContext {
   cacheHitPct?: number | null;
 }
 
+/** token 数的短写（上下文卡、圆环、提示共用） */
+export function contextFmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 10_000) return `${Math.round(n / 1000)}K`;
+  if (n >= 1000) return `${+(n / 1000).toFixed(1)}K`;
+  return String(n);
+}
+
+export interface ContextDetailItem {
+  name: string;
+  tokens: number;
+  /** 所属：MCP 服务名、技能来源等 */
+  source?: string | null;
+}
+
+export interface ContextDetailGroup {
+  key: string;
+  items: ContextDetailItem[];
+}
+
 /** 后端 ContextBreakdownDto */
 export interface ContextBreakdown {
   /** CLI 自己认的上下文窗口（0 表示该模型窗口未知，按已用总量拆比） */
@@ -33,6 +53,10 @@ export interface ContextBreakdown {
   cacheRead?: number | null;
   freshInput?: number | null;
   subagents?: SubagentContext[];
+  /** 延迟加载、还没占上下文的部分 */
+  deferred?: ContextCategory[];
+  /** 可展开的逐项明细 */
+  details?: ContextDetailGroup[];
 }
 
 export interface ContextBreakdownRequest {
@@ -183,7 +207,7 @@ export function estimateLocalBreakdown(
   };
 }
 
-const VARIABLE_CATEGORY_KEYS = new Set(["Messages", "Tool outputs", "Thinking", "Unattributed"]);
+const VARIABLE_CATEGORY_KEYS = new Set(["Messages", "Tool outputs", "Thinking", "Unattributed", "Other usage"]);
 
 /**
  * 将运行中会话做过一次 `/context` 校准得到的固定开销（系统提示、内置工具、MCP 工具、技能、记忆文件与自动压缩预留）
@@ -263,7 +287,15 @@ export function projectCalibratedBreakdown(
     cacheRead,
     freshInput,
     subagents: calibrated.subagents,
+    deferred: calibrated.deferred,
+    details: calibrated.details,
   };
+}
+
+/** CLI 没报压缩点、但知道阈值设在哪时补上，横条才画得出那条线；CLI 自己报了的以它为准 */
+export function withCompactPoint(b: ContextBreakdown | null, point: number | null): ContextBreakdown | null {
+  if (!b || b.untilCompact !== null || point === null || b.window <= 0 || point >= b.window) return b;
+  return { ...b, untilCompact: Math.max(0, point - b.used) };
 }
 
 /** 标签状态 → 去读分类明细要的参数；这家不支持、还没有会话就 null */
@@ -299,12 +331,18 @@ const LABELS: Record<string, string> = {
   "MCP server instructions": "MCP 说明",
   "Custom agents": "自定义子代理",
   "Memory files": "记忆文件",
+  "Instruction files": "指令文件",
+  "Tool calls": "工具调用",
+  "Other usage": "其他占用",
   Skills: "技能",
   "Startup context": "启动上下文",
   Unattributed: "其他",
 };
 
+const DEFERRED_SUFFIX = " (deferred)";
+
 export function categoryLabel(key: string): string {
+  if (key.endsWith(DEFERRED_SUFFIX)) return `${categoryLabel(key.slice(0, -DEFERRED_SUFFIX.length))}（延迟加载）`;
   return LABELS[key] ?? key;
 }
 
@@ -337,6 +375,7 @@ const ORDER = [
   "Skills",
   "MCP server instructions",
   "Custom agents",
+  "Instruction files",
   "Memory files",
   "Startup context",
   "Unattributed",

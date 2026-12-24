@@ -190,6 +190,7 @@ mod term_query;
 mod program_status;
 mod chat_channel;
 mod context_breakdown;
+mod auto_compact;
 mod reader;
 mod research_quality;
 mod candidate_checks;
@@ -1390,6 +1391,9 @@ pub fn run() {
             chat_channel::chat_channel_set_model,
             chat_channel::chat_channel_set_effort,
             context_breakdown::context_breakdown,
+            chat_channel::context_usage::chat_channel_context_usage,
+            auto_compact::auto_compact_state,
+            auto_compact::auto_compact_set,
             ai::ai_prompt,
             ai::ai_commit_message,
             ai::ai_summarize_session,

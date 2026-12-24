@@ -416,6 +416,14 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     out.push(ChannelEvent::TextDelta(d.to_string()));
                 }
             }
+            // 用量以会话文件为准；这里主要拿它报的窗口（官方账号的模型窗口只有它说得准）
+            "thread/tokenUsage/updated" => {
+                let used = params.pointer("/tokenUsage/last/inputTokens").and_then(Value::as_u64);
+                let size = params.pointer("/tokenUsage/modelContextWindow").and_then(Value::as_u64).filter(|n| *n > 0);
+                if let Some(used) = used.filter(|n| *n > 0 || size.is_some()) {
+                    out.push(ChannelEvent::Usage(ChannelUsageDto { used, size }));
+                }
+            }
             "turn/plan/updated" => {
                 if let Some(arr) = params.get("plan").and_then(Value::as_array) {
                     let entries: Vec<ChannelPlanEntryDto> = arr

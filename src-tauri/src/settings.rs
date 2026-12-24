@@ -334,6 +334,9 @@ pub struct AppSettingsDto {
     pub ai_profiles: Option<BTreeMap<String, String>>,
     /// 与 ai_profiles 同键的模型。键不在 ai_profiles 里的丢弃；空值丢弃。
     pub ai_profile_models: Option<BTreeMap<String, String>>,
+    /// 上下文卡里定的自动压缩阈值：键 = `<agent>/<模型>`，值 = token 数；键缺失 = 自动。
+    /// 只由 auto_compact::auto_compact_set 逐键维护，不走 update_settings patch
+    pub auto_compact_windows: Option<BTreeMap<String, i64>>,
     /// 每个 agent 的默认 profile（agent id → profile id）：终端启动栏选完 agent 后预选它。
     /// 解析顺序 显式默认 > ccode.lastProfile（上次使用）> 该 agent 首个配置。
     /// 键缺失 = 没设默认，整图覆盖（同 ai_profiles 口径）。
@@ -1076,6 +1079,7 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         // 按功能配置不做默认值填充：键缺失即「跟随默认」
         ai_profiles: s.ai_profiles,
         ai_profile_models: s.ai_profile_models,
+        auto_compact_windows: s.auto_compact_windows,
         default_profiles: s.default_profiles,
         start_page: s.start_page.filter(|p| KNOWN_START_PAGES.contains(&p.as_str())),
         startup_nav_mode: s
@@ -1810,6 +1814,20 @@ pub(crate) fn set_hooks_attention_entry(
 ) -> Result<AppSettingsDto, String> {
     let _g = crate::profiles::store_lock()?;
     set_hooks_attention_entry_at(&settings_path()?, agent, enabled)
+}
+
+/// auto_compact 专用：逐键读-改-写自动压缩阈值（锁同 update_settings）；None = 去掉这一条，回到自动
+pub(crate) fn set_auto_compact_window(key: &str, tokens: Option<i64>) -> Result<(), String> {
+    let _g = crate::profiles::store_lock()?;
+    let path = settings_path()?;
+    let mut cur = read_checked(&path)?;
+    let mut map = cur.auto_compact_windows.take().unwrap_or_default();
+    match tokens {
+        Some(n) => map.insert(key.to_string(), n),
+        None => map.remove(key),
+    };
+    cur.auto_compact_windows = (!map.is_empty()).then_some(map);
+    write_to(&path, &cur)
 }
 
 fn set_hooks_attention_entry_at(

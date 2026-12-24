@@ -5947,6 +5947,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         }
                         contextSnapshot={lastContextSnapshot(sessionByTab[t.id]?.conv ?? [])}
                         contextMessages={sessionByTab[t.id]?.conv ?? null}
+                        tabId={t.id}
+                        channel={sessionByTab[t.id]?.channel ?? null}
                         onRelaunch={(patch) => tabActionsRef.current.get(t.id)?.relaunchWith(patch)}
                         colors={statusBarColors}
                       />

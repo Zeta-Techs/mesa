@@ -2077,6 +2077,7 @@ fn launch_plan_inner(
             }
             plan.env.push((k.clone(), v.clone()));
         }
+        crate::auto_compact::apply(&mut plan, profile, model, dry_run)?;
         return Ok(plan);
     }
     // grok / agy 未显式选模型时用绑定清单第一个兜底：
@@ -2619,6 +2620,7 @@ fn launch_plan_inner(
         plan.env.push((k.clone(), v.clone()));
     }
     finalize_settings_overlay(&mut plan, profile, dry_run)?;
+    crate::auto_compact::apply(&mut plan, profile, model, dry_run)?;
     if profile.no_auth {
         for key in [
             "ANTHROPIC_API_KEY",

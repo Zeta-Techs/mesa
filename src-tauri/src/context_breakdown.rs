@@ -38,7 +38,25 @@ pub struct SubagentContextDto {
     pub cache_hit_pct: Option<u8>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+/// 可展开的明细组（MCP 工具、技能、记忆文件…）：组名同分类的英文键，前端翻译
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextDetailGroupDto {
+    pub key: String,
+    pub items: Vec<ContextDetailItemDto>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextDetailItemDto {
+    pub name: String,
+    pub tokens: u64,
+    /// 所属（MCP 服务名、技能来源）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContextBreakdownDto {
     /// CLI 自己认的上下文窗口（0 表示窗口未知，仅按已用总量分项展示）
@@ -61,6 +79,12 @@ pub struct ContextBreakdownDto {
     /// 挂载在本会话下的子智能体上下文汇总
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subagents: Vec<SubagentContextDto>,
+    /// 按需加载、还没占上下文的部分（Claude 的 MCP / 内置工具延迟加载）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub deferred: Vec<ContextCategoryDto>,
+    /// 逐项明细（只有对话开着、CLI 直接给得出时才有）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub details: Vec<ContextDetailGroupDto>,
 }
 
 pub(crate) fn supported(agent: &str) -> bool {
@@ -83,7 +107,7 @@ fn parse_tokens(s: &str) -> Option<u64> {
 }
 
 /// 分类名只收短的英文名（CLI 自己的分类表头）；别的内容不往前端送
-fn category_key(label: &str) -> Option<String> {
+pub(crate) fn category_key(label: &str) -> Option<String> {
     let l = label.trim();
     (!l.is_empty()
         && l.len() <= 40
@@ -91,13 +115,40 @@ fn category_key(label: &str) -> Option<String> {
     .then(|| l.to_string())
 }
 
-/// Claude Code `-p "/context"` 的 Markdown：`**Tokens:** 302.9k / 1m (30%)` + 「Estimated usage by category」表
+/// `/context` 里逐项明细表的标题 → 明细组的键（2.1.357 实录）
+const CLAUDE_DETAIL_TABLES: [(&str, &str); 4] = [
+    ("mcp tools", "MCP tools"),
+    ("custom agents", "Custom agents"),
+    ("memory files", "Memory files"),
+    ("skills", "Skills"),
+];
+
+/// 明细表一行：第一列名字、最后一列 token 数（技能写 `~480`）、中间一列是所属
+fn claude_detail_row(cells: &[&str]) -> Option<ContextDetailItemDto> {
+    let (first, last) = (cells.first()?, cells.last()?);
+    if cells.len() < 3 || first.starts_with('-') {
+        return None;
+    }
+    let tokens = parse_tokens(last.trim_start_matches('~')).filter(|n| *n > 0)?;
+    let clean = |t: &str| crate::sessions::redact_sensitive_text(t).chars().take(160).collect::<String>();
+    let source = cells[1].trim();
+    // 记忆文件表是「类型 | 路径 | token」，名字在第二列
+    let (name, source) = if source.contains(['/', '\\']) { (source, *first) } else { (*first, source) };
+    let short = name.strip_prefix(&format!("mcp__{source}__")).unwrap_or(name);
+    Some(ContextDetailItemDto { name: clean(short), tokens, source: Some(clean(source)).filter(|t| !t.is_empty()) })
+}
+
+/// Claude Code `-p "/context"` 的 Markdown：`**Tokens:** 302.9k / 1m (30%)` + 「Estimated usage by category」表，
+/// 后面跟着 MCP 工具、子 Agent、记忆文件、技能的逐项表
 pub(crate) fn parse_claude(text: &str) -> Option<ContextBreakdownDto> {
     let mut window = None;
     let mut used = None;
     let mut until_compact = None;
     let mut categories = Vec::new();
+    let mut deferred = Vec::new();
+    let mut details: Vec<ContextDetailGroupDto> = Vec::new();
     let mut in_table = false;
+    let mut detail: Option<&str> = None;
     for line in text.lines() {
         let l = line.trim();
         if let Some(rest) = l.strip_prefix("**Tokens:**") {
@@ -108,19 +159,35 @@ pub(crate) fn parse_claude(text: &str) -> Option<ContextBreakdownDto> {
             continue;
         }
         if l.starts_with('#') {
-            in_table = l.to_ascii_lowercase().contains("usage by category");
+            let title = l.trim_start_matches('#').trim().to_ascii_lowercase();
+            in_table = title.contains("usage by category");
+            detail = CLAUDE_DETAIL_TABLES.iter().find(|(t, _)| *t == title).map(|(_, key)| *key);
             continue;
         }
-        if !in_table || !l.starts_with('|') {
+        if !l.starts_with('|') || (!in_table && detail.is_none()) {
             continue;
         }
         let cells: Vec<&str> = l.trim_matches('|').split('|').map(str::trim).collect();
+        if let Some(key) = detail {
+            if let Some(item) = claude_detail_row(&cells) {
+                match details.iter_mut().find(|g| g.key == key) {
+                    Some(g) => g.items.push(item),
+                    None => details.push(ContextDetailGroupDto { key: key.into(), items: vec![item] }),
+                }
+            }
+            continue;
+        }
         if cells.len() < 2 || cells[0] == "Category" || cells[0].starts_with('-') {
             continue;
         }
-        let (Some(key), Some(tokens)) = (category_key(cells[0]), parse_tokens(cells[1])) else {
+        let label = cells[0].strip_suffix("(deferred)");
+        let (Some(key), Some(tokens)) = (category_key(label.unwrap_or(cells[0])), parse_tokens(cells[1])) else {
             continue;
         };
+        if label.is_some() {
+            deferred.push(ContextCategoryDto { key, tokens });
+            continue;
+        }
         match key.as_str() {
             "Free space" => until_compact = Some(tokens),
             "Autocompact buffer" => {}
@@ -131,16 +198,24 @@ pub(crate) fn parse_claude(text: &str) -> Option<ContextBreakdownDto> {
     if categories.is_empty() {
         return None;
     }
+    // 延迟加载的 MCP 工具同样列在「MCP Tools」表里：不占上下文，换个组名免得看成已占用
+    if deferred.iter().any(|c| c.key == "MCP tools") && !categories.iter().any(|c| c.key == "MCP tools") {
+        for g in details.iter_mut().filter(|g| g.key == "MCP tools") {
+            g.key = "MCP tools (deferred)".into();
+        }
+    }
+    for g in &mut details {
+        g.items.sort_by(|a, b| b.tokens.cmp(&a.tokens).then_with(|| a.name.cmp(&b.name)));
+    }
     let used = used.unwrap_or_else(|| categories.iter().map(|c| c.tokens).sum());
     Some(ContextBreakdownDto {
         window,
         used,
         until_compact,
         categories,
-        compactions: None,
-        cache_read: None,
-        fresh_input: None,
-        subagents: Vec::new(),
+        deferred,
+        details,
+        ..Default::default()
     })
 }
 
@@ -192,10 +267,7 @@ pub(crate) fn parse_qwen(text: &str) -> Option<ContextBreakdownDto> {
         used,
         until_compact,
         categories,
-        compactions: None,
-        cache_read: None,
-        fresh_input: None,
-        subagents: Vec::new(),
+        ..Default::default()
     })
 }
 
@@ -437,6 +509,26 @@ Model: e2e-default  Context window: 200.0k tokens
         assert_eq!(parse_tokens(" 100 "), Some(100));
         assert_eq!(parse_tokens("200.0k tokens"), Some(200_000));
         assert_eq!(parse_tokens("~480"), None);
+    }
+
+    /// 2026-12-24 Claude Code 2.1.357 实录（假网关 + 假 MCP 服务，记忆文件一段按 2.1.292 的列序补上）
+    #[test]
+    fn claude_context_details_and_deferred() {
+        let text = "**Tokens:** 16.1k / 1m (2%)\n\n### Estimated usage by category\n\n| Category | Tokens | Percentage |\n|---|---|---|\n\
+            | System prompt | 9k | 0.9% |\n| MCP tools (deferred) | 500 | 0.1% |\n| System tools (deferred) | 5.5k | 0.5% |\n\
+            | Messages | 2k | 0.2% |\n| Free space | 950.9k | 95.1% |\n| Autocompact buffer | 33k | 3.3% |\n\n\
+            ### MCP Tools\n\n| Tool | Server | Tokens |\n|------|--------|--------|\n| mcp__fake__beta | fake | 246 |\n| mcp__fake__alpha | fake | 254 |\n\n\
+            ### Memory Files\n\n| Type | Path | Tokens |\n|---|---|---|\n| Project | C:\\p\\CLAUDE.md | 1.2k |\n\n\
+            ### Skills\n\n| Skill | Source | Tokens |\n|---|---|---|\n| dataviz | Built-in | ~480 |\n";
+        let d = parse_claude(text).unwrap();
+        assert_eq!(d.categories.len(), 2, "延迟加载的不算占用");
+        assert_eq!(d.deferred.iter().map(|c| (c.key.as_str(), c.tokens)).collect::<Vec<_>>(), [("MCP tools", 500), ("System tools", 5500)]);
+        let names: Vec<_> = d.details.iter().map(|g| (g.key.as_str(), g.items[0].name.as_str(), g.items[0].tokens)).collect();
+        assert_eq!(
+            names,
+            [("MCP tools (deferred)", "alpha", 254), ("Memory files", "C:\\p\\CLAUDE.md", 1200), ("Skills", "dataviz", 480)]
+        );
+        assert_eq!(d.details[1].items[0].source.as_deref(), Some("Project"));
     }
 
     #[test]

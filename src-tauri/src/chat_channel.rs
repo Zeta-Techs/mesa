@@ -27,6 +27,8 @@ use tauri::{AppHandle, Emitter};
 mod acp;
 /// 原生模式的 Claude Code（`claude -p` 双向 stream-json，只对 API 密钥 / 中转网关连接）
 mod claude_native;
+/// 对话开着时向 CLI 要上下文分类
+pub(crate) mod context_usage;
 mod codex_events;
 mod codex_rpc;
 mod codex_ws;

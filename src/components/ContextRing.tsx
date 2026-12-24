@@ -6,31 +6,31 @@ import type { ContextSnapshot } from "../composer-assist";
 import type { ComposerMeterPreview } from "../composer-aura";
 import { useMeterHoverRelease } from "./ComposerAura";
 import {
+  contextFmtTokens,
   contextView,
   fmtRatio,
   headlessBreakdownSupported,
   imageWeightNote,
   localBackendBreakdown,
   projectCalibratedBreakdown,
+  withCompactPoint,
   type ContextBreakdown,
   type ContextBreakdownRequest,
   type ContextTone,
 } from "../context-breakdown";
+import { autoCompactPoint, type ContextTarget } from "../auto-compact";
+import { autoCompactRevision, useAutoCompact, useLiveContext } from "../context-live";
+import AutoCompactControl from "./AutoCompactControl";
+import ContextDetails, { DeferredRows } from "./ContextDetails";
 
 /**
  * 上下文用量圆环（docs/design-chat-layer.md §4.4）：上一轮输入占模型上下文窗口的比例，≥80% 变 warn。
  * 聊天输入框（模型芯片左边）与终端底栏右区共用；终端底栏走 xterm 调色板，所以颜色可传进来。
  * 悬停只写比例与用量（2026-11-20 用户：其余收进点开的浮层）；点一下弹出浮层（2026-10-20 用户要 Claude 客户端那样的上下文面板）：总量、三段横条、
- * 分类列表（Claude Code / Qwen Code 在后台跑它自己的 /context 得来）、离自动压缩还有多少、「压缩上下文」。
+ * 分类列表、逐项明细、自动压缩阈值、「压缩上下文」。分类来源：通道连着时直接问 CLI（context-live.ts），
+ * 否则 Claude Code / Qwen Code 在后台跑一次它自己的 /context，再不行按消息估算。
  * 浮层都挂到 body 上按圆环位置定位（底栏右区是 overflow-hidden；原生 title 在桌面窗口里不可靠）。
  */
-export function contextFmtTokens(n: number): string {
-  if (n >= 1_000_000) return `${+(n / 1_000_000).toFixed(1)}M`;
-  if (n >= 10_000) return `${Math.round(n / 1000)}K`;
-  if (n >= 1000) return `${+(n / 1000).toFixed(1)}K`;
-  return String(n);
-}
-
 // 本地秒读（Antigravity）按「会话 + 当轮用量」缓存，避免重复读库
 const breakdownCache = new Map<string, ContextBreakdown>();
 const breakdownInflight = new Map<string, Promise<ContextBreakdown>>();
@@ -153,10 +153,11 @@ export function MicroRing({
 }
 
 export default function ContextRing({
-  ratio,
-  used,
-  window: win,
+  ratio: ratioProp,
+  used: usedProp,
+  window: winProp,
   agentId,
+  target = null,
   breakdown = null,
   localBreakdown = null,
   running = false,
@@ -167,17 +168,21 @@ export default function ContextRing({
   trackColor,
   className = "",
   showPercent = false,
+  percentAfter = false,
   imageBytes = null,
   snapshot = null,
   tokenLabel = null,
   onMeterPreview,
   onMeterClear,
+  onRelaunch,
 }: {
   /** null = 模型窗口大小未知（改用 tokenLabel 文本触发，点开同样看本地分类/缓存复用/子智能体明细） */
   ratio: number | null;
   used: number;
   window: number | null;
   agentId: string;
+  /** 标签信息（auto-compact.ts contextTarget）：直接问 CLI 要分类、改自动压缩阈值都靠它；不传就没有这两样 */
+  target?: ContextTarget | null;
   /** 去读分类明细要的参数（context-breakdown.ts breakdownRequest）；null = 这家不提供或还没有会话 */
   breakdown?: ContextBreakdownRequest | null;
   /** 纯前端秒算的本地分类明细（全 7 家有逐轮用量的 CLI 通用，零等待不起子进程） */
@@ -199,6 +204,8 @@ export default function ContextRing({
   profileName?: string | null;
   /** 聊天层直接显示比例，圆环与原有输入控件的位置不变。 */
   showPercent?: boolean;
+  /** 比例写在圆环按钮后面（终端底栏） */
+  percentAfter?: boolean;
   /** Codex 会话里存的图（字节，session_image_bytes）：到 8MB 圆环变橙并在悬停 / 浮层里说明（2026-11-11） */
   imageBytes?: number | null;
   /** 前端从会话消息现算的上一轮缓存复用 / 新增输入 / 压缩次数（所有 Agent 立即可用） */
@@ -209,7 +216,31 @@ export default function ContextRing({
   onMeterPreview?: (preview: ComposerMeterPreview) => void;
   /** 移开或点开详情卡时清掉输入框上方读数 */
   onMeterClear?: (immediate?: boolean) => void;
+  /** 停下 Agent、按原会话接回（改了自动压缩阈值后「现在重开」） */
+  onRelaunch?: ((patch: Record<string, never>) => void) | null;
 }) {
+  // 浮层右缘对齐图标右缘、底边在按钮上方 6px（通过外层 pb-1.5 形成隐形悬停桥，鼠标移入面板不断开）
+  const [panel, setPanel] = useState<{ x: number; y: number } | null>(null);
+  const [, setCacheRev] = useState(0);
+  const { live, wait: liveWait } = useLiveContext(agentId, target, usedProp, busy, panel !== null);
+  const compact = useAutoCompact(target, panel !== null);
+
+  const isLocalBackend = localBackendBreakdown(agentId);
+  const isHeadless = headlessBreakdownSupported(agentId);
+  const localKey = breakdown && isLocalBackend ? `${breakdown.agentId}|${breakdown.sessionId}|${usedProp}` : null;
+  const calKey =
+    breakdown && isHeadless
+      ? `${breakdown.agentId}|${breakdown.sessionId}|${breakdown.model ?? ""}|${breakdown.cwd}|${autoCompactRevision(target?.startedAt)}`
+      : null;
+  const cachedLocal = localKey ? breakdownCache.get(localKey) ?? null : null;
+  const reported = live?.data ?? (calKey ? calibratedCache.get(calKey) ?? null : null);
+  // 这一轮刚向 CLI 要到的数照用；设了自动压缩阈值的 CLI 会把窗口报小，占比跟着它算
+  const fresh = live !== null && (live.usedAt === usedProp || usedProp <= 0);
+  const used = fresh ? live.data.used : usedProp;
+  const win =
+    reported && reported.window > 0 && (!winProp || reported.window < winProp) ? reported.window : winProp;
+  const ratio = win && win > 0 ? used / win : ratioProp;
+
   const hasWindow = Boolean(win && win > 0 && ratio !== null);
   const safeRatio = Math.min(1, Math.max(0, ratio ?? 0));
   const visRatio = safeRatio <= 0 ? 0 : safeRatio >= 0.999 ? 1 : Math.max(0.03, safeRatio);
@@ -223,11 +254,8 @@ export default function ContextRing({
   const pinnedRef = useRef(false);
   const openTimerRef = useRef<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
-  // 浮层右缘对齐图标右缘、底边在按钮上方 6px（通过外层 pb-1.5 形成隐形悬停桥，鼠标移入面板不断开）
-  const [panel, setPanel] = useState<{ x: number; y: number } | null>(null);
   const [hovered, setHovered] = useState(false);
   const hoveredRef = useRef(false);
-  const [, setCacheRev] = useState(0);
   const meterMode = Boolean(onMeterPreview);
   const onMeterPreviewRef = useRef(onMeterPreview);
   onMeterPreviewRef.current = onMeterPreview;
@@ -244,14 +272,6 @@ export default function ContextRing({
       mountedRef.current = false;
     };
   }, []);
-
-  const isLocalBackend = localBackendBreakdown(agentId);
-  const isHeadless = headlessBreakdownSupported(agentId);
-  const localKey = breakdown && isLocalBackend ? `${breakdown.agentId}|${breakdown.sessionId}|${used}` : null;
-  const calKey =
-    breakdown && isHeadless
-      ? `${breakdown.agentId}|${breakdown.sessionId}|${breakdown.model ?? ""}|${breakdown.cwd}`
-      : null;
 
   function fetchLocalBackend() {
     if (!breakdown || !localKey || breakdownCache.has(localKey)) return;
@@ -367,7 +387,7 @@ export default function ContextRing({
   // Claude Code / Qwen Code：仅在用户真正继续/运行会话、且回合落地空闲时于后台静默校准一次 `/context`，
   // 拿到精确的 MCP / 技能 / 内置工具与自动压缩预留后，后续每轮由 projectCalibratedBreakdown 实时投射，不再重复起进程
   useEffect(() => {
-    if (!running || busy || used <= 0 || !breakdown || !calKey) return;
+    if (!running || busy || usedProp <= 0 || !breakdown || !calKey || live || liveWait) return;
     if (calibratedCache.has(calKey) || calibratedAttempted.has(calKey)) return;
     const req = breakdown;
     const key = calKey;
@@ -384,17 +404,24 @@ export default function ContextRing({
     }, 400);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running, busy, used > 0, calKey]);
+  }, [running, busy, usedProp > 0, calKey, live !== null, liveWait]);
 
   useEffect(() => {
     if (!panel) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
-      if (panelRef.current?.contains(t) || ringRef.current?.contains(t)) return;
+      if (ringRef.current?.contains(t)) return;
+      // 阈值菜单和确认框都挂在 body 上，点它们不算点到外面；动过浮层里的东西就钉住，鼠标移开不收
+      if (panelRef.current?.contains(t) || (t as Element).closest?.('[role="listbox"],[role="alertdialog"]')) {
+        pinnedRef.current = true;
+        return;
+      }
       closePanel();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closePanel();
+      // 阈值菜单开着时 Esc 只收菜单
+      if (e.key !== "Escape" || panelRef.current?.querySelector('[aria-haspopup="listbox"][aria-expanded="true"]')) return;
+      closePanel();
     };
     document.addEventListener("mousedown", onDown, true);
     document.addEventListener("keydown", onKey, true);
@@ -405,13 +432,23 @@ export default function ContextRing({
   }, [panel]);
 
   const light = typeof document !== "undefined" && (document.documentElement.dataset.theme ?? "").endsWith("-light");
-  const cachedLocal = localKey ? breakdownCache.get(localKey) ?? null : null;
-  const cachedCalibrated = calKey ? calibratedCache.get(calKey) ?? null : null;
-  const breakdownData = cachedLocal
-    ? cachedLocal
-    : cachedCalibrated
-      ? projectCalibratedBreakdown(cachedCalibrated, used, win, localBreakdown)
-      : localBreakdown;
+  const activePoint = autoCompactPoint(compact.active, winProp ?? win);
+  const breakdownData = withCompactPoint(
+    cachedLocal
+      ? cachedLocal
+      : fresh
+        ? { ...live.data, compactions: live.data.compactions ?? localBreakdown?.compactions ?? null }
+        : reported
+          ? projectCalibratedBreakdown(reported, used, win, localBreakdown)
+          : localBreakdown,
+    // CLI 自己报分类又没报压缩点 = 它的自动压缩关着，不替它画线（CodeBuddy 只是不报）
+    reported && agentId !== "codebuddy" ? null : activePoint,
+  );
+  const autoPoint =
+    compact.active?.value === null && reported?.untilCompact != null ? reported.used + reported.untilCompact : null;
+  const deferred = breakdownData?.deferred ?? [];
+  const details = breakdownData?.details ?? [];
+  const staleMinutes = live && !fresh ? Math.floor((Date.now() - live.at) / 60_000) : 0;
   const view = contextView(breakdownData, { used, window: win }, light);
   const usedRows = view.rows.filter((r) => r.tone !== "reserve" && r.tone !== "free");
   const capRows = view.rows.filter((r) => r.tone === "reserve" || r.tone === "free");
@@ -421,7 +458,7 @@ export default function ContextRing({
   const freshInput = breakdownData?.freshInput ?? snapshot?.freshInput ?? 0;
   const cacheTotal = cacheRead + freshInput;
   const subagents = breakdownData?.subagents ?? [];
-  const hasFooter = Boolean(onCompact);
+  const hasFooter = Boolean(onCompact || (compact.state && target));
 
   const meterPreview = useMemo<ComposerMeterPreview>(() => {
     const tone: ComposerMeterPreview["tone"] =
@@ -504,12 +541,14 @@ export default function ContextRing({
           </span>
         )}
       </button>
+      {percentAfter && pct !== null && `${pct}%`}
       {panel &&
         typeof document !== "undefined" &&
         createPortal(
-          // 定位与悬停桥（pb-1.5）挂外层；内层负责 .ccode-float-surface 入场动画，不与 translate 冲突
+          // 定位与悬停桥（pb-1.5）挂外层；内层负责 .ccode-float-surface 入场动画，不与 translate 冲突。
+          // 层级与阈值菜单同为 z-60：菜单后挂上，自然压在浮层上面；确认框 z-70 再压过两者
           <div
-            className="fixed z-70 pb-1.5"
+            className="fixed z-60 pb-1.5"
             style={{ left: panel.x, top: panel.y, transform: "translate(-100%, -100%)" }}
             onMouseEnter={meterMode ? undefined : handlePanelEnter}
             onMouseLeave={meterMode ? undefined : handleLeave}
@@ -518,10 +557,11 @@ export default function ContextRing({
               ref={panelRef}
               role="dialog"
               aria-label="上下文"
-              className="ccode-float-surface ccode-composer-popover w-[20.5rem] overflow-hidden text-left text-sm"
+              className="ccode-float-surface ccode-composer-popover flex w-[20.5rem] flex-col overflow-hidden text-left text-sm"
+              style={{ maxHeight: Math.max(280, panel.y - 14) }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="px-3.5 pt-3.5 pb-3">
+              <div className="min-h-0 overflow-y-auto px-3.5 pt-3.5 pb-3">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <span className="font-medium text-l1">上下文</span>
@@ -574,13 +614,18 @@ export default function ContextRing({
                   {splitRows ? (
                     <>
                       <div className="space-y-1.5">{usedRows.map((row) => renderRow(row, false))}</div>
+                      {deferred.length > 0 && <DeferredRows rows={deferred} />}
                       <div className="my-2 border-t border-hairline/70" />
                       <div className="space-y-1.5">{capRows.map((row) => renderRow(row, true))}</div>
                     </>
                   ) : (
                     <div className="space-y-1.5">{view.rows.map((row) => renderRow(row, row.tone === "free"))}</div>
                   )}
+                  {staleMinutes > 0 && (
+                    <p className="mt-1.5 text-micro text-l4">分类是 {staleMinutes} 分钟前的，这一轮结束后更新</p>
+                  )}
                 </div>
+                {details.length > 0 && <ContextDetails groups={details} />}
                 {cacheTotal > 0 && (
                   <div className="mt-2.5 space-y-1 border-t border-hairline/70 pt-2.5 text-xs tabular-nums leading-[18px]">
                     <div className="flex items-center gap-2">
@@ -657,10 +702,30 @@ export default function ContextRing({
                   </div>
                 )}
               </div>
-              {/* 仅在支持「压缩上下文」且正在运行时显示卡底托盘 */}
-              {hasFooter && onCompact && (
-                <div className="border-t border-hairline bg-strip/60 px-3.5 py-2.5">
-                  <div className="text-xs font-medium">
+              {/* 卡底托盘：自动压缩阈值（这家能设才有）、「压缩上下文」（有这个命令且正在运行才有） */}
+              {hasFooter && (
+                <div className="shrink-0 space-y-2.5 border-t border-hairline bg-strip/60 px-3.5 py-2.5">
+                  {compact.state && target && (
+                    <AutoCompactControl
+                      agentId={agentId}
+                      state={compact.state}
+                      window={winProp ?? win}
+                      autoPoint={autoPoint}
+                      needsRelaunch={compact.needsRelaunch}
+                      target={target}
+                      busy={busy}
+                      onSet={compact.set}
+                      onRelaunch={
+                        onRelaunch
+                          ? () => {
+                              closePanel();
+                              onRelaunch({});
+                            }
+                          : null
+                      }
+                    />
+                  )}
+                  {onCompact && <div className="text-xs font-medium">
                     <button
                       type="button"
                       className={`flex h-7 w-full items-center justify-center gap-1.5 rounded-md border px-2.5 transition-colors ${
@@ -677,7 +742,7 @@ export default function ContextRing({
                       <Minimize2 size={12} strokeWidth={1.8} aria-hidden="true" />
                       压缩上下文
                     </button>
-                  </div>
+                  </div>}
                 </div>
               )}
             </div>

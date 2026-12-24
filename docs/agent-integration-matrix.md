@@ -766,3 +766,20 @@ Agent 闲着时到的后台通知（后台命令 / 子 Agent 跑完、2.1.310 �
 | Grok Build 1.0.116 | `~/.grok/AGENTS.md` | 用户消息 | 默认还读 `~/.claude/CLAUDE.md` |
 | Antigravity 1.6.2 | `~/.gemini/config/AGENTS.md` | 未实测（走不了假网关） | 按官方文档：`~/.gemini/` 与 `~/.gemini/config/` 下的 `AGENTS.md`、`GEMINI.md` 全部叠加；单文件上限 24 KB |
 | Cursor | 无 | — | 全局规则只在应用设置里 |
+
+## 16. 上下文明细与自动压缩阈值（2026-12-24；实现 = `src-tauri/src/chat_channel/context_usage.rs`、`src-tauri/src/auto_compact.rs`）
+
+除 Cursor 外都在隔离目录 + 本机假网关上跑过，没有动用户的账号、会话与配置。「明细」指对话开着时直接问 CLI，不起新进程；「阈值」指对话占到多少时 CLI 自己压缩。
+
+| Agent（实测版本） | 明细从哪来 | 阈值怎么设 | 要留意 |
+|---|---|---|---|
+| Claude Code 2.1.357 | 控制请求 `get_context_usage`，`detail:"summary"`：分类、延迟加载、MCP 工具、技能、记忆文件、子 Agent | 环境变量 `CLAUDE_CODE_AUTO_COMPACT_WINDOW=N`（进程 env 与 `--settings` 的 env 都写），在 N−33000 处压缩，最低 100K | `detail:"full"` 首次会发二十多次计数请求，不用；设了阈值后它把窗口也报成 N；会话中 `apply_flag_settings` 改不动；`/autocompact` 会写用户级 `settings.json`，不用。官方账号走终端兼容模式、没有控制通道，仍用无头 `/context` |
+| Codex 0.180.0 | 只有总量与窗口（`thread/tokenUsage/updated`） | `-c model_auto_compact_token_limit=N` | |
+| Qwen Code 0.31.0 | ACP `qwen/status/session/context_usage`（`detail:true`）：分类、内置工具、MCP、指令文件、记忆、技能、压缩点 | 系统设置覆盖层 `context.autoCompactTokenLimit` | 只有 API 连接有覆盖层 |
+| Grok Build 1.0.116 | ACP `_x.ai/session/info`：系统提示、工具定义、消息、压缩次数、阈值百分比 | 用户 `config.toml` 的 `[session] auto_compact_threshold_percent`（默认 85） | 启动参数与覆盖层都不生效，只能写用户文件 |
+| CodeBuddy 2.191.5 | `usage_update` 帧里的 `codebuddy.ai/usageByCategory`：系统提示、对话、工具、MCP、技能 | 环境变量 `CODEBUDDY_AUTO_COMPACT_WINDOW=N`，约在 0.8×N 处压缩 | 只有它认识的模型才发用量帧；`--autocompact N` 等效，但旧版会因未知参数报错，所以用环境变量 |
+| Kimi Code 2.10.2 | 只有总量 | API 连接：`KIMI_MODEL_MAX_CONTEXT_SIZE=N`，在 0.85×N 处压缩；官方账号：用户 `config.toml` 的 `[loop_control] compaction_trigger_ratio`（默认 0.85） | 没注入 `KIMI_MODEL_NAME` 时不看这个变量；比例键在假网关上验证有效，没用官方账号实跑过 |
+| Gemini CLI 0.74.1 | 只有总量 | 用户 `settings.json` 的 `model.compressionThreshold`（默认 0.5） | 系统设置文件在 Windows 上过不了它的目录安全检查，只能写用户文件 |
+| OpenCode 1.19.6 | 只有总量 | 内联配置里这个模型的 `limit.input=N` 与 `compaction.reserved=0` 一起写 | 只写 `reserved` 无效；`limit` 要连窗口一起写，没声明窗口的模型不给设；2.x 没测，不给设 |
+| Antigravity 1.6.2 | 本地会话记录与子智能体库（原有做法） | 环境变量 `AGY_CLI_AUTO_COMPACT_OVERRIDE=N` | 终端模式实测有效，ACP 模式未测 |
+| Cursor | — | — | 本机没装，没测，不提供 |

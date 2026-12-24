@@ -34,12 +34,8 @@ import ChatComposer, { useFlashOnSeq, type ComposerNotice, type ComposerSeed } f
 import { useChatComposerRecipient } from "./ComposerRecipientBar";
 import { coldCacheAt, coldCacheHint, idleLabel, lastMessageAt } from "../prompt-cache";
 import { cacheComboSurface, cachedComboSurface } from "../runtime-model-effort";
-import ContextRing, { contextFmtTokens } from "./ContextRing";
-import {
-  breakdownRequest,
-  contextUsageSupported,
-  estimateLocalBreakdown,
-} from "../context-breakdown";
+import ChatContextRing from "./ChatContextRing";
+import { contextFmtTokens } from "../context-breakdown";
 import { splitDocPaths, splitImagePaths } from "../chat-image";
 import ChatEmptyStart from "./ChatEmptyStart";
 import { effortDepth, effortTone } from "../effort-depth";
@@ -2188,34 +2184,25 @@ export default function ChatSurface({
       cancelled = true;
     };
   }, [metaSlotted, activeQuotaProfileId, activeContextModel]);
-  const activeContextAgent = launchPick?.agentId ?? runtime?.status?.agentId ?? "";
-  const inlineLocalBreakdown = useMemo(
-    () =>
-      !metaSlotted && contextUsed && contextUsed > 0 && messages.length > 0
-        ? estimateLocalBreakdown(messages, contextUsed, inlineContextWindow)
-        : null,
-    [metaSlotted, messages, contextUsed, inlineContextWindow],
-  );
-  const inlineContextRing =
-    !metaSlotted &&
-    inlineContextWindow &&
-    (contextUsed || contextUsageSupported(activeContextAgent)) ? (
-      <ContextRing
-        showPercent
-        ratio={Math.min(1, (contextUsed ?? 0) / inlineContextWindow)}
-        used={contextUsed ?? 0}
-        window={inlineContextWindow}
-        agentId={activeContextAgent}
-        breakdown={breakdownRequest(runtime?.status ?? null)}
-        localBreakdown={inlineLocalBreakdown}
-        running={running}
-        busy={generating}
-        onCompact={mesaCommands.find((c) => c.cmd === "/compact")?.run ?? null}
-        snapshot={contextSnapshot}
-        onMeterPreview={showComposerMeter}
-        onMeterClear={clearComposerMeter}
-      />
-    ) : null;
+  const inlineContextRing = !metaSlotted ? (
+    <ChatContextRing
+      used={contextUsed}
+      window={inlineContextWindow}
+      messages={messages}
+      status={runtime?.status ?? null}
+      channel={channel}
+      tabId={tabId}
+      pick={launchPick}
+      picking={Boolean(launchPickOpen || resumePickOpen || launching)}
+      running={running}
+      busy={generating}
+      onCompact={mesaCommands.find((c) => c.cmd === "/compact")?.run ?? null}
+      onRelaunch={runtime?.onRelaunch}
+      snapshot={contextSnapshot}
+      onMeterPreview={showComposerMeter}
+      onMeterClear={clearComposerMeter}
+    />
+  ) : null;
   const quotaRing = activeQuotaProfileId ? (
     <ChatQuotaRing
       profileId={activeQuotaProfileId}

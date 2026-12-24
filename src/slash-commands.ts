@@ -94,7 +94,7 @@ const COMMON_HINTS: Record<string, string> = {
   "/models": "查看或切换模型",
   "/effort": "切换思考档位",
   "/compact": "压缩上下文",
-  "/autocompact": "开关自动压缩上下文",
+  "/autocompact": "设置自动压缩阈值",
   "/clear": "清空会话重新开始",
   "/new": "开始新会话",
   "/init": "生成项目说明文件",

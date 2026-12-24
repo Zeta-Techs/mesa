@@ -298,7 +298,7 @@ fn call_control_inner(ch: &Channel, request: Value) -> Result<Value, ControlErro
 }
 
 /// 发控制请求并等回包（set_permission_mode / set_model 等）
-fn call_control(ch: &Channel, request: Value) -> Result<Value, String> {
+pub(super) fn call_control(ch: &Channel, request: Value) -> Result<Value, String> {
     call_control_inner(ch, request).map_err(ControlError::into_message)
 }
 

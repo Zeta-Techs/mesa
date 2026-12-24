@@ -2012,6 +2012,7 @@ pub(crate) fn agy_analyze_transcript_context(
         cache_read: Some(last_cache_read),
         fresh_input: Some(last_fresh_input),
         subagents,
+        ..Default::default()
     })
 }
 

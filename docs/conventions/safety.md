@@ -219,6 +219,10 @@
      标记外逐字节不动，关掉后文件恢复原样（Mesa 建的空文件才删）；这段和上次写的对不上、标记不完整、非 UTF-8、超过 1 MB 一律不写，由用户选留哪份；
      与设为全局同锁同事务，备份单独放 `backups/<agent>-instructions/`，**不得混进「设为全局」的还原链**；软链接写到真实文件，不冲掉链接；
      隔离账号目录里的拷贝只更新仍是 Mesa 写的那段。Mesa 要不要再附带由 `covers_*` 读盘核对，拿不准就照旧附带；项目助手与直连 API 不读这些文件，始终附带；
+  1c. **上下文卡「自动压缩阈值」写 CLI 配置**（2026-12-24，`auto_compact.rs`）：只有启动参数和环境变量都带不进去的三种情况才写——Gemini `settings.json` 的
+     `model.compressionThreshold`、Grok `config.toml` 的 `[session] auto_compact_threshold_percent`、Kimi 官方账号 `config.toml` 的 `[loop_control] compaction_trigger_ratio`。
+     用户在下拉框里选了、确认框里看过写到哪并同意才写，只动这一个键，注释与顺序保留，选「自动」就删掉这个键；走 `global_config::write_user_edit`
+     （同锁同事务、写前备份、可撤销），读后被别处改过就不写，结构不对或读不懂的文件不写。其余家随启动带上，不碰用户文件；CLI 自己的 `/autocompact` 会写用户设置，Mesa 不替用户发；
   2. **精确注意力标记开关**（2026-10-20 起其余家改为在 Mesa 里启动时用启动参数 / CLI 自带通道
      注入、不写用户配置，以前写过的由 `hooks::migrate_launch_injected` 启动时收回（同一套「只删 marker 条目 + 写前备份」）；2026-11-14 加入 Antigravity CLI 后，设置页仅对 Gemini / Kimi / Grok / Antigravity 四家给全局 hooks 开关；
      开着 Gemini 开关、Mesa 条目还没有 `name` 的，`hooks::refresh_gemini_hook_name` 启动时按当前写法重写一次（同口径写前备份，

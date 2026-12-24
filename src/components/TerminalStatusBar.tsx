@@ -6,6 +6,8 @@ import { AGENTS } from "../types";
 import { isTerminalIdle } from "../terminal-welcome";
 import { useRuntimeModelEffort } from "../runtime-model-effort";
 import ContextRing from "./ContextRing";
+import { contextTarget } from "../auto-compact";
+import type { ChatChannelSnapshot } from "../chat-channel";
 import type { ContextSnapshot } from "../composer-assist";
 import {
   breakdownRequest,
@@ -80,6 +82,8 @@ export default function TerminalStatusBar({
   contextSnapshot = null,
   contextMessages = null,
   onRelaunch,
+  tabId = null,
+  channel = null,
   chatMetaRef,
   chatEmpty,
   fallbackAgentId = null,
@@ -124,6 +128,9 @@ export default function TerminalStatusBar({
   contextMessages?: readonly LocalBreakdownMessage[] | null;
   /** 停下 Agent、带新模型 / 思考档接回原对话（会写回 CLI 全局配置的切换走这条，switch-strategy.ts） */
   onRelaunch?: (patch: { model?: string; effort?: string | null }) => void;
+  /** 标签 id 与旁路快照：上下文圆环据此直接向 CLI 要分类 */
+  tabId?: string | null;
+  channel?: ChatChannelSnapshot | null;
   /**
    * 聊天变体留给聊天层的两格（2026-10-23 用户：输入框底下只要一行）：左「权限 · 项目」、右「模型 · 思考」，
    * ChatSurface 用 portal 挂进来（芯片的状态都在聊天层）。终端变体不留
@@ -439,6 +446,7 @@ export default function TerminalStatusBar({
   // 底栏不再单写的两件事收进圆环点开的浮层（2026-10-23 进悬停，2026-11-20 挪进浮层）：这段对话累计多少、经哪条连接
   const ringTotalTokens = usage && usageTotal(usage) > 0 ? fmtTokensZh(usageTotal(usage)) : null;
   // 连接名就是 Agent 名（官方账号）时不重复写
+  const ringTarget = contextTarget(tabId, status, channel);
   const ringProfileName = profileName && profileName !== agentLabel ? profileName : null;
   const [cwdMenuOpen, setCwdMenuOpen] = useState(false);
   const [cwdDraft, setCwdDraft] = useState("");
@@ -1178,6 +1186,8 @@ export default function TerminalStatusBar({
               window={ring.window}
               agentId={effAgent}
               breakdown={breakdownRequest(breakdownTarget)}
+              target={ringTarget}
+              onRelaunch={onRelaunch}
               localBreakdown={localBreakdown}
               running={running}
               busy={agentBusy}
@@ -1193,6 +1203,8 @@ export default function TerminalStatusBar({
               window={null}
               agentId={effAgent}
               breakdown={breakdownRequest(breakdownTarget)}
+              target={ringTarget}
+              onRelaunch={onRelaunch}
               localBreakdown={localBreakdown}
               running={running}
               busy={agentBusy}
@@ -1224,6 +1236,9 @@ export default function TerminalStatusBar({
               window={ring.window}
               agentId={status?.agentId ?? ""}
               breakdown={breakdownRequest(status)}
+              target={ringTarget}
+              onRelaunch={onRelaunch}
+              percentAfter
               localBreakdown={localBreakdown}
               running={running}
               busy={agentBusy}
@@ -1235,7 +1250,6 @@ export default function TerminalStatusBar({
               trackColor={`${fg}26`}
               className="size-4"
             />
-            {Math.round(ring.ratio * 100)}%
           </span>
         ) : null}
         {/* 有圆环时 token 数收进它的悬停（2026-10-23 与聊天层同口径）；没有圆环的家照旧写 ↑↓ */}
