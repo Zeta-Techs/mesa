@@ -32,11 +32,7 @@ test("六套模板阶段数固定，科研论文多一步论文大纲，不另�
 });
 
 test("关键开工必须有人的证据答案，不接受空草稿、讨论种子或一键推荐", () => {
-  for (const [id, workspace] of [
-    ["research-paper", "exp-design"], ["research-paper", "exp-run"],
-    ["thesis", "methodology"], ["thesis", "thesis-exp-run"],
-    ["data-processing", "data-clean"], ["data-processing", "data-eda"],
-  ]) {
+  for (const [id, workspace] of [["research-paper", "exp-run"], ["thesis", "thesis-exp-run"]]) {
     const s = step(id, workspace);
     assert.equal(s.decisionMode, "hard_pause", workspace);
     assert.ok((s.decisions?.length ?? 0) > 0);
@@ -47,6 +43,32 @@ test("关键开工必须有人的证据答案，不接受空草稿、讨论种�
     assert.equal(decisionGate(s, draft).blocked, false);
     assert.ok(draft.includes("保留正文"));
     assert.match(md(id, workspace), /不自行采用推荐值/);
+  }
+});
+
+test("一个决定只批一次：上一步定过的，下一步读产物里的批准状态，不在开工前重填", () => {
+  // 2026-12-25 真实课题走查：研究问题要确认三次、清洗版本签完字又批一次
+  for (const [id, workspace, source] of [
+    ["research-paper", "exp-design", "survey/gap-analysis.md「## 已批准问题与范围」"],
+    ["thesis", "methodology", "proposal/proposal.md「## 已批准问题与范围」"],
+    ["data-processing", "data-clean", "人答过的直接算批准"],
+    ["data-processing", "data-eda", "清洗步签过字，就用那一版规则和数据"],
+  ]) {
+    const s = step(id, workspace);
+    assert.deepEqual(s.decisions ?? [], [], workspace);
+    assert.equal(decisionGate(s, "").blocked, false, workspace);
+    assert.ok(s.brief.includes(source), workspace);
+  }
+  // 没批准的不能当成已定：设计步先问清；清洗步要人定的事不自行采用推荐值
+  for (const [id, workspace] of [["research-paper", "exp-design"], ["thesis", "methodology"]]) {
+    assert.match(step(id, workspace).brief, /写着未批准的，先问清再设计/);
+    assert.match(md(id, workspace), /不自行采用推荐值/);
+  }
+  assert.match(md("data-processing", "data-clean"), /不自行采用推荐值/);
+  assert.match(step("data-processing", "data-eda").brief, /待裁决」且影响主分析的，先停下问/);
+  // 问题与范围在上一步必须真的问过人
+  for (const [id, workspace] of [["research-paper", "lit-survey-gap"], ["thesis", "proposal"]]) {
+    assert.match(step(id, workspace).brief, /help-wanted\.md 问/, workspace);
   }
 });
 

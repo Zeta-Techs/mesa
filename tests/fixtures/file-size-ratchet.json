@@ -52,7 +52,7 @@
     "src-tauri/src/task_packs.rs": 3000,
     "src-tauri/src/updater.rs": 3000,
     "src-tauri/src/usage.rs": 4200,
-    "src-tauri/src/workspaces.rs": 6500,
+    "src-tauri/src/workspaces.rs": 6370,
     "src/App.tsx": 3700,
     "src/components/ChatAsideCard.tsx": 3000,
     "src/components/ChatCards.tsx": 3000,

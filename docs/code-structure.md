@@ -2636,7 +2636,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   turn_checkpoints/restore.rs # 检查点预览当前磁盘 SHA-256 指纹与 previewToken 计算、恢复前预期预览凭据重验、选定文件子集过滤、回退前安全备份（_restore_backups/receipt.json）以及 Git / 非 Git 按目标恢复与部分失败核算（R03）
   turn_checkpoints.rs        # 聊天回合工作区检查点（2026-11-30 / R03，异步命令 checkpoint_capture / checkpoint_list / checkpoint_preview / checkpoint_restore）：清单、非 Git blob 与回退前安全备份（_restore_backups）存 Mesa config_dir/ccode/checkpoints（每会话上限 30 条，绝不碰 CLI 会话目录与项目 .git/index / HEAD）；预览计算当前磁盘 SHA-256 指纹与 previewToken，恢复前重验同目录活动写者与完整预览指纹（外部改写或新增文件零修改中止）、支持选定文件子集恢复、留存可查备份回执并精确核算部分写入失败；cwd 恰为 Git 根时用私有临时 GIT_INDEX_FILE + git write-tree / checkout-index -f --stdin -z，非 Git 目录走 SHA-256 文件快照（≤5 MB/文件、≤500 文件 / 50 MB、拒符号链接与穿越）
   workspaces.rs              # 任务工作区（§6.10）：worktree + ccode/<name> 分支 CRUD、files-to-copy、CCODE_PORT、
-                             #   子模块 delivery_gc.rs（非 Git 科研产物快照跨同工作区硬链接去重、归档/删除回收与开机孤儿清理）、
+                             #   子模块 decision_list.rs（裁决清单是否逐条拍完板，与 src/review-decisions.ts 同口径）、delivery_gc.rs（非 Git 科研产物快照跨同工作区硬链接去重、归档/删除回收与开机孤儿清理）、
                              #   子模块 doctor.rs（项目体检：diagnose_impl 列异常、自动处理 / 一键 fix_impl / goto，命令 workspace_doctor / workspace_doctor_fix；
                              #   heal_missing_worktree：pty_spawn 前把恢复出的标签指着的、已没了的工作副本放回来）、
                              #   scenarios.rs（仅测试：乱操作 Mess × 入口的不变式测试、现状普查、真实项目整条流程干跑）；live_repo_in 主文件夹定位优先工作区记下的文件夹

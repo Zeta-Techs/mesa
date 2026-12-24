@@ -189,7 +189,7 @@ function verificationListClause(
   return (
     `把 ${finalMd} 里每条 ${marker}、${checkFile} 里每条${checkItems}、核验脚本拦下的和仅摘要待确认的（.ccode/checks/），各写一行进 ${list}，一处不漏：` +
     `\`- V001 | 位置：文件:行 | 原文摘要：…… | 来源：${source} | 建议：…… | 裁决：待裁决 | 依据：\`。` +
-    "「建议」写你对过原文后的改法；「裁决」与「依据」留给人，不得代填。"
+    "「建议」写你对过原文后的改法；「裁决」与「依据」留给人，不得代填；一条都没有就写「没有要裁决的条目」。"
   );
 }
 
@@ -566,8 +566,8 @@ const REVIEW_STEPS: ProjectStepDto[] = [
     workspaceName: "outline",
     brief:
       "和人一起定出这篇综述的框架，按 {skill:review-framework} 技能做。先读 notes/handoff.md「写作约束」、notes/angles.md、综述卡和 notes/skim.md。\n" +
-      "1. outline.md 顶部建「## 定框架记录」，一次只问一个（写进 .ccode/help-wanted.md 问用户），答了再问下一个；「已定方向」「上游已定方向」里定过的直接填上、不重问：① 核心问题 ② 选哪几个角度 ③ 读者带走的一句话 ④ 以哪篇综述的结构为骨架 ⑤ 章节草图 ⑥ 薄的节补不补文献。\n" +
-      "2. 草图定下后，各节先挂「- 拟引用（可写）：[@键]」「- 拟引用（线索）：[@键]」（精读过全文的才算可写），再写「## 覆盖检查」表：每节几篇可写、几篇线索、够不够回答这一节的问题；薄的写「补检：方向」或「补读：[@键]」（只挑已有全文的）。人选了补，就请人在流程线点「补文献…」，停在这里等材料回来。\n" +
+      "1. outline.md 顶部建「## 定框架记录」，一次只问一个（写进 .ccode/help-wanted.md 问用户），答了再问下一个；「已定方向」「上游已定方向」里定过的直接填上、不重问：① 核心问题 ② 选哪几个角度 ③ 读者带走的一句话 ④ 以哪篇综述的结构为骨架 ⑤ 章节草图 ⑥ 读完仍薄的节补不补文献。\n" +
+      "2. 草图定下后，各节先挂「- 拟引用（可写）：[@键]」「- 拟引用（线索）：[@键]」（精读过全文的才算可写）。要写进正文、papers/ 里有全文、却只速读过的，当场按 lit-notes 技能精读，写完整笔记并更新 notes/index.json，不用问。再写「## 覆盖检查」表：每节几篇可写、几篇线索、够不够回答这一节的问题；读完仍薄的写「补检：方向」。人选了补，就请人在流程线点「补文献…」，停在这里等材料回来。\n" +
       "3. 展开到能直接动笔：每节写要回答的问题、要点、用图计划和表计划。按论点组织，不按材料清单罗列；结论互相矛盾的，把条件差异摆在一起。仅摘要的只能支撑摘要写明的内容，核心文献拿不到全文就收窄结论。\n" +
       "4. 附证据综合表和「## 框架推演」；另交 manuscript/sections.json（[{\"id\":\"S1\",\"title\":\"…\"}]，正文一级大章，不含引言与结论）和 manuscript/style-sheet.md 初版。只引 references.bib 里有的键。\n" +
       "完成标准：六问都有人的选择；没有未处理的薄节（人决定不补的写明理由）；每节的论点都能指到具体文献，每张图表都写明数据或原图来源。\n" +
@@ -743,7 +743,7 @@ const RESEARCH_PAPER_STEPS: ProjectStepDto[] = [
     workspaceName: "exp-design",
     decisionMode: "hard_pause",
     brief:
-      "把人确认的研究问题变成能直接执行的 design.md。默认是计算实验；选了「实验室实验」按下面的工具合同写。问卷等其他形态，先请懂这类方法的人定好采集和验证规范，不要只把矩阵改个名，也不假装跑了没做的计算。\n" +
+      "把人确认的研究问题变成能直接执行的 design.md。默认是计算实验；选了「实验室实验」按下面的工具合同写。问卷等其他形态，先请懂这类方法的人定好采集和验证规范，不要只把矩阵改个名，也不假装跑了没做的计算。研究问题照 survey/gap-analysis.md「## 已批准问题与范围」，不重问；写着未批准的，先问清再设计。\n" +
       "1. design.md 写清：假设（主指标事先定，有几个并列的主指标就写多重比较怎么处理）、方法与关键假设、数据来源（名称、规模、怎么拿到）、对比基线（按问题选必要且公平的，不凑数量）、指标（主指标和辅指标，带公式或出处）、实验矩阵（预先选定能回答问题的组合，不强求全组合）、停止规则（什么情况不再加实验）。每个决定都给依据，引用 notes/ 笔记或 bib 键。\n" +
       "2. " + RESOURCE_SUBSTITUTE + "\n" +
       "3. 估算每项和全部实验的开销；超出本机条件的组合标「待批准裁剪」，写明裁掉后对问题和对照公平性的影响。\n" +
@@ -773,7 +773,6 @@ const RESEARCH_PAPER_STEPS: ProjectStepDto[] = [
         timing: "after",
       },
     ],
-    decisions: [{ q: "确认的研究问题与范围（填写 G1 评阅依据和批准版本）", options: [] }],
     discussionSeeds: [
       "主指标测到什么：它是否回答研究问题，何种差异有实际意义，什么结果不支持假设？",
     ],
@@ -1067,10 +1066,10 @@ const DATA_PROCESSING_STEPS: ProjectStepDto[] = [
     decisionMode: "hard_pause",
     brief:
       "按定好的规则把数据清洗干净，全程按 {skill:data-clean} 技能：规则先行，原始数据只读。字段含义以人在 data-dictionary.md 里补的为准。\n" +
-      "1. 先报数再定规则：统计各字段缺失率、重复行数、表间关系和行数，把缺失最多的五个字段、建议怎么处理、分析粒度、要不要合表写进 .ccode/help-wanted.md 问用户；没回复只画像和起草规则。\n" +
-      "2. cleaning/rules.md 逐条写死：缺失值（删还是填、填什么）、去重键、异常值边界、类型转换，每条注明依据；还没批准的标 [待确认]，不得应用。\n" +
+      "1. 先报数：各字段缺失率、重复行数、表间关系和行数。会改变「哪些记录进分析」或「数值是多少」的（分析粒度、合表、去重删行、填补、单位换算、分组口径）写进 .ccode/help-wanted.md 问用户，没回复只画像和起草规则。\n" +
+      "2. cleaning/rules.md 逐条写死，每条注明依据：人答过的直接算批准，写上「人已答」和答复；不改数据的检查（格式、取值范围、哨兵值、只加标记）自己定；其余没批准的标 [待确认]，不得应用。\n" +
       "3. 清洗入口是 cleaning/clean.py，支持 --input/--output，能重复跑。处理后的数据写产物目录，不进 git。cleaning/cleaned-data-manifest.md 记源文件、字节数和 hash、输出路径、行列数、完整运行命令。\n" +
-      "4. cleaning/cleaning-report.md 写每条规则影响多少行、丢了哪些数据和原因、前后规模对比。[待确认] 的规则单列一节，另写进 cleaning/rule-decisions.md 给人逐条定，每条一行 `- V001 | 位置：cleaning/rules.md:行 | 原文摘要：…… | 影响：N 行 | 建议：…… | 裁决：待裁决 | 依据：`，「裁决」「依据」不得代填；人点完按裁决改 rules.md 并重跑。\n" +
+      "4. cleaning/cleaning-report.md 写每条规则影响多少行、丢了哪些数据和原因、前后规模对比。还剩的 [待确认] 规则单列一节，另写进 cleaning/rule-decisions.md 给人逐条定（问过、答过的不再列；一条都不剩就写「没有要裁决的规则」），每条一行 `- V001 | 位置：cleaning/rules.md:行 | 原文摘要：…… | 影响：N 行 | 建议：…… | 裁决：待裁决 | 依据：`，「裁决」「依据」不得代填；人点完按裁决改 rules.md 并重跑。\n" +
       "5. cleaning/fields.json 每个源字段一条，沿用 data/fields.json 的 id，记 name、rule、status，删掉或排除的也留；新增的派生字段写在报告里，不混进来。\n" +
       "完成标准：脚本能重复跑通；manifest 和报告里的数字与产物一致；原始数据没被改动；影响主分析的规则没批准就写明阻塞。\n" +
       QUALITY_STATUS,
@@ -1105,16 +1104,13 @@ const DATA_PROCESSING_STEPS: ProjectStepDto[] = [
         completion: "decisions_cleared",
       },
     ],
-    decisions: [{ q: "已确认的字段口径、分析单元和敏感数据处理依据（未知项列明不可处理范围）", options: [] }],
   },
   {
     name: "探索性分析",
     role: "both",
     workspaceName: "data-eda",
-    decisionMode: "hard_pause",
-    decisions: [{ q: "批准用于分析的清洗规则与数据版本（影响主分析的待确认规则必须先解决）", options: [] }],
     brief:
-      "看清数据里有什么规律，全程按 {skill:data-eda} 技能。数据按 cleaning/cleaned-data-manifest.md 里的路径读。\n" +
+      "看清数据里有什么规律，全程按 {skill:data-eda} 技能。数据按 cleaning/cleaned-data-manifest.md 里的路径读：清洗步签过字，就用那一版规则和数据，不再问；cleaning/rule-decisions.md 还有「待裁决」且影响主分析的，先停下问。\n" +
       "1. 分布、相关、异常都看，不按好不好看挑图。分布按变量类型选图或摘要，ID 不画；高维的分组看，写明没逐项覆盖的范围。相关按变量类型选方法，排除 ID 和无序类别并说明，写明比较了多少、多重性怎么处理，不用固定的 |r| 阈值筛选发现。异常按 rules.md 的口径复查，新发现的标 [待确认] 并给样例行号。\n" +
       "2. 图放 figures/，英文标注，文件名和报告里的引用对得上；脚本放 analysis/。\n" +
       "3. eda-report.md 写发现，每条附图或统计量；允许零条或「证据不足」，不凑数量。含检验或显著性的按 {skill:stats-check} 自查（方法和数据匹配、p 值给具体值、附效应量与置信区间），并跑 stat_check（--files eda-report.md）。在同一份数据里先探索再检验，仍然是探索。\n" +
@@ -1231,7 +1227,7 @@ const THESIS_STEPS: ProjectStepDto[] = [
     workspaceName: "proposal",
     brief:
       "写出开题报告和综述章节。引用只用 references.bib 里已有的键。\n" +
-      "1. proposal/proposal.md 按 {skill:proposal-writer} 写：选题依据、研究内容、目标与创新点、技术路线、可行性与进度安排。" + APPROVED_QUESTION +
+      "1. proposal/proposal.md 按 {skill:proposal-writer} 写：选题依据、研究内容、目标与创新点、技术路线、可行性与进度安排。研究问题和范围在这一步请用户定下来：带着候选和建议写进 .ccode/help-wanted.md 问一次。" + APPROVED_QUESTION +
       "2. chapters/literature-review.md 按 {skill:review-framework} 搭框架再写。先读 notes/handoff.md「写作约束」：只有摘要或题录的不写成已确立，机制有分歧的并列写。\n" +
       "完成标准：proposal.md 五节齐全；综述章的引用键都能解析，并写明框架是怎么推出来的、怎么取舍的。\n" +
       QUESTION_GATE + QUALITY_STATUS,
@@ -1271,7 +1267,7 @@ const THESIS_STEPS: ProjectStepDto[] = [
     workspaceName: "methodology",
     decisionMode: "hard_pause",
     brief:
-      "把开题的研究内容落成方法章和能直接执行的实验设计。\n" +
+      "把开题的研究内容落成方法章和能直接执行的实验设计。研究问题照 proposal/proposal.md「## 已批准问题与范围」，不重问；写着未批准的，先问清再设计。\n" +
       "1. chapters/methodology.md：方法原理、实现步骤、数据来源与预处理、评价指标，逐节对应开题的研究内容。和开题不一致的改动写进文末「变更说明」并说明原因，不静默改方案。\n" +
       "2. design.md：假设、对比基线（注明出处）、指标、实验矩阵（按问题预先选定组合，不强求全组合）、停止规则、预期结果与分析方式，每个选择给依据。几项研究各自成章时按「## 研究 1 / 研究 2 …」分节，各写假设、方法、对照与指标，矩阵的 id 带前缀（S1-…、S2-…）。\n" +
       "3. " + EXPERIMENT_MATRIX + "\n" +
@@ -1294,7 +1290,6 @@ const THESIS_STEPS: ProjectStepDto[] = [
         timing: "after",
       },
     ],
-    decisions: [{ q: "确认的研究问题与范围（填写 G1 评阅依据和批准版本）", options: [] }],
     discussionSeeds: [
       "基线与评价指标怎么定：跟谁比、比到什么程度算达到预期？",
     ],

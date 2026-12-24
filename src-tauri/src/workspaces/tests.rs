@@ -2779,6 +2779,26 @@ fn completion_modes_do_not_treat_file_presence_as_manual_confirmation() {
         ),
         "列表粗体 R001 与前言说明中的「决定：」不应误判未完成"
     );
+    // 一条都不剩：写明「没有要裁决的…」才算完成，认不出格式的不算
+    for (body, done) in [
+        ("# 清洗规则裁决\n\n没有要裁决的规则。\n", true),
+        ("# 清洗规则裁决\n\n规则一：删除重复行，待裁决。\n", false),
+        ("# 清洗规则裁决\n", false),
+    ] {
+        fs::write(root.join("manuscript/verification-decisions.md"), body).unwrap();
+        assert_eq!(
+            human_target_satisfied(
+                &root,
+                "manuscript/verification-decisions.md",
+                "decisions_cleared",
+                None,
+                None,
+                "",
+            ),
+            done,
+            "{body}"
+        );
+    }
     fs::remove_dir_all(&dir).ok();
 }
 
