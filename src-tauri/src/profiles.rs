@@ -34,14 +34,14 @@ pub struct RequestPolicy {
 
 /// 绑定的「模型分工」（2026-10-17 用户：补齐槽位、子 agent 的规则要在连接里看得见、能自定义）。
 /// 只有能分开指定的 CLI 才消费：Claude Code（haiku 槽 / 子 agent）、Grok（会话标题与摘要、输入提示）、
-/// OpenCode（small_model）。None = 跟主模型（这次启动选的模型；没选用名单第一个）
+/// OpenCode（small_model）、Qwen（fastModel）、CodeBuddy（小模型 / 子 agent）。None = 跟主模型（这次启动选的模型；没选用名单第一个）
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleModels {
     /// 后台小模型：会话标题、摘要、输入提示这类小任务
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub small: Option<String>,
-    /// 子 Agent 模型（Claude Code Task / Agent 工具派出的子任务）
+    /// 子 Agent 模型（Claude Code、CodeBuddy 的 Task / Agent 工具派出的子任务）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<String>,
     /// Claude Code 别名显式指向（2026-10-30 用户拍板「模型映射表」）：键 sonnet / opus / fable → 名单里的模型，

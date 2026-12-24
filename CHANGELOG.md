@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- Qwen Code、CodeBuddy 的连接也能设「模型分工」：起标题、提示这类小任务可以交给便宜的模型，CodeBuddy 还能单独指定子 Agent 模型
 - 修好 OpenCode 启动较慢时聊天一直停在「正在连接」、收不到回复和审批：连不上会自动重连
 - 网关「请求超时」现在对 Qwen Code、OpenCode 也生效，Gemini CLI 在「设为全局」后生效；Claude Code 之前调大了仍会在 5 分钟断开重发，已修好
 - CodeBuddy 接第三方网关时也能选思考档了（low 到 max 五档），开聊前、对话中和「设为全局」都生效

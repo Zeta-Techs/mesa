@@ -68,7 +68,7 @@ const HOME_VENDOR: Record<string, VendorId> = {
 };
 const MULTI_VENDOR_AGENTS = new Set(["opencode", "codebuddy"]);
 /** 有「后台小模型」分工的 CLI（与 role-models.ts ROLES 同） */
-const SMALL_ROLE_AGENTS = new Set(["claude-code", "grok", "opencode"]);
+const SMALL_ROLE_AGENTS = new Set(["claude-code", "grok", "opencode", "qwen", "codebuddy"]);
 
 const LIGHT_TOKENS = new Set(["mini", "nano", "flash", "lite", "haiku", "air", "small", "fast", "instant", "tiny", "micro"]);
 const TOP_TOKENS = new Set(["opus", "pro", "max", "ultra", "plus"]);

@@ -1271,6 +1271,40 @@ fn qwen_patch_model_providers_preserves_other_protocols() {
 }
 
 #[test]
+fn codebuddy_role_models_written_and_cleared() {
+    let mut p = profile("codebuddy");
+    p.role_models.small = Some("cheap".into());
+    p.role_models.subagent = Some("sub".into());
+    let on = patch_codebuddy_roles(r#"{"env":{"OTHER":"1"}}"#, &p).unwrap();
+    let v: Value = serde_json::from_str(&on).unwrap();
+    assert_eq!(v["env"]["CODEBUDDY_SMALL_FAST_MODEL"], "cheap");
+    assert_eq!(v["env"]["CODEBUDDY_CODE_SUBAGENT_MODEL"], "sub");
+    // 换成没指定分工的连接：撤掉，别的不动
+    p.role_models = Default::default();
+    let v: Value = serde_json::from_str(&patch_codebuddy_roles(&on, &p).unwrap()).unwrap();
+    assert_eq!(v["env"], json!({ "OTHER": "1" }));
+    // 切回官方：中转那套连分工一起撤；没有中转地址时用户自己设的官方模型留着
+    let relay = r#"{"env":{"CODEBUDDY_BASE_URL":"https://r","CODEBUDDY_SMALL_FAST_MODEL":"cheap","CODEBUDDY_CODE_SUBAGENT_MODEL":"sub"}}"#;
+    let off = patch_codebuddy_settings_official(relay).unwrap();
+    assert!(!off.contains("cheap") && !off.contains("\"sub\""), "{off}");
+}
+
+#[test]
+fn qwen_fast_model_follows_role_and_leaves_users_own() {
+    let mut p = profile("qwen");
+    p.models = vec!["m1".into(), "cheap".into()];
+    p.role_models.small = Some("cheap".into());
+    let on = patch_qwen_settings(None, Some("sk"), &p).unwrap();
+    let get = |t: &str| serde_json::from_str::<Value>(t).unwrap().get("fastModel").cloned();
+    assert_eq!(get(&on), Some(json!("cheap")));
+    assert_eq!(get(&patch_qwen_settings_official(&on).unwrap()), None, "切回官方跟着 Mesa 的条目一起撤");
+    p.role_models.small = None;
+    assert_eq!(get(&patch_qwen_settings(Some(&on), Some("sk"), &p).unwrap()), None, "没指定了：Mesa 写过的撤掉");
+    let own = r#"{"fastModel":"my-own","modelProviders":{"openai":[{"id":"my-own","envKey":"DASHSCOPE_API_KEY"}]}}"#;
+    assert_eq!(get(&patch_qwen_settings(Some(own), Some("sk"), &p).unwrap()), Some(json!("my-own")), "用户指到自己模型的不动");
+}
+
+#[test]
 fn qwen_global_write_keeps_users_own_model_entries() {
     // 规则 3：只管自己写的条目。以前整组换掉，用户自己配的 DashScope 模型被一起删了
     // 旧版 Mesa 写的是包一层 {"models": [...]}：读出来按数组写回

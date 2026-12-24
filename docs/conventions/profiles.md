@@ -691,8 +691,9 @@ Codex            → …
 - **模型分工 RoleModels（2026-10-17 用户：补齐规则要在连接里看得见、能改）**：绑定字段 `role_models { small, subagent }`（None = 跟主模型），
   连接表单「模型分工」只对能分开指定的家显示（`src/role-models.ts`）：Claude Code（small → HAIKU 槽 + `ANTHROPIC_SMALL_FAST_MODEL`；
   subagent → 显式写 `CLAUDE_CODE_SUBAGENT_MODEL`）、Grok（small → overlay `[models].session_summary` + `prompt_suggestion`，
-  未指定时钉成这次的主模型——用户全局常把它们指到别的网关；small 并入 allowed_models）、OpenCode（small → `small_model`）。
-  选项只能是名单里的模型；名单删掉的模型对应分工自动作废。不改任何 CLI 配置文件；导出导入随绑定带走。
+  未指定时钉成这次的主模型——用户全局常把它们指到别的网关；small 并入 allowed_models）、OpenCode（small → `small_model`）、
+  Qwen（small → `fastModel`，只认名单内的，不设就不写）、CodeBuddy（2026-12-24：small / subagent → 两个环境变量，不设写空；规则在 `agents/codebuddy_models.rs`）。
+  选项只能是名单里的模型；名单删掉的模型对应分工自动作废。启动时不改任何 CLI 配置文件，设为全局时一并写；导出导入随绑定带走。
 - **Claude 显式别名映射（2026-10-30 用户拍板，设计稿 `docs/design-connection-agent-forms.md`）**：`role_models.slots`（sonnet / opus / fable → 名单里的模型，
   缺的键跟默认；haiku 仍是 `small`）与 `role_models.display_names`（模型 → /model 显示名，没设用「连接名 · 模型」）。`slots` 为 None = 旧绑定，
   `agents::claude_slot_models` 仍按名单前四个占槽；连接弹层保存时 `explicitClaudeRoles` 按同一规则算好写成显式（haiku 没设时 small 取名单第 3 个），

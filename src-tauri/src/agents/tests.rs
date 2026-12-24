@@ -214,6 +214,25 @@ fn role_models_route_small_and_subagent_per_agent() {
     )
     .unwrap();
     assert!(cfg["small_model"].as_str().unwrap().ends_with("/cheap"));
+    // Qwen：快速模型进系统设置覆盖层；没指定不写（名单外的 Qwen 自己会忽略）
+    let mut q = profile("qwen", Some("https://gw.example/v1"));
+    q.models = vec!["main".into(), "cheap".into()];
+    assert!(qwen_system_settings_body(&q, "openai", Some("main"), "OPENAI_API_KEY", None).get("fastModel").is_none());
+    q.role_models.small = Some("cheap".into());
+    assert_eq!(qwen_system_settings_body(&q, "openai", Some("main"), "OPENAI_API_KEY", None)["fastModel"], "cheap");
+    // CodeBuddy：两个分工都进 --settings；没指定写空，磁盘上别的连接留下的不会跟着发出去
+    let mut c = profile("codebuddy", Some("https://gw.example/v1"));
+    c.models = vec!["main".into(), "cheap".into(), "sub".into()];
+    let env_of = |p: &Profile| {
+        let plan = launch_plan(p, Some("sk".into()), Some("main")).unwrap();
+        read_settings_override(&plan)["env"].clone()
+    };
+    let env = env_of(&c);
+    assert_eq!((&env["CODEBUDDY_SMALL_FAST_MODEL"], &env["CODEBUDDY_CODE_SUBAGENT_MODEL"]), (&"".into(), &"".into()));
+    c.role_models.small = Some("cheap".into());
+    c.role_models.subagent = Some("sub".into());
+    let env = env_of(&c);
+    assert_eq!((&env["CODEBUDDY_SMALL_FAST_MODEL"], &env["CODEBUDDY_CODE_SUBAGENT_MODEL"]), (&"cheap".into(), &"sub".into()));
 }
 
 #[test]
@@ -1514,6 +1533,7 @@ fn codebuddy_and_qwen_official_override_disk_auth() {
     let v: serde_json::Value = serde_json::from_str(&plan.args[1]).unwrap();
     assert_eq!(v["env"]["CODEBUDDY_BASE_URL"], "");
     assert_eq!(v["env"]["CODEBUDDY_API_KEY"], "");
+    assert_eq!(v["env"]["CODEBUDDY_CODE_SUBAGENT_MODEL"], "", "中转留下的分工模型官方账号认不得");
     let plan = launch_plan(&official_profile("qwen"), None, None).unwrap();
     let i = plan.args.iter().position(|a| a == "--auth-type").unwrap();
     assert_eq!(plan.args[i + 1], "qwen-subscription");

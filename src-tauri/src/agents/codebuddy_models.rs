@@ -30,17 +30,32 @@ pub(crate) fn model_entry(profile: &Profile, model: &str, name: String) -> Value
     e
 }
 
-/// 从 Mesa 开对话时的声明；没有要声明思考能力的模型就不带，免得改变原来的行为
-pub(crate) fn launch_env(profile: &Profile, model: Option<&str>) -> Option<(String, String)> {
-    let mut ids: Vec<&str> = profile.models.iter().map(String::as_str).chain(model).filter(|m| !m.trim().is_empty()).collect();
+/// 「模型分工」的两个环境变量。子 Agent 模型单独设就生效，并盖过小模型；后台小模型要主、小两个模型都声明过才用
+/// （2.191.6 假网关实测，2026-12-24）。没指定的要写空或撤掉：磁盘上别的连接留下的子 Agent 模型会原样发到这次的网关
+pub(crate) const ROLE_ENV_KEYS: [&str; 2] = ["CODEBUDDY_SMALL_FAST_MODEL", "CODEBUDDY_CODE_SUBAGENT_MODEL"];
+
+pub(crate) fn role_env(profile: &Profile) -> [(&'static str, Option<&str>); 2] {
+    let roles = &profile.role_models;
+    [(ROLE_ENV_KEYS[0], roles.small.as_deref()), (ROLE_ENV_KEYS[1], roles.subagent.as_deref())]
+}
+
+/// 从 Mesa 开对话时带的：模型分工 + 模型声明。没指定后台小模型时只声明会思考的，一个都没有就不带，免得改变原来的行为
+pub(crate) fn launch_env(profile: &Profile, model: Option<&str>) -> Vec<(String, String)> {
+    let mut env: Vec<(String, String)> =
+        role_env(profile).into_iter().filter_map(|(k, v)| Some((k.to_string(), v?.to_string()))).collect();
+    let small = profile.role_models.small.as_deref();
+    let mut ids: Vec<&str> = profile.models.iter().map(String::as_str).chain(model).chain(small).filter(|m| !m.trim().is_empty()).collect();
     let mut seen = std::collections::HashSet::new();
     ids.retain(|m| seen.insert(*m));
     let entries: Vec<Value> = ids
         .into_iter()
         .map(|m| model_entry(profile, m, m.to_string()))
-        .filter(|e| e.get("supportsReasoning").is_some())
+        .filter(|e| small.is_some() || e.get("supportsReasoning").is_some())
         .collect();
-    (!entries.is_empty()).then(|| (PRODUCT_CONFIG_ENV.to_string(), json!({ "models": entries }).to_string()))
+    if !entries.is_empty() {
+        env.push((PRODUCT_CONFIG_ENV.to_string(), json!({ "models": entries }).to_string()));
+    }
+    env
 }
 
 #[cfg(test)]
@@ -56,10 +71,11 @@ mod tests {
 
     #[test]
     fn unknown_model_declares_thinking_only_when_an_effort_is_chosen() {
-        assert_eq!(launch_env(&profile(None), Some("my-model")), None, "没选档：不改变 CLI 原来的行为");
-        let (key, value) = launch_env(&profile(Some("max")), Some("picked")).unwrap();
+        assert!(launch_env(&profile(None), Some("my-model")).is_empty(), "没选档：不改变 CLI 原来的行为");
+        let env = launch_env(&profile(Some("max")), Some("picked"));
+        let [(key, value)] = env.as_slice() else { panic!("只该有模型声明：{env:?}") };
         assert_eq!(key, "ACC_PRODUCT_CONFIG_V3");
-        let v: Value = serde_json::from_str(&value).unwrap();
+        let v: Value = serde_json::from_str(value).unwrap();
         let models = v["models"].as_array().unwrap();
         assert_eq!(models.iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ["my-model", "picked"]);
         for m in models {
@@ -67,5 +83,22 @@ mod tests {
             assert_eq!(m["reasoning"]["supportedEfforts"][4], "max", "不写档位时 max 会被降成 high");
             assert!(m.get("url").is_none() && m.get("apiKey").is_none(), "地址和密钥不进声明");
         }
+    }
+
+    #[test]
+    fn small_model_declares_every_model_it_may_pair_with() {
+        let mut p = profile(None);
+        p.role_models.small = Some("cheap".into());
+        p.role_models.subagent = Some("sub".into());
+        let env: std::collections::HashMap<_, _> = launch_env(&p, Some("picked")).into_iter().collect();
+        assert_eq!(env["CODEBUDDY_SMALL_FAST_MODEL"], "cheap");
+        assert_eq!(env["CODEBUDDY_CODE_SUBAGENT_MODEL"], "sub");
+        let v: Value = serde_json::from_str(&env["ACC_PRODUCT_CONFIG_V3"]).unwrap();
+        let models = v["models"].as_array().unwrap();
+        assert_eq!(models.iter().map(|m| m["id"].as_str().unwrap()).collect::<Vec<_>>(), ["my-model", "picked", "cheap"]);
+        assert!(models.iter().all(|m| m.get("supportsReasoning").is_none()), "没选档不声明会思考，否则 CLI 自己发 high");
+        // 只指定子 Agent 时不用声明
+        p.role_models.small = None;
+        assert_eq!(launch_env(&p, None), [("CODEBUDDY_CODE_SUBAGENT_MODEL".to_string(), "sub".to_string())]);
     }
 }

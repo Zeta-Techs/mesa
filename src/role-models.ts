@@ -3,7 +3,7 @@ import type { RoleModels } from "./types";
 /**
  * 连接的「模型分工」（2026-10-17 用户：补齐槽位、子 Agent 的规则要在连接里看得见、能自定义）。
  * 只列真能分开指定的 CLI 与角色；说明写给用户看「这个模型会被用来干什么」。后端消费见 agents.rs
- * claude_model_env / grok_config_overlay / OpenCode small_model。
+ * claude_model_env / grok_config_overlay / OpenCode small_model / Qwen fastModel、codebuddy_models.rs。
  */
 export interface RoleSpec {
   key: "small" | "subagent";
@@ -36,6 +36,25 @@ const ROLES: Record<string, RoleSpec[]> = {
       key: "small",
       label: "后台小模型",
       hint: "会话标题这类小任务用它",
+    },
+  ],
+  qwen: [
+    {
+      key: "small",
+      label: "后台小模型",
+      hint: "会话标题、自动记忆整理和下一句提示用它",
+    },
+  ],
+  codebuddy: [
+    {
+      key: "small",
+      label: "后台小模型",
+      hint: "会话标题、网页摘要和代码搜索子任务用它；设为全局后，外部终端里的会话标题仍用主模型",
+    },
+    {
+      key: "subagent",
+      label: "子 Agent 模型",
+      hint: "主对话派出去的子任务都用它，设了它搜索子任务也不再用后台小模型",
     },
   ],
 };

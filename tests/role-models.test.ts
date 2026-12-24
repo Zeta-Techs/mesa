@@ -16,9 +16,11 @@ test("Claude 别名槽与 agents.rs claude_slot_models 同口径（共读 tests/
   }
 });
 
-test("只有 Claude Code / Grok / OpenCode 有模型分工，Claude 才有子 Agent", () => {
+test("能分开指定模型的五家才有模型分工，Claude 与 CodeBuddy 才有子 Agent", () => {
   assert.deepEqual(rolesFor("claude-code").map((r) => r.key), ["small", "subagent"]);
   assert.deepEqual(rolesFor("grok").map((r) => r.key), ["small"]);
+  assert.deepEqual(rolesFor("qwen").map((r) => r.key), ["small"]);
+  assert.deepEqual(rolesFor("codebuddy").map((r) => r.key), ["small", "subagent"]);
   assert.deepEqual(rolesFor("codex"), []);
 });
 

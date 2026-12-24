@@ -534,6 +534,8 @@ NATIVE_STOP = {"codex", "opencode", "opencode2", "kimi", "claude-code", "gemini"
 # 以下两组只列本机逐家实测过的（2026-12-24）：回合中能插话的；启动时选的思考档会随请求带出的
 NATIVE_STEER = {"claude-code", "codex", "qwen", "codebuddy", "grok", "opencode"}
 NATIVE_EFFORT = {"claude-code", "codex", "qwen", "codebuddy", "opencode"}
+# 有「后台小模型」分工的家（同 src/role-models.ts）：标题、摘要这类小请求要真的用它
+NATIVE_SMALL = {"claude-code", "grok", "opencode", "qwen", "codebuddy"}
 
 
 def native_phase(agent, gw, out, adir):
@@ -555,7 +557,10 @@ def native_phase(agent, gw, out, adir):
     if "ask" in (json.load(open(make_plans(gw, out), encoding="utf-8")).get(mesa(agent), {}).get("permission") or {}):
         runs.append(("native-full", {"E2E_TIER": "full", "E2E_PROMPT": DEFAULT_TOOL_PROMPT}))
     for name, extra in runs:
-        plans = make_plans(gw, out, **({"E2E_EFFORT": "low"} if name == "native" and agent in NATIVE_EFFORT else {}))
+        pick = {"E2E_EFFORT": "low"} if name == "native" and agent in NATIVE_EFFORT else {}
+        if name == "native" and agent in NATIVE_SMALL:
+            pick["E2E_SMALL"] = "e2e-default"
+        plans = make_plans(gw, out, **pick)
         has_ask = any(n == "native-full" for n, _ in runs)
         mark = gw.mark()
         keep = os.path.join(adir, name)
@@ -576,6 +581,8 @@ def native_phase(agent, gw, out, adir):
             checks["原生：审批在聊天里答、这一轮走完"] = bool(ch.get("done")) and bool(ch.get("approvalReplyable") if has_ask else not ch.get("approvalKind"))
             if agent in NATIVE_EFFORT:
                 checks["原生：启动时选的思考档随请求带出"] = any(_req_effort(r) == "low" for r in gw.since(mark))
+            if agent in NATIVE_SMALL:
+                checks["原生：后台小模型用在小请求上"] = any((r.get("body") or {}).get("model") == "e2e-default" for r in gw.since(mark))
         elif name == "native-full":
             # 权限放宽 / 收紧都要是真的（2026-12：Kimi 新版两档含义对调，选「帮我批准」实际什么都不问）
             checks["原生：「完全访问」档不再问、命令真跑了"] = code == 0 and bool(ch.get("done")) and not ch.get("approvalKind")

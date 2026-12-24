@@ -154,6 +154,7 @@ fn env_preview_source(name: &str, profile: &Profile) -> &'static str {
     }
     match name {
         "ANTHROPIC_MODEL" | "CODEBUDDY_MODEL" | "KIMI_MODEL_NAME" => "默认模型",
+        "CODEBUDDY_SMALL_FAST_MODEL" | "CODEBUDDY_CODE_SUBAGENT_MODEL" => "模型分工",
         n if n.contains("BASE_URL") || n == "CURSOR_API_ENDPOINT" => "端点",
         n if n.contains("API_KEY") || n.contains("AUTH_TOKEN") => "密钥注入",
         "HTTPS_PROXY"
@@ -1440,6 +1441,8 @@ const CODEBUDDY_CONNECTION_KEYS: &[&str] = &[
     "CODEBUDDY_AUTH_TOKEN",
     "CODEBUDDY_MODEL",
     "CODEBUDDY_CUSTOM_HEADERS",
+    codebuddy_models::ROLE_ENV_KEYS[0],
+    codebuddy_models::ROLE_ENV_KEYS[1],
 ];
 
 /// 进程 env 里某键最后一次的值（extra_env 排在最后，同名后者生效）
@@ -1450,7 +1453,7 @@ fn last_env(plan: &LaunchPlan, key: &str) -> Option<String> {
 /// API 连接启动的最后一步：把磁盘配置层会盖过 Mesa 的连接键放进 `--settings` 覆盖层。
 /// Claude：在已有覆盖文件里补——用户全局设过、覆盖层还没写的连接键，进程 env 里有值就用它（如请求头），
 /// 没有就写空串（= 没设，2.1.308 实测）；顶层 apiKeyHelper / fallbackModel 同理写空。
-/// CodeBuddy：新建覆盖文件，五个连接键一律写进去（没有的写空串）
+/// CodeBuddy：新建覆盖文件，连接键一律写进去（没有的写空串）
 fn finalize_settings_overlay(
     plan: &mut LaunchPlan,
     profile: &Profile,
@@ -1852,6 +1855,10 @@ fn qwen_system_settings_body(
             *model_obj = json!({});
         }
         model_obj["name"] = json!(m);
+    }
+    // 快速模型：不设就不写，用户全局指到别家的 Qwen 自己会忽略（名单外的不用，0.31.0 假网关实测）
+    if let Some(m) = profile.role_models.small.as_deref() {
+        obj.insert("fastModel".into(), json!(m));
     }
     let providers = obj.entry("modelProviders").or_insert_with(|| json!({}));
     if !providers.is_object() {
@@ -3143,7 +3150,7 @@ const CLAUDE_OFFICIAL_BLANK_IF_SET: &[&str] = &[
     "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
 ];
 const CODEBUDDY_OFFICIAL_BLANK: &[&str] =
-    &["CODEBUDDY_BASE_URL", "CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN", "CODEBUDDY_MODEL"];
+    &["CODEBUDDY_BASE_URL", "CODEBUDDY_API_KEY", "CODEBUDDY_AUTH_TOKEN", "CODEBUDDY_MODEL", codebuddy_models::ROLE_ENV_KEYS[0], codebuddy_models::ROLE_ENV_KEYS[1]];
 
 /// 官方账号的 `--settings` 内联覆盖层：把会盖过官方登录的 env 键写成空串（内容不含任何密钥，
 /// 故内联不落盘；聊天层的 hooks 照常并进这一份）。选了模型时模型键写这次的模型。

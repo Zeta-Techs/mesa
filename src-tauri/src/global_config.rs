@@ -627,11 +627,24 @@ fn patch_qwen_settings(
             })
             .collect();
         let providers = ensure_obj(&mut v, &["modelProviders"])?;
-        let kept: Vec<Value> = qwen_provider_entries(providers.get(protocol))?
+        let old = qwen_provider_entries(providers.get(protocol))?;
+        let old_mesa: Vec<Value> = old.iter().filter(|e| qwen_mesa_entry(e)).filter_map(|e| e.get("id").cloned()).collect();
+        let kept: Vec<Value> = old
             .into_iter()
             .filter(|e| !qwen_mesa_entry(e) && !e.get("id").and_then(|i| i.as_str()).is_some_and(|id| models.iter().any(|m| m == id)))
             .collect();
         providers.insert(protocol.into(), json!(entries.into_iter().chain(kept).collect::<Vec<_>>()));
+        // 快速模型（后台小模型）：没指定时只撤指着 Mesa 上次写的条目的，用户指到自己模型的不动
+        let root = v.as_object_mut().expect("parse_jsonc_doc 保证是对象");
+        match profile.role_models.small.as_deref() {
+            Some(m) => {
+                root.insert("fastModel".into(), json!(m));
+            }
+            None if root.get("fastModel").is_some_and(|f| old_mesa.contains(f)) => {
+                root.remove("fastModel");
+            }
+            None => {}
+        }
     }
     to_pretty(&v)
 }
@@ -2134,6 +2147,20 @@ fn patch_codebuddy_settings(
     to_pretty(&v)
 }
 
+/// CodeBuddy 的「模型分工」：指定了写进 env，没指定就撤（别的连接留下的子 Agent 模型会原样发到这次的网关）。
+/// 后台小模型靠同批写的 models.json 声明才生效；会话标题 CLI 仍用主模型（2.191.6 实测，models.json 里的模型都这样）
+fn patch_codebuddy_roles(settings: &str, profile: &Profile) -> Result<String, String> {
+    let mut v = parse_json_doc(Some(settings))?;
+    let env = ensure_obj(&mut v, &["env"])?;
+    for (k, m) in agents::codebuddy_models::role_env(profile) {
+        match m {
+            Some(m) => env.insert(k.into(), json!(m)),
+            None => env.remove(k),
+        };
+    }
+    to_pretty(&v)
+}
+
 /// CodeBuddy 的模型名单：`~/.codebuddy/models.json`（官方 docs/cli/models：`models` 数组按 id 覆盖内置、新 id 追加，
 /// 1 秒防抖热加载）。每个绑定模型一条，只写名字、能力（确知窗口 `maxInputTokens`、图片、思考）与 vendor 标记，
 /// **不写 `url` / `apiKey`**（2026-11-01，取代 10-31「apiKey 直接写密钥」）：地址和密钥只在同目录 settings.json env 里。
@@ -2346,13 +2373,12 @@ fn patch_codebuddy_settings_official(existing: &str) -> Result<String, String> {
         "CODEBUDDY_CUSTOM_HEADERS",
         "CODEBUDDY_CODE_MAX_OUTPUT_TOKENS",
     ];
-    let model_keys: &[&str] = if had_relay_url {
-        drop_keys.push("CODEBUDDY_MODEL");
-        &[]
-    } else {
-        &["CODEBUDDY_MODEL"]
-    };
-    json_env_remove(&mut v, &drop_keys, model_keys, "codebuddy");
+    let [small, subagent] = agents::codebuddy_models::ROLE_ENV_KEYS;
+    let mut model_keys = vec!["CODEBUDDY_MODEL", small, subagent];
+    if had_relay_url {
+        drop_keys.append(&mut model_keys);
+    }
+    json_env_remove(&mut v, &drop_keys, &model_keys, "codebuddy");
     let foreign_top = v
         .get("model")
         .and_then(|m| m.as_str())
@@ -2437,6 +2463,9 @@ fn patch_qwen_settings_official(existing: &str) -> Result<String, String> {
         if let Some(model) = v.get_mut("model").and_then(|m| m.as_object_mut()) {
             model.remove("name");
         }
+    }
+    if v.get("fastModel").and_then(|m| m.as_str()).is_some_and(|m| removed.iter().any(|r| r == m)) {
+        v.as_object_mut().expect("parse_jsonc_doc 保证是对象").remove("fastModel");
     }
     to_pretty(&v)
 }
@@ -3200,7 +3229,7 @@ fn plan_writes(
                 profile.request_policy.max_output_tokens,
                 profile.request_policy.reasoning_effort.as_deref(),
             )?;
-            push("settings.json", path, content);
+            push("settings.json", path, patch_codebuddy_roles(&content, profile)?);
             let models_path = dir.join("models.json");
             let existing = read_existing(&models_path)?;
             // 没有模型名单、文件也不存在时不建空文件
