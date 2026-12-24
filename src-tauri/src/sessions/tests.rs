@@ -588,6 +588,24 @@ fn cursor_parse_skips_event_lines_unknown_types_and_truncation() {
     assert_eq!(msgs[1].timestamp.as_deref(), Some("2026-08-06T08:37:21Z"));
 }
 
+/// 2026.12.23 安装包里的写法：不带 type，正文与步骤在 message.content；加密思考与外层标签不露出来
+#[test]
+fn cursor_role_lines_show_text_and_steps() {
+    let lines = s(&[
+        r#"{"role":"user","message":{"content":[{"type":"text","text":"<user_query>\n看看目录\n</user_query>"}]}}"#,
+        r#"{"role":"assistant","message":{"content":[{"type":"text","text":"先看一眼\n\n[REDACTED]"},{"type":"tool_use","name":"LS","input":{"path":"."}}]}}"#,
+        r#"{"role":"assistant","message":{"content":[{"type":"text","text":"[REDACTED]"}]}}"#,
+        r#"{"type":"turn_ended","status":"success"}"#,
+    ]);
+    let msgs = parse_cursor(&lines);
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0].blocks[0].text, "看看目录");
+    let step = &msgs[1].blocks[1];
+    assert_eq!((msgs[1].blocks[0].text.as_str(), step.tool_name.as_deref(), step.text.as_str()), ("先看一眼", Some("LS"), r#"{"path":"."}"#));
+    assert_eq!(cursor_tail_state(&lines[..2].to_vec()), "working");
+    assert_eq!(cursor_tail_state(&lines), "settled");
+}
+
 #[test]
 fn cursor_meta_reads_title_and_falls_back_to_encoded_dir() {
     // 结构 projects/<编码cwd>/agent-transcripts/<uuid>/<uuid>.jsonl；

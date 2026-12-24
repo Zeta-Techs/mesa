@@ -1978,6 +1978,8 @@ fn cursor_tail_state(lines: &[String]) -> &'static str {
             Some("turn_ended") => return "settled",
             // 用户消息发出后还没等到回合结束；工具调用/结果都在回合进行中
             Some("user_message") | Some("tool_call") | Some("tool_result") => return "working",
+            // 现在的写法：正文与步骤行不带 type，后面没有 turn_ended 就是还没完
+            None if matches!(get_str(&v, "role"), Some("user" | "assistant")) => return "working",
             _ => continue,
         }
     }
