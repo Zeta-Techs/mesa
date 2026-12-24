@@ -66,6 +66,7 @@ import { draftKeyFor, readComposerDraft } from "../composer-drafts";
 import { planScratchToProjectConversion } from "../first-use-discovery";
 import { PROJECT_MAIN_KEY_PREFIX, isBlankChatTab, isProjectMainKeyFor, isScratchCwd, isThrowawayTab } from "../quick-chat";
 import { planReviewEntry, projectReviewParagraphPath } from "../review-entry-routing";
+import { chatProcessMenuItems, normalizeChatProcess } from "../chat-process";
 import { openProjectMain } from "../quick-chat-launch";
 import FileTree, { type DirEntryDto, type PathMutationEvent } from "../components/FileTree";
 import type { SaveAsTargetSeed } from "../components/FileMaterialModal";
@@ -5322,6 +5323,11 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         ]
                       : []),
                     ...(group2Items.length > 0 ? [{ separator: true as const }, ...group2Items] : []),
+                    ...(focusedSurfaceMode === "chat"
+                      ? chatProcessMenuItems(normalizeChatProcess(appSettings?.chatProcess), (chatProcess) =>
+                          void useAppStore.getState().updateSettings({ chatProcess }).catch((e) => alertDialog(String(e))),
+                        )
+                      : []),
                     { separator: true },
                     {
                       label: "关掉这段对话",

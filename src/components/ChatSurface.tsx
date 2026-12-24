@@ -48,6 +48,7 @@ import {
   type ConvChangeKind,
 } from "../chat-scroll-controller";
 import { resolveChatCwd, starterContextFor } from "../chat-empty-start";
+import { hidesLiveSteps, normalizeChatProcess } from "../chat-process";
 import { useAppStore } from "../store";
 import { inSessionPermissionSwitch, PERMISSION_CYCLE_ONLY } from "../switch-strategy";
 import ChatTimeline from "./ChatTimeline";
@@ -958,6 +959,7 @@ export default function ChatSurface({
   // 状态行只写「思考中」，不再把思考截成 48 字单行摘要
   const thinking = channel?.thinkingLive ? null : (channel?.thinking ?? null);
   const statusLine = channel?.statusLine ?? null;
+  const stepsHidden = useAppStore((s) => hidesLiveSteps(normalizeChatProcess(s.settings?.chatProcess)));
   const statusInput = useMemo(
     () => ({
       messages,
@@ -967,8 +969,9 @@ export default function ChatSurface({
       statusLine,
       cwd: cwd ?? null,
       isWindows: IS_WINDOWS,
+      stepsHidden,
     }),
-    [messages, activity, activities, thinking, statusLine, cwd],
+    [messages, activity, activities, thinking, statusLine, cwd, stepsHidden],
   );
   const statusBase = useMemo(() => chatStatus(statusInput), [statusInput]);
   const statusPartsBase = useMemo(() => chatStatusParts(statusInput, statusBase), [statusInput, statusBase]);

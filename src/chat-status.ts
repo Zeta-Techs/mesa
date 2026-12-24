@@ -13,7 +13,7 @@
  */
 import type { ChatMessageDto } from "./types.ts";
 import { groupConversationSegments, sessionPlan, turnPlan, type ProcessItem } from "./conversation-tools.ts";
-import { toolActivities, type ActivityKind } from "./tool-activity.ts";
+import { toolActivities, type ActivityKind, type ToolActivity } from "./tool-activity.ts";
 
 /** 旁路快照里正在跑的工具（ChatChannelSnapshot.activity 的子集） */
 export interface StatusActivity {
@@ -33,6 +33,8 @@ export interface ChatStatusInput {
   cwd: string | null;
   /** 显式传入（纯逻辑不读平台）：工具路径相对化走 Windows 方言 */
   isWindows: boolean;
+  /** 过程详细程度为「简洁」：步骤没列出来，正在跑的工具要由状态行说（chat-process.ts hidesLiveSteps） */
+  stepsHidden?: boolean;
 }
 
 export type ChatStatusKind = "tool" | "plan" | "thinking" | "cli" | "waiting";
@@ -73,12 +75,7 @@ export function thinkingHeadline(text: string | null | undefined): string | null
 }
 
 /** 一次工具调用怎么说：「运行 npm test」「编辑 store.ts」「调用 blender · get_scene_info」；补丁改多个文件说「等 N 个文件」 */
-export function describeActivity(
-  activity: StatusActivity,
-  cwd: string | null,
-  isWindows: boolean,
-): string | null {
-  const acts = toolActivities(activity.name, activity.input, cwd, isWindows);
+function describeActs(acts: readonly ToolActivity[]): string | null {
   const a = acts[0];
   if (!a) return null;
   if (a.kind === "mcp" && a.note) return `${a.verb} ${a.note} · ${a.target}`;
@@ -87,13 +84,13 @@ export function describeActivity(
   return clip(text, 72);
 }
 
-function lastTool(items: readonly ProcessItem[]): { result: string | null; kind: ActivityKind } | null {
+function lastTool(items: readonly ProcessItem[]): { result: string | null; activity: ToolActivity } | null {
   for (let i = items.length - 1; i >= 0; i--) {
     const it = items[i];
-    if (it.kind === "tool") return { result: it.tool.result, kind: it.tool.activity.kind };
+    if (it.kind === "tool") return { result: it.tool.result, activity: it.tool.activity };
     if (it.kind === "explore") {
       const last = it.tools[it.tools.length - 1];
-      return last ? { result: last.result, kind: last.activity.kind } : null;
+      return last ? { result: last.result, activity: last.activity } : null;
     }
   }
   return null;
@@ -104,8 +101,8 @@ function liveTurn(
   messages: readonly ChatMessageDto[],
   cwd: string | null,
   isWindows: boolean,
-): { pendingVisible: boolean; pendingKind: ActivityKind | null; planStep: string | null; lastThought: string | null } {
-  const empty = { pendingVisible: false, pendingKind: null, planStep: null, lastThought: null };
+): { pending: ToolActivity | null; planStep: string | null; lastThought: string | null } {
+  const empty = { pending: null, planStep: null, lastThought: null };
   // 只看最后一句提问之后（状态每秒重算，整段对话的差异计算不必跟着跑）
   let ask = messages.length - 1;
   while (ask >= 0 && !(messages[ask].role === "user" && messages[ask].blocks.some((b) => b.kind === "text"))) ask--;
@@ -120,21 +117,26 @@ function liveTurn(
     (plan ? null : sessionPlan(messages)?.find((p) => p.status === "in_progress")) ??
     null;
   const last = seg.items[seg.items.length - 1];
-  const pendingVisible = Boolean(tool && tool.result === null);
   return {
-    pendingVisible,
-    pendingKind: pendingVisible && tool ? tool.kind : null,
+    pending: tool && tool.result === null ? tool.activity : null,
     planStep: doing ? clip(doing.active ?? doing.text, 72) : null,
     lastThought: last?.kind === "thinking" ? last.text : null,
   };
 }
 
+/** 状态行要说的那个工具：旁路报的优先；步骤没列出来时，会话文件里还没回结果的那一步顶上 */
+function statusActs(input: ChatStatusInput, pending: ToolActivity | null): ToolActivity[] {
+  if (input.activity) return toolActivities(input.activity.name, input.activity.input, input.cwd, input.isWindows);
+  return input.stepsHidden && pending ? [pending] : [];
+}
+
 export function chatStatus(input: ChatStatusInput): ChatStatus {
   const turn = liveTurn(input.messages, input.cwd, input.isWindows);
   // 正在跑的工具：过程里已经有那一行（带光带）就不重复，状态行改说计划里在做的那一项（没有就只留光标）
-  if (turn.pendingVisible) return turn.planStep ? { kind: "plan", text: turn.planStep } : { kind: "tool", text: null };
-  if (input.activity) {
-    const text = describeActivity(input.activity, input.cwd, input.isWindows);
+  if (turn.pending && !input.stepsHidden) return turn.planStep ? { kind: "plan", text: turn.planStep } : { kind: "tool", text: null };
+  const acts = statusActs(input, turn.pending);
+  if (acts.length > 0) {
+    const text = describeActs(acts);
     if (text) {
       const parallel = input.activities && input.activities.length > 1 ? input.activities.length : 0;
       return { kind: "tool", text: parallel ? clip(`${text} 等 ${parallel} 项`, 72) : text };
@@ -258,14 +260,14 @@ export function chatStatusParts(
   const turn = liveTurn(input.messages, input.cwd, input.isWindows);
   if (status.text === null) {
     return {
-      motion: statusCaretMotion(status.kind, false, turn.pendingKind),
+      motion: statusCaretMotion(status.kind, false, turn.pending?.kind ?? null),
       verb: null,
       target: null,
       targetKind: "plain",
     };
   }
-  if (status.kind === "tool" && input.activity) {
-    const acts = toolActivities(input.activity.name, input.activity.input, input.cwd, input.isWindows);
+  if (status.kind === "tool") {
+    const acts = statusActs(input, turn.pending);
     const a = acts[0];
     if (a) {
       const motion = activityCaretMotion(a.kind);
@@ -305,7 +307,7 @@ export function chatStatusParts(
   }
   if (status.kind === "plan") {
     return {
-      motion: statusCaretMotion("plan", false, turn.pendingKind),
+      motion: statusCaretMotion("plan", false, turn.pending?.kind ?? null),
       verb: null,
       target: status.text,
       targetKind: "plain",

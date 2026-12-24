@@ -145,6 +145,8 @@ export interface ChatLiveTailProps {
   onOpenFile?: LivePreviewOpenFile;
   /** 当活跃实时工具时间线已经由 M▁ 领衔时，底部状态行不重复画第二个 M▁ */
   suppressBottomLead?: boolean;
+  /** 「简洁」下工具正在跑：过程里没有它的行，状态行不给还没落盘的那句话让位 */
+  statusUnderReply?: boolean;
   /** 插在流式预览/思考与底部状态行之间的插槽（出图进度、重试提示、配额条、确认决策卡） */
   between?: ReactNode;
 }
@@ -177,6 +179,7 @@ const ChatLiveTail = memo(function ChatLiveTail({
   onTogglePeek,
   onOpenFile,
   suppressBottomLead = false,
+  statusUnderReply = false,
   between,
 }: ChatLiveTailProps) {
   // 1s 生成耗时表：生成开始起表，每秒仅重画本组件
@@ -247,7 +250,7 @@ const ChatLiveTail = memo(function ChatLiveTail({
     generating &&
     !hasDecision &&
     !hasRetry &&
-    !showReply &&
+    (!showReply || statusUnderReply) &&
     !showThinking &&
     (showStatusLead ||
       genElapsed >= 10 ||
@@ -260,7 +263,7 @@ const ChatLiveTail = memo(function ChatLiveTail({
         (livePreviewMode === "markdown" ? (
           <StreamingMarkdown
             text={revealedReply}
-            showCaret={generating && !hasDecision && !showThinking}
+            showCaret={generating && !hasDecision && !showThinking && !statusUnderReply}
             light={isLightTheme(theme)}
             cwd={cwd}
             onOpenFile={onOpenFile}
@@ -270,7 +273,7 @@ const ChatLiveTail = memo(function ChatLiveTail({
             styledLines={livePreviewStyled}
             text={revealedReply}
             maxChars={revealedReply.length}
-            showCaret={generating && !hasDecision && !showThinking}
+            showCaret={generating && !hasDecision && !showThinking && !statusUnderReply}
             light={isLightTheme(theme)}
           />
         ))}

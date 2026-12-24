@@ -1,6 +1,6 @@
 import type { AppSettings } from "../store";
 import { CHAT_WIDTH_LABEL, CHAT_WIDTHS, normalizeChatWidth } from "../chat-style";
-import { CHAT_PROCESS_LABEL, CHAT_PROCESS_LEVELS, normalizeChatProcess } from "../chat-process";
+import { CHAT_PROCESS_HINT, CHAT_PROCESS_LABEL, CHAT_PROCESS_LEVELS, normalizeChatProcess } from "../chat-process";
 import { CODE_FONT_SIZES, CODE_FONT_TERMINAL, normalizeCodeFontSize } from "../code-font";
 import { EDITOR_FONT_DEFAULT, writeEditorFont } from "../editor-font";
 import { TERMINAL_FONT_CHOICES } from "../terminal-font";
@@ -69,19 +69,20 @@ export function ReadingLayoutRows({ settings, patch }: RowProps) {
   );
 }
 
-/** 设置 → 聊天「对话界面」：一轮做完后默认显示多少过程 */
+/** 设置 → 聊天「对话界面」：过程详细程度。说明随所选档位换，一眼看出这一档留多少 */
 export function ChatProcessRow({ settings, patch }: RowProps) {
+  const level = normalizeChatProcess(settings?.chatProcess);
   return (
     <Row
-      label="默认显示的过程"
-      hint="一轮做完后，思考和工具调用留多少在页面上；每一行都能单独点开或收起"
-      labelTitle="收起：只留「已工作 2 分钟」一行。显示思考：列出每一步，思考正文直接可读。全部展开：再加上每条命令的输出和每处改动；读文件、搜索仍只列出查了哪些。对话回放同样生效"
+      label="过程详细程度"
+      hint={CHAT_PROCESS_HINT[level]}
+      labelTitle="思考和工具调用在页面上留多少。每一行都能单独点开或收起，点过的以你点的为准；读文件、搜索在「详尽」里也只列出查了哪些。对话回放同样生效"
     >
       <SegTabs
         variant="boxed"
         size="sm"
         items={CHAT_PROCESS_LEVELS.map((id) => ({ id, label: CHAT_PROCESS_LABEL[id] }))}
-        value={normalizeChatProcess(settings?.chatProcess)}
+        value={level}
         onChange={(id) => void patch({ chatProcess: id })}
       />
     </Row>

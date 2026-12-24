@@ -25,6 +25,7 @@ import MainChatSubsessionStrip from "./MainChatSubsessionStrip";
 import ResearchMainStartCard from "./ResearchMainStartCard";
 import MesaThinkingDots from "./MesaThinkingDots";
 import { chatGreeting } from "../chat-empty-start";
+import { hidesLiveSteps, normalizeChatProcess } from "../chat-process";
 import { useAppStore } from "../store";
 import { IS_WINDOWS } from "../hotkeys";
 import { samePath } from "../path-utils";
@@ -316,7 +317,7 @@ export default function ChatTimeline({
   livePreview,
   livePreviewMode,
   livePreviewStyled,
-  thinkingPreview,
+  thinkingPreview: thinkingText,
   statusInput,
   statusBase,
   statusPartsBase,
@@ -441,6 +442,10 @@ export default function ChatTimeline({
     });
   }, []);
 
+  // 「简洁」：进行中不列步骤、不铺思考，正在做什么由底部状态行说（ChatSurface 传的 stepsHidden 同源）
+  const hideLiveSteps = useAppStore((s) => hidesLiveSteps(normalizeChatProcess(s.settings?.chatProcess)));
+  const thinkingPreview = hideLiveSteps ? "" : thinkingText;
+
   const awaiting = attention === "confirm" || channel?.turn?.status === "awaiting_approval";
   const persistedIds = useMemo(
     () =>
@@ -451,10 +456,10 @@ export default function ChatTimeline({
   );
   const liveTimelineModel = useMemo(
     () =>
-      (generating || settling) && channel?.connection !== "disconnected" && (channel?.liveTools?.length ?? 0) > 0
+      !hideLiveSteps && (generating || settling) && channel?.connection !== "disconnected" && (channel?.liveTools?.length ?? 0) > 0
         ? buildLiveTimeline(channel!.liveTools!, persistedIds)
         : null,
-    [generating, settling, channel, persistedIds],
+    [hideLiveSteps, generating, settling, channel, persistedIds],
   );
   // 全屏只留一处 M▁ 主演：当未落盘实时工具行正在跑且未出正文/思考时，由它领衔 M▁，上方已落盘工具与底部状态行同步让位
   const liveTimelineLeadCallId =
@@ -663,6 +668,7 @@ export default function ChatTimeline({
               awaiting={awaiting}
               expandedCallIds={expandedCallIds}
               onToggleCallId={toggleExpandedCallId}
+              hideLiveSteps={hideLiveSteps}
               suppressLiveMark={
                 !generating ||
                 Boolean(liveTimelineLeadCallId) ||
@@ -760,6 +766,7 @@ export default function ChatTimeline({
             onTogglePeek={onTogglePeek}
             onOpenFile={openFileDefault}
             suppressBottomLead={Boolean(liveTimelineLeadCallId)}
+            statusUnderReply={hideLiveSteps && statusBase.kind === "tool"}
             between={
               <>
                 {/* 出图进度（ChatImageGen.tsx）：按出图工具的调用记录画，不靠这家 Agent 报状态 */}

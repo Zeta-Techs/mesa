@@ -405,6 +405,7 @@ export default function ConversationView({
   queuedNote,
   onOpenFile,
   suppressLiveMark = false,
+  hideLiveSteps = false,
   expandedCallIds,
   onToggleCallId,
   turnMarkKeyForIndex,
@@ -432,6 +433,8 @@ export default function ConversationView({
   awaiting?: boolean;
   /** 底部状态栏已经在单独显示一条 M▁（如计划步骤或流式思考）时，过程行不再重复挂第二个 M▁ */
   suppressLiveMark?: boolean;
+  /** 过程详细程度为「简洁」（聊天层传，它有底部状态行说正在做什么）：进行中这一轮不列思考与工具，只留正文和计划 */
+  hideLiveSteps?: boolean;
   /** 活跃回合中由用户手动点开的工具 callId 集合（与 LiveTurnTimeline 共享，跨落盘与回合收尾继承展开态） */
   expandedCallIds?: ReadonlySet<string>;
   onToggleCallId?: (callId: string) => void;
@@ -1270,7 +1273,9 @@ export default function ConversationView({
     const summary = turnSummary(seg.items);
     const plan = turnPlan(seg.items);
     // 有计划卡就不再一行行列「更新待办」（同一份清单反复改，画最新那份就够）
-    const items = plan ? seg.items.filter((it) => !(it.kind === "tool" && it.tool.activity.kind === "todo")) : seg.items;
+    const listed = plan ? seg.items.filter((it) => !(it.kind === "tool" && it.tool.activity.kind === "todo")) : seg.items;
+    // 搜索命中这一轮时照常列出，否则定位不到那一步
+    const items = hideLiveSteps && seg.live && !hit ? listed.filter((it) => it.kind === "text") : listed;
     let lastPendingIdx = -1;
     if (seg.live) {
       for (let i = items.length - 1; i >= 0; i--) {

@@ -19,7 +19,7 @@ components/SettingsHotkeysAndRuntime.tsx # 设置页快捷键与运行时管理�
 components/SettingsStatsBudgetSection.tsx # 设置页「用量与预算」分区与持久编辑状态控制器（useSettingsStatsBudget / SettingsStatsBudgetSection，自 SettingsPage.tsx 拆出）：汇率、每日花费安全上限启用开关与金额分离校验（防非法/空值误解除上限、回车失焦合并单次保存）以及自定义定价表格按请求代次与编辑版本锁防异步覆盖
 components/SettingsInputRows.tsx # 设置里的输入行（2026-12-24）：发送键（SendKeyRow，聊天分区）、听写词典（DictationTermsRow，通用分区，失焦保存）
 components/SettingsLocalPrefRows.tsx # 设置里与菜单同步的本机偏好（2026-12-24）：自动收尾旧对话（同侧栏 ⋯ 菜单）、提交信息风格（同状态栏提交菜单），都经 local-pref.ts
-components/SettingsReadingRows.tsx # 设置 → 聊天里的阅读行（2026-12-24）：正文宽度、代码字体与字号（ReadingLayoutRows）、默认显示的过程（ChatProcessRow）
+components/SettingsReadingRows.tsx # 设置 → 聊天里的阅读行（2026-12-24）：正文宽度、代码字体与字号（ReadingLayoutRows）、过程详细程度（ChatProcessRow）
 components/SettingsSystemRows.tsx # 设置 → 通用里的系统类行（2026-12-24）：登录时启动（状态从系统现查，不存 Mesa 设置）、一轮做完时提醒、运行时保持唤醒与用电池时也保持
 components/SettingsThemeSection.tsx # 设置 → 外观「主题与配色」（2026-12-24 自 SettingsPage.tsx 拆出）：内置十四套深浅两排、跟随开关、「我的配色」色卡增删改名、调色条、复制 / 导入配色
 components/SettingsStorageSection.tsx # 设置页「数据与存储」本机占用、可再生缓存清理与研究历史分项管理区块（自 SettingsPage.tsx 拆出，R30）：默认一键清缓存仅选 tmp 且保护未发草稿附件，独立列出侧聊/回退点/固定会话备份的项目、日期、用途与回收站恢复路径，占用或扫描不完整时如实反馈
@@ -867,7 +867,7 @@ document-html.ts           # DOMPurify 文档清洗：sanitizeDocumentHtml（md 
   code-font.ts               # 代码字体与字号（2026-12-24）：代码块、工具输出、改动差异、文件预览共用；字体写根元素内联 --font-mono、字号写 --ccode-code-fs，
                              #   没调过两个都不写；编辑器经 followCodeFont 跟随。终端不跟（terminal-font.ts 见到内联值就用自己的回退链）；
                              #   字号档与 settings.rs KNOWN_CODE_FONT_SIZES 镜像（tests/code-font.test.ts）
-  chat-process.ts            # 「默认显示的过程」三档（收起 / 显示思考 / 全部展开）与展开状态：人点开、点收起过的各记一份，其余按默认；
+  chat-process.ts            # 「过程详细程度」四档（简洁 / 常规 / 显示思考 / 详尽）、对话 ⋯ 里的换档组与展开状态：人点开、点收起过的各记一份，其余按默认；
                              #   ConversationView 与 LiveTurnTimeline 共用，档位与 settings.rs KNOWN_CHAT_PROCESS 镜像（tests/chat-process.test.ts）
   editor-font.ts             # 文件预览编辑器字号（本机存储 + CustomEvent 广播，10–22 一档一像素）（tests/editor-font.test.ts）
   md-render.ts               # 文档版 md 渲染：splitMdFrontmatter 拆 YAML 头（画成 MdFrontmatterCard）、脚注扩展只在 withDocMode 内生效，

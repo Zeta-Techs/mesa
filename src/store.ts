@@ -229,7 +229,7 @@ export interface AppSettings {
   chatSendKey?: SendKey;
   /** 听写词典原文（dictation-dictionary.ts），每行一个词 */
   dictationTerms?: string;
-  /** 默认显示多少过程（chat-process.ts），缺省 compact = 做完后收成一行 */
+  /** 过程详细程度（chat-process.ts），缺省 normal = 进行中逐步列出、做完收成一行 */
   chatProcess?: ChatProcessLevel;
   /** 代码字体（code-font.ts）：空 = 各处原样；"terminal" = 和终端一样；其余是字体族名 */
   codeFontFamily?: string;

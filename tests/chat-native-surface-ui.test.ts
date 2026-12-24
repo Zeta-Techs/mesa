@@ -1692,6 +1692,68 @@ test("原生活跃回合实时工具时间线：展开流式输出与行内 diff
   }
 });
 
+test("过程详细程度「简洁」：进行中不列步骤、不铺思考，由状态行说正在做什么；换回常规立刻列出", async () => {
+  const env = mountDom();
+  const { createElement, act, ChatSurface, useAppStore } = env;
+  const before = useAppStore.getState().settings;
+  const running = { callId: "run-1", name: "Bash", input: '{"command":"npm test"}', status: "running", startedAt: 201 };
+  const show = (extra: Record<string, unknown>, channel: Record<string, unknown>) =>
+    act(async () => {
+      env.root.render(
+        createElement(
+          ChatSurface,
+          baseProps({
+            agentId: "claude-code",
+            attention: "working",
+            messages: [
+              { role: "user", blocks: [{ kind: "text", text: "跑一下测试", toolName: null }], timestamp: null, usage: null },
+              { role: "assistant", blocks: [{ kind: "tool_use", text: '{"file_path":"a.ts"}', toolName: "Read", callId: "r1" }], timestamp: null, usage: null },
+              { role: "user", blocks: [{ kind: "tool_result", text: "ok", toolName: null, callId: "r1" }], timestamp: null, usage: null },
+            ],
+            ...extra,
+            channel: baseChannel({
+              agent: "claude-code",
+              kind: "claude-native",
+              turn: { seq: 2, status: "running", stopReason: null, startedAt: 200, endedAt: null },
+              ...channel,
+            }),
+          }),
+        ),
+      );
+    });
+  const marks = () => env.rootEl.querySelectorAll(".ccode-status-mark").length;
+  try {
+    await act(async () => useAppStore.setState({ settings: { ...before, chatProcess: "brief" } }));
+    // AI 说了半句就去跑工具：那句话还没落盘，状态行照样在
+    await show(
+      { liveReply: ["我先跑一遍测试。"], liveReplySource: "markdown" },
+      { activity: running, liveTools: [running] },
+    );
+    assert.equal(env.rootEl.querySelector("[data-live-turn-timeline='1']"), null);
+    assert.match(env.rootEl.textContent ?? "", /我先跑一遍测试。/);
+    assert.match(env.rootEl.textContent ?? "", /运行\s*npm test/);
+    assert.doesNotMatch(env.rootEl.textContent ?? "", /a\.ts/, "读过的文件不列");
+    assert.equal(marks(), 1, "只留状态行那一处 M▁");
+
+    await show({}, { thinkingLive: "先看失败的那条用例", liveTools: [] });
+    assert.equal(env.rootEl.querySelector("[data-live-thinking='1']"), null);
+    // 状态字至少停 STATUS_MIN_DWELL_MS 才换，等它换过来
+    for (let i = 0; i < 100 && !/思考中/.test(env.rootEl.textContent ?? ""); i++) {
+      await act(async () => new Promise((r) => setTimeout(r, 50)));
+    }
+    assert.match(env.rootEl.textContent ?? "", /思考中/);
+
+    await act(async () => useAppStore.setState({ settings: { ...before, chatProcess: "normal" } }));
+    await show({}, { activity: running, liveTools: [running] });
+    assert.ok(env.rootEl.querySelector("[data-live-turn-timeline='1']"));
+    assert.match(env.rootEl.textContent ?? "", /a\.ts/);
+    assert.deepEqual(env.errors, []);
+  } finally {
+    await act(async () => useAppStore.setState({ settings: before }));
+    await env.cleanup();
+  }
+});
+
 test("原生通道工具调用后二次思考不被未落盘前置说明遮挡", async () => {
   const env = mountDom();
   const { createElement, act, ChatSurface } = env;

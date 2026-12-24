@@ -59,7 +59,7 @@ function LiveToolRow({
   const hasDiff = Boolean(tool.diff);
   const hasDetail = hasOutput || hasDiff;
   // 失败带输出默认展开；其余跟随跨落盘共享的 expandedCallIds，无共享回调时退回本地态
-  // 设置里选了「全部展开」时，有结果的行也默认开着；与落盘后的 ConversationView 同口径，查阅类不铺内容
+  // 过程详细程度选了「详尽」时，有结果的行也默认开着；与落盘后的 ConversationView 同口径，查阅类不铺内容
   const openAll = useAppStore((s) => processOpenByDefault(normalizeChatProcess(s.settings?.chatProcess), "detail"));
   const autoOpen =
     (tool.status === "failed" && hasOutput) ||

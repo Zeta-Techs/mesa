@@ -129,7 +129,7 @@ const KNOWN_SEND_KEYS: [&str; 2] = ["enter", "mod-enter"];
 /// 听写词典原文的长度上限（字符），与 src/dictation-dictionary.ts DICTATION_TERMS_MAX_CHARS 同值
 const DICTATION_TERMS_MAX_CHARS: usize = 8000;
 /// 与 src/chat-process.ts CHAT_PROCESS_LEVELS 同表
-const KNOWN_CHAT_PROCESS: [&str; 3] = ["compact", "thinking", "full"];
+const KNOWN_CHAT_PROCESS: [&str; 4] = ["brief", "normal", "thinking", "full"];
 /// 与 src/code-font.ts CODE_FONT_SIZES 同表；0 = 自动
 const KNOWN_CODE_FONT_SIZES: [u16; 7] = [0, 11, 12, 13, 14, 15, 16];
 /// 与 src/motion-pref.ts MOTION_PREFS 同表（tests/motion-pref.test.ts 对账）
@@ -347,7 +347,7 @@ pub struct AppSettingsDto {
     pub chat_send_key: Option<String>,
     /// 听写词典原文：每行一个词，`词 = 听错的写法、…`；识别后由前端改写
     pub dictation_terms: Option<String>,
-    /// 一轮做完后默认显示多少过程（KNOWN_CHAT_PROCESS），缺省 compact = 收成一行
+    /// 过程详细程度（KNOWN_CHAT_PROCESS），缺省 normal = 进行中逐步列出、做完收成一行
     pub chat_process: Option<String>,
     /// 代码字体：空 = 各处原样；"terminal" = 和终端一样；其余为字体族名
     pub code_font_family: Option<String>,
@@ -1134,7 +1134,7 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
                 .map(|v| v.chars().take(DICTATION_TERMS_MAX_CHARS).collect())
                 .unwrap_or_default(),
         ),
-        chat_process: Some(known_or(s.chat_process, &KNOWN_CHAT_PROCESS, "compact")),
+        chat_process: Some(known_or(s.chat_process, &KNOWN_CHAT_PROCESS, "normal")),
         code_font_family: Some(s.code_font_family.map(|v| v.trim().to_string()).unwrap_or_default()),
         code_font_size: Some(
             s.code_font_size
@@ -2425,7 +2425,7 @@ mod tests {
     fn reading_settings_default_validate_and_merge() {
         let full = with_defaults(AppSettingsDto::default());
         assert_eq!(full.chat_width.as_deref(), Some("auto"));
-        assert_eq!(full.chat_process.as_deref(), Some("compact"));
+        assert_eq!(full.chat_process.as_deref(), Some("normal"));
         assert_eq!((full.code_font_family.as_deref(), full.code_font_size), (Some(""), Some(0)));
 
         let mut cur = AppSettingsDto::default();
@@ -2441,7 +2441,7 @@ mod tests {
         );
         let full = with_defaults(cur);
         assert_eq!(full.chat_width.as_deref(), Some("wide"));
-        assert_eq!(full.chat_process.as_deref(), Some("compact"), "认不出的档位回到默认");
+        assert_eq!(full.chat_process.as_deref(), Some("normal"), "认不出的档位回到默认");
         assert_eq!(full.code_font_family.as_deref(), Some("terminal"));
         assert_eq!(full.code_font_size, Some(0), "不在档位里的字号按自动");
     }

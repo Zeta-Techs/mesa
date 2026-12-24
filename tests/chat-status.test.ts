@@ -4,7 +4,6 @@ import {
   activityCaretMotion,
   chatStatus,
   chatStatusParts,
-  describeActivity,
   settleStatus,
   statusCaretMotion,
   thinkingHeadline,
@@ -82,18 +81,20 @@ test("M▁ 光标的五态物理编舞：在想呼吸、查阅扫描、写文件
 test("旁路报来正在跑的工具：说在做的事，不说工具原名", () => {
   const s = chatStatus({ ...base, activity: { name: "Bash", input: JSON.stringify({ command: "npm test" }) } });
   assert.deepEqual(s, { kind: "tool", text: "运行 npm test" });
-  assert.equal(describeActivity({ name: "Read", input: JSON.stringify({ file_path: "/w/src/a.ts" }) }, "/w", false), "读取 a.ts");
-  assert.equal(describeActivity({ name: "mcp__blender__get_scene_info", input: "{}" }, "/w", false), "调用 blender · get_scene_info");
+  const say = (activity: { name: string; input: string }, cwd = "/w", isWindows = false) =>
+    chatStatus({ ...base, activity, cwd, isWindows }).text;
+  assert.equal(say({ name: "Read", input: JSON.stringify({ file_path: "/w/src/a.ts" }) }), "读取 a.ts");
+  assert.equal(say({ name: "mcp__blender__get_scene_info", input: "{}" }), "调用 blender · get_scene_info");
   assert.equal(
-    describeActivity({ name: "commandExecution", input: JSON.stringify({ command: "/bin/zsh -lc 'cargo test'" }) }, "/w", false),
+    say({ name: "commandExecution", input: JSON.stringify({ command: "/bin/zsh -lc 'cargo test'" }) }),
     "运行 cargo test",
   );
   // 补丁一次改几个文件
   const patch = "*** Begin Patch\n*** Update File: a.ts\n@@\n-x\n+y\n*** Add File: b.ts\n+z\n*** End Patch";
-  assert.equal(describeActivity({ name: "apply_patch", input: JSON.stringify({ input: patch }) }, "/w", false), "编辑 a.ts 等 2 个文件");
+  assert.equal(say({ name: "apply_patch", input: JSON.stringify({ input: patch }) }), "编辑 a.ts 等 2 个文件");
   // Windows 路径按 Windows 方言相对化
   assert.equal(
-    describeActivity({ name: "Edit", input: JSON.stringify({ file_path: "C:\\w\\src\\b.ts" }) }, "C:\\w", true),
+    say({ name: "Edit", input: JSON.stringify({ file_path: "C:\\w\\src\\b.ts" }) }, "C:\\w", true),
     "编辑 b.ts",
   );
 });
@@ -112,6 +113,21 @@ test("过程里已经有那一行在动：状态行不重复，只说计划里�
   // 工具跑完、还没开始下一步：说计划里那一项
   const done = [...withPlan, msg("user", [result("pass", "c1")])];
   assert.deepEqual(chatStatus({ ...base, messages: done }), { kind: "plan", text: "正在跑测试" });
+});
+
+test("简洁：步骤没列出来，正在跑的由状态行说；旁路没报就用会话文件里还没回结果的那一步", () => {
+  const running = [ask, msg("assistant", [use("Bash", { command: "npm test" }, "c1")])];
+  const hidden = { ...base, messages: running, stepsHidden: true };
+  assert.deepEqual(chatStatus(hidden), { kind: "tool", text: "运行 npm test" });
+  assert.deepEqual(chatStatusParts(hidden), {
+    motion: "cmd", verb: "运行", target: "npm test", targetKind: "cmd", note: null, added: null, removed: null,
+  });
+  // 旁路报的更准：以它为准
+  const activity = { name: "Read", input: JSON.stringify({ file_path: "/w/a.ts" }) };
+  assert.equal(chatStatus({ ...hidden, activity }).text, "读取 a.ts");
+  // 跑完了、下一步还没来：回到思考中
+  const done = [...running, msg("user", [result("pass", "c1")])];
+  assert.deepEqual(chatStatus({ ...hidden, messages: done }), { kind: "waiting", text: "思考中" });
 });
 
 test("思考：旁路的摘要优先，取小标题或第一句；会话里刚落盘的一段思考兜底", () => {

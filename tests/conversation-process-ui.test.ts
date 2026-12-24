@@ -189,7 +189,7 @@ test("点一行看细节：编辑画差异、能跳到改动面板；命令给�
   }
 });
 
-test("默认显示的过程：显示思考列出每步并露出思考正文；全部展开连命令输出和差异一起露出；人收起的不再弹开", async () => {
+test("过程详细程度：显示思考列出每步并露出思考正文；详尽连命令输出和差异一起露出；人收起的不再弹开", async () => {
   const ui = await mount();
   try {
     ui.store.setState({ settings: { chatProcess: "thinking" } });
@@ -217,7 +217,34 @@ test("默认显示的过程：显示思考列出每步并露出思考正文；�
   }
 });
 
-test("全部展开：读文件、搜索仍只列出查了哪些，不把内容铺出来", async () => {
+test("简洁：进行中不列思考和工具、只留正文；没有底部状态行的地方不传就照常列；做完仍收成一行可点开", async () => {
+  const ui = await mount();
+  try {
+    ui.store.setState({ settings: { chatProcess: "brief" } });
+    const live = {
+      cwd: CWD,
+      working: true,
+      messages: [
+        m("user", [block("text", "跑一下")], 0),
+        m("assistant", [block("thinking", "先想想"), block("text", "我先跑测试。"), block("tool_use", JSON.stringify({ command: "npm test" }), "Bash")], 1),
+      ],
+    };
+    await ui.render({ ...live, hideLiveSteps: true });
+    assert.match(ui.el.textContent ?? "", /我先跑测试。/);
+    assert.doesNotMatch(ui.el.textContent ?? "", /npm test|思考/);
+    await ui.render(live);
+    assert.match(ui.el.textContent ?? "", /npm test/);
+
+    await ui.render({ messages: MESSAGES, cwd: CWD, hideLiveSteps: true });
+    assert.equal(ui.button("已工作").getAttribute("aria-expanded"), "false");
+    await ui.click("已工作");
+    assert.match(ui.el.textContent ?? "", /运行跑前端测试npm test/);
+  } finally {
+    await ui.close();
+  }
+});
+
+test("详尽：读文件、搜索仍只列出查了哪些，不把内容铺出来", async () => {
   const ui = await mount();
   try {
     ui.store.setState({ settings: { chatProcess: "full" } });
