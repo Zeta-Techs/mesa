@@ -90,7 +90,7 @@ npm run canary
 各家跑哪几层不一样：有结构化旁路的六家（Claude Code、CodeBuddy、Qwen、OpenCode、Codex、Grok）跑旁路端到端，
 请求、旁路、会话、画面四层都比；Gemini、Kimi 不开全局 hooks、Cursor 没有旁路，只抓屏，请求形状取抓屏那一趟。
 Grok 的程序状态不带会话 id，「旁路认出会话」这项不查，会话文件从临时 HOME 里扫出来。**Windows 上 Grok、Kimi、Antigravity 只抓屏**：
-程序状态（OSC 7501）过不了 ConPTY，Mesa 在 Windows 不接这条旁路。会话层照样比（2026-11-25 起）：抓屏时把临时 HOME 留下（`CAP_KEEP`），
+Mesa 2026-12-25 起在 Windows 也接了状态，但旁路端到端在 Windows 上找不到临时 HOME 里的会话文件，状态要手动核对（见 `scripts/e2e-model-routing/README.md`）。会话层照样比（2026-11-25 起）：抓屏时把临时 HOME 留下（`CAP_KEEP`），
 `e2e_parse_kept_home` 在里面按 Mesa 的会话根目录取这家最新的会话本体、交给 Mesa 解析器读，检查「抓屏留下会话文件」「解析器读到用户这句」「解析器读到工具调用」（抓屏停在审批菜单就收，Grok、agy 的会话只写到工具调用，工具结果与回复看指纹里的 `parsed.blockKinds`）。Windows 上 Mesa 的会话扫描不认临时 HOME（`dirs::home_dir` 不看 HOME / USERPROFILE），
 旁路没报会话文件时（Qwen、OpenCode）改在临时 HOME 里按会话 id 找，不会读到本机自己的对话。
 

@@ -776,7 +776,7 @@ Codex 的 `webSearch` / `imageView` / `imageGeneration` 条目与会话文件里
 | opencode 1.19.3 | TUI 自带服务 `--port <n>`，`OPENCODE_SERVER_PASSWORD` 开 Basic 鉴权（用户名 opencode；无口令 401）（V） | SSE `session.created`（只给 id）（V） | `session.status` busy / idle、`session.idle`（V） | `permission.asked{id, permission, patterns, metadata.command, tool.callID}`（V） | `message.part.delta`（V） | `POST /permission/<id>/reply {"reply":"once"\|"always"\|"reject"}`（V） |
 | opencode 2.2.5（2026-11-04） | 主命令不认 `--port`，`--standalone` 的口令随机拿不到：Mesa 自起 `opencode serve --stdio --port 0`（环境同 PTY，口令 `OPENCODE_PASSWORD`；stdout 首行 `{"url"}` 即就绪；stdin 管道是租约，断了服务自己退出——2.x `services/standalone.ts` 同法），TUI 改 `--server <url>`、同一口令走环境变量；无口令 401（V） | SSE `/api/event` 帧 `{id, type, data}`；`session.created{sessionID, agent, model}`，子会话带 parentID；接着聊旧对话没有 created，从第一条会话事件认（V） | `session.execution.started` / `succeeded` / `failed{error}` / `interrupted`；`session.retry.scheduled`（V） | `permission.asked{id, sessionID, action, resources, save, source.id}`——不带命令，卡片从先到的 `session.tool.called{id, input}` 补；question 工具是 `form.created`（只提示）（V） | `session.text.delta` / `session.reasoning.delta`（V） | `POST /api/session/<sid>/permission/<rid>/reply {"decision":"once"\|"always"\|"reject"}` → 204；停止 `POST /api/session/<sid>/interrupt`（V） |
 | codex 0.163.0 | 私有 `codex app-server --listen ws://127.0.0.1:<n> --ws-auth capability-token --ws-token-sha256 <hex>`（带 Mesa 的 `-c` 注入）+ TUI `--remote ws://… --remote-auth-token-env <变量>`；Mesa 作为第二个客户端（V） | `thread/started` 带 `thread.path`（rollout 路径）；恢复的会话不广播，靠 `thread/loaded/list`（V） | `turn/started` / `turn/completed`；未订阅前也广播 `thread/status/changed` active / idle（V） | 服务端请求 `item/commandExecution/requestApproval` / `item/fileChange/requestApproval`；`serverRequest/resolved` 撤卡（V） | `item/agentMessage/delta`（V） | JSON-RPC 响应 `{"decision":"accept"\|"acceptForSession"\|"decline"}`（V） |
-| gemini 0.64.0 | **无**：系统设置 / 系统默认设置路径（`GEMINI_CLI_SYSTEM_SETTINGS_PATH` / `_DEFAULTS_PATH`）注入的 hooks 被丢——文件必须属 root（`isFileAndDirectorySecureSync`）（V） | — | — | — | — | — |
+| gemini 0.64.0 | 没有事件通道，回合与等确认读窗口标题（2026-12-25，见下「窗口标题里的状态」）。hooks 注不进去：系统设置 / 系统默认设置路径（`GEMINI_CLI_SYSTEM_SETTINGS_PATH` / `_DEFAULTS_PATH`）注入的 hooks 被丢——文件必须属 root（`isFileAndDirectorySecureSync`）（V） | — | — | — | — | — |
 | kimi 2.2.0 → 2.4.1 | 2.2 **无**：没有指定配置文件的参数或环境变量（二进制环境变量清单核实）（V）。**2.4.0 起程序状态 OSC 7501**（2026-11-04 本机 2.4.1）：启动探询 `OSC 7501;?`（在 DA1 之后、OSC 11 之间），答了即报；不写配置（V：假网关 e2e_channel 走完一轮，金丝雀 macOS 基线已接受） | 无（照旧认领） | 启动报 `blocked:kind=permission`（msg `Workspace trust required`，信任目录，不开回合）→ `idle`；发话后 `working`（msg 先是 `Kimi Code`，再是这句话原文）/ `done`（msg 同句）→ `clear`（V） | `blocked:kind=permission`，msg `Approval required`（不带工具说明）（V） | — | 终端菜单回车（Kimi 开 kitty 后用 CSI-u 回车） |
 | grok 1.0.67 | **程序状态 OSC 7501**（2026-10-22）：终端答 `OSC 7501 ; ?` 后 Grok 把状态写进输出流（`program_status = auto`）；不写任何配置（V：本机抓到 + 假网关 e2e_channel 走完一轮）。原先 `GROK_CONFIG` 覆盖层按白名单只收 models / features / toolset / shell_environment_policy，hooks 被丢（I） | 无（照旧认领） | `working`（msg = 它自己的进度一句：`Waiting for response…`、`Connection failed \| Retrying (1/15)`、工具说明）/ `done`（msg `Turn complete in 3.3s.`）后再报 `clear`（V） | `blocked:kind=permission`，msg 是工具说明（「写一个探针文件」）；启动信任菜单也报 blocked（msg `Trust this folder?`）（V） | 无 | 只能终端菜单 |
 | agy 1.5.8 | **程序状态 OSC 7501**（2026-11-14 本机 1.5.8 实测）：启动探询 `OSC 7501;?`，答了即报，不写配置；开了精确注意力开关时同时消费 `~/.gemini/config/hooks.json` 的 `mesa-attention`（V：假网关 + 金丝雀 macOS 基线已接受） | 无（照旧认领，或 hooks 带 `session_id`） | `working` / `done` → `idle`（V） | `blocked:kind=permission`，msg 带 `Approve Bash: <命令>` 时直接拆出 `execute` + `Bash` 与命令预览（即使未开全局 hooks）（V） | 读屏 `LAYOUTS.agy`（两格缩进无前缀正文，V） | 只能终端菜单 |
@@ -787,8 +787,17 @@ CLI 往输出流写 `ESC ] 7501 ; state=<idle|working|done|blocked|error>[:kind=
 本机实测：Claude Code 2.1.306 启动探测一次写出 XTVERSION、Kitty `?u`、`OSC 7501;?`、DA1，答了报 `state=idle:app=claude-code`；**环境里有
 `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` 就不问**（从 Claude Code 会话里起的进程会继承）。Grok 1.0.67 见上表。Codex 0.163 不问也报 idle / working（启动时
 idle → working → idle 一次，不是在回答问题）。Kimi 2.4.0 起也问（2026-11-04，见上表）。Gemini / OpenCode / Qwen / CodeBuddy / Cursor 未见（Orca 表 2026-10-17 同）。Mesa 只在这家没有别的旁路时用它。
-**Windows 用不了**（2026-10-25 本机 ConPTY 探针，Grok 1.0.67）：经 ConPTY 出来的输出里只有 `OSC 0`（标题）、`OSC 12`（光标色）和 DA1，
-`OSC 7501;?` 被吞掉（macOS 上它排在 DA1 前面）；Mesa 写回去的 OSC 也会被输入侧剥掉（terminal.md「OSC 底色握手被 ConPTY 双向封死」）。所以 Windows 不接这条旁路。
+**Windows（2026-12-25 本机实测，取代 2026-10-25「Windows 用不了」；WezTerm 与系统自带两套 ConPTY 结果一致，Windows 11 26200）**：报告能从
+ConPTY 出来，过不来的是终端写回去的裸应答。Antigravity CLI 1.6.4 收按键记录编码的应答即开始报（`idle` / `working` / `blocked:kind=permission` / `done` 全有）；
+Kimi 2.11.0 按键记录也收不到，带 `PI_PROGRAM_STATUS=1` 启动就不等应答直接报；Grok 1.0.116 在 Windows 上既不问也不报，只有标题。
+
+**窗口标题里的状态（2026-12-25 本机实录，`title_status.rs`）**：
+
+| CLI（实测版本） | 空闲 | 在干活 | 等你处理 | 说明 |
+|---|---|---|---|---|
+| gemini 0.74.1 | `◇  Ready (目录)` | `✦  Working… (目录)`；命令跑着没输出是 `⏲` | `✋  Action Required (目录)` | 用户设置 `ui.dynamicWindowTitle`（默认开）能关 |
+| grok 1.0.116（Windows） | `grok`、`会话名 - grok` | `\ - 在做的事… - 会话名 - grok`，开头 `- \ \| /` 轮流转 | `! Action required - …` | 终端失焦后「! Action required」每亮半秒灭半秒，灭时与在干活一样 |
+| kimi、agy | — | — | — | 标题只写会话名（agy 等确认时带 `⚑ 1 needs you`），不用 |
 
 **「现在在做什么」（2026-10-21，聊天层生成中那一行，`chat-status.ts`）**：正在跑的工具五家都有（Claude / CodeBuddy PreToolUse·PostToolUse、Qwen 的 tool_use·tool_result、OpenCode tool part 的 status、Codex `item/started`·`item/completed` 的 commandExecution / fileChange / mcpToolCall）；思考摘要只有三家：Codex `item/reasoning/summaryTextDelta`（每段前 `summaryPartAdded`；没摘要的模型只有 `item/reasoning/textDelta` 原始推理，拿来兜底）、Qwen `content_block_delta` 的 `thinking_delta`、OpenCode reasoning part 的 `message.part.delta`（V：假网关 TRIGGER_THINK，四家 e2e_channel 逐家核对，Codex 0.163.0 / Qwen 0.25.2 / OpenCode 1.19.3）。Claude hooks 不带思考，聊天层用会话文件里刚落盘的思考块兜底。
 

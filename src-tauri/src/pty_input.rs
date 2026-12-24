@@ -14,7 +14,7 @@ const SUBMIT_GAP: Duration = Duration::from_millis(250);
 /// 的回车一律吞掉（InputPrompt recentPasteTime），250ms 时多行消息停在输入框里没发出去（2026-10-21 ConPTY 探针：
 /// 250ms 复现、600ms 通过；用户实测「聊天层发出去了、终端没发」）。留余量取 650ms，只加在粘贴包上，单行照旧
 const PASTE_SUBMIT_GAP: Duration = Duration::from_millis(650);
-/// 分段输入的段间隔：ConPTY 的输入解析器一次灌进多条 win32 按键记录会丢同步（pty.rs WIN32_INPUT_RECORD_GAP）
+/// 分段输入的段间隔：ConPTY 的输入解析器一次灌进多条 win32 按键记录会丢同步（pty_encode.rs WIN32_INPUT_RECORD_GAP）
 const PIECE_GAP: Duration = Duration::from_millis(2);
 /// 写入回执的基础等待；分段输入每段再加一个段间隔
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -85,7 +85,7 @@ impl PtyInput {
     ) -> Result<InputReceipt, String> {
         self.enqueue_pieces(vec![bytes.to_vec()], submit)
     }
-    /// 分段入队：同一请求内按序写完各段（Windows 上 emoji 改送按键记录时用，见 pty.rs conpty_input_pieces）
+    /// 分段入队：同一请求内按序写完各段（Windows 上 emoji 改送按键记录时用，见 pty_encode.rs conpty_input_pieces）
     pub(crate) fn enqueue_pieces(
         &self,
         pieces: Vec<Vec<u8>>,

@@ -10,7 +10,7 @@ import { samePath } from "./path-utils.ts";
 import { describeTurnFailure } from "./turn-failure.ts";
 import { lineDiff, parsePatch, unwrapPowerShell, type DiffLine } from "./tool-activity.ts";
 
-/** program-status = CLI 自己写进终端流的程序状态（OSC 7501，program_status.rs）：没有别的旁路时用，2026-10-22 起 Grok */
+/** program-status = CLI 自己写进终端流的状态（OSC 7501 的 program_status.rs，或窗口标题的 title_status.rs）：没有别的旁路时用 */
 export type ChannelKind = "hooks" | "qwen" | "opencode" | "codex" | "program-status" | "acp" | "claude-native";
 
 /**
@@ -803,7 +803,7 @@ export function channelSourceNote(snap: ChatChannelSnapshot | null | undefined):
   if (!snap) return "本次未接入实时通道，当前按会话文件和终端画面更新。";
   if (nativeRuntimeKind(snap.kind)) return "本次是原生模式：对话、停止和确认都经 CLI 官方协议在聊天里完成；要用终端，在 ⋯ 里改用终端模式打开。";
   if (snap.kind === "hooks") return "本次通过 CLI 事件与会话文件更新；确认选项仍以终端菜单为准。";
-  if (snap.kind === "program-status") return "本次通过终端程序状态与会话文件更新。";
+  if (snap.kind === "program-status") return "本次通过 CLI 自己报的状态与会话文件更新。";
   return "本次已接入 CLI 实时通道。";
 }
 

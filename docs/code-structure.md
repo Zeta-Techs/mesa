@@ -1182,7 +1182,7 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
    Gemini 只抓屏，Cursor 连不上假网关，只核对参数与 ACP 握手（cursor_phase，2026-12-24）；判红只看 Mesa 用得着的变化（matters，单测 test_canary.py）；基线 version 随包进应用（src/cli-verified.ts）；2026-10-30 加「全局配置」层：global_phase 用
    global_config 的 e2e_write_global_config 把真写计划写进临时 HOME、不经 Mesa 起 CLI，核对模型与密钥；2026-11-04 加「上游通道雷达」：
    upstream_phase 看伪终端探询 / --help / 更新日志里的结构化通道线索，与 upstream.json 的结论比，新线索不算红、upstream_issue.py 开 / 追加 issue（2026-11-25 起由工作流的 upstream-radar 任务在两平台跑完后按顺序发）；
-   2026-11-25 Windows 上不接旁路的 Grok / Kimi / agy 抓屏留临时 HOME（CAP_KEEP），chat_channel 的 e2e_parse_kept_home 取会话交解析器核对；
+   2026-11-25 Windows 上不跑旁路端到端的 Grok / Kimi / agy 抓屏留临时 HOME（CAP_KEEP），chat_channel 的 e2e_parse_kept_home 取会话交解析器核对；
    2026-11-26 加原生层：native_phase 用 e2e_channel 的 E2E_NATIVE 跑发出 + 审批、发出 + 停止两趟（Codex、Qwen、OpenCode、Kimi、Claude Code；Qwen 无停止），只进检查；见其 README）
   （scripts/native-probe/：聊天层原生模式第 0 步探针（2026-11-26，docs/archive/design/design-chat-native-mode.md）——prepare.py 起假网关并按 e2e_dump_launch_plans
    出计划；claude_probe.py 驱动 claude -p 双向 stream-json（can_use_tool 审批 / 提问表单 / 计划模式 / 斜杠命令 / 续接）；acp_probe.py 是通用 ACP 客户端
@@ -1899,6 +1899,8 @@ src-tauri/src/
                              #   login_shell_argv；run 脚本不走这里（script_shell_argv）。Windows 跟随 cd：attach_cwd_tracking 给
                              #   PowerShell 包 prompt、给 Git Bash 设 PROMPT_COMMAND，把当前目录写进 <config>/ccode/pty-cwd/<uuid>.txt，
                              #   process_cwd 先读它、没有再读进程 PEB（cmd）；文件随标签退出删、启动清残留；pty_cd 按标签的 shell 方言写 cd
+  pty_encode.rs              # 写进 PTY 的字节怎么编码（2026-12-25 自 pty.rs 抽出）：bracketed paste 包裹、win32 按键记录、OSC 7501 应答分组、
+                             #   InputModes / ModeScanner 从输出流认 ?2004h 与 ConPTY 的 ?9001h 宣告（没宣告不用按键记录）；
                              # conpty_input_pieces = Windows 输入里的 emoji 改送只按下的 win32 记录（Codex 的 crossterm 拼不了
                              #   ConPTY 的按下+抬起代理对，会整个丢字；2026-10-21，见 conventions/terminal.md）
   term_query.rs              # 终端能力查询（DA1 / XTVERSION / Kitty / modifyOtherKeys / XTGETTCAP）在 PTY 读线程当场应答，
@@ -1906,6 +1908,8 @@ src-tauri/src/
                              #   OSC 7501 探询只后端答、只对 program-status 旁路的标签答（QueryScanner::new(true)）
   program_status.rs          # OSC 7501 程序状态（2026-10-22）：探询应答串、报告解析（只认根记录，msg base64 限长去控制字符）、
                              #   跨块扫描 ReportScanner；pty.rs 读线程用，映射成旁路事件在 chat_channel::map_program_status
+  title_status.rs            # 从窗口标题读状态（2026-12-25）：Gemini 各平台、Grok 在 Windows；TitleScanner 跨块找 OSC 0 / 2、滤掉 Grok 失焦闪烁；
+                             #   StatusSource / StatusScanner = PTY 读线程读 OSC 7501 还是标题，产出同一种 program_status::Report
   pty_input.rs               # 每个终端独立的有界输入队列：一个不读 stdin 的 CLI 不得占住 PTY 全局锁；
                              #   一个请求可分段写（段间 2ms，回执等待随段数加长）
   context_breakdown.rs       # 上下文分类明细（2026-10-20；2026-12-08 加文件指纹内存缓存）：用标签同一套启动参数在后台跑 CLI 自带的 /context（Claude Code `-p --resume --no-session-persistence`，

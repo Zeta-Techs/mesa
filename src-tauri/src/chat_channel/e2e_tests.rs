@@ -119,31 +119,36 @@ fn run_once(
     {
         let (screen, writer, raw_log, last_out) = (screen.clone(), writer.clone(), raw_log.clone(), last_out.clone());
         std::thread::spawn(move || {
-            let mut queries = crate::term_query::QueryScanner::new(program_status);
-            let mut reports = crate::program_status::ReportScanner::default();
+            let mut queries = crate::term_query::QueryScanner::new(program_status == Some(StatusSource::Osc7501));
+            let mut reports = program_status.map(crate::title_status::StatusScanner::new);
+            let (modes, mut mode_scan) = (crate::pty_encode::InputModes::default(), crate::pty_encode::ModeScanner::default());
             let mut buf = [0u8; 8192];
             while let Ok(n) = reader.read(&mut buf) {
                 if n == 0 {
                     break;
                 }
+                mode_scan.feed(&modes, &buf[..n], cfg!(windows));
                 *last_out.lock().unwrap() = Instant::now();
                 let chunk = String::from_utf8_lossy(&buf[..n]).into_owned();
                 if let Some(f) = &raw_log {
                     let line = json!({ "t": t0.elapsed().as_millis() as u64, "d": chunk }).to_string();
                     let _ = writeln!(f.lock().unwrap(), "{line}");
                 }
-                if program_status {
+                if let Some(reports) = reports.as_mut() {
                     for r in reports.feed(&buf[..n]) {
-                        println!("  [7501] {:?} {:?} {:?}", r.state, r.kind, r.msg);
+                        println!("  [状态] {:?} {:?} {:?}", r.state, r.kind, r.msg);
                         program_status_report("e2e-pty", &r);
                     }
                 }
                 // 终端查询照 Mesa 的口径应答（src/terminal-protocols.ts 的子集；程序状态探询走 term_query）
                 let mut w = writer.lock().unwrap();
-                if program_status {
+                if program_status.is_some() {
                     for reply in queries.feed(&buf[..n]) {
                         if reply.starts_with(b"\x1b]7501") {
-                            let _ = w.write_all(&reply);
+                            for piece in crate::pty_encode::query_reply_pieces(&reply, modes.win32_input()) {
+                                let _ = w.write_all(&piece);
+                                std::thread::sleep(Duration::from_millis(2));
+                            }
                         }
                     }
                 }
@@ -618,7 +623,7 @@ fn temp_home_transcript(agent: &str, home: &Path, session_id: Option<&str>) -> O
     None
 }
 
-/// 程序状态旁路的三家（Grok / Kimi / agy）在 Windows 上不接旁路、金丝雀只抓屏：抓屏留下的临时 HOME 里
+/// 程序状态旁路的三家（Grok / Kimi / agy）在 Windows 上金丝雀只抓屏：抓屏留下的临时 HOME 里
 /// 只有这一段对话，按 Mesa 的会话根目录布局取这家最新的会话本体（不认会话 id）
 fn kept_home_transcript(agent: &str, home: &Path) -> Option<String> {
     fn newest(dir: &Path, depth: usize, want: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
@@ -741,6 +746,12 @@ fn e2e_channel() {
             }
         }
         std::fs::write(&cj, d.to_string()).unwrap();
+    }
+    // 没有用户自己的设置时先选好登录方式，免得停在「用什么登录」（钥匙走环境变量，指向假网关）
+    let gemini_settings = home.join(".gemini").join("settings.json");
+    if agent == "gemini" && !gemini_settings.exists() {
+        std::fs::create_dir_all(gemini_settings.parent().unwrap()).unwrap();
+        std::fs::write(&gemini_settings, json!({ "security": { "auth": { "selectedType": "gemini-api-key" } } }).to_string()).unwrap();
     }
     if agent == "agy" {
         let agy_root = home.join(".gemini").join("antigravity-cli");

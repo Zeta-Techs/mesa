@@ -71,10 +71,10 @@ export const CHAT_FIDELITY: Record<string, ChatFidelity> = {
     terminalOnly: "登录、方向键选择的菜单",
   },
   gemini: {
-    tier: 3,
-    beta: false,
-    source: "没开「精确注意力标记」时，在干活还是在等你都靠读终端画面推断",
-    terminalOnly: "登录、方向键选择的菜单、认不出的确认",
+    tier: 2,
+    beta: true,
+    source: "回合与等确认来自 Gemini 写在窗口标题里的状态（在 Gemini 里关了标题就靠读终端画面推断）；正在写的字和确认菜单靠读终端画面",
+    terminalOnly: "登录、方向键选择的菜单",
   },
   // 2026-11-04 起：Kimi 2.4 自己报程序状态（OSC 7501），从读画面推断升到第二档；更老的 Kimi 没有这条旁路，照旧读画面
   kimi: {
@@ -103,34 +103,8 @@ export const CHAT_FIDELITY: Record<string, ChatFidelity> = {
   },
 };
 
-/**
- * Windows 上与上表不同的家：ConPTY 两个方向都吞 OSC，Grok / Kimi / Antigravity CLI 自己报的状态（OSC 7501）到不了 Mesa，
- * 后端 Windows 不接这条旁路（chat_channel.rs prepare），退回和 Gemini 一样读画面（2026-10-25 本机实测）
- */
-const CHAT_FIDELITY_WINDOWS: Record<string, ChatFidelity> = {
-  kimi: {
-    tier: 3,
-    beta: false,
-    source: "Windows 的终端层会吞掉 Kimi 自己报的状态；没开「精确注意力标记」时，在干活还是在等你都靠读终端画面推断",
-    terminalOnly: "登录、方向键选择的菜单、认不出的确认",
-  },
-  grok: {
-    tier: 3,
-    beta: false,
-    source: "Windows 的终端层会吞掉 Grok 自己报的状态；没开「精确注意力标记」时，在干活还是在等你都靠读终端画面推断",
-    terminalOnly: "登录、方向键选择的菜单、认不出的确认",
-  },
-  agy: {
-    tier: 3,
-    beta: false,
-    source: "Windows 的终端层会吞掉 Antigravity CLI 自己报的状态；没开「精确注意力标记」时，在干活还是在等你都靠读终端画面推断",
-    terminalOnly: "登录、方向键选择的菜单、认不出的确认",
-  },
-};
-
-export function chatFidelity(agentId: string | null | undefined, isWindows = false): ChatFidelity | null {
-  if (!agentId) return null;
-  return (isWindows && CHAT_FIDELITY_WINDOWS[agentId]) || CHAT_FIDELITY[agentId] || null;
+export function chatFidelity(agentId: string | null | undefined): ChatFidelity | null {
+  return (agentId && CHAT_FIDELITY[agentId]) || null;
 }
 
 /**

@@ -43,12 +43,12 @@ def mesa(agent):
 BIN_FALLBACK = {"kimi": "~/.kimi-code/bin/kimi", "agy": "~/.antigravity/antigravity/bin/agy"}
 # 有结构化旁路的家跑 Mesa 的旁路端到端（chat_channel e2e）；Gemini 不开全局 hooks、Cursor 没有旁路，只抓屏。
 # Grok、Kimi（2.4 起，2026-11-04）、Antigravity CLI（1.5.8 起，2026-11-14）的旁路是程序状态（OSC 7501），
-# Windows 的 ConPTY 两个方向都吞 OSC，Mesa 在 Windows 不接它（chat_channel.rs prepare），也只抓屏
+# Windows 上 Mesa 2026-12-25 起也接（Grok 读窗口标题），但旁路端到端在那边找不到临时 HOME 里的会话文件，先仍只抓屏
 PROGRAM_STATUS = {"grok", "kimi", "agy"}
 CHANNEL = {"claude-code", "codebuddy", "qwen", "opencode", "opencode2", "codex"} | (set() if PLATFORM == "win32" else PROGRAM_STATUS)
 # 旁路直接报会话 id 的家（程序状态不带会话 id）
 SESSION_ID = CHANNEL - PROGRAM_STATUS
-# Windows 上不接旁路的程序状态三家：抓屏留下临时 HOME，在里面找会话文件给 Mesa 解析器读（e2e_parse_kept_home），
+# Windows 上不跑旁路端到端的程序状态三家：抓屏留下临时 HOME，在里面找会话文件给 Mesa 解析器读（e2e_parse_kept_home），
 # 会话层与解析器照样核对（2026-11-25 前 Windows 上这三家的会话解析没人看着）
 SCREEN_SESSION = PROGRAM_STATUS - CHANNEL
 # 连不上假网关的家（Cursor 只走自家云端，临时 HOME 里也没登录）：请求 / 画面都不比，只做不用登录的检查（cursor_phase）

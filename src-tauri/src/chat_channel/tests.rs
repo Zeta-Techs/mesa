@@ -446,6 +446,24 @@ fn disconnect_withdraws_stale_authority_without_finishing_the_turn() {
     assert!(t.queued.is_empty());
 }
 
+/// Windows 上只有两家的 OSC 7501 接得通、不查版本；别的平台照版本表
+#[test]
+fn osc_status_on_windows_is_limited_to_the_two_that_answer() {
+    let never = |_| -> bool { panic!("Windows 上不该去查版本") };
+    for agent in ["agy", "kimi"] {
+        assert!(reports_osc_status(agent, true, never), "{agent}");
+    }
+    assert!(!reports_osc_status("grok", true, never), "Grok 在 Windows 上不问也不报，改读标题");
+    assert!(!reports_osc_status("gemini", true, never));
+    let at = |v: (u32, u32, u32)| move |min| v >= min;
+    assert!(reports_osc_status("grok", false, at((1, 0, 60))));
+    assert!(!reports_osc_status("grok", false, at((1, 0, 59))));
+    assert!(!reports_osc_status("gemini", false, at((9, 0, 0))), "Gemini 哪个平台都只有标题");
+    assert_eq!(program_status_env("kimi", true), Some(("PI_PROGRAM_STATUS".into(), "1".into())));
+    assert_eq!(program_status_env("kimi", false), None);
+    assert_eq!(program_status_env("agy", true), None);
+}
+
 #[test]
 fn program_status_turn_lifecycle() {
     use crate::program_status::{BlockedKind::*, State::*};

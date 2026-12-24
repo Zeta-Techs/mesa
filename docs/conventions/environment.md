@@ -185,7 +185,9 @@
   （进程树里能看到 `WezTerm\OpenConsole.exe`）；没装 WezTerm 的用户走 Windows 自带的。要按别人电脑的样子测，把 WezTerm 从 PATH 里拿掉再起
   （`e2e_channel` 同理）。当日在 Windows 11（26200）上用 `e2e_channel` 对比两套：Claude Code / Codex / Qwen / CodeBuddy / OpenCode 的旁路状态、
   审批菜单、信任菜单、输入框与实时预览读屏结果一致，输出的模式开关、OSC 0 / 7501、24 位色也一致（系统自带那套退出时多发 `?1004l` `?9001l`）。
-  **Windows 10 自带的 ConPTY 版本老得多，没测过**。
+  **Windows 10 自带的 ConPTY 版本老得多，没测过**（手上没有这样的机器）。2026-12-25 把能在 Windows 11 上核实的核实了：系统自带与 WezTerm 两套
+  都会一起来就发 `ESC[?9001h`，标题、OSC 7501 报告、按键记录编码的应答结果一致。Mesa 从此只在见到这句宣告后才用按键记录（`pty_encode.rs`），
+  老的 ConPTY 不宣告就照原样写字节：最坏是表情、Codex 的多行换行和浅色底色识别退回不处理，不会往输入框里打出乱码。
 - **Windows PDF 预览白屏**：WebView2 + 全局 `color-scheme:dark` 下，pdf.js 默认不透明 2d canvas 与
   `.textLayer { color-scheme:only light }` 会合成整页白块；经典滚动条改 clientWidth 再叠加
   `key={renderKey}` 会拆掉 canvas 振荡闪白。渲染前必须先绑 `alpha:true` 上下文，页宿主锁定 light

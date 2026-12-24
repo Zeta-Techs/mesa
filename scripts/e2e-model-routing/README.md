@@ -224,6 +224,10 @@ Codex 远程 TUI 恢复会话时拒收权限参数（Permission overrides are no
 （经 cmd 包装被截断 / 展开）——改为 shim 直启后 `E2E_DROP_SETTINGS=1 E2E_ARG_PROMPT=1` 通过。`E2E_DELETE_SETTINGS=1` 通过：
 网关覆盖文件 60 秒后被清理不影响已启动的 Claude 继续触发 hooks。
 
+2026-12-25 Windows 11 结论（Gemini 0.74.1、Grok 1.0.116、Kimi 2.11.0、Antigravity CLI 1.6.4，Mesa 的 `e2e_channel`，旁路 `program-status`）：
+Gemini、Grok 读窗口标题，Kimi 带 `PI_PROGRAM_STATUS=1`，Antigravity 收按键记录编码的应答，都报全一轮（running → awaiting_approval → running → completed）。
+本机给这几家开过「精确注意力标记」时，测试会按真实设置改走 hooks：加 `MESA_SANDBOX_HOME=<空目录>` 跑。
+
 ## 老对话续聊核对（2026-11-03）
 
 按 Mesa 内嵌终端「点开老对话接着聊」的同一套拼法（连接、模型取 `session_resume_config` 再按连接名单过滤、Codex 按对话渠道续、Gemini 认证拦截），

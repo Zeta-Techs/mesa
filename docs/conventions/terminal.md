@@ -704,9 +704,14 @@
   （unix 上 app-server 在自己的进程组，Mesa 被强行结束时不跟着走：旁路目录记「进程号 启动时间」，下次启动清理主人已不在的目录时
   两者都对上才结束它，2026-11-10 实测挂了 11 个、最早 6 天；Windows 靠任务组）；开了全局开关的
   Gemini / Kimi / Grok = 同一份状态日志按标签号过滤；**没有别的旁路、CLI 支持程序状态的家 = OSC 7501（2026-10-22，`program_status.rs`，
-  旁路 kind `program-status`）**：Grok ≥1.0.60、Kimi ≥2.4.0（2026-11-04；两家都是没开全局 hooks 时）、Claude Code ≥2.1.295（hooks 起不来时）；**Windows 不接**
-  （2026-10-25：ConPTY 两个方向都吞 OSC，同下文「OSC 底色握手」那条——本机 Grok 1.0.67 经 ConPTY 的输出里只剩 OSC 0 / 12，探询与报告都过不来，
-  接了只是一条永远空着的旁路；Windows 上 Grok 退回读屏，聊天层说明见 `chat-fidelity.ts` 的 Windows 表）。PTY 读线程只对这类标签答
+  旁路 kind `program-status`）**：Grok ≥1.0.60、Kimi ≥2.4.0（2026-11-04；两家都是没开全局 hooks 时）、Claude Code ≥2.1.295（hooks 起不来时）。
+  **Windows（2026-12-25 改，此前写的「Windows 不接」作废）**：报告出得来，过不来的只有终端的应答（裸 OSC 被 ConPTY 输入侧剥掉）。
+  Antigravity CLI 改收 win32 按键记录（`pty_encode::query_reply_pieces`，4 条一写、写与写之间 2ms）；Kimi 不认按键记录，启动时带它自己的开关
+  `PI_PROGRAM_STATUS=1`（`program_status_env`）免问；Grok 在 Windows 上既不问也不报，读窗口标题。
+  **窗口标题（`title_status.rs`，同一个 kind）**：Gemini（各平台）、Grok（Windows）把状态写在 `OSC 0` 标题里，写法见 matrix §14.1「窗口标题里的状态」。
+  Grok 失焦时标题每半秒亮灭一次，灭的那半秒长得和「在干活」一样：「等你处理」之后见到「在干活」要 1.2 秒内没再亮才算数（`BLINK_GRACE`）。
+  标题能被用户关掉、Windows 的应答也可能没送到，所以第一次报告到之前这条旁路不出快照（`Tracker.awaiting_status`），标签照旧按读屏来；Windows 上因此也不查 CLI 版本（`agy --version` 忙时 3–7 秒，会拖住启动）。
+  PTY 读线程只对这类标签答
   `OSC 7501 ; ?`（`term_query::QueryScanner::new(true)`，排在 DA1 应答之前——Claude 拿 DA1 当探询哨兵；答了 Claude 不再往窗口标题写转圈符号，
   所以有别的旁路的标签不答），读到的根记录交 `chat_channel::program_status_report`：working 开一轮（同一轮里只更新现状一句 `statusLine`）、
   blocked 只在一轮进行中当审批（启动时的信任目录 / 登录由读屏认，**不为它们开一轮**，守住「启动不转圈」）、done / idle 收、error 按失败收。
@@ -1448,6 +1453,8 @@
      `ESC [ Vk;Sc;Uc;Kd;Cs;Rc _` 逐字符编码成 key-down 记录，ConPTY 会在输入侧还原成原始字节。
      **条与条之间必须留间隔**（`WIN32_INPUT_RECORD_GAP` = 2ms）——一次性灌进去时输入解析器会丢同步，
      把中间某条记录原样漏成可见文本（无间隔实测：`\x1b]11;rgb:fdfd/fdf` + 字面记录 + `/fefe\x1b\\`）。
+  **先看宣告再编码（2026-12-25）**：老的 ConPTY 不认这种记录，会把它当普通字符打进输入框。`pty_encode::InputModes.win32_input`
+  只在输出流里见过 `ESC[?9001h` 后为真；底色回报、emoji、Codex 多行的 Shift+Enter、OSC 7501 应答都先看它，没宣告就照原样写字节（底色则不推）。
   所以 Windows 下不等查询、attach 后主动推一次：`pty_report_terminal_colors`（pty.rs）起后台线程
   逐条投递，每条单独取放 `entries` 锁（`PtyEntry.writer` 只受整表锁保护，攥满全程会卡住其它标签的按键）。
   网关判定 `shouldReportTerminalColors`（terminal-input.ts）：**仅 Windows + 仅浅色主题 +

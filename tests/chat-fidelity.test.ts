@@ -14,18 +14,11 @@ test("十家都写了聊天层能做到哪一步", () => {
   assert.equal(chatFidelity("custom"), null);
 });
 
-test("Windows 上 Grok、Kimi、Antigravity CLI 没有程序状态旁路，降到读画面那一档；其余家两平台一样", () => {
-  assert.equal(chatFidelity("kimi")?.tier, 2);
-  assert.equal(chatFidelity("kimi", true)?.tier, 3);
-  assert.equal(chatFidelity("grok")?.tier, 2);
-  assert.equal(chatFidelity("agy")?.tier, 2);
-  assert.equal(chatFidelity("agy", true)?.tier, 3);
-  const win = chatFidelity("grok", true);
-  assert.equal(win?.tier, 3);
-  assert.equal(win?.beta, false);
-  assert.match(win?.source ?? "", /读终端画面/);
-  assert.equal(chatFidelity("codex", true), chatFidelity("codex"));
-  assert.equal(chatFidelity("custom", true), null);
+test("自己报状态的五家都在第二档，只有 Cursor 没有「在等你确认」的信号；认不出的家返回 null", () => {
+  for (const id of ["claude-code", "grok", "kimi", "agy", "gemini"]) assert.equal(chatFidelity(id)?.tier, 2, id);
+  assert.match(chatFidelity("cursor")?.source ?? "", /没有「在等你确认」的信号/);
+  assert.equal(chatFidelity("custom"), null);
+  assert.equal(chatFidelity(null), null);
 });
 
 test("版本串里取 x.y.z", () => {
