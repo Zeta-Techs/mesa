@@ -27,6 +27,7 @@ pub(super) fn qwen_parts_blocks(msg: &Value) -> Vec<BlockDto> {
                 tool_name: get_str(fc, "name").map(String::from),
                 is_error: false,
                 call_id: get_str(fc, "id").map(String::from),
+                task_status: None,
             });
         } else if let Some(fr) = p.get("functionResponse") {
             let text = stringify_payload(fr.get("response"));
@@ -40,6 +41,7 @@ pub(super) fn qwen_parts_blocks(msg: &Value) -> Vec<BlockDto> {
                 tool_name: None,
                 is_error: false,
                 call_id: get_str(fr, "id").map(String::from),
+                task_status: None,
             });
         } else if let Some(inline) = p.get("inlineData").or_else(|| p.get("inline_data")) {
             if let Some(data) = get_str(inline, "data") {
@@ -60,6 +62,7 @@ pub(super) fn qwen_parts_blocks(msg: &Value) -> Vec<BlockDto> {
                 tool_name: None,
                 is_error: false,
                 call_id: None,
+                task_status: None,
             });
         }
     }

@@ -4508,6 +4508,7 @@ fn msg(
                 tool_name: tool.map(|t| t.into()),
                 is_error: false,
                 call_id: None,
+                task_status: None,
             })
             .collect(),
         timestamp: ts.map(|t| t.into()),
@@ -4901,4 +4902,50 @@ fn inline_base64_images_materialize_across_claude_codex_opencode_gemini_qwen_kim
     .to_string()];
     let kimi_msgs = parse_kimi(&kimi_lines);
     assert!(kimi_msgs[0].blocks[0].text.contains("session-img-"));
+}
+
+/// 2.1.357 实录的形状：放到后台的工具结果当场就回来，结局另记成 `<task-notification>`
+#[test]
+fn claude_background_tasks_carry_their_recorded_outcome() {
+    use serde_json::json;
+    let launch = |call: &str, text: &str| {
+        json!({ "type": "user", "message": { "role": "user", "content": [{ "type": "tool_result", "tool_use_id": call, "content": text }] } })
+    };
+    let note = |task: &str, call: &str, status: &str| {
+        format!("<task-notification>\n<task-id>{task}</task-id>\n<tool-use-id>{call}</tool-use-id>\n{status}\n<summary>s</summary>\n</task-notification>")
+    };
+    let rows = [
+        launch("t1", "Command running in background with ID: b1. Output is being written to: C:\\x"),
+        launch("t2", "Command did not complete within its 600s timeout and was moved to the background (ID: b2). Output is being written to: C:\\x"),
+        launch("t3", "Monitor started (task b3, expires in 30m unless the source ends first)"),
+        launch("t4", "Async agent launched successfully. (internal)\nagentId: a4 (internal ID)"),
+        launch("t5", "Command running in background with ID: b5. Output is being written to: C:\\x"),
+        launch("t6", "1\tCommand running in background with ID: b6"),
+        json!({ "type": "queue-operation", "operation": "enqueue", "content": note("b1", "t1", "<status>completed</status>") }),
+        json!({ "type": "attachment", "attachment": { "type": "queued_command", "commandMode": "task-notification", "prompt": note("b2", "t2", "<status>failed</status>") } }),
+        // Monitor 途中的一条事件不是结束
+        json!({ "type": "queue-operation", "operation": "enqueue", "content": note("b3", "t3", "<event>line</event>") }),
+        json!({ "type": "user", "origin": { "kind": "task-notification" }, "message": { "role": "user", "content": note("a4", "t4", "<status>killed</status>") } }),
+        json!({ "type": "assistant", "message": { "role": "assistant", "content": [
+            { "type": "tool_use", "id": "s5", "name": "TaskStop", "input": { "task_id": "b5" } },
+            // 跑完了再停，还是跑完
+            { "type": "tool_use", "id": "s1", "name": "TaskStop", "input": { "task_id": "b1" } },
+        ] } }),
+    ];
+    let lines: Vec<String> = rows.iter().map(Value::to_string).collect();
+    let got: Vec<(String, Option<String>)> = parse_claude(&lines)
+        .into_iter()
+        .flat_map(|m| m.blocks)
+        .filter(|b| b.kind == "tool_result")
+        .map(|b| (b.call_id.unwrap(), b.task_status))
+        .collect();
+    let want = [
+        ("t1", Some("completed")),
+        ("t2", Some("failed")),
+        ("t3", Some("running")),
+        ("t4", Some("stopped")),
+        ("t5", Some("stopped")),
+        ("t6", None),
+    ];
+    assert_eq!(got, want.map(|(c, s)| (c.to_string(), s.map(String::from))));
 }

@@ -526,6 +526,7 @@ mod tests {
                 tool_name: None,
                 is_error: false,
                 call_id: None,
+                task_status: None,
             }],
             timestamp: None,
             usage: None,

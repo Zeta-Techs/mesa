@@ -2,7 +2,7 @@
  * 右侧工作副屏（Scheme D · 按需动态标签 + 空态启动页 + 概览浮层）纯逻辑模块。
  * 与 DOM / React 解耦，可直接用 `node --test tests/right-pane.test.ts` 单测。
  */
-import type { ChatMessageDto, PortInfoDto } from "./types.ts";
+import type { BlockDto, ChatMessageDto, PortInfoDto } from "./types.ts";
 import type { ChannelBackgroundTask, ChannelLiveTool } from "./chat-channel.ts";
 import { joinRepoPath, normSep, pathWithin } from "./path-utils.ts";
 
@@ -373,6 +373,8 @@ export interface SessionSubagentItem {
   title: string;
   detail: string | null;
   status: SessionWorkStatus;
+  /** 放到后台之后这家没报过结局：status 只是「已经放出去了」，界面写「状态未知」 */
+  unknown?: boolean;
   output: string | null;
   childStepCount: number;
   /** 能单独停时，停止命令要的任务号 */
@@ -384,6 +386,8 @@ export interface SessionBackgroundTaskItem {
   title: string;
   detail: string | null;
   status: SessionWorkStatus;
+  /** 同 SessionSubagentItem.unknown */
+  unknown?: boolean;
   isDaemon: boolean;
   output: string | null;
   /** 能单独停时，停止命令要的任务号 */
@@ -417,6 +421,14 @@ const COMMAND_TOOLS = new Set([
 ]);
 
 const ALWAYS_BG_TOOLS = new Set(["monitor", "schedule", "runworkflow"]);
+
+interface ToolOutcome {
+  text: string;
+  isError: boolean;
+  taskStatus?: BlockDto["taskStatus"];
+}
+
+const BG_AGENT_RESULT_RE = /^async agent launched|running in (?:the )?background/i;
 
 const BG_RESULT_RE =
   /running\s+(?:as\s+a\s+)?background\s+task|command\s+running\s+in\s+background|started\s+in\s+background|background\s+task\s+id/i;
@@ -480,13 +492,19 @@ function isBackgroundCommandArgs(normName: string, args: Record<string, unknown>
   }
   if (!COMMAND_TOOLS.has(normName)) return { isBg: false, isDaemon: false };
   const isDaemon = args?.IsDaemon === true || args?.isDaemon === true;
-  const isBg =
-    isDaemon ||
-    args?.run_in_background === true ||
-    args?.runInBackground === true ||
-    args?.background === true ||
-    args?.isBackground === true;
-  return { isBg, isDaemon };
+  return { isBg: isDaemon || runsInBackground(args), isDaemon };
+}
+
+function runsInBackground(args: Record<string, unknown> | null): boolean {
+  return ["run_in_background", "runInBackground", "background", "isBackground"].some((k) => args?.[k] === true);
+}
+
+/** 后台任务的工具结果在放出去那一刻就回来了；对话记录里写了结局的按记录来。CLI 已经退出的，没跑完的也跟着停了 */
+function recordedTaskStatus(res: ToolOutcome | undefined, sessionAlive: boolean): SessionWorkStatus | null {
+  if (!res?.taskStatus) return null;
+  if (res.taskStatus === "stopped") return "cancelled";
+  if (res.taskStatus === "running") return sessionAlive ? "running" : "cancelled";
+  return res.taskStatus;
 }
 
 function extractSubagentMeta(
@@ -555,7 +573,8 @@ function sortWorkItems<T extends { status: SessionWorkStatus }>(items: readonly 
  * 1) 子 Agent 清单（各家 Agent / Task / invoke_subagent / spawn_agent / swarm add）；
  * 2) 当前对话内启动的后台任务 / 命令（run_in_background / IsDaemon / Monitor / 异步转后台命令）。
  * 排序规则：进行中的置顶，其余按最新优先；同 callId 去重并合并实时状态与输出尾段。
- * 原生通道报了真实状态的（channelTasks），以它为准：后台任务的工具结果一返回就算「成功」，光看对话会误判成已完成。
+ * 后台任务的工具结果一返回就算「成功」，不等于跑完了。真实状态有两处：原生通道报的（channelTasks，优先），
+ * 会话记录里写着的结局（taskStatus，Claude Code，终端里也有）；都没有的标 unknown，不说它已完成。
  */
 export function extractSessionWorkItems(
   messages: readonly ChatMessageDto[],
@@ -570,7 +589,7 @@ export function extractSessionWorkItems(
   const sessionAlive = Boolean(opts?.sessionAlive ?? agentBusy);
 
   // 先建立全对话的 tool_result 索引（按 callId 精确匹配），并记录被显式 kill/stop 的后台任务 id
-  const resultByCallId = new Map<string, { text: string; isError: boolean }>();
+  const resultByCallId = new Map<string, ToolOutcome>();
   const killedTaskIds = new Set<string>();
   let lastUserPromptIdx = -1;
   for (let i = 0; i < messages.length; i++) {
@@ -583,7 +602,7 @@ export function extractSessionWorkItems(
     }
     for (const b of msg.blocks) {
       if (b.kind === "tool_result" && b.callId) {
-        resultByCallId.set(b.callId, { text: b.text ?? "", isError: Boolean(b.isError) });
+        resultByCallId.set(b.callId, { text: b.text ?? "", isError: Boolean(b.isError), taskStatus: b.taskStatus });
       } else if (b.kind === "tool_use") {
         const norm = normToolName(b.toolName);
         if (norm === "managetask" || norm === "taskstop") {
@@ -627,23 +646,28 @@ export function extractSessionWorkItems(
       if (!res && !b.callId) {
         const nextSame = msg.blocks[j + 1];
         if (nextSame?.kind === "tool_result" && !nextSame.callId) {
-          res = { text: nextSame.text ?? "", isError: Boolean(nextSame.isError) };
+          res = { text: nextSame.text ?? "", isError: Boolean(nextSame.isError), taskStatus: nextSame.taskStatus };
         }
       }
 
       if (isSubagentSpawn(norm, args)) {
         const { title, detail } = extractSubagentMeta(b.toolName, b.text ?? "", args);
+        const recorded = recordedTaskStatus(res, sessionAlive);
         let status: SessionWorkStatus;
-        if (res) {
+        if (recorded) {
+          status = recorded;
+        } else if (res) {
           status = res.isError ? "failed" : "completed";
         } else {
           status = inLastTurn && agentBusy ? "running" : "cancelled";
         }
+        const inBackground = Boolean(res && !res.isError) && (runsInBackground(args) || BG_AGENT_RESULT_RE.test(res!.text));
         upsertSubagent({
           id,
           title,
           detail,
           status,
+          unknown: (!recorded && inBackground) || undefined,
           output: capOutput(res?.text),
           childStepCount: 0,
         });
@@ -656,8 +680,11 @@ export function extractSessionWorkItems(
         const { title, detail } = extractBackgroundMeta(b.toolName, b.text ?? "", args);
         const taskIdMatch = res?.text ? /task\s+id[:\s]+"?([^\s"\n]+)"?/i.exec(res.text)?.[1] : undefined;
         const wasKilled = Boolean(taskIdMatch && killedTaskIds.has(taskIdMatch));
+        const recorded = recordedTaskStatus(res, sessionAlive);
         let status: SessionWorkStatus;
-        if (wasKilled) {
+        if (recorded) {
+          status = recorded;
+        } else if (wasKilled) {
           status = "cancelled";
         } else if (res) {
           if (res.isError) status = "failed";
@@ -671,6 +698,7 @@ export function extractSessionWorkItems(
           title,
           detail,
           status,
+          unknown: (!recorded && Boolean(res) && status === "completed") || undefined,
           isDaemon: bgInfo.isDaemon,
           output: capOutput(res?.text),
         });
@@ -708,6 +736,7 @@ export function extractSessionWorkItems(
         title: existing?.title || meta.title,
         detail: existing?.detail ?? meta.detail,
         status,
+        unknown: status === "running" ? undefined : existing?.unknown,
         output: capOutput(t.outputTail) ?? existing?.output ?? null,
         childStepCount: existing?.childStepCount ?? 0,
       });
@@ -729,6 +758,7 @@ export function extractSessionWorkItems(
         title: existing?.title || meta.title,
         detail: existing?.detail ?? meta.detail,
         status,
+        unknown: status === "running" ? undefined : existing?.unknown,
         isDaemon: existing?.isDaemon || bgInfo.isDaemon,
         output: capOutput(t.outputTail) ?? existing?.output ?? null,
       });

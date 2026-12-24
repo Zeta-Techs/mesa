@@ -705,7 +705,10 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 | codebuddy 2.191.5 | 声明 `clientCapabilities._meta["codebuddy.ai"].terminalOutput` 后发 `terminal_update {terminalId, command}`，结束带 `exitStatus`；是不是后台看工具结果里的 `Status: Running in background`（V） | `_codebuddy.ai/session/cancelBackgroundTask {sessionId, terminalId}`（V） | 没有 |
 | qwen 0.31.0 | 不通知，问 `qwen/status/session/tasks {sessionId}`（V） | `qwen/control/session/task/cancel {sessionId, taskId, taskKind}`（V） | `qwen/notify/session/retry-status {active, attempt, maxRetries, delayMs, statusCode}`（V） |
 | codex 0.180.0 | 不通知，问 `thread/backgroundTerminals/list {threadId}`，只列在跑的 | `thread/backgroundTerminals/terminate {threadId, processId}` | 压缩是 `contextCompaction` 条目的开始与结束，不带数字 |
-| kimi、opencode、agy、gemini | 没有接口，右栏按工具参数与结果推断 | — | — |
+| kimi、opencode、agy、gemini | 没有接口，右栏按工具参数与结果推断；放到后台的写「状态未知」 | — | — |
+
+终端模式与兼容模式下没有上表的接口，只能读会话文件（2026-12-25 查本机真实记录）：Claude Code 把结局写成 `<task-notification>`
+（带 `<tool-use-id>`、`<status>completed\|failed\|stopped\|killed`）；Grok、Kimi、Qwen、CodeBuddy 的会话文件里没有找到结局。
 
 **子 Agent 的审批与步骤（2026-12-24，本机假网关实录，`chat_channel/child.rs`）**：
 

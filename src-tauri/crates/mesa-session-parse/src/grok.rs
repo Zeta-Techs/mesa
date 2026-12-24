@@ -277,6 +277,7 @@ pub fn parse_grok_history(lines: &[String]) -> Vec<ChatMessageDto> {
                     tool_name: None,
                     is_error: false,
                     call_id: get_str(&value, "tool_call_id").map(String::from),
+                    task_status: None,
                 }],
                 None,
             );
@@ -328,6 +329,7 @@ pub fn parse_grok_history(lines: &[String]) -> Vec<ChatMessageDto> {
                     tool_name: Some(name.into()),
                     is_error: false,
                     call_id: get_str(call, "id").map(String::from),
+                    task_status: None,
                 });
             }
         }

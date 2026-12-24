@@ -8,6 +8,7 @@ import {
   Brain,
   Check,
   CheckCircle2,
+  CircleDashed,
   ChevronDown,
   ChevronRight,
   ClipboardCheck,
@@ -93,7 +94,10 @@ export interface RightPaneOverviewSchedulesContext {
   items: readonly ScheduleDto[];
 }
 
-function OverviewStatusIcon({ status }: { status: SessionWorkStatus }) {
+function OverviewStatusIcon({ status, unknown }: { status: SessionWorkStatus; unknown?: boolean }) {
+  if (unknown) {
+    return <CircleDashed size={13} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />;
+  }
   if (status === "running") {
     return <Loader2 size={13} strokeWidth={2} className="shrink-0 animate-spin text-cta-pill-text" aria-hidden="true" />;
   }
@@ -1636,7 +1640,7 @@ export default function RightPaneOverview({
                   }}
                   className="flex h-7 w-full items-center gap-2 rounded-lg px-1.5 text-left text-xs text-l1 transition-colors hover:bg-hover"
                 >
-                  <OverviewStatusIcon status={item.status} />
+                  <OverviewStatusIcon status={item.status} unknown={item.unknown} />
                   <span className="min-w-0 flex-1 truncate">{item.title}</span>
                   {item.status === "running" && item.childStepCount > 0 && (
                     <span className="shrink-0 text-micro tabular-nums text-l4">

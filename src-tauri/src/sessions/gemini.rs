@@ -343,6 +343,7 @@ pub(super) fn parse_gemini(lines: &[String]) -> Vec<ChatMessageDto> {
                             tool_name: get_str(c, "name").map(String::from),
                             is_error: false,
                             call_id: call.clone(),
+                            task_status: None,
                         });
                         if let Some(result) = c.get("result") {
                             blocks.push(BlockDto {
@@ -351,6 +352,7 @@ pub(super) fn parse_gemini(lines: &[String]) -> Vec<ChatMessageDto> {
                                 tool_name: None,
                                 is_error: false,
                                 call_id: call,
+                                task_status: None,
                             });
                         }
                     }

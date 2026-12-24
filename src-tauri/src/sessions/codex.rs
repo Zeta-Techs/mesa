@@ -64,7 +64,7 @@ fn codex_shell_blocks(text: &str) -> Option<Vec<BlockDto>> {
     let result = claude::tag_inner(text, "<result>", "</result>").unwrap_or("");
     let output = result.split_once("Output:").map(|(_, o)| o).unwrap_or(result);
     let failed = result.trim_start().strip_prefix("Exit code:").is_some_and(|r| !r.trim_start().starts_with("0\n"));
-    let block = |kind: &str, text: String, is_error| BlockDto { kind: kind.into(), text, tool_name: None, is_error, call_id: None };
+    let block = |kind: &str, text: String, is_error| BlockDto { kind: kind.into(), text, tool_name: None, is_error, call_id: None, task_status: None };
     let mut out = vec![block("command", format!("! {}", inner.trim()), false)];
     let output = crate::updater::strip_ansi(output).trim().to_string();
     if !output.is_empty() {
@@ -367,6 +367,7 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                             tool_name: get_str(p, "name").map(String::from),
                             is_error: false,
                             call_id: get_str(p, "call_id").map(String::from),
+                            task_status: None,
                         }],
                         timestamp: ts,
                         usage: None,
@@ -385,6 +386,7 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                                     tool_name: None,
                                     is_error: false,
                                     call_id: None,
+                                    task_status: None,
                                 }],
                                 timestamp: ts,
                                 usage: None,
@@ -403,6 +405,7 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                             tool_name: tool.map(String::from),
                             is_error: kind == "tool_result" && get_str(p, "status") == Some("failed"),
                             call_id: id.clone(),
+                            task_status: None,
                         };
                         let (name, input) = if kind == "web_search_call" {
                             ("web_search", codex_web_search_input(p.get("action")))
@@ -444,6 +447,7 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                                 tool_name: None,
                                 is_error: false,
                                 call_id: get_str(p, "call_id").map(String::from),
+                                task_status: None,
                             }],
                             ts,
                         );

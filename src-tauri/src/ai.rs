@@ -6765,6 +6765,7 @@ ERROR: Your access token could not be refreshed because your refresh token was r
                 tool_name: None,
                 is_error: false,
                 call_id: None,
+                task_status: None,
             }],
             timestamp: ts.map(String::from),
             usage: None,

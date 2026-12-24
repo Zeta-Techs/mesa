@@ -1098,7 +1098,7 @@ mod tests {
     fn said_msg(role: &str, kind: &str, text: &str, at: Option<&str>) -> crate::sessions::ChatMessageDto {
         crate::sessions::ChatMessageDto {
             role: role.into(),
-            blocks: vec![crate::sessions::BlockDto { kind: kind.into(), text: text.into(), tool_name: None, is_error: false, call_id: None }],
+            blocks: vec![crate::sessions::BlockDto { kind: kind.into(), text: text.into(), tool_name: None, is_error: false, call_id: None, task_status: None }],
             timestamp: at.map(Into::into),
             usage: None,
             id: None,

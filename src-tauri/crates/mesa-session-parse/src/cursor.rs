@@ -166,6 +166,7 @@ fn cursor_role_message(v: &Value, line_no: usize) -> Option<ChatMessageDto> {
                 tool_name: get_str(b, "name").map(String::from),
                 is_error: false,
                 call_id: Some(format!("cursor-{line_no}-{i}")),
+                task_status: None,
             }),
             _ => blocks.extend(get_str(b, "text").and_then(&text)),
         }

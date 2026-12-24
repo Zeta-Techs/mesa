@@ -872,6 +872,8 @@ export interface BlockDto {
   isError?: boolean;
   /** 工具调用 id（tool_use / tool_result 两头都带，按它配对；来源没有就不带，退回按顺序配对） */
   callId?: string;
+  /** 工具结果是「已放到后台」时，会话记录里写着的结局；记录不写的家没有这个字段 */
+  taskStatus?: "running" | "completed" | "failed" | "stopped";
 }
 
 export interface ChatMessageDto {

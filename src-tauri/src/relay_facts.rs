@@ -336,6 +336,7 @@ mod tests {
             tool_name: name.map(String::from),
             is_error: err,
             call_id: id.map(String::from),
+            task_status: None,
         }
     }
 

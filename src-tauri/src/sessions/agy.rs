@@ -1250,6 +1250,7 @@ pub(super) fn parse_agy(lines: &[String]) -> Vec<ChatMessageDto> {
                         tool_name: None,
                         is_error: false,
                         call_id: None,
+                        task_status: None,
                     });
                 }
                 let media_paths = agy_extract_media_paths(&v);
@@ -1277,6 +1278,7 @@ pub(super) fn parse_agy(lines: &[String]) -> Vec<ChatMessageDto> {
                             tool_name: name,
                             is_error: false,
                             call_id: Some(cid.clone()),
+                            task_status: None,
                         });
                         pending_calls.push_back(cid);
                     }
@@ -1318,6 +1320,7 @@ pub(super) fn parse_agy(lines: &[String]) -> Vec<ChatMessageDto> {
                         tool_name: None,
                         is_error,
                         call_id,
+                        task_status: None,
                     }],
                     ts,
                 );

@@ -247,9 +247,24 @@ test("原生通道报了真实状态的后台任务以它为准，能单独停�
     ]),
     msg("user", [done("t1", "Command running in background with ID: b1"), done("a1", "Async agent launched")]),
   ];
-  // 只看对话：工具结果一返回就像做完了
+  // 只看对话：工具结果一返回就像做完了，所以不说它做完，标成状态未知
   const guessed = extractSessionWorkItems(messages, null, { sessionAlive: true });
-  assert.deepEqual([guessed.backgroundTasks[0].status, guessed.subagents[0].status], ["completed", "completed"]);
+  assert.deepEqual([guessed.backgroundTasks[0].unknown, guessed.subagents[0].unknown], [true, true]);
+
+  // 对话记录里写了结局的（Claude Code）按记录来；CLI 退出后没跑完的也停了
+  const recorded = (bg: "running" | "completed" | "failed" | "stopped", sessionAlive: boolean) => {
+    const last = messages[2];
+    const withStatus = [...messages.slice(0, 2), { ...last, blocks: last.blocks.map((b) => ({ ...b, taskStatus: bg })) }];
+    const { backgroundTasks, subagents } = extractSessionWorkItems(withStatus, null, { sessionAlive });
+    assert.deepEqual([backgroundTasks[0].unknown, subagents[0].unknown], [undefined, undefined]);
+    assert.equal(backgroundTasks[0].status, subagents[0].status);
+    return backgroundTasks[0].status;
+  };
+  assert.equal(recorded("running", true), "running");
+  assert.equal(recorded("running", false), "cancelled");
+  assert.equal(recorded("completed", true), "completed");
+  assert.equal(recorded("failed", true), "failed");
+  assert.equal(recorded("stopped", true), "cancelled");
 
   const work = extractSessionWorkItems(messages, null, {
     sessionAlive: true,
