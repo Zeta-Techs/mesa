@@ -722,6 +722,8 @@ idle → working → idle 一次，不是在回答问题）。Kimi 2.4.0 起也�
 
 **「现在在做什么」（2026-10-21，聊天层生成中那一行，`chat-status.ts`）**：正在跑的工具五家都有（Claude / CodeBuddy PreToolUse·PostToolUse、Qwen 的 tool_use·tool_result、OpenCode tool part 的 status、Codex `item/started`·`item/completed` 的 commandExecution / fileChange / mcpToolCall）；思考摘要只有三家：Codex `item/reasoning/summaryTextDelta`（每段前 `summaryPartAdded`；没摘要的模型只有 `item/reasoning/textDelta` 原始推理，拿来兜底）、Qwen `content_block_delta` 的 `thinking_delta`、OpenCode reasoning part 的 `message.part.delta`（V：假网关 TRIGGER_THINK，四家 e2e_channel 逐家核对，Codex 0.163.0 / Qwen 0.25.2 / OpenCode 1.19.3）。Claude hooks 不带思考，聊天层用会话文件里刚落盘的思考块兜底。
 
+**做完后的思考从会话文件读（2026-12-24 逐家核对，决定「过程详细程度」能显示多少）**：Claude `thinking` 块、Codex `reasoning` 的摘要、Qwen `parts[].thought`、Kimi `think`、OpenCode `reasoning` part、Antigravity `thinking`、Grok `chat_history.jsonl` 的 `{type: reasoning, summary: [{text}]}`（V，本机会话；只有加密内容时 `summary` 为空）、CodeBuddy `{type: reasoning, content: [], rawContent: [{type: reasoning_text, text}]}`（V，本机会话）、Gemini `type: gemini` 消息的 `thoughts: [{subject, description}]`（0.74.1 源码 `recordThought`，本机没有带思考的样本）。Cursor 的会话文件只解析出用户与助手文字，步骤和思考都没有（本机无样本，未核实是否另有记录）。
+
 **生成中再发一句（2026-10-22，聊天层排队 / 立即发送，`src/mid-turn-send.ts`）**：本机假网关逐家实测（`chat-capture.py` 的 `QUEUE_*` 一幕：先让它跑一条
 `sleep 9` 命令，第 4–6 秒打一句回车，看这句出现在假网关哪个请求里；`QUEUE_THEN` 再按一个键看能不能让它马上处理）。「下一步」= 和工具结果同一个请求，
 插进这一轮；「轮后」= 这一轮说完后新起的请求。纯文字回复（这一轮没有工具调用）时「下一步」几家也是等说完再发。

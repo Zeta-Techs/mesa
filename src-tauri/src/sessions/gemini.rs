@@ -314,7 +314,21 @@ pub(super) fn parse_gemini(lines: &[String]) -> Vec<ChatMessageDto> {
                 gemini_upsert(&mut msgs, &mut ids, id, msg);
             }
             Some("gemini") => {
-                let mut blocks = Vec::new();
+                // 思考记在同一条消息的 thoughts 里（{subject, description}，0.74.1 源码 recordThought），排在正文前
+                let mut blocks: Vec<BlockDto> = v
+                    .get("thoughts")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|t| {
+                        let subject = get_str(t, "subject").map(str::trim).filter(|s| !s.is_empty());
+                        let body = get_str(t, "description").unwrap_or("").trim();
+                        mesa_session_parse::thinking_block(&match subject {
+                            Some(s) => format!("**{s}**\n\n{body}"),
+                            None => body.to_string(),
+                        })
+                    })
+                    .collect();
                 let body = v.get("content").and_then(gemini_content_text);
                 let images = gemini_inline_images(v.get("content"));
                 if let Some(text) = merge_inline_image_paths(body, images) {

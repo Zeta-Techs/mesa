@@ -185,6 +185,18 @@ pub fn text_block(text: String) -> BlockDto {
     }
 }
 
+/// 思考块。空白的不要（有的家只留加密内容，正文是空的）
+pub fn thinking_block(text: &str) -> Option<BlockDto> {
+    let text = text.trim();
+    (!text.is_empty()).then(|| BlockDto {
+        kind: "thinking".into(),
+        text: text.into(),
+        tool_name: None,
+        is_error: false,
+        call_id: None,
+    })
+}
+
 /// 规范化会话记录里的模型名：去空白与 `mesa/` 前缀，剔除 `<synthetic>`、空值、`None`、
 /// 内部枚举占位（`MODEL_*`）及 Mesa 合成的 Kimi 占位别名。
 pub fn clean_model_name(raw: Option<&str>) -> Option<String> {
@@ -777,6 +789,50 @@ mod tests {
         assert_eq!(gk_msgs.len(), 2);
         assert_eq!(gk_msgs[0].blocks[0].text, "润色摘要");
         assert_eq!(grok::grok_tail_state(&gk), "confirm");
+    }
+
+    #[test]
+    fn codebuddy_and_grok_keep_thinking_beside_the_step_it_led_to() {
+        let kinds = |msgs: &[ChatMessageDto]| -> Vec<(String, String)> {
+            msgs.iter()
+                .flat_map(|m| m.blocks.iter().map(|b| (b.kind.clone(), b.text.clone())))
+                .collect()
+        };
+        let pair = |k: &str, t: &str| (k.to_string(), t.to_string());
+
+        let cb = vec![
+            r#"{"type":"reasoning","id":"r1","content":[],"rawContent":[{"type":"reasoning_text","text":"先看表 2"}],"timestamp":1733702400500}"#.to_string(),
+            r#"{"type":"reasoning","id":"r2","content":[],"rawContent":[],"timestamp":1733702400600}"#.to_string(),
+            r#"{"type":"message","role":"assistant","content":[{"type":"output_text","text":"看完了"}],"timestamp":1733702403000}"#.to_string(),
+        ];
+        assert_eq!(kinds(&codebuddy::parse_codebuddy(&cb)), vec![pair("thinking", "先看表 2"), pair("text", "看完了")]);
+
+        // 完整历史：思考排在它引出的调用前面，工具结果仍并进发起调用的那条
+        let history = vec![
+            r#"{"type":"user","prompt_index":0,"content":"润色"}"#.to_string(),
+            r#"{"type":"reasoning","id":"","summary":[{"type":"summary_text","text":"先读原文"}]}"#.to_string(),
+            r#"{"type":"assistant","content":"","tool_calls":[{"id":"t1","name":"read_file","arguments":"{}"}]}"#.to_string(),
+            r#"{"type":"tool_result","tool_call_id":"t1","content":"原文"}"#.to_string(),
+            r#"{"type":"reasoning","id":"","summary":[],"encrypted_content":"x"}"#.to_string(),
+        ];
+        let msgs = grok::parse_grok_history(&history);
+        assert_eq!(
+            kinds(&msgs),
+            vec![pair("text", "润色"), pair("thinking", "先读原文"), pair("tool_use", "{}"), pair("tool_result", "原文")]
+        );
+        assert_eq!(msgs[2].blocks.len(), 2);
+
+        // 事件流：思考的碎片自成一段，不和后面的正文拼在一起
+        let up = |kind: &str, text: &str| {
+            format!(r#"{{"timestamp":1,"method":"session/update","params":{{"update":{{"sessionUpdate":"{kind}","content":{{"text":"{text}"}}}}}}}}"#)
+        };
+        let gk = vec![
+            up("agent_thought_chunk", "想"),
+            up("agent_thought_chunk", "一下"),
+            up("agent_message_chunk", "好"),
+            up("agent_message_chunk", "了"),
+        ];
+        assert_eq!(kinds(&grok::parse_grok(&gk)), vec![pair("thinking", "想一下"), pair("text", "好了")]);
     }
 
     #[test]

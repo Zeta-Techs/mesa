@@ -158,6 +158,26 @@ pub fn parse_codebuddy(lines: &[String]) -> Vec<ChatMessageDto> {
                 );
                 continue;
             }
+            // 思考原文在 rawContent（content 留空，2.182.0 实测），两处都认
+            Some("reasoning") => {
+                let text = ["content", "rawContent"]
+                    .into_iter()
+                    .filter_map(|k| v.get(k).and_then(Value::as_array))
+                    .map(|items| items.iter().filter_map(|i| get_str(i, "text")).collect::<Vec<_>>().join("\n\n"))
+                    .find(|t| !t.trim().is_empty());
+                if let Some(block) = text.as_deref().and_then(thinking_block) {
+                    msgs.push(ChatMessageDto {
+                        role: "assistant".into(),
+                        blocks: vec![block],
+                        timestamp: ts,
+                        usage: None,
+                        id: get_str(&v, "id").map(String::from),
+                        cwd: None,
+                        model: None,
+                    });
+                }
+                continue;
+            }
             Some("message") => {}
             _ => continue, // file-history-snapshot 等事件行
         }

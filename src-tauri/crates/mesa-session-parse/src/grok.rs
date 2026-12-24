@@ -169,7 +169,7 @@ pub fn parse_grok(lines: &[String]) -> Vec<ChatMessageDto> {
         };
         let ts = grok_time(&v);
         match get_str(update, "sessionUpdate") {
-            Some(kind @ ("user_message_chunk" | "agent_message_chunk")) => {
+            Some(kind @ ("user_message_chunk" | "agent_message_chunk" | "agent_thought_chunk")) => {
                 let Some(text) = grok_content_text(update) else {
                     continue;
                 };
@@ -178,7 +178,9 @@ pub fn parse_grok(lines: &[String]) -> Vec<ChatMessageDto> {
                 } else {
                     "assistant"
                 };
-                if !break_run && msgs.last().is_some_and(|m| m.role == role) {
+                let block_kind = if kind == "agent_thought_chunk" { "thinking" } else { "text" };
+                let same_run = |m: &ChatMessageDto| m.role == role && m.blocks.first().is_some_and(|b| b.kind == block_kind);
+                if !break_run && msgs.last().is_some_and(same_run) {
                     let m = msgs.last_mut().unwrap();
                     if let Some(b) = m.blocks.first_mut() {
                         b.text.push_str(&text);
@@ -186,7 +188,7 @@ pub fn parse_grok(lines: &[String]) -> Vec<ChatMessageDto> {
                 } else {
                     msgs.push(ChatMessageDto {
                         role: role.into(),
-                        blocks: vec![text_block(text)],
+                        blocks: vec![BlockDto { kind: block_kind.into(), ..text_block(text) }],
                         timestamp: ts,
                         usage: None,
                         id: None,
@@ -264,6 +266,26 @@ pub fn parse_grok_history(lines: &[String]) -> Vec<ChatMessageDto> {
                 }],
                 None,
             );
+            continue;
+        }
+        // 思考单独成行，排在它引出的那条助手消息前面；没给摘要的（只有加密内容）跳过
+        if role == Some("reasoning") {
+            let text = value
+                .get("summary")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().filter_map(|i| get_str(i, "text")).collect::<Vec<_>>().join("\n\n"))
+                .unwrap_or_default();
+            if let Some(block) = thinking_block(&text) {
+                messages.push(ChatMessageDto {
+                    role: "assistant".into(),
+                    blocks: vec![block],
+                    timestamp: None,
+                    usage: None,
+                    id: None,
+                    cwd: None,
+                    model: None,
+                });
+            }
             continue;
         }
         let is_user_prompt = role == Some("user")

@@ -2203,6 +2203,17 @@ fn gemini_parse_rewind_truncates_and_tokens_map() {
 }
 
 #[test]
+fn gemini_parse_keeps_thoughts_before_the_answer() {
+    let lines = s(&[
+        r#"{"id":"u1","timestamp":"2026-12-24T01:00:00Z","type":"user","content":"看看"}"#,
+        r#"{"id":"g1","timestamp":"2026-12-24T01:00:05Z","type":"gemini","content":"好了","thoughts":[{"subject":"读文件","description":"先看入口"},{"subject":"","description":"  "}]}"#,
+    ]);
+    let msgs = parse_gemini(&lines);
+    let blocks: Vec<_> = msgs[1].blocks.iter().map(|b| (b.kind.as_str(), b.text.as_str())).collect();
+    assert_eq!(blocks, vec![("thinking", "**读文件**\n\n先看入口"), ("text", "好了")]);
+}
+
+#[test]
 fn gemini_parse_hides_session_context_and_collapses_rerecorded_ids() {
     // 形状取自 gemini 0.64 实录（~/.gemini/tmp/scratch/chats，2026-10-20）
     let lines = s(&[
