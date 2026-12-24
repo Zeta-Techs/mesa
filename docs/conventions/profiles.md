@@ -713,7 +713,8 @@ Codex            → …
 - **别家模型适配（2026-10-17 假网关实测）**：Claude 主模型被能力库确知「不会思考」时写 `MAX_THINKING_TOKENS=0`（去掉 adaptive
   thinking 字段；`CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING` 实测不去）。Grok 的思考档只对 config 里 `[model."<id>"]` 声明了档位的模型生效，
   其余被忽略并警告——求交器在只绑 grok 时据 `agents::grok_model_declares_effort`（只读）关掉开聊前与运行中的档位。
-  CodeBuddy 自定义端点下 `--effort` 在线上不出现任何思考字段，effort 通道改 unsupported。
+  CodeBuddy 自定义端点下 `--effort` 当时在线上不出现任何思考字段；**2.191.6 起会发**（2026-12-24 假网关实测，原样落到
+  `reasoning_effort`，不带时是 high），effort 通道改回 inject，「设为全局」写顶层 `reasoningEffort`（没设不动，漂移不比）。
 - Anthropic 兼容槽只接受基础 URL；保存时拒绝以 `/messages` 结尾的完整资源地址。
 - CodeBuddy 的 `reasoning_effort` 通过当前 CLI 的 `--effort` 启动参数注入；Grok 的模型/思考档通过 `-m`/`--reasoning-effort` 注入。
 - Grok 的 `api_backend`、`context_window` 不得通过受限 `GROK_CONFIG` 猜测注入；若绑定声明非 `chat_completions`，必须先在 Grok `[model.<id>]` 配置中登记，否则启动和无头调用均 fail-closed。

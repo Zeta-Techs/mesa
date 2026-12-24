@@ -405,7 +405,7 @@ GLOBAL_POLICY_EXPECT = {
     "qwen": ("temp", "max", "effort"),
     "grok": ("temp", "max", "header"),
     "codex": ("effort", "header"),
-    "codebuddy": ("max",),
+    "codebuddy": ("max", "effort"),
     "opencode": ("temp", "header"),
     "opencode2": ("temp", "header"),
 }
@@ -457,7 +457,8 @@ def global_phase(agent, gw, adir):
         E2E_AGENT=mesa(agent),
         E2E_GLOBAL_TEMP="0.35",
         E2E_GLOBAL_MAX_TOKENS="1234",
-        E2E_GLOBAL_EFFORT="high",
+        # 用 low：几家不设时自己就发 high（CodeBuddy 2.191.6），拿 high 验等于没验
+        E2E_GLOBAL_EFFORT="low",
         E2E_GLOBAL_HEADER="X-Mesa-Probe=E2E_PROBE_HDR",
     )
     # 写法按本机装的大版本分（OpenCode 2.x 写原生 providers）：测试态默认当查不到版本，这里按真 CLI 走
@@ -509,7 +510,7 @@ def global_phase(agent, gw, adir):
     if "max" in expect:
         out["全局配置：外部 CLI 带的是 Mesa 写的输出上限"] = any(_req_max_tokens(r) == 1234 for r in model_hit)
     if "effort" in expect:
-        out["全局配置：外部 CLI 带的是 Mesa 写的思考档"] = any(_req_effort(r) == "high" for r in model_hit)
+        out["全局配置：外部 CLI 带的是 Mesa 写的思考档"] = any(_req_effort(r) == "low" for r in model_hit)
     if "header" in expect:
         out["全局配置：外部 CLI 带的是 Mesa 写的自定义请求头"] = any(
             (r.get("headers") or {}).get("x-mesa-probe") == "mesa-global-ok" for r in model_hit

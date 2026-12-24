@@ -2590,10 +2590,10 @@ fn launch_plan_inner(
             .request_policy
             .reasoning_effort
             .as_deref()
-            .filter(|s| !s.trim().is_empty())
+            .and_then(crate::agent_specs::launch_reasoning_effort)
         {
             plan.args.push("--effort".into());
-            plan.args.push(effort.into());
+            plan.args.push(effort);
         }
     }
     // 请求策略注入：按能力表实证通道落地，extra_env 仍可最后覆盖

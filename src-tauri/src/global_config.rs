@@ -2078,6 +2078,7 @@ fn patch_codebuddy_settings(
     key: Option<&str>,
     model: Option<&str>,
     max_output_tokens: Option<u64>,
+    effort: Option<&str>,
 ) -> Result<String, String> {
     let mut v = parse_json_doc(existing)?;
     let env = ensure_obj(&mut v, &["env"])?;
@@ -2116,6 +2117,10 @@ fn patch_codebuddy_settings(
                 root.remove("model");
             }
         }
+    }
+    // 顶层 `reasoningEffort`（CLI 里 /effort 写的就是它；2.191.6 假网关实测原样落到请求）：没设不动，同 Claude effortLevel
+    if let Some(e) = effort.and_then(crate::agent_specs::launch_reasoning_effort) {
+        root.insert("reasoningEffort".into(), json!(e));
     }
     to_pretty(&v)
 }
@@ -2823,7 +2828,7 @@ fn drift_plans(profile: &Profile, plans: &[PlannedWrite]) -> Vec<PlannedWrite> {
     let keys: &[&str] = match profile.agent.as_str() {
         "codex" => &["model", "model_reasoning_effort"],
         "claude-code" => &["model", "effortLevel"],
-        "codebuddy" => &["model"],
+        "codebuddy" => &["model", "reasoningEffort"],
         _ => &[],
     };
     plans
@@ -3177,6 +3182,7 @@ fn plan_writes(
                 key,
                 model,
                 profile.request_policy.max_output_tokens,
+                profile.request_policy.reasoning_effort.as_deref(),
             )?;
             push("settings.json", path, content);
             let models_path = dir.join("models.json");

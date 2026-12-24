@@ -266,7 +266,7 @@ struct Native {
 
 fn native_of(agent: &str) -> Native {
     Native {
-        effort: matches!(agent, "claude-code" | "codex" | "grok"),
+        effort: matches!(agent, "claude-code" | "codebuddy" | "codex" | "grok"),
         max_tokens: matches!(agent, "claude-code" | "codebuddy" | "grok"),
         sampling: agent == "grok",
         models: agent == "opencode",
@@ -332,9 +332,7 @@ fn render_tree(agent: &str, f: &SnippetFields) -> Result<Vec<(String, N)>, Strin
             env.put(mt, max_tokens.map(|v| s(v.to_string())));
             root.put("env", Some(env.n()));
             root.put("model", default);
-            if agent == "claude-code" {
-                root.put("effortLevel", effort);
-            }
+            root.put(if agent == "claude-code" { "effortLevel" } else { "reasoningEffort" }, effort);
         }
         "qwen" => {
             let mut auth = Obj::default();
@@ -574,9 +572,8 @@ pub fn parse(agent: &str, account_type: &str, text: &str) -> Result<SnippetField
             key = as_text(take(&mut root, &["env", k]), k)?;
             f.max_output_tokens = as_u64(take(&mut root, &["env", mt]), mt)?;
             default = as_text(take(&mut root, &["model"]), "model")?;
-            if agent == "claude-code" {
-                f.reasoning_effort = as_text(take(&mut root, &["effortLevel"]), "effortLevel")?;
-            }
+            let ek = if agent == "claude-code" { "effortLevel" } else { "reasoningEffort" };
+            f.reasoning_effort = as_text(take(&mut root, &[ek]), ek)?;
         }
         "qwen" => {
             f.protocol = as_text(take(&mut root, &["security", "auth", "selectedType"]), "selectedType")?;

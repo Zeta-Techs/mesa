@@ -1125,6 +1125,7 @@ fn policy_channel_table_agrees_with_patch_functions() {
                 key,
                 p.models.first().map(String::as_str),
                 p.request_policy.max_output_tokens,
+                p.request_policy.reasoning_effort.as_deref(),
             ),
             other => panic!("新增了 agent {other}，请在跨层一致性测试里补一条写盘路径"),
         }
@@ -1606,6 +1607,7 @@ fn codebuddy_patch_writes_env_block_and_preserves_rest() {
         Some("sk-secret"),
         Some("deepseek-v3-2-volc"),
         Some(8192),
+        Some("low,high@high"),
     )
     .unwrap();
     let v: Value = serde_json::from_str(&out).unwrap();
@@ -1618,27 +1620,32 @@ fn codebuddy_patch_writes_env_block_and_preserves_rest() {
     assert_eq!(v["env"]["CODEBUDDY_CODE_MAX_OUTPUT_TOKENS"], "8192");
     assert_eq!(v["env"]["OTHER"], "1", "无关 env 必须保留");
     assert_eq!(v["theme"], "dark", "无关字段必须保留");
+    assert_eq!(v["reasoningEffort"], "high", "多档只写开场那一档");
+    // 这次没设思考档：用户在 CLI 里 /effort 选的留着
+    let own = r#"{"reasoningEffort":"max"}"#;
+    let v: Value = serde_json::from_str(&patch_codebuddy_settings(Some(own), None, Some("sk"), None, None, None).unwrap()).unwrap();
+    assert_eq!(v["reasoningEffort"], "max");
     // 缺省（文件不存在）：只创建 env 块
-    let out = patch_codebuddy_settings(None, None, Some("sk-secret"), None, None).unwrap();
+    let out = patch_codebuddy_settings(None, None, Some("sk-secret"), None, None, None).unwrap();
     let v: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(v["env"]["CODEBUDDY_API_KEY"], "sk-secret");
     assert!(v["env"].get("CODEBUDDY_BASE_URL").is_none());
     // 上一条连接的地址 / 模型 / 输出上限这次没有就撤，不跟着新密钥一起生效
     let prev = r#"{"env":{"CODEBUDDY_BASE_URL":"https://old","CODEBUDDY_MODEL":"old-m","CODEBUDDY_CODE_MAX_OUTPUT_TOKENS":"1"}}"#;
-    let v: Value = serde_json::from_str(&patch_codebuddy_settings(Some(prev), None, Some("sk"), None, None).unwrap()).unwrap();
+    let v: Value = serde_json::from_str(&patch_codebuddy_settings(Some(prev), None, Some("sk"), None, None, None).unwrap()).unwrap();
     for k in ["CODEBUDDY_BASE_URL", "CODEBUDDY_MODEL", "CODEBUDDY_CODE_MAX_OUTPUT_TOKENS"] {
         assert!(v["env"].get(k).is_none(), "{k}");
     }
     // 顶层 model 压过 env：写成这次的模型；没有模型时撤上一家的非官方模型名
     let prev = r#"{"model":"gpt-6-astra","env":{}}"#;
-    let v: Value = serde_json::from_str(&patch_codebuddy_settings(Some(prev), None, Some("sk"), Some("glm-5.3"), None).unwrap()).unwrap();
+    let v: Value = serde_json::from_str(&patch_codebuddy_settings(Some(prev), None, Some("sk"), Some("glm-5.3"), None, None).unwrap()).unwrap();
     assert_eq!(v["model"], "glm-5.3");
     // 没列模型：上一家中转的模型名撤掉，官方也认的留着（同 official_model_kept）
     let relay = r#"{"model":"deepseek-v4-flash","env":{}}"#;
-    let v: Value = serde_json::from_str(&patch_codebuddy_settings(Some(relay), None, Some("sk"), None, None).unwrap()).unwrap();
+    let v: Value = serde_json::from_str(&patch_codebuddy_settings(Some(relay), None, Some("sk"), None, None, None).unwrap()).unwrap();
     assert!(v.get("model").is_none());
     let kept = official_model_kept("codebuddy", "gpt-6-astra");
-    let v: Value = serde_json::from_str(&patch_codebuddy_settings(Some(prev), None, Some("sk"), None, None).unwrap()).unwrap();
+    let v: Value = serde_json::from_str(&patch_codebuddy_settings(Some(prev), None, Some("sk"), None, None, None).unwrap()).unwrap();
     assert_eq!(v.get("model").is_some(), kept);
 }
 

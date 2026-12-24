@@ -76,7 +76,7 @@ export const SWITCH_PERSISTS: Record<string, { model?: boolean; effort?: boolean
   // 且自定义模型（mesa/<id>）的 /effort 不可调，Mesa 内部统一走重开接回（不改全局配置、内置与自定义模型都可换档）
   agy: { model: true, effort: true },
   // CodeBuddy 2.189.0 源码实测：TUI /effort 会调 settingsManager.set("reasoningEffort", ..., USER) 写全局配置，
-  // 而启动参数 --effort 仅对本会话生效（ACP 原生模式优先原地热切，不支持时回落重开接回）
+  // 而启动参数 --effort 仅对本会话生效，接中转也认（2.191.6 实测；ACP 原生模式优先原地热切，不支持时回落重开接回）
   codebuddy: { effort: true },
   // Cursor CLI：思考档经 --model 变体 slug（如 claude-opus-5-5-high）或 [effort=...] 指定，中途换档重开接回
   cursor: { effort: true },

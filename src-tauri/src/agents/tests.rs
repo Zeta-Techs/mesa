@@ -4696,7 +4696,7 @@ fn runtime_overrides_apply_home_dir_and_extra_args_and_fail_loud_on_missing_bina
 }
 
 #[test]
-fn codebuddy_official_injects_effort_flag_only_for_official_account() {
+fn codebuddy_injects_effort_flag_for_official_and_gateway() {
     let mut official = profile("codebuddy", None);
     official.account_type = crate::profiles::AccountType::Official;
     official.models = vec!["glm-5.3".into()];
@@ -4708,10 +4708,11 @@ fn codebuddy_official_injects_effort_flag_only_for_official_account() {
 
     let mut api = profile("codebuddy", Some("https://relay.example.com"));
     api.models = vec!["glm-5.3".into()];
-    api.request_policy.reasoning_effort = Some("xhigh".into());
+    api.request_policy.reasoning_effort = Some("low,xhigh@xhigh".into());
     crate::combo::apply_to_profile(&mut api, Some("glm-5.3"));
     let api_plan = launch_plan(&api, Some("sk-test".into()), Some("glm-5.3")).unwrap();
-    assert!(!api_plan.args.iter().any(|a| a == "--effort"), "第三方中转不注入 --effort");
+    let at = api_plan.args.iter().position(|a| a == "--effort").expect("接中转也传 --effort");
+    assert_eq!(api_plan.args.get(at + 1).map(String::as_str), Some("xhigh"), "多档只传开场那一档");
 }
 
 #[test]

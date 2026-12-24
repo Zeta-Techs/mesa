@@ -150,7 +150,7 @@
 | 全局配置 | `~/.codebuddy/settings.json`（env 块，同 Claude 形态）+ `~/.codebuddy/models.json`（官方 docs/cli/models：`models` 数组按 id 覆盖内置、新 id 追加，`availableModels` 只过滤下拉，项目级整份覆盖用户级，1 秒热加载；`url` 要完整到 `/chat/completions`，`apiKey` 支持 `${VAR}`，但**只从进程环境取值，取 settings.json env 的值靠时序、不可靠**（2026-10-31 bundle + 实测）：settings.json 的 `env` 由每轮 Agent 运行前的拦截器（`AgentRunInterceptorPriority.Env`）灌进 `process.env`，models.json 在加载产品配置时就经 `EnvUtils.resolveEnvVariables` 展开，先后不定——Windows 本机全局装的 2.176.0 七次六次原样发出 `${CODEBUDDY_API_KEY}`，临时目录里新装的 2.176–2.179 碰巧都过；10-30 macOS 记的「家目录在系统临时目录下不展开」是同一竞争。只写 settings.json 不写 models.json 时一切正常。**条目自带的 `url` / `apiKey` 压过 `CODEBUDDY_BASE_URL` / `CODEBUDDY_API_KEY` 与 `--settings`**（2.179.0 假网关实测，2026-11-01）：Mesa 启动的模型与条目同名时请求打到条目的地址、用条目的密钥；不写这两项的条目照样生效（名字、能力），请求按环境变量走。所以 Mesa 写的条目不带 `url` / `apiKey`，认 `vendor: "Mesa"`。lite / reasoning 场景槽位没配置时，自定义端点下回落主模型（交互模式五个请求都带所选模型，同日实测），`CODEBUDDY_CODE_SUBAGENT_MODEL` 不注入（子 Agent 本就跟随会话模型，注了反把会话里 `/model` 的切换钉死） |
 | 会话存储 | `~/.codebuddy/projects/<slug>/<uuid>.jsonl`，slug = CLI 源码 `compressWorkspacePathName`（2026-10-21 2.170.0 实测）：`/ \ :`→`-`、去首尾 `-`、连续 `-` 并成一个（Windows 的 `C:\Users` 是 `C-Users`，**不是 Claude 的 `C--Users`**），超 255 字节改成「截 180 字节 + `-` + djb2 base36」；有损不解码，项目归属读行内 `cwd`，兜底目录名。根目录随 `CODEBUDDY_CONFIG_DIR` 搬家，Mesa 扫描 / 删除 / 导入都认（2026-11-01，`sessions::SessionRoots`） |
 | 会话格式 | 工具（2.172.1 金丝雀实测）：`{"type":"function_call","callId","name","arguments":"<JSON 串>"}` / `{"type":"function_call_result","callId","status","output":{"type":"text","text"}}`，ptc 模式 name 是 `REPL`、参数里是一段调用别的工具的 JS；`{"type":"message","role":"user","content":[{"type":"input_text","text":...}],"sessionId":...,"cwd":...,"timestamp":<毫秒 epoch>}`；assistant 块为 `output_text`；`file-history-snapshot` 等事件行跳过。**与 Claude schema 不同构，独立解析器**；usage/工具调用字段未实证（防御式跳过） |
-| 关键启动参数 | 交互初始 prompt = 位置参数（`codebuddy "<prompt>"`）；`-p` 无头；`-r|--resume [sessionId]` 按 ID 恢复（`-c` 续最近）；`--session-id <uuid>` 固定会话文件名；官方账号支持 `--effort <minimal\|low\|medium\|high\|xhigh\|max>`（2.189.0 源码实测：会话级覆写、不写全局配置，且 CLI 按模型 `supportedEfforts` 自动钳制；TUI `/effort` 会调 `settingsManager.set("reasoningEffort", ..., USER)` 写回全局，故 Mesa 中途切换优先走 ACP 热切、否则重开接回；第三方中转端点仍门控不注） |
+| 关键启动参数 | 交互初始 prompt = 位置参数（`codebuddy "<prompt>"`）；`-p` 无头；`-r|--resume [sessionId]` 按 ID 恢复（`-c` 续最近）；`--session-id <uuid>` 固定会话文件名；`--effort <minimal\|low\|medium\|high\|xhigh\|max>`（2.189.0 源码实测：会话级覆写、不写全局配置，且 CLI 按模型 `supportedEfforts` 自动钳制；TUI `/effort` 会调 `settingsManager.set("reasoningEffort", ..., USER)` 写回全局，故 Mesa 中途切换优先走 ACP 热切、否则重开接回）。**接中转也生效**（2.191.6 假网关实测，2026-12-24）：原样落到 `/chat/completions` 的 `reasoning_effort`，不带时是 `high`；`models.json` 里声明不声明 `supportedEfforts` 都一样，只有 `minimal` 会变成 `low`；settings.json 顶层 `reasoningEffort` 同样生效，启动参数压过它；`models.json` 的 `reasoning.defaultEffort` 不改变默认 |
 | 官方账号 | TUI 内 `/login`（浏览器 OAuth，分国际/中国站）；凭证 `~/.codebuddy/.credentials.json`。**env 优先压账号**（实测 401 提示），官方账号拉起必须 `env_remove CODEBUDDY_API_KEY`（连同 `CODEBUDDY_AUTH_TOKEN`） |
 | 技能 | `~/.codebuddy/skills/<name>/SKILL.md`（frontmatter 与库格式兼容） |
 | 安装 / 更新 | npm `@tencent-ai/codebuddy-code`；自更新 `codebuddy update`（非交互，可走行输入渠道） |
@@ -364,7 +364,7 @@
      `ANTHROPIC_CUSTOM_HEADERS`（`Name: value` 逐行）。
    - **codebuddy**（claude-code fork，env 前缀独立，无 EXTRA_BODY/EFFORT 入口）：
      `CODEBUDDY_CODE_MAX_OUTPUT_TOKENS`、`CODEBUDDY_CUSTOM_HEADERS` 实证 → inject；
-     temperature/top_p → unsupported；effort → unknown。
+     temperature/top_p → unsupported；effort → inject（`--effort`，2026-12-24 起接中转也开）。
    - **codex**：temperature/top_p 仅存在于 wire schema（ModelPreferences），config 无键；
      二进制里的 `max_output_tokens` 全部是 exec pragma（工具输出截断）非模型请求 → unsupported；
      `model_reasoning_effort`（config 键）与 provider `http_headers`/`env_http_headers` 实证 → inject。
@@ -410,7 +410,7 @@
      （`apiBackend`/`contextWindow`，`parse_remote_model_value` 实证解析）仍是首选渠道；
      目录缺 contextWindow 时 grok 按 256_000 计。
    - **cursor**：本机未安装（2026-08-28），无法 strings 实证——保持全 unknown，装机后补。
-   - 汇总：claude-code 全五项 inject、codebuddy max output+headers inject、codex effort+headers inject、
+   - 汇总：claude-code 全五项 inject、codebuddy max output+headers+effort inject、codex effort+headers inject、
      gemini 前三项 unsupported、qwen 温度/topP persist + max output inject + effort tui、
      opencode 全五项 inject、kimi effort inject（协议门控）、grok 全五项 inject（overlay [models] 全局默认）。
 

@@ -510,6 +510,9 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
         }
     } else if raw_gw_levels.is_empty() && profile.agent == "kimi" {
         crate::agents::kimi_model_effort_levels(profile, model).unwrap_or_default()
+    } else if raw_gw_levels.is_empty() && profile.agent == "codebuddy" {
+        // minimal 不列：没给模型声明档位时 CLI 会把它当 low 发（2.191.6 假网关实测）
+        ["low", "medium", "high", "xhigh", "max"].into_iter().map(str::to_string).collect()
     } else if raw_gw_levels.is_empty() && profile.agent == "opencode" {
         crate::agent_specs::effort_options("opencode")
             .into_iter()
@@ -540,16 +543,9 @@ pub fn surface_for_profile(profile: &Profile, model: Option<&str>) -> ComboSurfa
                 != Some(false))
     {
         // CodeBuddy 2.189.0 源码与 --help 实测：官方账号走自家模型目录，--effort 与 --acp 均支持会话级调节，
-        // CLI 自动钳制到当前模型的 supportedEfforts；第三方中转端点仍按 channel_effort=unsupported 门控。
-        surface.channel_effort = "inject";
+        // CLI 自动钳制到当前模型的 supportedEfforts
         surface.thinking = true;
         surface.inject_effort_allowed = surface.probe_effort != "failed";
-        if surface.effort_levels.is_empty() {
-            surface.effort_levels = ["low", "medium", "high", "xhigh", "max"]
-                .into_iter()
-                .map(str::to_string)
-                .collect();
-        }
     } else if is_official && model.is_empty() {
         if matches!(
             profile.agent.as_str(),
@@ -852,9 +848,10 @@ mod tests {
 
     #[test]
     fn apply_to_profile_drops_stored_effort_when_channel_missing() {
-        // codebuddy API 的 effort 通道为 unsupported（当前无入口）：不管模型是否思考都剥——
+        // kimi 走 anthropic 协议时没有 effort 通道：不管模型是否思考都剥——
         // 通道判据与模型声明判据是两条独立的 or 分支；gemini 为 persist，保留供「设为全局」写入
-        let mut p = profile_with("codebuddy", &["claude-opus-4"], Some("high"));
+        let mut p = profile_with("kimi", &["claude-opus-4"], Some("high"));
+        p.protocol = Some("anthropic".into());
         apply_to_profile(&mut p, None);
         assert_eq!(p.request_policy.reasoning_effort, None);
 
@@ -1217,7 +1214,7 @@ mod tests {
     }
 
     #[test]
-    fn codebuddy_official_allows_effort_while_api_stays_blocked() {
+    fn codebuddy_effort_open_for_official_and_gateway() {
         use crate::profiles::AccountType;
         let mut official = profile_with("codebuddy", &["glm-5.3"], Some("high"));
         official.account_type = AccountType::Official;
@@ -1233,13 +1230,18 @@ mod tests {
         apply_to_profile(&mut official_kept, Some("glm-5.3"));
         assert_eq!(official_kept.request_policy.reasoning_effort.as_deref(), Some("high"));
 
-        // 第三方中转连接仍按 unsupported 门控并剥离 effort
+        // 接中转同样能调；确知不思考的模型照旧关掉并剥离
         let mut api = profile_with("codebuddy", &["glm-5.3"], Some("high"));
         api.account_type = AccountType::Api;
         let s_api = surface_for_profile(&api, Some("glm-5.3"));
-        assert!(!s_api.inject_effort_allowed);
-        assert_eq!(s_api.effort_unavailable_reason, Some("cli_unsupported"));
+        assert!(s_api.inject_effort_allowed);
+        assert_eq!(s_api.effort_levels, vec!["low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(s_api.launch_effort.as_deref(), Some("high"));
         apply_to_profile(&mut api, Some("glm-5.3"));
+        assert_eq!(api.request_policy.reasoning_effort.as_deref(), Some("high"));
+        let s_none = surface_for_profile(&api, Some("claude-3-5-sonnet"));
+        assert_eq!(s_none.effort_unavailable_reason, Some("not_thinking"));
+        apply_to_profile(&mut api, Some("claude-3-5-sonnet"));
         assert_eq!(api.request_policy.reasoning_effort, None);
     }
 

@@ -1386,10 +1386,9 @@ pub(crate) fn request_policy_support(agent: &str) -> RequestPolicySupportDto {
         "claude-code" => row("inject", "inject", "inject", "inject", "inject"),
         // codebuddy 是 claude-code fork 但 env 前缀独立：
         // CODEBUDDY_CODE_MAX_OUTPUT_TOKENS / CODEBUDDY_CUSTOM_HEADERS 实证；temperature/top_p 无入口。
-        // effort：2026-10-17 假网关实测，自定义端点（CODEBUDDY_BASE_URL，走 /chat/completions）下
-        // `--effort high` 在线上不出现任何思考 / 档位字段——对网关连接等于没有通道，标 unsupported，
-        // 别让开聊前摆出点了没用的档（官方账号走 CodeBuddy 自家模型，不经求交器）
-        "codebuddy" => row("unsupported", "unsupported", "inject", "unsupported", "inject"),
+        // effort：`--effort` 启动参数（只管本会话）；2.191.6 假网关实测，自定义端点下原样落到请求的
+        // `reasoning_effort`，不带时是 high（2026-10-17 测的旧版还不发这个字段，当时标的 unsupported）
+        "codebuddy" => row("unsupported", "unsupported", "inject", "inject", "inject"),
         // gemini：启动注入无 temperature/topP/maxOutputTokens/reasoning_effort 通道
         //（0.72.1 假网关实测：GEMINI_CLI_SYSTEM_SETTINGS_PATH 与 SYSTEM_DEFAULTS_PATH 均强制校验
         //  父目录属主为 root uid=0，非 root 桌面端无法用系统覆盖层注入）；
@@ -2385,8 +2384,8 @@ mod tests {
             .unwrap();
         assert_eq!(codebuddy_dto.request_policy.temperature, "unsupported");
         assert_eq!(codebuddy_dto.request_policy.custom_headers, "inject");
-        // 自定义端点下 --effort 不上线（2026-10-17 假网关实测）
-        assert_eq!(codebuddy_dto.request_policy.reasoning_effort, "unsupported");
+        // 自定义端点下 --effort 落到请求的 reasoning_effort（2.191.6 假网关实测，2026-12-24）
+        assert_eq!(codebuddy_dto.request_policy.reasoning_effort, "inject");
         assert_eq!(codebuddy_dto.request_policy.max_output_tokens, "inject");
         assert_eq!(codebuddy_dto.request_policy.top_p, "unsupported");
         let gemini_dto = agent_capabilities_sync()
