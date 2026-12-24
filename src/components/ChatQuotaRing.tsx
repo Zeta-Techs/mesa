@@ -20,6 +20,7 @@ import {
 } from "../wallet-budget";
 import WalletBudgetInlineEditor from "./WalletBudgetInlineEditor";
 import type { ComposerMeterPreview } from "../composer-aura";
+import { useMeterHoverRelease } from "./ComposerAura";
 import {
   planCapsuleLabel,
   planLevelLabel,
@@ -350,6 +351,11 @@ export default function ChatQuotaRing({
     }, 180);
   }, [meterMode, closePanel]);
 
+  useMeterHoverRelease(meterMode && hovered, btnRef, () => {
+    // 已经移开过就不再收，免得把刚滑到的相邻圆环读数一起收掉
+    if (hoveredRef.current) handleLeave();
+  });
+
   const handlePanelEnter = useCallback(() => {
     if (meterMode) return;
     if (closeTimerRef.current !== null) {
@@ -538,7 +544,8 @@ export default function ChatQuotaRing({
 
   // 悬停期间若后台刚刷新回新额度，同步推给输入框上方刻度尺
   useEffect(() => {
-    if (!meterMode || !hovered || panel || !meterPreview) return;
+    // hovered 是渲染时的旧值：快速划过时鼠标可能已移开，再推一次会撤掉收起定时器、读数就一直挂着
+    if (!meterMode || !hovered || !hoveredRef.current || panel || !meterPreview) return;
     onMeterPreviewRef.current?.(meterPreview);
   }, [meterMode, hovered, panel, meterPreview]);
 

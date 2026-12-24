@@ -1375,58 +1375,63 @@ test("完全访问细线：聊天层给定亮不亮时以它为准，切换对�
   }
 });
 
+/** 预付钱包账号 + 一条余额：聊天底栏的钱包圆环按它显示 */
+function seedWallet(ui: { useAppStore: { setState: (s: unknown) => void } }) {
+  ui.useAppStore.setState({
+    profiles: [
+      {
+        id: "p-wallet",
+        name: "Zeta",
+        agent: "codex",
+        accountType: "gateway",
+        gatewayId: "gw-zeta",
+        hasKey: true,
+        noAuth: false,
+        models: [],
+        defaultModel: null,
+        env: {},
+      },
+    ],
+    gateways: [
+      {
+        id: "gw-zeta",
+        name: "Zeta",
+        slots: { openai: "https://ent.zetatechs.com/v1" },
+      },
+    ],
+    walletBalanceRows: [
+      {
+        gatewayId: "gw-zeta",
+        gatewayName: "Zeta",
+        origin: "https://ent.zetatechs.com",
+        account: "u1",
+        kind: "newapi",
+        ok: true,
+        error: null,
+        source: "wallet",
+        unlimited: false,
+        currency: "USD",
+        remaining: 9.2,
+        used: 40.8,
+        total: 50,
+        expiresAt: null,
+        hasWalletToken: true,
+        tokenRemaining: null,
+        tokenUsed: null,
+        tokenTotal: null,
+        tokenUnlimited: true,
+        tokenName: null,
+        queriedAt: Date.now(),
+        fromCache: false,
+      },
+    ],
+  });
+}
+
 test("输入框上方光学刻度仪表与 1.8s 沿框完全访问扫光：空态与打字保持素净、悬停上下文/钱包圆环点亮刻度、点击才弹详情", async () => {
   const ui = await mount();
   try {
-    ui.useAppStore.setState({
-      profiles: [
-        {
-          id: "p-wallet",
-          name: "Zeta",
-          agent: "codex",
-          accountType: "gateway",
-          gatewayId: "gw-zeta",
-          hasKey: true,
-          noAuth: false,
-          models: [],
-          defaultModel: null,
-          env: {},
-        },
-      ],
-      gateways: [
-        {
-          id: "gw-zeta",
-          name: "Zeta",
-          slots: { openai: "https://ent.zetatechs.com/v1" },
-        },
-      ],
-      walletBalanceRows: [
-        {
-          gatewayId: "gw-zeta",
-          gatewayName: "Zeta",
-          origin: "https://ent.zetatechs.com",
-          account: "u1",
-          kind: "newapi",
-          ok: true,
-          error: null,
-          source: "wallet",
-          unlimited: false,
-          currency: "USD",
-          remaining: 9.2,
-          used: 40.8,
-          total: 50,
-          expiresAt: null,
-          hasWalletToken: true,
-          tokenRemaining: null,
-          tokenUsed: null,
-          tokenTotal: null,
-          tokenUnlimited: true,
-          tokenName: null,
-          queriedAt: Date.now(),
-          fromCache: false,
-        },
-      ],
-    });
+    seedWallet(ui);
 
     function Harness({ tone = "full", toneFlash = true }: { tone?: "full" | "discuss" | null; toneFlash?: boolean }) {
       const { preview, showPreview, clearPreview } = ui.useComposerMeterPreview();
@@ -1533,6 +1538,88 @@ test("输入框上方光学刻度仪表与 1.8s 沿框完全访问扫光：空�
     });
     assert.equal(dock.hasAttribute("data-inspecting"), false, "移开圆环后收起上方刻度读数");
     assert.equal(dock.querySelector("[data-aura-ruler='1']")?.getAttribute("data-lit-count"), "0");
+  } finally {
+    await ui.close();
+  }
+});
+
+test("刻度尺不残留：圆环的 mouseleave 丢了，指针落到圆环外、点输入框或窗口失焦都会收起；快速划过也不会卡住", async () => {
+  const ui = await mount();
+  try {
+    seedWallet(ui);
+    function Harness() {
+      const { preview, showPreview, clearPreview } = ui.useComposerMeterPreview();
+      return ui.h(ui.Composer, {
+        onSend: async () => null,
+        meterPreview: preview,
+        footer: ui.h(
+          "div",
+          null,
+          ui.h(ui.ContextRing, {
+            showPercent: true,
+            ratio: 0.64,
+            used: 128000,
+            window: 200000,
+            agentId: "claude-code",
+            onMeterPreview: showPreview,
+            onMeterClear: clearPreview,
+          }),
+          ui.h(ui.ChatQuotaRing, { profileId: "p-wallet", onMeterPreview: showPreview, onMeterClear: clearPreview }),
+        ),
+      });
+    }
+    await ui.render(ui.h(Harness));
+    const dock = ui.el.querySelector("[data-composer-aura-dock='1']")!;
+    const input = ui.el.querySelector("textarea")!;
+    const shown = () => dock.hasAttribute("data-inspecting");
+    const settle = () => new Promise((r) => setTimeout(r, 200));
+    const fire = (target: EventTarget, type: string, init: MouseEventInit = {}) =>
+      target.dispatchEvent(new window.MouseEvent(type, { bubbles: true, ...init }));
+
+    for (const label of ["上下文已用 64%", "钱包余额"]) {
+      const ring = ui.el.querySelector<HTMLButtonElement>(`button[aria-label*="${label}"]`)!;
+      const hover = () => ui.act(async () => void fire(ring, "mouseover"));
+
+      // 指针还在圆环里动：读数一直在
+      await hover();
+      await ui.act(async () => {
+        fire(ring.querySelector("svg")!, "pointermove");
+        await settle();
+      });
+      assert.equal(shown(), true, `${label}：指针在圆环内移动不收起`);
+
+      // 以下都不派发 mouseout，模拟移开事件丢失
+      for (const [how, leave] of [
+        ["指针移到输入框", () => fire(input, "pointermove")],
+        ["点输入框", () => fire(input, "pointerdown")],
+        ["窗口失焦", () => window.dispatchEvent(new window.Event("blur"))],
+      ] as const) {
+        await hover();
+        assert.equal(shown(), true, `${label}：悬停点亮`);
+        await ui.act(async () => {
+          leave();
+          await settle();
+        });
+        assert.equal(shown(), false, `${label}：${how}后收起`);
+      }
+
+      // 快速划过：刻度尺刚画出来、悬停同步 effect 还没跑，鼠标就已移开
+      (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = false;
+      let left = false;
+      const observer = new window.MutationObserver(() => {
+        if (left || !shown()) return;
+        left = true;
+        fire(ring, "mouseout");
+      });
+      observer.observe(dock, { attributes: true, attributeFilter: ["data-inspecting"] });
+      fire(ring, "mouseover");
+      await settle();
+      await settle();
+      observer.disconnect();
+      (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+      assert.equal(left, true, `${label}：确实在刚点亮时移开`);
+      assert.equal(shown(), false, `${label}：快速划过后不残留`);
+    }
   } finally {
     await ui.close();
   }

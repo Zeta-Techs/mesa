@@ -4,6 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { Bot, Minimize2 } from "lucide-react";
 import type { ContextSnapshot } from "../composer-assist";
 import type { ComposerMeterPreview } from "../composer-aura";
+import { useMeterHoverRelease } from "./ComposerAura";
 import {
   contextView,
   fmtRatio,
@@ -327,6 +328,11 @@ export default function ContextRing({
     }, 180);
   }
 
+  useMeterHoverRelease(meterMode && hovered, ringRef, () => {
+    // 已经移开过就不再收，免得把刚滑到的相邻圆环读数一起收掉
+    if (hoveredRef.current) handleLeave();
+  });
+
   function handlePanelEnter() {
     if (meterMode) return;
     if (closeTimerRef.current !== null) {
@@ -448,7 +454,8 @@ export default function ContextRing({
   meterPreviewRef.current = meterPreview;
 
   useEffect(() => {
-    if (!meterMode || !hovered || panel) return;
+    // hovered 是渲染时的旧值：快速划过时鼠标可能已移开，再推一次会撤掉收起定时器、读数就一直挂着
+    if (!meterMode || !hovered || !hoveredRef.current || panel) return;
     onMeterPreviewRef.current?.(meterPreview);
   }, [meterMode, hovered, panel, meterPreview]);
 

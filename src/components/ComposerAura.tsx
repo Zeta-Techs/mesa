@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type { CSSProperties, ReactNode, RefObject } from "react";
 import {
   VERNIER_INDICES,
   isVernierMajorTick,
@@ -52,6 +52,35 @@ export function useComposerMeterPreview() {
   );
 
   return { preview, showPreview, clearPreview };
+}
+
+/**
+ * 悬停期间的收起兜底：圆环的 mouseleave 会丢（切走窗口、悬停时圆环重绘或消失），只靠它刻度尺会一直挂着。
+ * 指针在圆环外移动或按下、窗口失焦，都按「已移开」处理。
+ */
+export function useMeterHoverRelease(
+  active: boolean,
+  ringRef: RefObject<HTMLElement | null>,
+  onRelease: () => void,
+) {
+  const onReleaseRef = useRef(onRelease);
+  onReleaseRef.current = onRelease;
+
+  useEffect(() => {
+    if (!active) return;
+    const release = () => onReleaseRef.current();
+    const onPointer = (e: Event) => {
+      if (!ringRef.current?.contains(e.target as Node)) release();
+    };
+    document.addEventListener("pointermove", onPointer, true);
+    document.addEventListener("pointerdown", onPointer, true);
+    window.addEventListener("blur", release);
+    return () => {
+      document.removeEventListener("pointermove", onPointer, true);
+      document.removeEventListener("pointerdown", onPointer, true);
+      window.removeEventListener("blur", release);
+    };
+  }, [active, ringRef]);
 }
 
 /**
