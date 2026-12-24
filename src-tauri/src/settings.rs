@@ -122,6 +122,8 @@ const KNOWN_CHAT_ACCENTS: [&str; 5] = ["off", "warm", "amber", "teal", "violet"]
 const KNOWN_CHAT_SCROLLBARS: [&str; 2] = ["auto", "always"];
 /// 与 src/chat-style.ts CHAT_WIDTHS 同表
 const KNOWN_CHAT_WIDTHS: [&str; 4] = ["auto", "narrow", "medium", "wide"];
+/// 与 src/notify.ts TURN_DONE_NOTIFY 同表
+const KNOWN_TURN_DONE_NOTIFY: [&str; 3] = ["off", "unfocused", "always"];
 /// 与 src/send-key.ts SEND_KEYS 同表
 const KNOWN_SEND_KEYS: [&str; 2] = ["enter", "mod-enter"];
 /// 听写词典原文的长度上限（字符），与 src/dictation-dictionary.ts DICTATION_TERMS_MAX_CHARS 同值
@@ -335,6 +337,8 @@ pub struct AppSettingsDto {
     pub chat_scrollbar: Option<String>,
     /// 对话正文宽度（KNOWN_CHAT_WIDTHS）：auto = 按字数并随宽屏舒展（缺省），其余固定
     pub chat_width: Option<String>,
+    /// 一轮做完时要不要发系统通知（KNOWN_TURN_DONE_NOTIFY），缺省 off
+    pub turn_done_notify: Option<String>,
     /// 聊天输入框的发送键（KNOWN_SEND_KEYS），缺省 enter
     pub chat_send_key: Option<String>,
     /// 听写词典原文：每行一个词，`词 = 听错的写法、…`；识别后由前端改写
@@ -1117,6 +1121,7 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         chat_accent: Some(known_or(s.chat_accent, &KNOWN_CHAT_ACCENTS, "off")),
         chat_scrollbar: Some(known_or(s.chat_scrollbar, &KNOWN_CHAT_SCROLLBARS, "auto")),
         chat_width: Some(known_or(s.chat_width, &KNOWN_CHAT_WIDTHS, "auto")),
+        turn_done_notify: Some(known_or(s.turn_done_notify, &KNOWN_TURN_DONE_NOTIFY, "off")),
         chat_send_key: Some(known_or(s.chat_send_key, &KNOWN_SEND_KEYS, "enter")),
         dictation_terms: Some(
             s.dictation_terms
@@ -1371,6 +1376,9 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     }
     if patch.chat_width.is_some() {
         cur.chat_width = patch.chat_width;
+    }
+    if patch.turn_done_notify.is_some() {
+        cur.turn_done_notify = patch.turn_done_notify;
     }
     if patch.chat_send_key.is_some() {
         cur.chat_send_key = patch.chat_send_key;
@@ -2341,6 +2349,25 @@ mod tests {
         );
         assert_eq!(cur.theme_dark, None);
         assert_eq!(cur.high_contrast, Some(true));
+    }
+
+    #[test]
+    fn turn_done_notify_defaults_off_and_validates() {
+        let full = with_defaults(AppSettingsDto::default());
+        assert_eq!(full.turn_done_notify.as_deref(), Some("off"));
+
+        let mut cur = AppSettingsDto::default();
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                turn_done_notify: Some("always".into()),
+                ..Default::default()
+            },
+        );
+        let full = with_defaults(cur);
+        assert_eq!(full.turn_done_notify.as_deref(), Some("always"));
+        let unknown = AppSettingsDto { turn_done_notify: Some("loud".into()), ..Default::default() };
+        assert_eq!(with_defaults(unknown).turn_done_notify.as_deref(), Some("off"));
     }
 
     #[test]

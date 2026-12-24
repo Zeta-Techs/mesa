@@ -520,14 +520,16 @@ const SHELL_ENTER = IS_WINDOWS ? "\r" : "\n";
  *  攒着不发的部分要低于后端恢复读取的下限，否则停读后永远等不到恢复 */
 const OUTPUT_ACK_CHUNK = 5000;
 
-/** 待确认的系统通知（权限申请与提示音在 system-notification.ts）：
- *  带「去处理」动作按钮（ccode.attention，App.tsx 注册）；extra 携带 tabId/cwd，
- *  onAction 路由：聚焦对应标签（只有待确认一种通知）。 */
+/** 对话的系统通知：等你确认 / 一轮做完（权限申请与提示音在 system-notification.ts）。
+ *  等你确认带「去处理」动作按钮（ccode.attention，App.tsx 注册）；extra 携带 tabId/cwd，
+ *  onAction 路由：聚焦对应标签。 */
 export function fireAttentionNotification(
   title: string,
   body: string,
-  extra: { tabId: string; cwd: string },
+  extra: { tabId: string; cwd: string; kind: "confirm" | "done" },
 ) {
+  // 小桌不报普通对话的一轮做完，照常由系统通知报
+  if (extra.kind === "done") return sendSystemNotification({ title, body, extra });
   // 桌宠开着且会说话：等你确认由小桌报，不再另弹系统通知（2026-11-09 桌宠第二期）
   if (petSpeaksInstead(useAppStore.getState().settings, readPetDnd(), Date.now())) return Promise.resolve();
   return sendSystemNotification({ title, body, actionTypeId: "ccode.attention", extra });
@@ -5015,7 +5017,7 @@ export const TerminalView = memo(function TerminalView({
     void fireAttentionNotification(
       title,
       `${agentLabel(agentIdRef.current)} · 终端`,
-      { tabId, cwd: cwdRef.current },
+      { tabId, cwd: cwdRef.current, kind: "confirm" },
     );
   }
 

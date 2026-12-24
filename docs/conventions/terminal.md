@@ -898,7 +898,7 @@
   后端不指定声音就是静音、名字认不得也静音（Windows toast 库直接写 `<audio silent>`），声音名按平台在
   `notification-sound.ts`（Mac 取系统音里实测最响的 Hero / Windows Default / Linux XDG 名），
   src/ 里别处不得直接调 sendNotification（tests/notification-sound.test.ts 锁定）；不另设声音开关，
-  「系统通知」一个开关管横幅和声音。序列断帧走与贴图/OSC 52 同一条 pending 管线（半截判定锚定帧尾——帧尾**完整**的短序列
+  「系统通知」一个开关管横幅和声音。**一轮做完**每回合都发生，默认不发；用户选了「离开窗口时 / 始终」才发，且不压掉紧接着的「等你确认」（2026-12-24）。序列断帧走与贴图/OSC 52 同一条 pending 管线（半截判定锚定帧尾——帧尾**完整**的短序列
   不得扣住，kimi 的 8 字符进度帧曾因此卡死终点）。**后台标签**：正文进 backlog，但含 OSC 9/777/BEL
   的帧由 Rust `gated_emit` 带外照发 `pty-signal-<id>`，前端只喂通知/进度解析不写画面——通知与进度
   徽章的主场景就是后台标签，等切回补发就废了；补发重复由限频/幂等消化。

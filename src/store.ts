@@ -24,6 +24,7 @@ import type { MotionPref } from "./motion-pref";
 import type { ChatWidth } from "./chat-style";
 import type { ChatProcessLevel } from "./chat-process";
 import type { SendKey } from "./send-key";
+import type { TurnDoneNotify } from "./notify";
 import {
   cycleBrandState,
   enterChromeHidden,
@@ -136,6 +137,8 @@ export interface AppSettings {
   brewMirror: boolean;
   /** 长任务 OS 通知：注意力跃迁且窗口未聚焦时发系统通知（默认开） */
   notificationsEnabled: boolean;
+  /** 一轮做完时要不要发系统通知（notify.ts），缺省 off */
+  turnDoneNotify?: TurnDoneNotify;
   /** 会话自动命名（默认开）：聊完起名 + 打开对话页补名去重；关 = 全停，手改标题不受影响 */
   autoTitleSessions?: boolean;
   /** 关主窗口时留在后台（默认开；Mac 藏窗口、Windows 收进托盘）；false = 关窗口即退出。见 window_close.rs */

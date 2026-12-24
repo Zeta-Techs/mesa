@@ -223,9 +223,11 @@ import {
   X,
 } from "lucide-react";
 import {
-  attentionTransition,
   debounceAllows,
+  normalizeTurnDoneNotify,
   NOTIFY_BODY,
+  NOTIFY_DONE_BODY,
+  notifyKind,
   notifyTitle,
 } from "../notify";
 import {
@@ -4097,12 +4099,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, focusTabId, tabs, focusTab]);
 
-  // 长任务 OS 通知（P3）：attention 跃迁（非→待确认）且窗口未聚焦时发系统通知。
-  // 「已回复」不通知——回合结束每轮都发生、不阻塞决策。只 watch 终端标签 statuses；
-  // 对话页/工作区页的状态变化 v1 不通知。
+  // 长任务 OS 通知（P3）：等你确认且窗口未聚焦时发；「一轮做完」按设置发（notify.ts notifyKind，默认不发）。
+  // 只 watch 终端标签 statuses；对话页/工作区页的状态变化 v1 不通知。
   const notificationsEnabled = useAppStore(
     (s) => s.settings?.notificationsEnabled ?? true,
   );
+  const turnDoneNotify = useAppStore((s) => normalizeTurnDoneNotify(s.settings?.turnDoneNotify));
   // 每标签上一次 attention（undefined = 基线未建立）与上次通知时间（去抖）
   const attentionPrevRef = useRef(new Map<string, TabStatus["attention"]>());
   const notifySentAtRef = useRef(new Map<string, number>());
@@ -4128,25 +4130,28 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       if (!(id in statuses)) {
         attentionPrevRef.current.delete(id);
         notifySentAtRef.current.delete(id);
+        notifySentAtRef.current.delete(`${id}:done`);
       }
     }
     for (const [tabId, s] of Object.entries(statuses)) {
       const prev = attentionPrevRef.current.get(tabId);
       attentionPrevRef.current.set(tabId, s.attention);
-      if (!attentionTransition(prev, s.attention)) continue;
+      const focused = !document.hidden && windowFocusedRef.current;
+      const kind = notifyKind(prev, s.attention, turnDoneNotify, focused);
       // 设置开关关闭时完全不请求权限、不发通知
-      if (!notificationsEnabled) continue;
-      if (!document.hidden && windowFocusedRef.current) continue;
+      if (!kind || !notificationsEnabled) continue;
       const now = Date.now();
-      if (!debounceAllows(notifySentAtRef.current.get(tabId), now)) continue;
-      notifySentAtRef.current.set(tabId, now);
+      // 两种通知各算各的间隔：刚报过做完，不能压掉紧接着的「等你确认」
+      const sentKey = kind === "done" ? `${tabId}:done` : tabId;
+      if (!debounceAllows(notifySentAtRef.current.get(sentKey), now)) continue;
+      notifySentAtRef.current.set(sentKey, now);
       void fireAttentionNotification(
         notifyTitle(s.title, agentLabel(s.agentId)),
-        NOTIFY_BODY,
-        { tabId, cwd: s.cwd },
+        kind === "done" ? NOTIFY_DONE_BODY : NOTIFY_BODY,
+        { tabId, cwd: s.cwd, kind },
       );
     }
-  }, [statuses, notificationsEnabled]);
+  }, [statuses, notificationsEnabled, turnDoneNotify]);
 
   // 目标 Run 回合结束（→ 已回复）即冻结当前成果并提升待验收（审计 §4.4 实机验证：
   // 交互式 CLI 交付后停在提示符不退出，验收不能等进程死亡）。只发 invoke，

@@ -19,6 +19,7 @@ components/SettingsHotkeysAndRuntime.tsx # 设置页快捷键与运行时管理�
 components/SettingsStatsBudgetSection.tsx # 设置页「用量与预算」分区与持久编辑状态控制器（useSettingsStatsBudget / SettingsStatsBudgetSection，自 SettingsPage.tsx 拆出）：汇率、每日花费安全上限启用开关与金额分离校验（防非法/空值误解除上限、回车失焦合并单次保存）以及自定义定价表格按请求代次与编辑版本锁防异步覆盖
 components/SettingsInputRows.tsx # 设置里的输入行（2026-12-24）：发送键（SendKeyRow，聊天分区）、听写词典（DictationTermsRow，通用分区，失焦保存）
 components/SettingsReadingRows.tsx # 设置 → 聊天里的阅读行（2026-12-24）：正文宽度、代码字体与字号（ReadingLayoutRows）、默认显示的过程（ChatProcessRow）
+components/SettingsSystemRows.tsx # 设置 → 通用里的系统类行（2026-12-24）：一轮做完时提醒
 components/SettingsThemeSection.tsx # 设置 → 外观「主题与配色」（2026-12-24 自 SettingsPage.tsx 拆出）：内置十四套深浅两排、跟随开关、「我的配色」色卡增删改名、调色条、复制 / 导入配色
 components/SettingsStorageSection.tsx # 设置页「数据与存储」本机占用、可再生缓存清理与研究历史分项管理区块（自 SettingsPage.tsx 拆出，R30）：默认一键清缓存仅选 tmp 且保护未发草稿附件，独立列出侧聊/回退点/固定会话备份的项目、日期、用途与回收站恢复路径，占用或扫描不完整时如实反馈
 pages/TerminalPage.tsx     # 运行页：标签（Tab）管理、页面级布局、跨标签的请求与持久化；一个标签的内容交给 TerminalView；对外的 TabStatus 等类型从 TerminalView 转出（老导入路径不变）
@@ -1013,7 +1014,7 @@ __conv-harness.tsx         # 本地截图 harness（非产品代码，.gitignore
                              # （tests/chat-channel.test.ts）；TerminalView 的 applyChannel 消费
   slash-commands.ts          # 聊天斜杠命令保守常用集（未全量调研的 agent 只给 /help；tests/slash-commands.test.ts）
   ime-guard.ts               # 输入法组词期间 Enter / Esc 守卫与 createImeLock 跨帧锁（WKWebView 确认或取消候选时 isComposing 已假；tests/ime-guard.test.ts）
-  notify.ts                  # 长任务 OS 通知（仅「待确认」跃迁 + 未聚焦 + 30s 去抖；「已回复」不通知）；
+  notify.ts                  # 长任务 OS 通知：「待确认」跃迁 + 未聚焦 + 30s 去抖；「一轮做完」按 turnDoneNotify（默认不发，2026-12-24），两种各算各的间隔（notifyKind）；
                              #   注意：通知插件桌面端无动作按钮/正文点击回调（App.tsx registerActionTypes/onAction 仅移动端生效，
                              #   2026-09-15 核对插件源码）——桌面点通知只激活窗口，「待确认」跳转由 App.tsx 窗口获焦时的
                              #   右下角提醒条补位（点「去处理」直达终端标签，按待确认集合去重）

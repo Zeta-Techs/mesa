@@ -150,6 +150,7 @@ import InternalSessionsCard from "../components/InternalSessionsCard";
 import SettingsThemeSection from "../components/SettingsThemeSection";
 import { DictationTermsRow, SendKeyRow } from "../components/SettingsInputRows";
 import { ChatProcessRow, ReadingLayoutRows } from "../components/SettingsReadingRows";
+import { TurnDoneNotifyRow } from "../components/SettingsSystemRows";
 import SettingsStorageSection, {
   useSettingsStorage,
 } from "../components/SettingsStorageSection";
@@ -1821,6 +1822,8 @@ export default function SettingsPage({
             }}
           />
         </Row>
+
+        <TurnDoneNotifyRow settings={settings} patch={patch} />
 
         <SubHeading
           title="侧栏导航"
