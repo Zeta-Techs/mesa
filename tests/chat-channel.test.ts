@@ -13,6 +13,7 @@ import {
   nativeInlinePermissionSpec,
   nativeSwitchWarning,
   wantsChannelSend,
+  formatCost,
   channelAttention,
   channelContextUsage,
   channelLivePlan,
@@ -750,6 +751,15 @@ test("Codex 无头按需挂 TUI：权限 / 模型 / 思考档走协议原地热�
   assert.equal(wantsChannelSend(true, "/compact", "qwen"), false);
   assert.equal(wantsChannelSend(true, "/status", "codex"), false);
   assert.equal(wantsChannelSend(true, "!ls", "codex"), false);
+  // CLI 报了命令与技能、说了能跑 ! 之后走接口；没报过的照旧进终端
+  const offered = { commands: [{ name: "hello" }], extras: { canShell: true } } as never;
+  assert.equal(wantsChannelSend(true, "/hello Bob", "opencode", offered), true);
+  assert.equal(wantsChannelSend(true, "/hello", "codex", offered), true);
+  assert.equal(wantsChannelSend(true, "/hellos", "codex", offered), false);
+  assert.equal(wantsChannelSend(true, "! git status", "codex", offered), true);
+  assert.equal(wantsChannelSend(true, "!", "codex", offered), false);
+  assert.equal(wantsChannelSend(true, "!ls", "qwen", offered), false);
+  assert.deepEqual([0.004, 1.239].map((amount) => formatCost({ amount, currency: "USD" })), ["不到 $0.01", "$1.24"]);
   assert.equal(wantsChannelSend(false, "/compact", "codex"), false);
 
   // OpenCode 无头通道：同连接注册模型可原地热切，换网关外模型自动回落重开

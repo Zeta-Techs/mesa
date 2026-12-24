@@ -38,6 +38,12 @@ pub(crate) struct ClaudeState {
     cwd: String,
     /// 当前会话正在用的模型（来自 system:init 或会话内 set_model 成功回包）
     model: Option<String>,
+    /// `initialize` 回包：可选的输出风格、模型目录（各模型的思考档、支不支持快速模式）
+    info: Value,
+    /// 会话内换过的思考档 / 输出风格 / 快速模式
+    effort: Option<String>,
+    pub(super) style: Option<String>,
+    pub(super) fast: bool,
     next_id: i64,
     /// 发出去等回包的控制请求（set_permission_mode / set_model 等）：request_id → 回包通道
     waiters: HashMap<String, mpsc::Sender<Value>>,
@@ -177,7 +183,7 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
     }
     let mut events = vec![
         ChannelEvent::Connected,
-        ChannelEvent::NativeConfig(native_config_dto(None)),
+        ChannelEvent::NativeConfig(native_config_dto(None, &Value::Null, None)),
     ];
     if let Some(id) = sid {
         let path = find_transcript(&id);
@@ -225,9 +231,12 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
         ) {
             initialized = true;
         }
-        // 开头那次握手的回包：可选的输出风格
+        // 开头那次握手的回包：可选的输出风格、模型目录
         if msg.pointer("/response/request_id").and_then(Value::as_str) == Some(init_rid.as_str()) {
-            feed(&ch, session_options::from_claude_initialize(&msg).into_iter().collect());
+            if let Ok(mut st) = ch.claude.lock() {
+                st.info = msg.pointer("/response/response").cloned().unwrap_or(Value::Null);
+            }
+            report_config(&ch);
         }
         handle(&ch, &msg);
     }
@@ -343,15 +352,47 @@ pub(crate) fn set_permission(ch: &Channel, tier: &str) -> Result<(), String> {
 }
 
 /// 构造 Claude 原生通道的 NativeConfigDto（纯函数，单测复用）
-pub(crate) fn native_config_dto(model: Option<String>) -> NativeConfigDto {
-    NativeConfigDto {
-        model: model.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()),
-        models: Vec::new(),
-        can_set_model: true,
-        effort: None,
-        effort_options: Vec::new(),
-        can_set_effort: false,
+pub(crate) fn native_config_dto(model: Option<String>, info: &Value, effort: Option<String>) -> NativeConfigDto {
+    let model = model.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let levels = model_info(info, model.as_deref()).and_then(|m| m.get("supportedEffortLevels")).and_then(Value::as_array);
+    let mut effort_options: Vec<String> = levels.into_iter().flatten().filter_map(Value::as_str).map(String::from).collect();
+    let can_set_effort = !effort_options.is_empty();
+    if can_set_effort {
+        effort_options.insert(0, "default".into());
     }
+    NativeConfigDto { model, models: Vec::new(), can_set_model: true, effort, effort_options, can_set_effort }
+}
+
+/// 模型目录里的这一个；不在目录里（中转网关自己的模型名）就没有
+fn model_info<'a>(info: &'a Value, model: Option<&str>) -> Option<&'a Value> {
+    let bare = |s: &str| s.trim_end_matches("[1m]").to_string();
+    let want = bare(model?);
+    let is = |m: &Value, k: &str| m.get(k).and_then(Value::as_str).is_some_and(|v| bare(v) == want);
+    info.get("models")?.as_array()?.iter().find(|m| is(m, "resolvedModel") || is(m, "value"))
+}
+
+/// 模型、思考档与会话选项（快速模式跟着模型走）一起报
+fn report_config(ch: &Channel) {
+    let Some(events) = ch.claude.lock().ok().map(|st| {
+        let fast = model_info(&st.info, st.model.as_deref()).is_some_and(|m| m["supportsFastMode"] == true);
+        let options = session_options::from_claude(&st.info, st.style.as_deref(), fast.then_some(st.fast));
+        vec![ChannelEvent::NativeConfig(native_config_dto(st.model.clone(), &st.info, st.effort.clone())), options]
+    }) else {
+        return;
+    };
+    feed(ch, events);
+}
+
+/// 原生模式当场换思考档：下一句起生效，只管这个进程（2.1.357 实测请求里的 effort 跟着变）
+pub(crate) fn set_effort(ch: &Channel, effort: &str) -> Result<String, String> {
+    let want = effort.trim().to_lowercase();
+    let level = (!want.is_empty() && want != "default").then_some(want);
+    call_control(ch, json!({ "subtype": "apply_flag_settings", "settings": { "effortLevel": level } }))?;
+    if let Ok(mut st) = ch.claude.lock() {
+        st.effort = level.clone();
+    }
+    report_config(ch);
+    Ok(level.unwrap_or_else(|| "default".into()))
 }
 
 /// 原生模式会话内热切模型（不重启进程、不打断后台任务）：走控制通道 `set_model`
@@ -364,7 +405,7 @@ pub(crate) fn set_model(ch: &Channel, model: &str) -> Result<String, String> {
     if let Ok(mut st) = ch.claude.lock() {
         st.model = Some(target.to_string());
     }
-    feed(ch, vec![ChannelEvent::NativeConfig(native_config_dto(Some(target.to_string())))]);
+    report_config(ch);
     Ok(target.to_string())
 }
 
@@ -487,8 +528,8 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
                 if init_model.is_some() {
                     st.model = init_model.clone();
                 }
-                events.push(ChannelEvent::NativeConfig(native_config_dto(st.model.clone())));
             }
+            report_config(ch);
             if let Some(sc) = msg.get("slash_commands") {
                 let cmds = extract_commands(sc);
                 if !cmds.is_empty() {
@@ -582,6 +623,7 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
                 st.busy = false;
             }
             let mut events = result_events(msg);
+            events.extend(extras::claude_cost(msg));
             if let Some(ev) = refresh_transcript(ch) {
                 events.push(ev);
             }
@@ -1025,12 +1067,15 @@ mod tests {
 
     #[test]
     fn native_config_dto_reports_inline_model_switch_and_trims_model() {
-        let dto = native_config_dto(Some(" claude-sonnet-4-5 ".into()));
+        let info = json!({ "models": [{ "value": "opus", "resolvedModel": "claude-opus-5-6", "supportedEffortLevels": ["low", "max"] }] });
+        let known = native_config_dto(Some("claude-opus-5-6[1m]".into()), &info, None);
+        assert_eq!((known.can_set_effort, known.effort_options), (true, vec!["default".to_string(), "low".into(), "max".into()]));
+        let dto = native_config_dto(Some(" claude-sonnet-4-5 ".into()), &info, None);
         assert_eq!(dto.model.as_deref(), Some("claude-sonnet-4-5"));
         assert!(dto.can_set_model);
         assert!(dto.models.is_empty());
         assert!(!dto.can_set_effort);
-        let empty = native_config_dto(Some("   ".into()));
+        let empty = native_config_dto(Some("   ".into()), &info, None);
         assert_eq!(empty.model, None);
         assert!(empty.can_set_model);
     }

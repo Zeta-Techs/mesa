@@ -61,6 +61,7 @@ export default function ChatContextRing({
       target={picking ? (pickTarget ?? live) : (live ?? pickTarget)}
       breakdown={breakdownRequest(status)}
       localBreakdown={local}
+      cost={channel?.extras?.cost}
     />
   );
 }

@@ -3,6 +3,8 @@
 //! 本机实测：Claude Code 2.1.357 控制请求 `mcp_status` / `mcp_reconnect`；Qwen Code 0.31.0 `qwen/status/workspace/mcp` /
 //! `qwen/control/workspace/mcp/restart`；OpenCode 1.19.6 `GET /mcp` / `POST /mcp/<名>/connect`；
 //! Grok Build 1.0.116 `_x.ai/mcp/list` 与 Codex 0.180.0 `mcpServerStatus/list` 只能看，没有单个重连。
+//! 登录：Claude `mcp_authenticate` 与 Codex `mcpServer/oauth/login` 给出登录网址、自己收回调；
+//! OpenCode `POST /mcp/<名>/auth/authenticate` 自己开浏览器，登录完才回包。
 //!
 //! 各家也有「在对话里关掉某个服务」的接口，这里不接：Qwen、Grok 会把它写进自己的全局配置
 //! （`mcp.excluded` / `disabled_mcp_servers`），别的对话跟着少一个服务。开关统一在 Mesa 的 MCP 页。
@@ -25,6 +27,8 @@ pub struct LiveMcpDto {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub can_reconnect: bool,
+    /// 能在这里登录
+    pub can_login: bool,
 }
 
 fn status_of(raw: &str) -> &'static str {
@@ -64,6 +68,7 @@ fn one(v: &Value, name: &str, status: &str, can_reconnect: bool) -> LiveMcpDto {
         error: error_of(v),
         // 关着的要去 MCP 页打开；没登录的重连也没用
         can_reconnect: can_reconnect && !matches!(status, "disabled" | "auth"),
+        can_login: false,
     }
 }
 
@@ -102,24 +107,31 @@ fn parse(agent: &str, r: &Value) -> Vec<LiveMcpDto> {
             .unwrap_or_default(),
         _ => Vec::new(),
     };
+    if matches!(agent, "claude-code" | "codex" | "opencode") {
+        out.iter_mut().for_each(|m| m.can_login = m.status == "auth");
+    }
     out.sort_by(|a, b| a.name.cmp(&b.name));
     out
 }
 
 /// OpenCode 1.x 的本机服务
-fn opencode_base(ch: &Channel) -> Option<(String, String)> {
+pub(super) fn opencode_base(ch: &Channel) -> Option<(String, String)> {
     match ch.replier.lock().ok()?.as_ref()? {
         Replier::OpenCode { port, password } => Some((format!("http://127.0.0.1:{port}"), password.clone())),
         _ => None,
     }
 }
 
-fn opencode(base: &str, password: &str, segments: &[&str], post: bool) -> Result<Value, String> {
+/// 带 `body` 就是 POST
+pub(super) fn opencode(base: &str, password: &str, segments: &[&str], body: Option<Value>, timeout: Duration) -> Result<Value, String> {
     let mut url = reqwest::Url::parse(base).map_err(|e| e.to_string())?;
     url.path_segments_mut().map_err(|_| "地址不对")?.extend(segments);
     tauri::async_runtime::block_on(async {
-        let client = crate::net::client(crate::net::Route::Loopback, Some(if post { RECONNECT_TIMEOUT } else { CALL_TIMEOUT }))?;
-        let req = if post { client.post(url) } else { client.get(url) };
+        let client = crate::net::client(crate::net::Route::Loopback, Some(timeout))?;
+        let req = match body {
+            Some(b) => client.post(url).json(&b),
+            None => client.get(url),
+        };
         let resp = req.header("Authorization", basic_auth(password)).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
             return Err(format!("OpenCode 没有接受（{}）", resp.status()));
@@ -140,7 +152,7 @@ fn read(ch: &Channel) -> Result<Option<Vec<LiveMcpDto>>, String> {
         "grok" => extras::acp_call(ch, "_x.ai/mcp/list", json!({ "sessionId": extras::acp_session(ch)? }), CALL_TIMEOUT)?,
         "codex" => codex_request(ch, "mcpServerStatus/list", |t| json!({ "threadId": t, "detail": "toolsAndAuthOnly" }))?,
         "opencode" => match opencode_base(ch) {
-            Some((base, password)) => opencode(&base, &password, &["mcp"], false)?,
+            Some((base, password)) => opencode(&base, &password, &["mcp"], None, CALL_TIMEOUT)?,
             None => return Ok(None),
         },
         _ => return Ok(None),
@@ -159,10 +171,54 @@ fn reconnect(ch: &Channel, name: &str) -> Result<(), String> {
         }
         "opencode" => {
             let (base, password) = opencode_base(ch).ok_or("实时通道不可用")?;
-            opencode(&base, &password, &["mcp", name, "connect"], true).map(|_| ())
+            opencode(&base, &password, &["mcp", name, "connect"], Some(json!({})), RECONNECT_TIMEOUT).map(|_| ())
         }
         _ => Err("这家不能单独重连一个 MCP 服务".into()),
     }
+}
+
+/// 登录要人在浏览器里点，等久一点
+const LOGIN_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// 只放行网页地址：这个网址来自 MCP 服务，要交给系统浏览器打开
+fn login_url(raw: Option<&str>) -> Result<String, String> {
+    let url = raw.and_then(|u| reqwest::Url::parse(u).ok()).filter(|u| matches!(u.scheme(), "https" | "http"));
+    url.map(String::from).ok_or_else(|| "没拿到登录网址".into())
+}
+
+/// 开始登录：返回要打开的网址；None = CLI 自己开浏览器并等到登录完
+fn login(ch: &Channel, name: &str) -> Result<Option<String>, String> {
+    match extras::agent_of(ch).as_str() {
+        "claude-code" => {
+            let r = claude_native::call_control(ch, json!({ "subtype": "mcp_authenticate", "serverName": name }))?;
+            let r = r.pointer("/response/response").cloned().unwrap_or(Value::Null);
+            // 不用人点就登上的（令牌还能续）没有网址
+            if r.get("requiresUserAction").and_then(Value::as_bool) == Some(false) {
+                return Ok(None);
+            }
+            login_url(text(&r, "authUrl")).map(Some)
+        }
+        "codex" => {
+            let r = codex_request(ch, "mcpServer/oauth/login", |t| json!({ "name": name, "threadId": t }))?;
+            login_url(text(&r, "authorizationUrl")).map(Some)
+        }
+        "opencode" => {
+            let (base, password) = opencode_base(ch).ok_or("实时通道不可用")?;
+            opencode(&base, &password, &["mcp", name, "auth", "authenticate"], Some(json!({})), LOGIN_TIMEOUT).map(|_| None)
+        }
+        _ => Err("这家要在终端里登录 MCP 服务".into()),
+    }
+}
+
+/// 登录一个 MCP 服务，回要在浏览器里打开的网址
+#[tauri::command]
+pub async fn chat_channel_mcp_login(tab_id: String, name: String) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ch = channel_for_tab(&tab_id).ok_or("实时通道不可用")?;
+        login(&ch, &name)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// 这段对话里各个 MCP 服务连没连上；None = 这家问不到

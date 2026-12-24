@@ -409,7 +409,8 @@ pub(super) fn opencode_user_text(data: &Value, parts: &[&Value]) -> Option<Strin
         let text = parts
             .iter()
             .filter_map(|p| {
-                if get_str(p, "type") == Some("text") {
+                // 合成的一句（`!` 命令的「The following tool was executed by the user」）不是用户说的
+                if get_str(p, "type") == Some("text") && p.get("synthetic").and_then(Value::as_bool) != Some(true) {
                     get_str(p, "text")
                 } else {
                     None

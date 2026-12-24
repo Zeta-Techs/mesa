@@ -567,6 +567,8 @@ fn initialize_params(version: u64) -> Value {
         "protocolVersion": version,
         // elicitation：不声明的话，Kimi / Qwen 的提问会改走普通审批，点「允许」等于替人选了第一项（见 ask.rs）
         "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false, "elicitation": { "form": {} },
+            // Kimi 据此把重试、审批复核不可用一类的话单独发（extras::acp_status），不混进正文
+            "session": { "notices": {} },
             // CodeBuddy 据此广播终端的开始与退出（后台任务的真实状态，extras.rs）；其余家不认就忽略
             // question：不声明就不给模型提问工具（ask.rs）
             "_meta": { "codebuddy.ai": { "terminalOutput": true, "question": true } } },
@@ -1722,7 +1724,11 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                     return;
                 }
                 context_usage::remember(ch, update);
-                let mut events = map_update(update);
+                // 混在正文里的压缩失败由 acp_status 接走，不再当正文显示
+                let status = extras::acp_status(update);
+                let is_text = update.get("sessionUpdate").and_then(Value::as_str) == Some("agent_message_chunk");
+                let mut events = if is_text && !status.is_empty() { Vec::new() } else { map_update(update) };
+                events.extend(status);
                 events.extend(extras::acp_update(update));
                 if let Some(patch) = map_live_tool_patch(update, None) {
                     events.push(patch);
@@ -1791,6 +1797,23 @@ pub(super) fn content_text(v: &Value) -> Option<String> {
             (!parts.is_empty()).then(|| parts.join("\n"))
         }
         other => one(other),
+    }
+}
+
+/// 图片块落成本机文件、给出路径（聊天里照图片显示）；资源链接写成 Markdown 链接
+fn media_text(block: &Value) -> Option<String> {
+    let block = block.get("content").filter(|c| c.is_object()).unwrap_or(block);
+    let of = |k: &str| block.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
+    match of("type")? {
+        "image" => match of("data") {
+            Some(data) => crate::clipboard::materialize_inline_image(of("mimeType"), data),
+            None => of("uri").map(String::from),
+        },
+        "resource_link" => {
+            let uri = of("uri")?;
+            Some(format!("[{}]({uri})", of("title").or_else(|| of("name")).unwrap_or(uri)))
+        }
+        _ => None,
     }
 }
 
@@ -1968,6 +1991,8 @@ fn extract_tool_content(update: &Value) -> (Option<String>, Option<LiveToolDiffD
             if !trimmed.is_empty() {
                 texts.push(t);
             }
+        } else if let Some(t) = media_text(item) {
+            texts.push(t);
         }
     }
     if texts.is_empty() {
@@ -2039,9 +2064,11 @@ pub(crate) fn map_live_tool_patch(update: &Value, parent_id: Option<&str>) -> Op
 pub(crate) fn map_update(update: &Value) -> Vec<ChannelEvent> {
     let kind = update.get("sessionUpdate").and_then(Value::as_str).unwrap_or("");
     match kind {
-        "agent_message_chunk" => content_text(update.get("content").unwrap_or(&Value::Null))
-            .map(|t| vec![ChannelEvent::TextDelta(t)])
-            .unwrap_or_default(),
+        "agent_message_chunk" => {
+            let block = update.get("content").unwrap_or(&Value::Null);
+            let text = content_text(block).or_else(|| media_text(block).map(|t| format!("\n\n{t}\n\n")));
+            text.map(|t| vec![ChannelEvent::TextDelta(t)]).unwrap_or_default()
+        }
         "agent_thought_chunk" => content_text(update.get("content").unwrap_or(&Value::Null))
             .map(|t| vec![ChannelEvent::ThinkingDelta(t)])
             .unwrap_or_default(),

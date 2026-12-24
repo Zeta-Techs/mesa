@@ -20,6 +20,7 @@ const KNOWN: Record<string, { label: string; hint?: string; choices?: Record<str
     hint: "从下一句起生效，重开这段对话后恢复默认",
     choices: { default: "默认", proactive: "主动推进", concise: "简洁", explanatory: "边做边讲", learning: "边做边教" },
   },
+  fast_mode: { label: "快速模式", hint: "同一个模型，回得更快，额度或费用用得也更快" },
   workflow_mode: { label: "工作流编排", hint: "优先把任务拆成工作流来做" },
   sandbox: { label: "在沙箱里跑命令", hint: "命令在隔离环境里执行，要动本机时再问你" },
   multitask: { label: "多任务并行", hint: "派出独立的子任务同时做，主对话负责统筹" },

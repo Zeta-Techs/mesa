@@ -130,6 +130,25 @@ test("这段对话的选项：选了就发给正在跑的 CLI，没改成功说�
   }
 });
 
+test("MCP 要登录的能当场登录：打开 CLI 给的网址，等它连上", async () => {
+  const opened: string[] = [];
+  const view = await mount((cmd, args) => {
+    if (cmd === "chat_channel_mcp_status") return [{ name: "notion", status: "auth", canReconnect: false, canLogin: true }];
+    if (cmd === "chat_channel_mcp_login") return args.name === "notion" ? "https://example.com/authorize" : null;
+    if (cmd === "plugin:opener|open_url") return void opened.push(args.url);
+    throw new Error(cmd);
+  });
+  try {
+    await view.mcp("t1");
+    assert.match(view.doc.body.textContent!, /notion要先登录/);
+    await view.act(async () => view.named("登录 notion")!.click());
+    assert.deepEqual(opened, ["https://example.com/authorize"]);
+    assert.equal(view.named("登录 notion")!.textContent, "等你登录…");
+  } finally {
+    await view.close();
+  }
+});
+
 test("MCP 真实连接：写明状态与工具数，没连上的能重连；这家问不到就不显示", async () => {
   const rows = [
     { name: "zotero", status: "connected", tools: ["search", "add"], canReconnect: false },

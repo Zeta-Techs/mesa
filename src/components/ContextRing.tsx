@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Bot, Minimize2 } from "lucide-react";
+import { formatCost, type ChannelCost } from "../chat-channel";
 import type { ContextSnapshot } from "../composer-assist";
 import type { ComposerMeterPreview } from "../composer-aura";
 import { useMeterHoverRelease } from "./ComposerAura";
@@ -171,6 +172,7 @@ export default function ContextRing({
   percentAfter = false,
   imageBytes = null,
   snapshot = null,
+  cost = null,
   tokenLabel = null,
   onMeterPreview,
   onMeterClear,
@@ -210,6 +212,8 @@ export default function ContextRing({
   imageBytes?: number | null;
   /** 前端从会话消息现算的上一轮缓存复用 / 新增输入 / 压缩次数（所有 Agent 立即可用） */
   snapshot?: ContextSnapshot | null;
+  /** 这段对话的费用（CLI 自己估的） */
+  cost?: ChannelCost | null;
   /** 窗口未知时的按钮文案（如 "1.3 万 token"） */
   tokenLabel?: string | null;
   /** 悬停时向输入框上方的光学刻度尺汇报实时读数；传了它就改为「悬停显刻度、点击开详情卡」 */
@@ -644,6 +648,15 @@ export default function ContextRing({
                         {fmtRatio(freshInput / cacheTotal)}
                       </span>
                     </div>
+                  </div>
+                )}
+                {cost && (
+                  <div
+                    className="mt-2.5 flex items-center gap-2 border-t border-hairline/70 pt-2.5 text-xs tabular-nums leading-[18px]"
+                    title="CLI 按模型标价自己估算的，不是账单；走套餐时不另外扣费"
+                  >
+                    <span className="min-w-0 flex-1 text-l2">这段对话的费用（估算）</span>
+                    <span className="text-l2">{formatCost(cost)}</span>
                   </div>
                 )}
                 {subagents.length > 0 && (

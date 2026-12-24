@@ -265,6 +265,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                         if effort.is_some() {
                             st.current_effort = effort;
                         }
+                        st.catalog.fast = res.get("serviceTier").and_then(Value::as_str) == Some("priority");
                         out.push(ChannelEvent::Session {
                             id: tid,
                             path,

@@ -52,8 +52,25 @@ pub(crate) fn is_injected_context_message(text: &str) -> bool {
         || trimmed.starts_with("\\# AGENTS.md")
         || trimmed.starts_with("<environment_context>")
         || trimmed.starts_with("<user_instructions>")
+        // 点技能时它把 SKILL.md 全文当一条用户消息补进去
+        || trimmed.starts_with("<skill>\n<name>")
         || trimmed.starts_with("The following is the Codex agent history")
         || trimmed.starts_with("The following is the Claude Code history")
+}
+
+/// `!` 命令：`<user_shell_command><command>…</command><result>Exit code: 0\nDuration: …\nOutput:\n…</result>` → 命令 + 输出
+fn codex_shell_blocks(text: &str) -> Option<Vec<BlockDto>> {
+    let inner = claude::tag_inner(text.trim_start().strip_prefix("<user_shell_command>")?, "<command>", "</command>")?;
+    let result = claude::tag_inner(text, "<result>", "</result>").unwrap_or("");
+    let output = result.split_once("Output:").map(|(_, o)| o).unwrap_or(result);
+    let failed = result.trim_start().strip_prefix("Exit code:").is_some_and(|r| !r.trim_start().starts_with("0\n"));
+    let block = |kind: &str, text: String, is_error| BlockDto { kind: kind.into(), text, tool_name: None, is_error, call_id: None };
+    let mut out = vec![block("command", format!("! {}", inner.trim()), false)];
+    let output = crate::updater::strip_ansi(output).trim().to_string();
+    if !output.is_empty() {
+        out.push(block("command_output", output, failed));
+    }
+    Some(out)
 }
 
 pub(super) fn codex_token_usage(v: &Value) -> Option<TokenUsageDto> {
@@ -327,9 +344,10 @@ pub(super) fn parse_codex(lines: &[String]) -> Vec<ChatMessageDto> {
                                 continue;
                             }
                             has_response_message = true;
+                            let shell = (role == "user").then(|| codex_shell_blocks(&text)).flatten();
                             msgs.push(ChatMessageDto {
                                 role: role.into(),
-                                blocks: vec![text_block(text)],
+                                blocks: shell.unwrap_or_else(|| vec![text_block(text)]),
                                 timestamp: ts,
                                 usage: None,
                                 id: get_str(p, "id").map(String::from),

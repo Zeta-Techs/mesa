@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
 
 /** 后端 chat_channel/mcp_live.rs 的一行 */
 interface LiveMcp {
@@ -8,7 +9,12 @@ interface LiveMcp {
   tools?: string[];
   error?: string;
   canReconnect: boolean;
+  canLogin?: boolean;
 }
+
+/** 去浏览器登录之后隔多久看一次、最多看多久 */
+const LOGIN_POLL_MS = 3000;
+const LOGIN_WAIT_MS = 180_000;
 
 const STATUS: Record<LiveMcp["status"], { text: string; dot: string }> = {
   connected: { text: "已连接", dot: "bg-ok-text" },
@@ -19,15 +25,17 @@ const STATUS: Record<LiveMcp["status"], { text: string; dot: string }> = {
   unknown: { text: "状态未知", dot: "bg-l4" },
 };
 
-/** 「+」菜单里这段对话的 MCP 连接：打开菜单时问一次正在跑的 CLI，没连上的可以当场重连。这家问不到就不显示 */
+/** 「+」菜单里这段对话的 MCP 连接：打开菜单时问一次正在跑的 CLI，没连上的可以当场重连，要登录的可以当场登录。这家问不到就不显示 */
 export default function LiveMcpStatus({ tabId }: { tabId: string }) {
   const [rows, setRows] = useState<LiveMcp[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState<string | null>(null);
 
   useEffect(() => {
     let stale = false;
     setRows(null);
+    setWaiting(null);
     void invoke<LiveMcp[] | null>("chat_channel_mcp_status", { tabId })
       .then((list) => {
         if (!stale) setRows(Array.isArray(list) ? list : null);
@@ -38,7 +46,36 @@ export default function LiveMcpStatus({ tabId }: { tabId: string }) {
     };
   }, [tabId]);
 
+  // 在浏览器里登录完，CLI 自己会连上：隔几秒看一次，连上或到点就停
+  useEffect(() => {
+    if (!waiting) return;
+    const until = Date.now() + LOGIN_WAIT_MS;
+    const timer = window.setInterval(() => {
+      void invoke<LiveMcp[] | null>("chat_channel_mcp_status", { tabId })
+        .then((list) => {
+          if (!Array.isArray(list)) return;
+          setRows(list);
+          if (list.find((m) => m.name === waiting)?.status !== "auth") setWaiting(null);
+        })
+        .catch(() => {});
+      if (Date.now() > until) setWaiting(null);
+    }, LOGIN_POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [waiting, tabId]);
+
   if (!rows || rows.length === 0) return null;
+
+  async function login(name: string) {
+    setError(null);
+    setWaiting(name);
+    try {
+      const url = await invoke<string | null>("chat_channel_mcp_login", { tabId, name });
+      if (url) await openUrl(url);
+    } catch (reason) {
+      setWaiting(null);
+      setError(`「${name}」没能开始登录：${String(reason)}`);
+    }
+  }
 
   async function reconnect(name: string) {
     setBusy(name);
@@ -67,6 +104,18 @@ export default function LiveMcpStatus({ tabId }: { tabId: string }) {
               {STATUS[m.status].text}
               {m.tools ? ` · ${m.tools.length} 个工具` : ""}
             </span>
+            {m.canLogin && (
+              <button
+                type="button"
+                disabled={waiting !== null}
+                aria-label={`登录 ${m.name}`}
+                title="在浏览器里登录，完成后自动连上"
+                onClick={() => void login(m.name)}
+                className="h-5 shrink-0 rounded px-1.5 text-micro text-l3 hover:bg-hover hover:text-l1 disabled:opacity-45"
+              >
+                {waiting === m.name ? "等你登录…" : "登录"}
+              </button>
+            )}
             {m.canReconnect && (
               <button
                 type="button"

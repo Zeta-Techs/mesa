@@ -42,12 +42,29 @@ pub struct NativeExtrasDto {
     /// 生成中能不能插话（steer.rs）
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub can_steer: bool,
+    /// `!` 命令能不能经接口跑（native_commands.rs）；不能的照旧交给终端
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub can_shell: bool,
     /// 这段对话退回过几次：前端看它变了就整份重读
     #[serde(skip_serializing_if = "is_zero")]
     pub rewinds: u32,
     /// 对话进行中推来的套餐额度（只有变了的窗口）
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub quota: Vec<crate::subscription_quota::PlanQuotaWindowDto>,
+    /// 这段对话打开以来花了多少（CLI 自己报的估算）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost: Option<CostDto>,
+    /// 按消息报费用的家（OpenCode）：消息 id → 这一条的费用，合计进 cost
+    #[serde(skip)]
+    pub cost_parts: BTreeMap<String, f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CostDto {
+    pub amount: f64,
+    /// ISO 币种（USD / CNY…）
+    pub currency: String,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -111,8 +128,14 @@ pub(crate) enum ExtrasPatch {
     Suggestion(Option<String>),
     Goal(Option<GoalDto>),
     CanSteer(bool),
+    /// `!` 命令能经接口跑
+    CanShell,
     Rewound,
     Quota(Vec<crate::subscription_quota::PlanQuotaWindowDto>),
+    /// 累计费用
+    Cost(CostDto),
+    /// 某一条消息的费用（美元），同一条会反复报，取最新
+    CostPart { id: String, amount: f64 },
 }
 
 impl NativeExtrasDto {
@@ -121,6 +144,8 @@ impl NativeExtrasDto {
         self.tasks.clear();
         self.suggestion = None;
         self.goal = None;
+        self.cost = None;
+        self.cost_parts.clear();
     }
 
     pub(super) fn apply(&mut self, patch: ExtrasPatch, now: i64) {
@@ -141,6 +166,12 @@ impl NativeExtrasDto {
                 self.quota.extend(list);
             }
             ExtrasPatch::CanSteer(on) => self.can_steer = on,
+            ExtrasPatch::CanShell => self.can_shell = true,
+            ExtrasPatch::Cost(c) => self.cost = Some(c),
+            ExtrasPatch::CostPart { id, amount } => {
+                self.cost_parts.insert(id, amount);
+                self.cost = Some(CostDto { amount: self.cost_parts.values().sum(), currency: "USD".into() });
+            }
             ExtrasPatch::Rewound => {
                 self.rewinds += 1;
                 self.suggestion = None;
@@ -346,8 +377,99 @@ pub(super) fn claude_system(msg: &Value) -> Vec<ChannelEvent> {
                 ChannelEvent::Notice(compact_text(auto, n("pre_tokens"), n("post_tokens"))),
             ]
         }
+        // 没问人就直接拦下的（权限规则、自动判断、当前权限档）；问过人的走审批卡，不在这里
+        Some("permission_denied") => {
+            let tool = text(msg, "tool_name").unwrap_or_else(|| "一次操作".into());
+            let why = match text(msg, "decision_reason_type").as_deref() {
+                Some("classifier") => "自动判断觉得有风险",
+                Some("rule" | "subcommandResults") => "权限规则不允许",
+                Some("mode") => "当前权限档不允许",
+                Some("hook") => "被钩子拦下",
+                _ => "没有放行",
+            };
+            let detail = clean_at(msg, "decision_reason", 200).or_else(|| clean_at(msg, "message", 200));
+            let detail = detail.map(|d| format!("：{d}")).unwrap_or_default();
+            vec![ChannelEvent::Notice(format!("自动拦下了 {tool}（{why}）{detail}"))]
+        }
+        Some("model_fallback") => {
+            let (from, to) = (clean_at(msg, "original_model", 80), clean_at(msg, "fallback_model", 80));
+            let why = match text(msg, "trigger").as_deref() {
+                Some("overloaded") => "太忙",
+                Some("model_not_found") => "已经不可用",
+                Some("permission_denied") => "这个账号用不了",
+                Some("model_blocked") => "暂时停用",
+                _ => "出错",
+            };
+            vec![ChannelEvent::Notice(format!("{} {why}，这一轮改用 {}，下一句还会先试原来的", from.unwrap_or_default(), to.unwrap_or_default()))]
+        }
+        Some("model_refusal_fallback") => {
+            let (from, to) = (clean_at(msg, "original_model", 80), clean_at(msg, "fallback_model", 80));
+            vec![ChannelEvent::Notice(format!("{} 的安全检查停下了这次回答，改用 {} 继续", from.unwrap_or_default(), to.unwrap_or_default()))]
+        }
+        Some("model_refusal_no_fallback") => {
+            let from = clean_at(msg, "original_model", 80).unwrap_or_default();
+            vec![ChannelEvent::Notice(format!("{from} 的安全检查停下了这次回答；换个说法、或换个模型再试"))]
+        }
+        // info / suggestion 是给终端看的小提示，不打扰
+        Some("informational") if matches!(text(msg, "level").as_deref(), Some("notice" | "warning")) => {
+            clean_at(msg, "content", 400).map(ChannelEvent::Notice).into_iter().collect()
+        }
         _ => Vec::new(),
     }
+}
+
+/// Claude 一轮结束时报的累计费用（按官方标价估算）；模型不在它的价目表里就不报
+pub(super) fn claude_cost(msg: &Value) -> Option<ChannelEvent> {
+    let amount = msg.get("total_cost_usd").and_then(Value::as_f64).filter(|c| *c > 0.0)?;
+    let priced = |m: &Value| m.get("costBasis").and_then(Value::as_str) != Some("unknown");
+    let known = msg.get("modelUsage").and_then(Value::as_object).is_none_or(|m| m.values().all(priced));
+    known.then(|| ChannelEvent::Extras(ExtrasPatch::Cost(CostDto { amount, currency: "USD".into() })))
+}
+
+/// `session/update` 里标准之外或较新的几种：提醒、压缩进度、费用
+pub(super) fn acp_status(update: &Value) -> Vec<ChannelEvent> {
+    match update.get("sessionUpdate").and_then(Value::as_str) {
+        Some("notice") => {
+            let title = clean_at(update, "title", 200).unwrap_or_default();
+            let detail = clean_at(update, "description", 400).unwrap_or_default();
+            // Kimi：「Model request failed; retrying (attempt 2)」+「in 5s · 错误名 · 529 · 原话」
+            if let Some(n) = title.split("retrying (attempt ").nth(1).and_then(|s| s.trim_end_matches(')').parse().ok()) {
+                let parts: Vec<&str> = detail.split(" · ").collect();
+                let status = parts.iter().find_map(|p| p.parse::<i64>().ok().filter(|c| (400..600).contains(c)));
+                let wait = parts.first().and_then(|p| p.strip_prefix("in ")).and_then(|p| p.trim_end_matches('s').parse::<i64>().ok());
+                return vec![ChannelEvent::Retrying(retry_text(status, &detail, n, 0, wait.map(|s| s * 1000)))];
+            }
+            let said = if detail.is_empty() { title } else { format!("{title}：{detail}") };
+            if said.is_empty() { Vec::new() } else { vec![ChannelEvent::Notice(said)] }
+        }
+        Some("compaction_update") => match text(update, "status").as_deref() {
+            Some("in_progress") => vec![ChannelEvent::StatusLine(Some(COMPACTING.into()))],
+            Some("completed") => vec![ChannelEvent::StatusLine(None), ChannelEvent::Notice(compact_text(true, None, None))],
+            Some("failed") => compact_failed(clean_at(update, "error", 200)),
+            _ => vec![ChannelEvent::StatusLine(None)],
+        },
+        // Kimi 压缩失败当成一句正文发
+        Some("agent_message_chunk") => update
+            .pointer("/content/text")
+            .and_then(Value::as_str)
+            .and_then(|t| t.strip_prefix("Compaction failed: "))
+            .map(|why| compact_failed(Some(clean(why, 200))))
+            .unwrap_or_default(),
+        Some("usage_update") => {
+            let cost = update.get("cost").unwrap_or(&Value::Null);
+            let amount = cost.get("amount").and_then(Value::as_f64).filter(|c| *c > 0.0);
+            match (amount, text(cost, "currency")) {
+                (Some(amount), Some(currency)) => one(ExtrasPatch::Cost(CostDto { amount, currency })),
+                _ => Vec::new(),
+            }
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn compact_failed(why: Option<String>) -> Vec<ChannelEvent> {
+    let why = why.map(|e| format!("：{e}")).unwrap_or_default();
+    vec![ChannelEvent::StatusLine(None), ChannelEvent::Notice(format!("压缩没有完成{why}"))]
 }
 
 /// 推来的额度变化；没有可用的窗口就不发
@@ -373,6 +495,21 @@ pub(super) fn acp_notification(method: &str, p: &Value) -> Vec<ChannelEvent> {
                     let (n, max) = (int(u, "attempt").unwrap_or(1), int(u, "max_retries").unwrap_or(0));
                     vec![ChannelEvent::Retrying(retry_text(status, &reason, n, max, None))]
                 }
+                Some("auto_compact_started") => vec![ChannelEvent::StatusLine(Some(COMPACTING.into()))],
+                Some("auto_compact_completed") => {
+                    let n = |k: &str| u.get(k).and_then(Value::as_u64);
+                    let said = compact_text(true, n("tokens_before"), n("tokens_after"));
+                    vec![ChannelEvent::StatusLine(None), ChannelEvent::Notice(said)]
+                }
+                Some("auto_compact_failed") => compact_failed(clean_at(u, "error", 200)),
+                Some("auto_compact_cancelled") => vec![ChannelEvent::StatusLine(None)],
+                Some("model_auto_switched") => match (clean_at(u, "previous_model_id", 80), clean_at(u, "new_model_id", 80)) {
+                    (Some(a), Some(b)) => vec![ChannelEvent::Notice(format!("Grok 自动把模型从 {a} 换成了 {b}"))],
+                    _ => Vec::new(),
+                },
+                Some(kind @ ("subagent_spawned" | "subagent_progress" | "subagent_finished")) => {
+                    grok_subagent(kind, u).map(|p| one(ExtrasPatch::Task(p))).unwrap_or_default()
+                }
                 _ => Vec::new(),
             }
         }
@@ -388,6 +525,24 @@ pub(super) fn acp_notification(method: &str, p: &Value) -> Vec<ChannelEvent> {
         "qwen/notify/session/prompt-suggestion" => one(ExtrasPatch::Suggestion(clean_at(p, "suggestion", 400))),
         _ => Vec::new(),
     }
+}
+
+/// 子 Agent：起了、走到第几步、做完（带它最后说的话）
+fn grok_subagent(kind: &str, v: &Value) -> Option<TaskPatch> {
+    let int = |k: &str| v.get(k).and_then(Value::as_i64);
+    let finished = kind == "subagent_finished";
+    Some(TaskPatch {
+        id: text(v, "subagent_id")?,
+        kind: Some("agent"),
+        title: clean_at(v, "description", 160),
+        status: Some(if finished { status_of(&text(v, "status").unwrap_or_else(|| "completed".into())) } else { "running" }),
+        output: match kind {
+            "subagent_finished" => clean_at(v, "output", 2000).or_else(|| clean_at(v, "error", 2000)),
+            "subagent_progress" => int("tool_call_count").filter(|n| *n > 0).map(|n| format!("已用 {n} 次工具")),
+            _ => None,
+        },
+        ..Default::default()
+    })
 }
 
 fn grok_task(v: &Value) -> Option<TaskPatch> {
@@ -731,6 +886,41 @@ mod tests {
         assert_eq!((x.tasks.len(), x.tasks[0].id.as_str(), x.tasks[1].id.as_str()), (TASKS_CAP, "keep", "d6"));
     }
 
+    /// Claude 2.1.357 假网关实录
+    #[test]
+    fn denials_and_model_switches_are_said_out_loud() {
+        let say = |v: Value| match &claude_system(&v)[..] {
+            [ChannelEvent::Notice(n)] => n.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(
+            say(json!({ "subtype": "permission_denied", "tool_name": "Bash", "tool_use_id": "t", "decision_reason_type": "subcommandResults", "message": "Permission to use Bash with command echo no has been denied." })),
+            "自动拦下了 Bash（权限规则不允许）：Permission to use Bash with command echo no has been denied."
+        );
+        assert_eq!(
+            say(json!({ "subtype": "model_fallback", "trigger": "overloaded", "original_model": "claude-opus-5-6", "fallback_model": "claude-sonnet-5-6" })),
+            "claude-opus-5-6 太忙，这一轮改用 claude-sonnet-5-6，下一句还会先试原来的"
+        );
+        assert!(claude_system(&json!({ "subtype": "informational", "level": "suggestion", "content": "tip" })).is_empty());
+    }
+
+    #[test]
+    fn cost_and_grok_subagents() {
+        let mut x = NativeExtrasDto::default();
+        x.apply(ExtrasPatch::CostPart { id: "a".into(), amount: 0.25 }, 1);
+        x.apply(ExtrasPatch::CostPart { id: "a".into(), amount: 0.5 }, 1);
+        x.apply(ExtrasPatch::CostPart { id: "b".into(), amount: 0.25 }, 1);
+        assert_eq!(x.cost.as_ref().map(|c| c.amount), Some(0.75));
+        assert!(claude_cost(&json!({ "total_cost_usd": 0.1, "modelUsage": { "m": { "costBasis": "unknown" } } })).is_none());
+        assert!(claude_cost(&json!({ "total_cost_usd": 0.1, "modelUsage": { "m": { "costBasis": "list" } } })).is_some());
+        let up = |v: Value| acp_notification("_x.ai/session_notification", &json!({ "update": v }));
+        for e in up(json!({ "sessionUpdate": "subagent_spawned", "subagent_id": "s", "description": "看一眼" })).into_iter()
+            .chain(up(json!({ "sessionUpdate": "subagent_finished", "subagent_id": "s", "status": "completed", "output": "ok" }))) {
+            if let ChannelEvent::Extras(p) = e { x.apply(p, 2); }
+        }
+        assert_eq!((x.tasks[0].title.as_str(), x.tasks[0].kind, x.tasks[0].status, x.tasks[0].output.as_deref()), ("看一眼", "agent", "completed", Some("ok")));
+    }
+
     #[test]
     fn retries_and_compaction_read_as_plain_chinese() {
         let ev = claude_system(&json!({ "subtype": "api_retry", "attempt": 2, "max_retries": 10, "retry_delay_ms": 5200, "error_status": 529, "error": "overloaded" }));
@@ -742,6 +932,14 @@ mod tests {
         assert!(acp_notification("qwen/notify/session/retry-status", &json!({ "active": false })).is_empty());
 
         assert_eq!(claude_system(&json!({ "subtype": "status", "status": "compacting" })), [ChannelEvent::StatusLine(Some(COMPACTING.into()))]);
+        // Kimi 声明 session.notices 后的样子（按安装包代码）
+        assert_eq!(
+            acp_status(&json!({ "sessionUpdate": "notice", "severity": "warning", "title": "Model request failed; retrying (attempt 2)", "description": "in 5s · APIStatusError · 529 · overloaded" })),
+            [ChannelEvent::Retrying("服务繁忙（529），第 2 次重试，约 5 秒后".into())]
+        );
+        assert!(matches!(&acp_status(&json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "Compaction failed: too long" } }))[..],
+            [ChannelEvent::StatusLine(None), ChannelEvent::Notice(n)] if n == "压缩没有完成：too long"));
+        assert!(acp_status(&json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": "hi" } })).is_empty());
         assert_eq!(claude_system(&json!({ "subtype": "status", "status": "requesting" })), [ChannelEvent::StatusLine(None)]);
         let done = claude_system(&json!({ "subtype": "compact_boundary", "compact_metadata": { "trigger": "auto", "pre_tokens": 182_000, "post_tokens": 2587 } }));
         assert_eq!(done[1], ChannelEvent::Notice("已自动压缩上下文：18.2 万 → 2587 token".into()));

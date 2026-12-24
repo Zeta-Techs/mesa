@@ -53,6 +53,7 @@ const TABLE: Record<string, SlashCommand[]> = {
     HELP,
   ],
   opencode: [
+    { cmd: "/compact", hint: "压缩上下文" },
     { cmd: "/models", hint: "打开模型选择器（在露出的终端里用方向键完成）" },
     HELP,
   ],
@@ -133,6 +134,7 @@ const COMMON_HINTS: Record<string, string> = {
  * 合并 CLI 原生协议实时通告的动态斜杠命令（ACP available_commands_update / Claude init）与静态保底表：
  * - 动态表为空时原样返回静态表；
  * - 动态表非空时以 CLI 实报命令为准（避免推销本版不存在的命令），过滤双下划线内部命令；
+ *   Codex、OpenCode 只报技能与自定义命令、不报自带的那几条，所以在静态表后面接着列；
  * - 已知命令优先保留简洁中文说明并排在最前，其余命令依次展示原生说明 / 参数提示，无说明留空（不重复铺「CLI 原生命令」）。
  */
 export function mergeSlashCommands(
@@ -174,6 +176,10 @@ export function mergeSlashCommands(
     }
   }
   curated.sort((a, b) => a.order - b.order);
+  if (agentId === "codex" || agentId === "opencode") {
+    const rest = base.filter((c) => !seen.has(c.cmd.toLowerCase()));
+    return [...rest, ...curated.map((c) => c.item), ...described, ...bare];
+  }
   const out = [...curated.map((c) => c.item), ...described, ...bare];
   return out.length > 0 ? out : base;
 }

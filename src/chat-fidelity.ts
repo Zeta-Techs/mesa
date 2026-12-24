@@ -22,6 +22,8 @@ export interface ChatFidelity {
   source: string;
   /** 聊天里做不了、要回终端的事 */
   terminalOnly: string;
+  /** 原生模式里还要回终端的事；不写就同 terminalOnly */
+  nativeTerminalOnly?: string;
 }
 
 const TIER_LABEL: Record<FidelityTier, string> = {
@@ -60,6 +62,7 @@ export const CHAT_FIDELITY: Record<string, ChatFidelity> = {
     beta: true,
     source: "回合与审批来自每次启动带上的 hooks；正在写的字、确认菜单、提问表单靠读终端画面",
     terminalOnly: "登录、/cost /usage 这类面板、插件与 MCP 授权",
+    nativeTerminalOnly: "账号登录、插件管理",
   },
   grok: {
     tier: 2,

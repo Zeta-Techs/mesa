@@ -83,6 +83,13 @@ pub(crate) fn map_opencode(ev: &Value, st: &mut OpenCodeState) -> Vec<ChannelEve
         (Some(cur), Some(s)) if cur != s => Some(s.clone()),
         _ => None,
     };
+    // 费用按消息报、边跑边更新；子 Agent 的也算进这段对话
+    if ty == "message.updated" && p.pointer("/info/role").and_then(Value::as_str) == Some("assistant") {
+        let cost = p.pointer("/info/cost").and_then(Value::as_f64).filter(|c| *c > 0.0);
+        if let (Some(amount), Some(id)) = (cost, p.pointer("/info/id").and_then(Value::as_str)) {
+            out.push(ChannelEvent::Extras(ExtrasPatch::CostPart { id: id.to_string(), amount }));
+        }
+    }
     if let Some(s) = &child {
         // 接着用旧的子任务时没有 session.created：主对话的 task 工具那一步会带上它的号
         if st.children.get(s).is_none() {

@@ -51,6 +51,7 @@ pub(crate) mod rewind;
 pub(crate) mod session_options;
 /// 生成中插话
 mod steer;
+mod native_commands;
 pub use dto::*;
 use extras::ExtrasPatch;
 pub(crate) use codex_events::*;
@@ -1912,16 +1913,19 @@ struct OpenCodeRuntime {
     model_id: Option<String>,
     available_models: Vec<String>,
     discuss: bool,
+    /// 命令与思考档（native_commands.rs）
+    catalog: native_commands::OpenCodeCatalog,
 }
 
 fn opencode_native_config(rt: &OpenCodeRuntime) -> NativeConfigDto {
+    let levels = rt.catalog.levels(rt.provider_id.as_deref(), rt.model_id.as_deref());
     NativeConfigDto {
         model: rt.model_id.clone(),
         models: rt.available_models.clone(),
         can_set_model: rt.provider_id.is_some(),
-        effort: None,
-        effort_options: Vec::new(),
-        can_set_effort: false,
+        effort: rt.catalog.variant(rt.provider_id.as_deref(), rt.model_id.as_deref()).map(String::from),
+        can_set_effort: !levels.is_empty(),
+        effort_options: levels,
     }
 }
 
@@ -3551,6 +3555,7 @@ async fn opencode_loop(ch: Arc<Channel>, prep: Option<OpenCodePrep>) {
                             ChannelEvent::NativeConfig(cfg),
                         ],
                     );
+                    native_commands::refresh_opencode(&ch);
                 }
                 Err(detail) => {
                     feed(
@@ -3831,6 +3836,10 @@ fn codex_loop(
                 }
                 if opened {
                     goal::refresh(&ch);
+                    native_commands::refresh_codex(&ch, true);
+                }
+                if headless && v.get("method").and_then(Value::as_str) == Some("skills/changed") {
+                    native_commands::refresh_codex(&ch, false);
                 }
                 if fallback_triggered {
                     // 等 flusher（150ms 周期）把 NativeFallback 快照推给前端再触发退出收尾，让前端顺畅改走兼容模式重开
@@ -4298,6 +4307,7 @@ fn codex_set_model(ch: &Channel, model: &str) -> Result<String, String> {
         codex_native_config(&st)
     };
     feed(ch, vec![ChannelEvent::NativeConfig(cfg)]);
+    native_commands::report_codex_options(ch);
     Ok(model.to_string())
 }
 
@@ -4321,6 +4331,8 @@ fn set_effort_impl(tab_id: &str, effort: &str) -> Result<String, String> {
     match kind {
         "acp" => acp::set_effort(&ch, effort),
         "codex" => codex_set_effort(&ch, effort),
+        "claude-native" => claude_native::set_effort(&ch, effort),
+        "opencode" => native_commands::set_opencode_effort(&ch, effort),
         _ => Err("当前模式不支持经通道热切思考档".into()),
     }
 }
@@ -4426,10 +4438,14 @@ fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
         }
         return codex_review(&ch, rest.trim());
     }
+    if let Some(line) = native_commands::shell_line(text) {
+        return native_commands::codex_shell(&ch, line);
+    }
     // 图直接交给模型看：只给路径的话，Codex 要先想到去打开它
     let mut input: Vec<Value> =
         acp::extract_prompt_images(text, None).iter().map(|i| json!({ "type": "image", "url": i.data_url() })).collect();
     input.push(json!({ "type": "text", "text": text }));
+    input.extend(native_commands::codex_skill_input(&ch, text));
     if running {
         // 这一轮还在跑：同终端里回合中按回车，插进正在跑的这一轮（turn/steer，带当前回合 id 作前提，
         // 回合刚好换了就被拒、不会插错轮）
@@ -4608,6 +4624,9 @@ fn opencode_prompt_request_with_runtime(
                 if rt.discuss {
                     obj.insert("agent".into(), json!("plan"));
                 }
+                if let Some(v) = rt.catalog.variant(rt.provider_id.as_deref(), rt.model_id.as_deref()) {
+                    obj.insert("variant".into(), json!(v));
+                }
                 (
                     format!("http://127.0.0.1:{port}/"),
                     password.clone(),
@@ -4661,6 +4680,9 @@ fn opencode_prompt(ch: &Channel, text: &str) -> Result<(), String> {
     let compact = text.trim() == "/compact";
     if compact && running {
         return Err("这一轮还没结束，等它结束再压缩上下文".into());
+    }
+    if native_commands::run_opencode(ch, &sid, text, running)? {
+        return Ok(());
     }
     let rt = ch.opencode.lock().map(|r| r.clone()).unwrap_or_default();
     let images = acp::extract_prompt_images(text, None);

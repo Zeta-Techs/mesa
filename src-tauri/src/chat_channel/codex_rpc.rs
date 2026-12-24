@@ -93,6 +93,8 @@ pub(crate) struct CodexState {
     pub(super) children: child::Children,
     /// 子 Agent 改文件那一步的内容：审批请求里不带，从这里补
     pub(super) child_changes: HashMap<String, Value>,
+    /// 技能与快速模式（native_commands.rs）
+    pub(super) catalog: native_commands::CodexCatalog,
 }
 
 pub(super) fn codex_native_config(st: &CodexState) -> NativeConfigDto {

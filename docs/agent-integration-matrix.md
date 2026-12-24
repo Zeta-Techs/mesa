@@ -730,6 +730,17 @@ Codex 的 `webSearch` / `imageView` / `imageGeneration` 条目与会话文件里
 | opencode 1.19.6 | 没有 | `GET /mcp` / `POST /mcp/<名>/connect`（V） | 没有 |
 | grok 1.0.116、codex 0.180.0 | 没有 | `_x.ai/mcp/list`、`mcpServerStatus/list`，只能看（V） | 没有 |
 
+**命令、`!`、思考档、快速模式、登录与费用（2026-12-24，本机假网关逐家实测，`chat_channel/native_commands.rs`、`claude_native.rs`、`mcp_live.rs`）**：
+
+| CLI（实测版本） | 命令与技能 | `!` 命令 | 当场换思考档 | 快速模式 | MCP 登录 | 费用 |
+|---|---|---|---|---|---|---|
+| claude-code 2.1.357 | `initialize` 回包列出，当正文发就执行（V） | 没有接口，`!…` 会当成一句话发给模型（V） | `apply_flag_settings {effortLevel}`，`null` 恢复默认，下一句生效；各模型的档在 `initialize` 的 `models[].supportedEffortLevels`（V） | `apply_flag_settings {fastMode}`，只有 `supportsFastMode` 的模型有；没开过时 `result.fast_mode_disabled_reason` 是 `sdk_opt_in_required`（V） | `mcp_authenticate {serverName}` → `authUrl`，自己收回调（V） | `result.total_cost_usd` 累计；`modelUsage.*.costBasis` 是 `unknown` 的不可信 |
+| codex 0.180.0 | `skills/list`；发送时 `input` 加 `{type: skill, name, path}`（V） | `thread/shellCommand {command}`，不经沙箱（V） | `thread/settings/update {effort}` | `thread/settings/update {serviceTier: priority}`，`null` 关掉；哪些模型有看 `model/list` 的 `serviceTiers`（V） | `mcpServer/oauth/login {name, threadId}` → `authorizationUrl`（V） | 没有 |
+| opencode 1.19.6 | `GET /command`；`POST /session/{id}/command {command, arguments, model, variant}`，整轮跑完才回包（V） | `POST /session/{id}/shell {agent, command, model}`（V） | 每句带 `variant`，档在 `GET /config/providers` 的 `variants`（V） | 没有 | `POST /mcp/{name}/auth/authenticate` 自己开浏览器、等到登录完才回包（按接口文档，没实测；`/auth` 只给网址，V） | 每条助手消息的 `cost`（V） |
+| 其余 ACP 家 | `available_commands_update`，当正文发就执行 | 没有 | `session/set_config_option` | 没有 | 没有 | `usage_update.cost`（标准字段，给了才有） |
+
+**自动拦截、换模型与重试压缩的提示（2026-12-24，`extras.rs`）**：Claude `system` 消息 `permission_denied {tool_name, decision_reason_type, message}`、`model_fallback {trigger, original_model, fallback_model}`、`model_refusal_no_fallback`、`informational {level, content}`（V），`model_refusal_fallback`（按文档）。Kimi 2.11 声明 `clientCapabilities.session.notices` 后把重试与提醒发成 `session/update` 的 `notice {severity, title, description}`，压缩失败仍是正文 `Compaction failed: …`（按安装包代码，没实测）。Grok 1.0.116 `_x.ai/session_notification` 的 `subagent_spawned` / `subagent_finished`（V），`auto_compact_*`、`model_auto_switched`、`subagent_progress`（按安装包字符串，没实测）。
+
 **目标与代码审查（2026-12-24，本机假网关实测，`chat_channel/goal.rs`）**：Codex 0.180.0 `thread/goal/set|get|clear`，变化推 `thread/goal/updated` / `thread/goal/cleared`；设成进行中立刻自己开跑，`turn/interrupt` 能停下这一轮，但目标仍是进行中（V）。审查用 `review/start`，中断要用内层 `turn/started` 报的回合 id（V）。Qwen 0.31.0 `qwen/control/session/goal/get|control|clear`，只通知 `goal-changed`，内容要自己问，改状态要带 `goalId` 与 `revision`（V）。其余各家没有。
 
 **生成中插话（2026-12-24，本机假网关实测，`chat_channel/steer.rs`）**：Kimi 2.11.0 `_session/steering` → `outcome: injected`；Grok 1.0.116 `_x.ai/interject`；CodeBuddy 2.191.5 在这一轮里再发一次 `session/prompt`，立刻回包并入同一轮，那个回包不是一轮的结束；Qwen 0.31.0 反过来由它每走一步来取（`craft/drainMidTurnQueue`），再发 `session/prompt` 会取消这一轮（均 V）。四家都把插进去的话当用户消息写进会话文件。Gemini、Cursor、Antigravity 没有接口。

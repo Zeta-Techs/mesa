@@ -2,7 +2,7 @@
 //!
 //! - ACP 家读 `configOptions`：Qwen Code `workflow_mode`、CodeBuddy `sandbox` / `multitask` / `context_window`，
 //!   以后新增的也会自己出现；改走 `session/set_config_option`，布尔项必须带 `type: boolean`（实测不带会被拒）。
-//! - Claude Code 的输出风格在 `initialize` 回包里，改走 `apply_flag_settings`，下一句起生效，只管这个进程、不写用户配置。
+//! - Claude Code 的输出风格与快速模式（只有目录里标了 supportsFastMode 的模型）改走 `apply_flag_settings`，下一句起生效，只管这个进程、不写用户配置。
 
 use super::extras::ExtrasPatch;
 use super::*;
@@ -32,6 +32,7 @@ pub struct SessionChoiceDto {
 }
 
 const OUTPUT_STYLE: &str = "output_style";
+pub(super) const FAST_MODE: &str = "fast_mode";
 
 fn text(v: &Value, key: &str) -> Option<String> {
     v.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).map(|s| s.chars().take(200).collect())
@@ -68,8 +69,7 @@ fn parse_option(o: &Value) -> Option<SessionOptionDto> {
     let boolean = o.get("type").and_then(Value::as_str) == Some("boolean");
     let current = o.get("currentValue")?;
     let (value, choices) = if boolean {
-        let choice = |v: &str| SessionChoiceDto { value: v.into(), name: v.into(), description: None };
-        (current.as_bool()?.to_string(), vec![choice("false"), choice("true")])
+        (current.as_bool()?.to_string(), on_off())
     } else {
         let choices: Vec<_> = flat_choices(o)
             .into_iter()
@@ -89,6 +89,15 @@ fn parse_option(o: &Value) -> Option<SessionOptionDto> {
         choices,
         boolean,
     })
+}
+
+fn on_off() -> Vec<SessionChoiceDto> {
+    ["false", "true"].map(|v| SessionChoiceDto { value: v.into(), name: v.into(), description: None }).into()
+}
+
+/// 快速模式这一项（Claude Code、Codex）
+pub(super) fn fast_mode(on: bool) -> SessionOptionDto {
+    SessionOptionDto { id: FAST_MODE.into(), name: "Fast mode".into(), value: on.to_string(), choices: on_off(), boolean: true, ..Default::default() }
 }
 
 /// CodeBuddy 每个模型的积分倍率（`_meta.credits` = 「x0.34 credits」）→「0.34 倍积分」
@@ -114,21 +123,18 @@ pub(super) fn from_config_options(options: &[Value]) -> ChannelEvent {
     })
 }
 
-/// Claude `initialize` 回包里的输出风格
-pub(super) fn from_claude_initialize(msg: &Value) -> Option<ChannelEvent> {
-    let r = msg.pointer("/response/response")?;
-    let choices: Vec<_> = r
-        .get("available_output_styles")?
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .map(|s| SessionChoiceDto { value: s.into(), name: s.into(), description: None })
-        .collect();
-    let value = text(r, "output_style").unwrap_or_else(|| "default".into());
-    (choices.len() > 1).then(|| {
-        let option = SessionOptionDto { id: OUTPUT_STYLE.into(), name: "Output style".into(), value, choices, ..Default::default() };
-        ChannelEvent::Extras(ExtrasPatch::Options { options: vec![option], model_notes: BTreeMap::new() })
-    })
+/// Claude：`initialize` 回包里的输出风格（换过的以 `style` 为准），模型支持时加一项快速模式
+pub(super) fn from_claude(info: &Value, style: Option<&str>, fast: Option<bool>) -> ChannelEvent {
+    let styles = info.get("available_output_styles").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let choices: Vec<_> =
+        styles.iter().filter_map(Value::as_str).map(|s| SessionChoiceDto { value: s.into(), name: s.into(), description: None }).collect();
+    let mut options = Vec::new();
+    if choices.len() > 1 {
+        let value = style.map(String::from).or_else(|| text(info, "output_style")).unwrap_or_else(|| "default".into());
+        options.push(SessionOptionDto { id: OUTPUT_STYLE.into(), name: "Output style".into(), value, choices, ..Default::default() });
+    }
+    options.extend(fast.map(fast_mode));
+    ChannelEvent::Extras(ExtrasPatch::Options { options, model_notes: BTreeMap::new() })
 }
 
 fn set_option(ch: &Channel, id: &str, value: &str) -> Result<(), String> {
@@ -138,7 +144,18 @@ fn set_option(ch: &Channel, id: &str, value: &str) -> Result<(), String> {
     };
     let option = option.filter(|o| o.choices.iter().any(|c| c.value == value)).ok_or("这个选项现在不能这样设")?;
     if kind == "claude-native" {
-        claude_native::call_control(ch, json!({ "subtype": "apply_flag_settings", "settings": { "outputStyle": value } }))?;
+        let fast = id == FAST_MODE;
+        let settings = if fast { json!({ "fastMode": value == "true" }) } else { json!({ "outputStyle": value }) };
+        claude_native::call_control(ch, json!({ "subtype": "apply_flag_settings", "settings": settings }))?;
+        if let Ok(mut st) = ch.claude.lock() {
+            if fast {
+                st.fast = value == "true";
+            } else {
+                st.style = Some(value.to_string());
+            }
+        }
+    } else if kind == "codex" {
+        native_commands::set_codex_option(ch, id, value)?;
     } else {
         let (sid, protocol) = {
             let st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
@@ -216,14 +233,16 @@ mod tests {
 
     #[test]
     fn claude_output_styles_come_from_initialize() {
-        let msg = json!({ "type": "control_response", "response": { "subtype": "success", "response": {
-            "output_style": "default", "available_output_styles": ["default", "Concise", "Learning"] } } });
-        match from_claude_initialize(&msg) {
-            Some(ChannelEvent::Extras(ExtrasPatch::Options { options, .. })) => {
-                assert_eq!((options[0].id.as_str(), options[0].value.as_str(), options[0].choices.len()), (OUTPUT_STYLE, "default", 3));
-            }
+        let info = json!({ "output_style": "default", "available_output_styles": ["default", "Concise", "Learning"] });
+        let options = |info: &Value, style, fast| match from_claude(info, style, fast) {
+            ChannelEvent::Extras(ExtrasPatch::Options { options, .. }) => options,
             other => panic!("{other:?}"),
-        }
-        assert!(from_claude_initialize(&json!({ "response": { "response": {} } })).is_none());
+        };
+        let first = options(&info, None, None);
+        assert_eq!((first.len(), first[0].id.as_str(), first[0].value.as_str(), first[0].choices.len()), (1, OUTPUT_STYLE, "default", 3));
+        // 换过的照换过的报；模型支持时多一项快速模式
+        let both = options(&info, Some("Concise"), Some(true));
+        assert_eq!((both[0].value.as_str(), both[1].id.as_str(), both[1].value.as_str()), ("Concise", FAST_MODE, "true"));
+        assert!(options(&json!({}), None, None).is_empty());
     }
 }

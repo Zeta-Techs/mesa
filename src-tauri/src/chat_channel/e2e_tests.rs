@@ -1853,6 +1853,7 @@ fn opencode_prompt_request_with_runtime_handles_model_agent_and_compact() {
         model_id: Some("e2e-picked".into()),
         available_models: vec!["e2e-default".into(), "e2e-picked".into()],
         discuss: true,
+        ..Default::default()
     };
     let r1 = Replier::OpenCode { port: 18001, password: "p1".into() };
     let (u1, _, b1) = opencode_prompt_request_with_runtime(&r1, "ses_1", "分析一下", &[], &rt).unwrap();

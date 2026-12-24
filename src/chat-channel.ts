@@ -151,6 +151,21 @@ export interface ChannelExtras {
   rewinds?: number;
   /** 对话进行中 CLI 推来的套餐额度（只有变了的窗口） */
   quota?: PlanQuotaWindowDto[];
+  /** `!` 命令能经接口跑（Codex / OpenCode）；其余照旧交给终端 */
+  canShell?: boolean;
+  /** 这段对话的费用，CLI 按标价自己估的 */
+  cost?: ChannelCost;
+}
+
+export interface ChannelCost {
+  amount: number;
+  currency: string;
+}
+
+/** 费用怎么写：不到一分写「不到」，不四舍五入成 0 */
+export function formatCost(cost: ChannelCost): string {
+  const unit = cost.currency === "USD" ? "$" : cost.currency === "CNY" ? "¥" : `${cost.currency} `;
+  return cost.amount < 0.01 ? `不到 ${unit}0.01` : `${unit}${cost.amount.toFixed(2)}`;
 }
 
 export interface ChannelGoal {
@@ -307,7 +322,7 @@ export function nativeCanInlineModel(
 }
 
 /**
- * 原生模式能不能经官方协议「原地热切思考档、不重启进程」（ACP thinking / thought_level / reasoning_effort，Codex thread/settings/update）
+ * 原生模式能不能经官方协议「原地热切思考档、不重启进程」（ACP thinking / thought_level / reasoning_effort，Codex thread/settings/update，Claude apply_flag_settings，OpenCode 按句带 variant）
  */
 export function nativeCanInlineEffort(
   snap: (Pick<ChatChannelSnapshot, "connection" | "nativeConfig"> & { kind?: ChannelKind | null }) | null | undefined,
@@ -405,21 +420,33 @@ export function supportsConversationRewind(snap: ChatChannelSnapshot | null | un
   );
 }
 
-/** Codex 的 /goal、/review：后端直接调它的接口，不是对话里的一句话，不画用户气泡，也不必拉起终端 */
-export function isChannelCommand(message: string, kind?: ChannelKind | null): boolean {
-  return kind === "codex" && /^\/(goal|review)(\s|$)/.test(message.trim());
+type CommandSource = Pick<ChatChannelSnapshot, "commands" | "extras">;
+
+/**
+ * Codex / OpenCode 能经接口执行的命令（后端 native_commands.rs）：Codex 的 /goal、/review 与技能，OpenCode 的命令与技能，
+ * 两家的 `!` 命令。不必拉起终端；也不画用户气泡——会话文件里记的是展开后的原文，画了就会变成两条
+ */
+export function isChannelCommand(message: string, kind?: ChannelKind | null, snap?: CommandSource | null): boolean {
+  if (kind !== "codex" && kind !== "opencode") return false;
+  const text = message.trim();
+  if (/^!\s*\S/.test(text)) return snap?.extras?.canShell === true;
+  const name = /^\/(\S+)/.exec(text)?.[1];
+  if (!name) return false;
+  if (kind === "codex" && (name === "goal" || name === "review")) return true;
+  return Boolean(snap?.commands?.some((c) => c.name === name));
 }
 
-/** 原生模式下这句该不该经通道发：斜杠 / ! 命令一般交给终端，Codex / OpenCode 的 /compact 原生走协议压缩不必拉起 TUI */
+/** 原生模式下这句该不该经通道发：斜杠 / ! 命令有接口的走接口（isChannelCommand 与 /compact），其余交给终端 */
 export function wantsChannelSend(
   native: boolean,
   message: string,
   kind?: ChannelKind | null,
+  snap?: CommandSource | null,
 ): boolean {
   if (!native) return false;
   const trimmed = message.trim();
   if ((kind === "codex" || kind === "opencode") && trimmed === "/compact") return true;
-  if (isChannelCommand(message, kind)) return true;
+  if (isChannelCommand(message, kind, snap)) return true;
   return !/^[/!]/.test(trimmed);
 }
 

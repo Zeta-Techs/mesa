@@ -30,7 +30,7 @@ export function useChatBeta(agentId: string | null, nativeOn = false) {
     ? nativeNote
       ? `已启用原生协议；${nativeNote.terminalOnly}需要改用终端模式打开。`
       : fidelity
-        ? `已启用原生通道；${fidelity.terminalOnly}需要改用终端模式打开。`
+        ? `已启用原生通道；${fidelity.nativeTerminalOnly ?? fidelity.terminalOnly}需要改用终端模式打开。`
         : "已启用原生聊天。"
     : `${heading}，以终端为准${fidelity ? `；${fidelity.terminalOnly}要回终端` : ""}。`;
   const warn = newer
@@ -75,7 +75,7 @@ export function ChatBetaNotes({
   const line = nativeNote
     ? `${nativeNote.terminalOnly}需要改用终端模式打开。`
     : nativeOn && fidelity
-      ? `已启用原生通道；${fidelity.terminalOnly}需要改用终端模式打开。`
+      ? `已启用原生通道；${fidelity.nativeTerminalOnly ?? fidelity.terminalOnly}需要改用终端模式打开。`
       : fidelity
         ? `以终端为准；${fidelity.terminalOnly}要回终端。`
         : "以终端为准。";
