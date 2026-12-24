@@ -2153,23 +2153,7 @@ fn patch_codebuddy_models(existing: Option<&str>, profile: &Profile, mesa_keys: 
     if profile.base_url.as_deref().is_some_and(|u| !u.trim().is_empty()) {
         for m in &profile.models {
             arr.retain(|e| e.get("id").and_then(|i| i.as_str()) != Some(m.as_str()));
-            let mut e = json!({
-                "id": m,
-                "name": format!("{} · {m}", profile.name),
-                "vendor": CODEBUDDY_MESA_VENDOR,
-                "supportsToolCall": true,
-            });
-            let gw = profile.gateway_id.as_deref();
-            if let Some(ctx) = crate::model_registry::model_context_size_declared_for(m, gw) {
-                e["maxInputTokens"] = json!(ctx);
-            }
-            if crate::model_registry::model_supports_vision_declared_for(m, gw) == Some(true) {
-                e["supportsImages"] = json!(true);
-            }
-            if crate::model_registry::model_thinking_declared_for(m, gw) == Some(true) {
-                e["supportsReasoning"] = json!(true);
-            }
-            arr.push(e);
+            arr.push(agents::codebuddy_models::model_entry(profile, m, format!("{} · {m}", profile.name)));
         }
     }
     to_pretty(&v)
@@ -2816,6 +2800,7 @@ fn mesa_later_keys(agent: &str) -> &'static [&'static str] {
         "qwen" => &["QWEN_STREAM_IDLE_TIMEOUT_MS", "timeout"],
         "opencode" => &["headerTimeout", "chunkTimeout"],
         "gemini" => &["requestTimeoutMs"],
+        "codebuddy" => &["supportsReasoning", "reasoning"],
         _ => &[],
     }
 }

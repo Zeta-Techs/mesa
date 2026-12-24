@@ -716,7 +716,7 @@ Codex            → …
   CodeBuddy 自定义端点下 `--effort` 当时在线上不出现任何思考字段；**2.191.6 起会发**（2026-12-24 假网关实测，原样落到
   `reasoning_effort`，不带时是 high），effort 通道改回 inject，「设为全局」写顶层 `reasoningEffort`（没设不动，漂移不比）。
 - Anthropic 兼容槽只接受基础 URL；保存时拒绝以 `/messages` 结尾的完整资源地址。
-- CodeBuddy 的 `reasoning_effort` 通过当前 CLI 的 `--effort` 启动参数注入；Grok 的模型/思考档通过 `-m`/`--reasoning-effort` 注入。
+- CodeBuddy 的 `reasoning_effort` 通过当前 CLI 的 `--effort` 启动参数注入，另要声明模型会思考才真的发出（2026-12-24，规则在 `agents/codebuddy_models.rs`）；Grok 的模型/思考档通过 `-m`/`--reasoning-effort` 注入。
 - Grok 的 `api_backend`、`context_window` 不得通过受限 `GROK_CONFIG` 猜测注入；若绑定声明非 `chat_completions`，必须先在 Grok `[model.<id>]` 配置中登记，否则启动和无头调用均 fail-closed。
 - Codex 网关端点必须实现 `/responses`（CLI 已移除 `wire_api="chat"`）：智谱专用端点是 `https://open.bigmodel.cn/api/v1`，`/api/paas/v4` 只有 `chat/completions`，Codex 打过去 404；且 api/v1 **不提供 `/models` 目录**（智谱把错误包成 HTTP 200），目录只有 `paas/v4/models` 有——网关库正确填法 = Base URL/OpenAI 槽 `paas/v4` + Responses 槽 `api/v1` 分槽填（预设与网关库告警已对齐；fetch_models 用 `gateway_error_envelope` 识别 200 包错误体，不误报「0 个模型」；qwen/kimi/opencode/grok 走 openai 槽用 `paas/v4` 不受影响；2026-09-15 实证）。
 - **智谱 OpenAI 槽按计费方式分址（2026-10-20 实测）**：`/api/paas/v4` 按量扣账户余额，`/api/coding/paas/v4` 才抵扣 Coding Plan 套餐；套餐 key 打前者报 HTTP 429 + `1113 余额不足或无可用资源包`（Grok 当限流重试后显示「Retry failed」），`/api/anthropic` 与 `/api/v1`（Responses）两种计费都通——所以「Claude/Codex 能用、OpenAI 协议 Agent 不能用」就是这一条。两址 `/models` 都 200，探测与拉目录区分不了，只能靠地址：预设拆成「Coding Plan（套餐）」「按量付费」两条，网关库与添加连接表单对 `open.bigmodel.cn`/`api.z.ai` 的 `/api/paas/v4` 给黄色提示（`zhipuOpenAiSlotBillingHint`）。coding 端点同样不实现 `/responses`（404），Codex 仍走 `api/v1`。

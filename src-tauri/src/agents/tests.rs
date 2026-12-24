@@ -14,7 +14,7 @@ fn codex_config_provider_names_parses_table() {
     assert!(codex_config_provider_names(text, true).is_empty());
 }
 
-fn profile(agent: &str, base_url: Option<&str>) -> Profile {
+pub(super) fn profile(agent: &str, base_url: Option<&str>) -> Profile {
     Profile {
         id: "test".into(),
         agent: agent.into(),

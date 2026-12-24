@@ -112,6 +112,19 @@ impl CapabilityWrite {
 
 /// 全表。新增写入点必须在此挂一行，否则 `coverage_*` 测试会红。
 pub(crate) const WRITES: &[CapabilityWrite] = &[
+    // ---- codebuddy ----
+    CapabilityWrite {
+        agent: "codebuddy",
+        target: "models.json models[].supportsReasoning / env ACC_PRODUCT_CONFIG_V3",
+        site: "agents/codebuddy_models.rs model_entry",
+        capability: "thinking",
+        // 不写时名单外的模型一律当不会思考，选了档也不发（2.191.6 假网关实测）；用户选了档就写
+        requiredness: Requiredness::Optional,
+        completeness: Completeness::PerItem,
+        harm: Harm::Understating,
+        evidence: Evidence::Binary,
+        _private: (),
+    },
     // ---- claude-code ----
     CapabilityWrite {
         agent: "claude-code",
@@ -332,11 +345,6 @@ pub(crate) const NO_CAPABILITY_WRITES: &[AgentWithoutCapabilityWrites] = &[
         agent: "qwen",
         reason: NoWriteReason::PolicyOnly,
         note: "只写 settings.json 的 env/model 与 samplingParams.max_tokens，值来自 request_policy，非注册链",
-    },
-    AgentWithoutCapabilityWrites {
-        agent: "codebuddy",
-        reason: NoWriteReason::PolicyOnly,
-        note: "只写 settings.json 的 env 块（endpoint/key/model），无能力键",
     },
     AgentWithoutCapabilityWrites {
         agent: "agy",

@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod agy_models;
+pub(crate) mod codebuddy_models;
 mod external_os;
 mod external_terminal;
 mod gateway_compat;
@@ -2589,6 +2590,9 @@ fn launch_plan_inner(
         {
             plan.args.push("--effort".into());
             plan.args.push(effort);
+        }
+        if profile.account_type == crate::profiles::AccountType::Api {
+            plan.env.extend(codebuddy_models::launch_env(profile, model));
         }
     }
     // 请求策略注入：按能力表实证通道落地，extra_env 仍可最后覆盖
