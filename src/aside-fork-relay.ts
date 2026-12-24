@@ -393,6 +393,8 @@ export function planForkExecution(input: {
   agentLabel: string;
   untilText?: string | null;
   targetNativeFork?: boolean;
+  /** 原生模式下能不能经协议分叉 */
+  targetChannelFork?: boolean;
   forkWillRunNative?: boolean;
   cwd: string;
   sourcePermission: NormalizedPermissionTier;
@@ -403,8 +405,7 @@ export function planForkExecution(input: {
 }): ForkExecutionPlan {
   const nativeSupported =
     input.untilText == null &&
-    Boolean(input.targetNativeFork) &&
-    (!input.forkWillRunNative || input.agentId === "claude-code");
+    Boolean(input.forkWillRunNative ? input.targetChannelFork : input.targetNativeFork);
   const mode: ForkExecutionPlan["mode"] = nativeSupported ? "native_fork" : "handoff_summary";
   const modeBadge: ForkExecutionPlan["modeBadge"] =
     mode === "native_fork" ? "原生分叉" : "依据交接摘要新开";

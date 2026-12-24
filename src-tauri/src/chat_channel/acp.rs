@@ -51,6 +51,8 @@ pub(crate) struct AcpPrep {
     pub(super) cwd: String,
     /// 接回的会话 id（Claude 原生模式另用它记启动参数里定下的会话 id）
     pub(super) resume: Option<String>,
+    /// 从这段旧会话复制出新会话（与 resume 互斥）
+    pub(super) fork: Option<String>,
     /// 开会话后切到的 ACP 模式（按 Mesa 的权限档换算；None = 默认）
     mode: Option<&'static str>,
     /// 「只讨论」档：计划模式里要执行 / 改文件的审批直接拒
@@ -118,6 +120,7 @@ impl AcpPrep {
             token,
             cwd: clean_cwd(cwd),
             resume,
+            fork: None,
             mode: None,
             discuss: false,
             expect_model: None,
@@ -370,6 +373,7 @@ pub(crate) fn prepare(
     binary: &Path,
     args: &[String],
     resume: Option<&str>,
+    fork: Option<&str>,
     effort: Option<&str>,
     allowed: bool,
 ) -> Option<(PathBuf, Vec<String>, Vec<(String, String)>, Prepared)> {
@@ -408,6 +412,7 @@ pub(crate) fn prepare(
             token,
             cwd: clean_cwd(cwd),
             resume: resume.map(String::from),
+            fork: fork.map(String::from),
             mode,
             discuss,
             expect_model,
@@ -672,7 +677,7 @@ pub(super) fn error_text(reply: &Value) -> Option<String> {
 
 /// 旁路线程：等桥连回来、核对令牌，开会话，然后一直读
 pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
-    let AcpPrep { listener, token, cwd, resume, mode, discuss, expect_model, expect_thinking, expect_effort, mcp_servers } = prep;
+    let AcpPrep { listener, token, cwd, resume, fork, mode, discuss, expect_model, expect_thinking, expect_effort, mcp_servers } = prep;
     let Some(stream) = accept(&ch, &listener, &token) else {
         if !ch.stop.load(Ordering::Acquire) {
             let reason = "原生协议启动超时，已自动改用兼容模式继续".to_string();
@@ -710,6 +715,7 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
         &ch,
         &cwd,
         resume.as_deref(),
+        fork.as_deref(),
         mode,
         expect_model.as_deref(),
         expect_thinking,
@@ -765,11 +771,75 @@ fn constant_eq(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
+/// 分叉：把旧会话整段复制成新会话（旧的不动），返回新会话 id 与带配置的那份回包。2026-12-24 本机假网关实测
+/// 「另起一个进程分叉」，历史都带过去、原对话接着聊也不串：
+/// - 握手里声明了 fork 的（Kimi 2.11、Qwen 0.31、Antigravity）走协议的 `session/fork`，回包就带配置；
+/// - Grok 1.0.116 走自家的 `_x.ai/session/fork`，复制完再载入新会话；
+/// - CodeBuddy 2.191 走自家的 `_codebuddy.ai/conversations/fork`，只认本连接正开着的会话，要先载入原会话。
+fn fork_session(
+    ch: &Channel,
+    agent: &str,
+    init: &Value,
+    protocol: u64,
+    from: &str,
+    cwd: &str,
+    mcp_servers: &Value,
+) -> Result<(String, Value), String> {
+    let ask = |method: &str, params: Value| -> Result<Value, String> {
+        let r = call(ch, method, params, CALL_TIMEOUT)?;
+        match error_text(&r) {
+            Some(e) => Err(e),
+            None => Ok(r),
+        }
+    };
+    // 载入时会重放整段历史，那些不是眼下发生的事
+    let load = |sid: &str| {
+        let loading = |on: bool| {
+            if let Ok(mut st) = ch.acp.lock() {
+                st.loading = on;
+            }
+        };
+        loading(true);
+        let (method, params) = resume_request_with_mcp(protocol, sid, cwd, mcp_servers);
+        let r = ask(method, params);
+        loading(false);
+        r
+    };
+    let new_id = |r: &Value, key: &str| {
+        r.pointer(&format!("/result/{key}")).and_then(Value::as_str).map(String::from).ok_or("没有给出新会话编号".to_string())
+    };
+    if can_fork(init) {
+        let r = ask("session/fork", json!({ "sessionId": from, "cwd": cwd, "mcpServers": mcp_servers }))?;
+        return Ok((new_id(&r, "sessionId")?, r));
+    }
+    let id = match agent {
+        "grok" => {
+            let params = json!({ "sourceSessionId": from, "sourceCwd": cwd, "newCwd": cwd });
+            new_id(&ask("_x.ai/session/fork", params)?, "newSessionId")?
+        }
+        "codebuddy" => {
+            load(from)?;
+            new_id(&ask("_codebuddy.ai/conversations/fork", json!({ "sessionId": from }))?, "sessionId")?
+        }
+        _ => return Err("这一版不支持分叉".into()),
+    };
+    let r = load(&id)?;
+    Ok((id, r))
+}
+
+/// 握手里声明了会话分叉（v1 `agentCapabilities.sessionCapabilities.fork`，v2 `capabilities.session.fork`）
+fn can_fork(init: &Value) -> bool {
+    ["/result/agentCapabilities/sessionCapabilities/fork", "/result/capabilities/session/fork"]
+        .iter()
+        .any(|p| init.pointer(p).is_some_and(|v| !v.is_null() && v != &json!(false)))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn open_session(
     ch: &Channel,
     cwd: &str,
     resume: Option<&str>,
+    fork: Option<&str>,
     mode: Option<&'static str>,
     expect_model: Option<&str>,
     expect_thinking: Option<&str>,
@@ -816,6 +886,12 @@ fn open_session(
     let can_load = can_resume(&init, protocol);
     let opened: Value;
     let sid = match resume {
+        None if fork.is_some() => {
+            let (id, r) = fork_session(ch, &agent, &init, protocol, fork.unwrap_or_default(), cwd, mcp_servers)
+                .map_err(|e| compat_err("原生模式没能分叉这段对话", e, "已自动改用兼容模式继续"))?;
+            opened = r;
+            id
+        }
         Some(id) if can_load => {
             if let Ok(mut st) = ch.acp.lock() {
                 st.loading = true;
@@ -2589,6 +2665,9 @@ mod tests {
         assert!(offers_auth(&i1, 1, "cursor_login") && !offers_auth(&i1, 2, "cursor_login"));
         assert!(offers_auth(&i2, 2, "cursor_login") && !offers_auth(&i2, 1, "cursor_login"));
         assert_eq!((auth_method(1), auth_method(2)), ("authenticate", "auth/login"));
+        // 分叉：Kimi / Qwen / Antigravity 在握手里声明，Grok 没有（走自家方法）
+        assert!(can_fork(&json!({ "result": { "agentCapabilities": { "sessionCapabilities": { "close": {}, "fork": {} } } } })));
+        assert!(!can_fork(&json!({ "result": { "agentCapabilities": { "sessionCapabilities": { "resume": {}, "close": {} } } } })));
         // 接回：v1 看 loadSession 用 session/load；v2 看 capabilities.session 用 session/resume
         assert!(can_resume(&json!({ "result": { "agentCapabilities": { "loadSession": true } } }), 1));
         assert!(!can_resume(&json!({ "result": { "agentCapabilities": { "loadSession": true } } }), 2));

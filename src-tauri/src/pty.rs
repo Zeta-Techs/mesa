@@ -1113,13 +1113,17 @@ fn pty_spawn_sync(
     if fork_session_id.is_some() && resume_session_id.is_some() {
         return Err("分叉和接回不能同时进行".into());
     }
+    // 原生模式的分叉经协议做（chat_channel::native_fork_supported），不靠命令行参数；Kimi、Antigravity 只有这一条路
+    let channel_fork = native && fork_session_id.is_some() && crate::chat_channel::native_fork_supported(&agent_id);
     let fork = match &fork_session_id {
-        Some(sid) => Some(
-            agents::fork_args(&agent_id, sid)
-                .ok_or("这家 Agent 没有原生分叉，请用「写简报另开」的分叉")?,
-        ),
+        Some(sid) => match agents::fork_args(&agent_id, sid) {
+            Some(args) => Some(args),
+            None if channel_fork => Some((false, Vec::new(), false)),
+            None => return Err("这家 Agent 没有原生分叉，请用「写简报另开」的分叉".into()),
+        },
         None => None,
     };
+    let fork_needs_channel = fork.as_ref().is_some_and(|(_, args, _)| args.is_empty());
     let mut profile = store.get_with_model(&profile_id, selected.as_deref())?;
     if let Some(effort) = effort_override
         .as_deref()
@@ -1197,15 +1201,15 @@ fn pty_spawn_sync(
     // 进不了协议（acp_cli_args 不传）。照旧预分配的话 Run 绑上一个永远不会落盘的 id，旁路报来真 id 时
     // attach_session 拒绝改写，这条 Run 再也对不上它的对话——不预分配，交给旁路报的 id 与标签认领
     let acp_native = native
-        && fork_session_id.is_none()
+        && (fork_session_id.is_none() || channel_fork)
         && crate::chat_channel::acp_native_supported(&agent_id)
         && (agent_id != "agy" || profile.account_type == profiles::AccountType::Official);
     // 恢复模式：hint = 被恢复的会话；普通模式：claude/qwen 生成新 id 固定文件名；
     // 分叉：能和 --session-id 一起用的家同样当场定下新会话 id
     let session_hint = match (&resume_session_id, &fork) {
         (Some(sid), _) => Some(sid.clone()),
-        (None, Some((_, _, true))) => Some(uuid::Uuid::new_v4().to_string()),
-        (None, Some((_, _, false))) => None,
+        (None, Some((_, _, true))) if !acp_native => Some(uuid::Uuid::new_v4().to_string()),
+        (None, Some(_)) => None,
         (None, None) if acp_native => None,
         (None, None) => session_id_for(&agent_id),
     };
@@ -1380,8 +1384,8 @@ fn pty_spawn_sync(
     // 原生模式：PTY 里起 mesa_helper 的 stdio 桥（它再起协议模式的 CLI），首条消息不进参数、由聊天层经通道发
     // - Claude 原生模式只对 API 密钥 / 中转网关连接：官方订阅账号这里就挡掉、照旧终端模式（设计稿 §1 条款）
     // - Antigravity（agy）原生模式只对官方 Google 登录：上游 ACP 不认第三方自定义模型（设计稿 §3.3）
-    // - ACP 协议暂不支持 CLI --fork-session：若以原生分叉启动（如 CodeBuddy / Grok），不走 ACP 避免丢上下文
-    let acp_allowed = fork_session_id.is_none()
+    // - 分叉：能经协议分叉的照样走 ACP；不能的不走，避免丢上下文
+    let acp_allowed = (fork_session_id.is_none() || channel_fork)
         && (agent_id != "agy" || profile.account_type == profiles::AccountType::Official);
     let mut native_plan = native
         .then(|| {
@@ -1392,6 +1396,7 @@ fn pty_spawn_sync(
                 &binary_path,
                 &command_args,
                 resume_session_id.as_deref(),
+                fork_session_id.as_deref(),
                 profile.request_policy.reasoning_effort.as_deref(),
                 acp_allowed,
             )
@@ -1412,7 +1417,7 @@ fn pty_spawn_sync(
     let headless_lazy = (native
         && native_plan.is_none()
         && matches!(agent_id.as_str(), "codex" | "opencode")
-        && fork_session_id.is_none()
+        && (fork_session_id.is_none() || channel_fork)
         && !crate::process::shutting_down())
     .then(|| {
         let mut tui_env: Vec<(String, String)> = plan.env.clone();
@@ -1435,7 +1440,8 @@ fn pty_spawn_sync(
                 &tui_env,
                 &plan.env_remove,
                 perm_tier,
-                resume_session_id.as_deref(),
+                resume_session_id.as_deref().or(fork_session_id.as_deref()),
+                channel_fork,
             )
             .map(|(p, pid, cfg)| (p, pid, LazyTuiConfig::Codex(cfg), "Codex")),
             "opencode" => crate::chat_channel::prepare_opencode_headless(
@@ -1448,13 +1454,18 @@ fn pty_spawn_sync(
                 &plan.env_remove,
                 discuss,
                 native_mode,
-                resume_session_id.as_deref(),
+                resume_session_id.as_deref().or(fork_session_id.as_deref()),
+                channel_fork,
             )
             .map(|(p, pid, cfg)| (p, pid, LazyTuiConfig::OpenCode(cfg), "OpenCode")),
             _ => None,
         }
     })
     .flatten();
+    // 只能经协议分叉、协议那边又没起来：照常启动会变成一段没有上下文的空对话
+    if fork_needs_channel && native_plan.is_none() && headless_lazy.is_none() {
+        return Err("原生模式没起来，分叉不了这段对话；可以改用「写简报另开」的分叉".into());
+    }
     let pty_id = if let Some((mut prepared, server_pid, attach_cfg, svc_name)) = headless_lazy {
         lazy_tui = true;
         prompt_dropped = plan.prompt_dropped || !plan.prompt_args.is_empty();

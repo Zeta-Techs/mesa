@@ -36,6 +36,8 @@ pub struct HandoffTargetDto {
     pub prompt_supported: bool,
     /// 有原生分叉（agent_specs fork）：分叉成新对话走 CLI 自己的 fork，整段上下文带过去；否则写简报另开
     pub native_fork: bool,
+    /// 聊天的原生模式下也能整段分叉（经协议，chat_channel::native_fork_supported）
+    pub channel_fork: bool,
 }
 
 /// 接力目标清单：九 CLI 全量返回，前端按 installed/prompt_supported 排序与标注
@@ -54,6 +56,7 @@ fn handoff_targets_sync() -> Vec<HandoffTargetDto> {
             prompt_supported: spec.prompt_inject != PromptInject::Unsupported,
             // 按本机版本看（OpenCode 2.x 主命令没有 --fork）
             native_fork: crate::agents::fork_args(spec.id, "x").is_some(),
+            channel_fork: crate::chat_channel::native_fork_supported(spec.id),
         })
         .collect()
 }

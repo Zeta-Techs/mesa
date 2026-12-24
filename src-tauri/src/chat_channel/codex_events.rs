@@ -86,7 +86,8 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                         st.joined = true;
                         st.subscribed = true;
                         st.plan_mode_applied = false;
-                        st.has_rollout = purpose == Some("boot_resume");
+                        // 分叉出来的线程一建好就有记录文件（0.180 实测），普通新线程要等第一句
+                        st.has_rollout = purpose == Some("boot_resume") || path.as_deref().is_some_and(|p| Path::new(p).is_file());
                         st.awaiting_tui_takeover = false;
                         if model.is_some() {
                             st.current_model = model;

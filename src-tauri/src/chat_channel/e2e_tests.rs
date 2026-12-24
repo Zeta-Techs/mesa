@@ -60,7 +60,7 @@ fn run_once(
             .position(|a| matches!(a.as_str(), "-S" | "--session" | "-r" | "--resume" | "--conversation"))
             .and_then(|i| args.get(i + 1).cloned());
         let (helper, bridge_args, env, p) =
-            prepare_native(agent, Some("e2e-tab"), &cwd, bin, &args, resume.as_deref(), None, true)
+            prepare_native(agent, Some("e2e-tab"), &cwd, bin, &args, resume.as_deref(), None, None, true)
                 .expect("原生模式应当接上（找不到 mesa_helper 时先 cargo build --bin mesa_helper）");
         program = helper;
         args = bridge_args;
@@ -1012,6 +1012,7 @@ fn codex_boot_request_builds_start_and_resume_with_permission_tiers() {
         effort: Some("high".into()),
         permission_tier: Some("auto".into()),
         resume_session_id: None,
+        fork: false,
     };
     let (method, params, purpose) = codex_boot_request(&base);
     assert_eq!(method, "thread/start");
@@ -1030,6 +1031,7 @@ fn codex_boot_request_builds_start_and_resume_with_permission_tiers() {
         effort: None,
         permission_tier: Some("full".into()),
         resume_session_id: Some("thr-existing".into()),
+        fork: false,
     };
     let (method, params, purpose) = codex_boot_request(&resume);
     assert_eq!(method, "thread/resume");
@@ -1290,6 +1292,7 @@ fn map_codex_headless_boot_takeover_and_fallback() {
             effort: Some("high".into()),
             permission_tier: Some("ask".into()),
             resume_session_id: None,
+        fork: false,
         }),
         ..Default::default()
     };
@@ -1358,6 +1361,7 @@ fn map_codex_headless_boot_takeover_and_fallback() {
         boot: Some(CodexHeadlessBoot {
             cwd: "/proj".into(),
             resume_session_id: Some("thr-missing".into()),
+        fork: false,
             ..Default::default()
         }),
         ..Default::default()
@@ -1379,6 +1383,7 @@ fn map_codex_headless_boot_takeover_and_fallback() {
         boot: Some(CodexHeadlessBoot {
             cwd: "/proj".into(),
             resume_session_id: Some("thr-empty".into()),
+        fork: false,
             ..Default::default()
         }),
         ..Default::default()
@@ -1490,6 +1495,7 @@ fn e2e_codex_headless_lazy_tui() {
         &env_remove,
         Some("ask"),
         None,
+        false,
     )
     .expect("Phase 1 应成功启动无头 Codex app-server");
     let snaps0: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1569,6 +1575,7 @@ fn e2e_codex_headless_lazy_tui() {
         &env_remove,
         Some("ask"),
         None,
+        false,
     )
     .expect("Phase 2 应成功启动无头 Codex app-server");
     let snaps1: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));
@@ -1706,6 +1713,7 @@ fn e2e_codex_headless_lazy_tui() {
         &env_remove,
         None,
         Some(&tid1),
+        false,
     )
     .expect("Phase 3 应成功启动无头接回 Codex app-server");
     assert!(
@@ -1925,6 +1933,7 @@ fn e2e_opencode_headless_lazy_tui() {
         false,
         None,
         None,
+        false,
     )
     .expect("Phase 1 应成功启动无头 opencode serve");
     assert!(prepared1.session.is_none(), "无头新开不得提前暴露 session");
@@ -2082,6 +2091,7 @@ fn e2e_opencode_headless_lazy_tui() {
         false,
         None,
         Some(&sid1),
+        false,
     )
     .expect("Phase 2 应成功启动无头接回 opencode serve");
     assert!(prepared2.session.is_none(), "无头接回不得提前暴露 session");
@@ -2382,6 +2392,7 @@ fn e2e_codex_plan_mode_and_request_user_input() {
         &[],
         Some("discuss"),
         None,
+        false,
     )
     .expect("应成功启动无头 Codex（discuss 档）");
     let snaps: Arc<Mutex<Vec<ChannelSnapshot>>> = Arc::new(Mutex::new(Vec::new()));

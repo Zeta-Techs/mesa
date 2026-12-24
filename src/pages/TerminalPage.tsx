@@ -2972,7 +2972,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       const forkWillRunNative = Boolean(inheritedNative ?? true) && nativeModeAllowed(source.agentId, chosenAcct) && nativeRuntime(source.agentId);
       const target = await invoke<HandoffTargetDto[]>("handoff_targets").then((targets) => targets.find((t) => t.id === source.agentId)).catch(() => undefined);
       const plan = planForkExecution({
-        agentId: source.agentId, agentLabel: agentLabel(source.agentId), untilText, targetNativeFork: target?.nativeFork, forkWillRunNative,
+        agentId: source.agentId, agentLabel: agentLabel(source.agentId), untilText, targetNativeFork: target?.nativeFork, targetChannelFork: target?.channelFork, forkWillRunNative,
         cwd: source.cwd, sourcePermission: normalizePermissionTier({ readonly: source.readonly, permission: source.permission, permissionMode: source.permissionMode }),
         activeSessions: buildActiveWriterSessions(), isWindows: IS_WINDOWS,
       });

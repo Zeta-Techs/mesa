@@ -859,6 +859,8 @@ export interface HandoffTargetDto {
   promptSupported: boolean;
   /** 有原生分叉：分叉成新对话走 CLI 自己的 fork（整段上下文带过去）；false = 写简报另开 */
   nativeFork: boolean;
+  /** 聊天的原生模式下也能整段分叉（经协议） */
+  channelFork: boolean;
 }
 
 export interface BlockDto {

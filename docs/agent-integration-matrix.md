@@ -237,6 +237,8 @@
 | agy 1.5.8 | 无 | — | — |
 
 
+**聊天（原生模式）里的分叉（2026-12-24，本机假网关实测，`chat_channel/acp.rs` 的 `fork_session`、`codex_rpc.rs`、`chat_channel.rs`）**：不靠命令行参数，经协议做。Kimi 2.11.0、Qwen 0.31.0 用标准 `session/fork`（握手声明 `sessionCapabilities.fork`；Antigravity 也声明了，没有实跑）；Grok 1.0.116 用 `_x.ai/session/fork` 再 `session/load`；CodeBuddy 2.191.5 先 `session/load`，再 `_codebuddy.ai/conversations/fork`；Codex 0.180.0 用 `thread/fork`；OpenCode 1.19.6 用 `POST /session/{id}/fork`；Claude Code 仍用 `--fork-session`。Gemini 0.74.1 不支持，Cursor 本机没装，OpenCode 2.x 没测，这三种照旧写简报另开。
+
 1. **会话格式全是内部格式**——解析层统一防御式策略，并准备「原始 JSON 视图」作为降级。
 2. **项目归属推导各家各样**——在各自 adapter 的 `list_sessions` 里解决，对上层统一暴露 `project_path`。
 3. **注入模式没有统一三件套**——Claude/Gemini/Qwen(openai 协议）/旧 Kimi/CodeBuddy 有标准 env；Codex 靠 `-c` 参数；OpenCode 靠 `OPENCODE_CONFIG_CONTENT`；新 Kimi 靠 `KIMI_MODEL_*` 合成通道；Cursor 是 env（key/端点）+ flag（模型）混合；Grok 是 `XAI_API_KEY`+`GROK_*` env 三件套，当前版本另用 `-m`/`--reasoning-effort` 直传模型与思考档。`launch_plan { env, args }` 抽象覆盖了全部九种情况。

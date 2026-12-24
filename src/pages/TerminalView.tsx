@@ -3922,8 +3922,7 @@ export const TerminalView = memo(function TerminalView({
       !customRuntimeId &&
       !shellOnly &&
       (nativeRuntime(agentId) || agentId === "codex" || agentId === "opencode") &&
-      nativeModeAllowed(agentId, selectedProfile?.accountType ?? null) &&
-      (!forkSessionId || agentId === "claude-code"),
+      nativeModeAllowed(agentId, selectedProfile?.accountType ?? null),
   );
   const deferTerminal = shouldDeferTerminal({
     coveredByChat,

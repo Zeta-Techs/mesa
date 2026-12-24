@@ -21,6 +21,8 @@ pub(crate) struct CodexHeadlessBoot {
     /// None = 按本机设置（默认 workspace-write）；Some("discuss" | "ask" | "auto" | "full")
     pub(crate) permission_tier: Option<String>,
     pub(crate) resume_session_id: Option<String>,
+    /// true = 不接回，从 `resume_session_id` 复制出新线程（`thread/fork`）
+    pub(crate) fork: bool,
 }
 
 /// 按需挂载 Codex 远程 TUI 所需的启动材料（挂在 PtyEntry 上，切到终端或发斜杠命令时再现起 TUI）
@@ -141,6 +143,11 @@ pub(super) fn codex_boot_request(boot: &CodexHeadlessBoot) -> (&'static str, Val
         .filter(|s| !s.is_empty())
     {
         params.insert("threadId".into(), json!(sid));
+        if boot.fork {
+            // 回包与 thread/start 同形，按新线程收
+            params.insert("threadSource".into(), json!("user"));
+            return ("thread/fork", Value::Object(params), "boot_start");
+        }
         ("thread/resume", Value::Object(params), "boot_resume")
     } else {
         params.insert("threadSource".into(), json!("user"));

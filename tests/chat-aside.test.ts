@@ -543,6 +543,7 @@ describe("standalone context, persistence helpers & handoff formatters", () => {
       agentLabel: "Claude Code",
       untilText: null,
       targetNativeFork: true,
+      targetChannelFork: true,
       forkWillRunNative: true,
       cwd: "/proj",
       sourcePermission: "full",
@@ -552,6 +553,23 @@ describe("standalone context, persistence helpers & handoff formatters", () => {
     assert.equal(nativeUnderWriter.autoStart, false, "存在活动写者时绝不自动开工第二写者");
     assert.equal(nativeUnderWriter.targetPermission, "discuss");
     assert.equal(nativeUnderWriter.requiresPreflightConfirm, true);
+
+    // 原生模式看协议能不能分叉，终端模式看命令行参数：Kimi 只有前者，Gemini 两个都没有
+    const forkMode = (native: boolean, channel: boolean, args: boolean) =>
+      planForkExecution({
+        agentId: "kimi",
+        agentLabel: "Kimi Code",
+        targetNativeFork: args,
+        targetChannelFork: channel,
+        forkWillRunNative: native,
+        cwd: "/proj",
+        sourcePermission: "ask",
+        activeSessions: [],
+      }).mode;
+    assert.equal(forkMode(true, true, false), "native_fork");
+    assert.equal(forkMode(false, true, false), "handoff_summary");
+    assert.equal(forkMode(true, false, true), "handoff_summary");
+    assert.equal(forkMode(false, false, true), "native_fork");
 
     // 4. 跨 Agent 接力预检：权限变化提示 + 旧执行或同伴仍在写入时拦截启动
     assert.match(describePermissionTransition("full", "ask") ?? "", /接手方权限变化/);

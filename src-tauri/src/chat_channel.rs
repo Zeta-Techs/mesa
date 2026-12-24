@@ -48,6 +48,16 @@ pub(crate) use codex_rpc::*;
 pub(crate) use codex_ws::{ws_encode_text, ws_read_message};
 use codex_ws::{ws_handshake, ws_send};
 pub(crate) use acp::prepare as prepare_native;
+
+/// 原生模式下能不能「整段分叉成新对话」：ACP 五家见 `acp::fork_session`，Codex 用 `thread/fork`，OpenCode 1.x 用
+/// `/session/{id}/fork`，Claude 用自己的命令行参数。Gemini、Cursor 没有接口，OpenCode 2.x 没验证过
+pub(crate) fn native_fork_supported(agent_id: &str) -> bool {
+    match agent_id {
+        "claude-code" | "codex" | "kimi" | "qwen" | "agy" | "grok" | "codebuddy" => true,
+        "opencode" => !crate::agents::opencode_v2(),
+        _ => false,
+    }
+}
 pub(crate) use acp::resolve_acp_effort_value;
 pub(crate) use acp::supported as acp_native_supported;
 pub(crate) use claude_native::prepare as prepare_claude_native;
@@ -2007,6 +2017,8 @@ pub(crate) fn map_opencode(ev: &Value, st: &mut OpenCodeState) -> Vec<ChannelEve
 #[derive(Clone, Debug, Default)]
 pub(crate) struct OpenCodeHeadlessBoot {
     pub resume_session_id: Option<String>,
+    /// true = 不接回，从它复制出新会话（`POST /session/{id}/fork`）
+    pub fork: bool,
     pub discuss: bool,
     pub provider_id: Option<String>,
     pub model_id: Option<String>,
@@ -3155,6 +3167,7 @@ pub(crate) fn prepare_codex_headless(
     env_remove: &[String],
     permission_tier: Option<&str>,
     resume_session_id: Option<&str>,
+    fork: bool,
 ) -> Option<(Prepared, u32, CodexLazyTuiConfig)> {
     if !version_at_least("codex", CODEX_REMOTE_MIN) {
         return None;
@@ -3190,6 +3203,7 @@ pub(crate) fn prepare_codex_headless(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(String::from),
+        fork,
     };
     let prepared = Prepared {
         agent: "codex".into(),
@@ -3233,6 +3247,7 @@ pub(crate) fn prepare_opencode_headless(
     discuss: bool,
     permission_tier: Option<&str>,
     resume_session_id: Option<&str>,
+    fork: bool,
 ) -> Option<(Prepared, u32, OpenCodeLazyTuiConfig)> {
     let is_v2 = crate::agents::opencode_v2();
     if !is_v2 && !version_at_least("opencode", OPENCODE_PORT_MIN) {
@@ -3297,6 +3312,7 @@ pub(crate) fn prepare_opencode_headless(
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(String::from),
+        fork,
         discuss,
         provider_id,
         model_id,
@@ -3654,12 +3670,8 @@ async fn opencode_headless_boot_session(
     boot: &OpenCodeHeadlessBoot,
 ) -> Result<(String, &'static str), String> {
     let base = base.trim_end_matches('/');
-    if let Some(sid) = boot
-        .resume_session_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
+    let from = boot.resume_session_id.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if let Some(sid) = from.filter(|_| !boot.fork) {
         let mut url = reqwest::Url::parse(&format!("{base}/")).map_err(|e| e.to_string())?;
         {
             let mut segs = url.path_segments_mut().map_err(|_| "无法构造接回地址")?;
@@ -3680,12 +3692,13 @@ async fn opencode_headless_boot_session(
         }
         return Ok((sid.to_string(), "resume"));
     }
-    let url = if is_v2 {
-        format!("{base}/api/session")
-    } else {
-        format!("{base}/session")
+    let url = match from {
+        // 只有 1.x 走到这里（native_fork_supported 不放行 2.x）；会话编号只含字母数字与下划线
+        Some(sid) => format!("{base}/session/{sid}/fork"),
+        None if is_v2 => format!("{base}/api/session"),
+        None => format!("{base}/session"),
     };
-    let body = if boot.discuss {
+    let body = if boot.discuss && from.is_none() {
         json!({ "agent": "plan" })
     } else {
         json!({})

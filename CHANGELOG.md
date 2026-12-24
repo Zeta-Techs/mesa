@@ -7,6 +7,7 @@
 - 模型菜单底部新增「这段对话的选项」：Claude Code 的输出风格、CodeBuddy 的沙箱与多任务并行、Qwen Code 的工作流编排，CLI 给出什么就能改什么；CodeBuddy 的模型旁标出积分倍率
 - 输入框「＋」菜单里能看到这段对话的 MCP 连上没有、各有多少工具，没连上的可以当场重连
 - Qwen Code 猜的下一句也会出现在输入框里，按 Tab 填入
+- 聊天里「分叉成新对话」支持 Kimi Code、Qwen Code、Grok Build、CodeBuddy、Codex、OpenCode、Antigravity CLI：整段上下文直接带过去，不用先写交接摘要
 - 修好几家 Agent 的提问在聊天里答不了：Qwen Code、Kimi Code 的提问以前只有「允许 / 拒绝」，点允许等于替你选第一项；Grok Build 的提问直接失败；现在都是能选能填的表单，OpenCode、Codex 也不用再去终端回答
 - MCP 服务要你补充信息时，聊天里直接出表单；以前 Claude Code 会一直等下去。Codex 询问能不能用某个 MCP 工具时，可以选「本会话都允许」或「以后都允许」
 - 右栏「后台任务」显示后台命令和子 Agent 的真实状态，不再刚启动就写「已完成」；每一项可以单独停止，不影响对话。支持 Claude Code、Codex、Qwen Code、Grok Build、CodeBuddy
