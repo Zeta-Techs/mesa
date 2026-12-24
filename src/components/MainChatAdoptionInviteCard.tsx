@@ -6,8 +6,8 @@
  * - 持久化于项目根 `.ccode/local/adoption-invites.json`：关窗重开后卡片与保存快照不变；重开时重读项目根计数，
  *   不一致时显式提示「保存后清单有变化」而不篡改保存快照数字；
  * - 三个动作：
- *   1. 「讨论下一步任务书」：经 T08a `seedTaskDraftIfEmpty` 原地播种（把正式版本接入 `appendUpstreamAcceptance` 的 `resultVersion` 并写入仅摘要边界），同时将主对话开场白填入输入框；
- *   2. 「确认开工」：经 T09 / T10 `useStepKickoff` + `KickoffHost` 进入 S07，不绕过任何决策/预检/上游门槛；对话真的开起来才标记已处理，
+ *   1. 「一起讨论」：经 T08a `seedTaskDraftIfEmpty` 原地播种（把正式版本接入 `appendUpstreamAcceptance` 的 `resultVersion` 并写入仅摘要边界），同时将主对话开场白填入输入框；
+ *   2. 「直接开始」：经 T09 / T10 `useStepKickoff` + `KickoffHost` 进入 S07，不绕过任何决策/预检/上游门槛；对话真的开起来才标记已处理，
  *      读取失败、步骤改名或在开工面板里点「稍后」都保留邀请；
  *   3. 「稍后」：仅标记已处理并收起，不写任务书或工作区，关窗重开不再弹出。
  */
@@ -84,7 +84,7 @@ export default function MainChatAdoptionInviteCard({
     changed: false,
     notice: "",
   });
-  const [titlesExpanded, setTitlesExpanded] = useState(true);
+  const [titlesExpanded, setTitlesExpanded] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
 
@@ -372,59 +372,48 @@ export default function MainChatAdoptionInviteCard({
           aria-label="下一步研究邀请"
           className="rounded-xl border border-hairline ccode-well px-3.5 py-3 text-xs text-l2 space-y-2.5"
         >
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div className="min-w-0 flex-1 space-y-1">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="shrink-0 rounded bg-inset px-1.5 py-0.5 text-micro font-medium text-l3">
-                  Mesa
-                </span>
-                <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ok/40 px-2 py-0.5 text-micro font-medium text-ok-text">
-                  <CheckCircle2 size={11} aria-hidden="true" />
-                  已保存
-                </span>
-                <span
-                  data-adoption-formal-version="1"
-                  className="font-mono text-micro text-l3"
-                >
-                  正式版本：{versionBadge || invite.versionId}
-                </span>
-              </div>
-              <p data-adoption-invite-headline="1" className="text-sm font-medium text-l1">
-                {headline}
+          <div className="space-y-1">
+            <p className="flex items-center gap-1 text-micro text-l3">
+              <CheckCircle2 size={12} className="shrink-0 text-ok-text" aria-hidden="true" />
+              <span data-adoption-formal-version="1" title={versionBadge || invite.versionId}>
+                「{invite.savedStepName}」已保存{invite.versionNumber ? ` · v${invite.versionNumber}` : ""}
+              </span>
+            </p>
+            <p data-adoption-invite-headline="1" className="text-sm font-medium text-l1">
+              {headline}
+            </p>
+            {isSearchFacts ? (
+              <p data-adoption-saved-counts="1" className="flex flex-wrap items-center gap-x-2 text-xs tabular-nums text-l3">
+                <span>纳入 {invite.facts.includedCount ?? 0} 篇</span>
+                <span>有全文 {invite.facts.fulltextCount ?? 0} 篇</span>
+                {abstractCount > 0 && (
+                  <button
+                    type="button"
+                    data-adoption-abstract-toggle="1"
+                    aria-expanded={titlesExpanded}
+                    disabled={abstractTitles.length === 0}
+                    title="这些只能写到摘要说的程度；下载全文放进 papers/ 就会用上"
+                    onClick={() => setTitlesExpanded((v) => !v)}
+                    className="inline-flex items-center gap-0.5 rounded text-warn-text transition-colors enabled:hover:brightness-110"
+                  >
+                    只有摘要 {abstractCount} 篇
+                    {abstractTitles.length > 0 && (titlesExpanded
+                      ? <ChevronDown size={12} aria-hidden="true" />
+                      : <ChevronRight size={12} aria-hidden="true" />)}
+                  </button>
+                )}
               </p>
-            </div>
+            ) : invite.facts.artifactFacts.length > 0 ? (
+              <p data-adoption-saved-counts="1" className="text-xs text-l3">{invite.facts.artifactFacts.join(" · ")}</p>
+            ) : null}
+            {titlesExpanded && abstractTitles.length > 0 && (
+              <ul data-adoption-abstract-titles="1" className="max-h-32 list-disc space-y-0.5 overflow-auto pl-4 text-micro text-l2">
+                {abstractTitles.map((title, idx) => (
+                  <li key={`${idx}-${title}`} className="break-words">{title}</li>
+                ))}
+              </ul>
+            )}
           </div>
-
-          {isSearchFacts ? (
-            <div
-              data-adoption-saved-counts="1"
-              className="flex flex-wrap items-center gap-2 text-micro text-l2"
-            >
-              <span className="rounded-md border border-hairline bg-canvas/80 px-2 py-0.5 tabular-nums">
-                纳入 <strong className="font-medium text-l1">{invite.facts.includedCount ?? 0}</strong> 篇
-              </span>
-              <span className="rounded-md border border-hairline bg-canvas/80 px-2 py-0.5 tabular-nums">
-                有全文 <strong className="font-medium text-l1">{invite.facts.fulltextCount ?? 0}</strong> 篇
-              </span>
-              <span className="rounded-md border border-hairline bg-canvas/80 px-2 py-0.5 tabular-nums">
-                仅摘要 <strong className="font-medium text-l1">{abstractCount}</strong> 篇
-              </span>
-            </div>
-          ) : invite.facts.artifactFacts.length > 0 ? (
-            <div
-              data-adoption-saved-counts="1"
-              className="flex flex-wrap items-center gap-2 text-micro text-l2"
-            >
-              {invite.facts.artifactFacts.map((fact, idx) => (
-                <span
-                  key={idx}
-                  className="rounded-md border border-hairline bg-canvas/80 px-2 py-0.5"
-                >
-                  {fact}
-                </span>
-              ))}
-            </div>
-          ) : null}
 
           {factsDrift.changed && (
             <div
@@ -434,47 +423,6 @@ export default function MainChatAdoptionInviteCard({
             >
               <AlertTriangle size={12} className="mt-0.5 shrink-0" aria-hidden="true" />
               <span>{factsDrift.notice}</span>
-            </div>
-          )}
-
-          {abstractCount > 0 && (
-            <div
-              data-adoption-abstract-boundary="1"
-              className="rounded-lg border border-hairline bg-inset/50 px-2.5 py-2 text-micro text-l2 space-y-1.5"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-medium text-warn-text">
-                  {formatAbstractOnlyBoundaryLead(abstractCount)}
-                </span>
-                {abstractTitles.length > 0 && (
-                  <button
-                    type="button"
-                    data-adoption-abstract-toggle="1"
-                    aria-expanded={titlesExpanded}
-                    onClick={() => setTitlesExpanded((v) => !v)}
-                    className={quietActionClass}
-                  >
-                    {titlesExpanded ? (
-                      <ChevronDown size={12} aria-hidden="true" />
-                    ) : (
-                      <ChevronRight size={12} aria-hidden="true" />
-                    )}
-                    {titlesExpanded ? "收起题名" : `展开题名（${abstractTitles.length} 篇）`}
-                  </button>
-                )}
-              </div>
-              {titlesExpanded && abstractTitles.length > 0 && (
-                <ul
-                  data-adoption-abstract-titles="1"
-                  className="list-disc space-y-0.5 pl-4 text-l2"
-                >
-                  {abstractTitles.map((title, idx) => (
-                    <li key={`${idx}-${title}`} className="break-words">
-                      {title}
-                    </li>
-                  ))}
-                </ul>
-              )}
             </div>
           )}
 
@@ -488,7 +436,7 @@ export default function MainChatAdoptionInviteCard({
               onClick={() => void handleDiscussNextStep()}
               className={primaryActionClass}
             >
-              {actionBusy ? "准备中…" : "讨论下一步任务书"}
+              {actionBusy ? "准备中…" : "一起讨论"}
             </button>
             <button
               type="button"
@@ -497,14 +445,14 @@ export default function MainChatAdoptionInviteCard({
               onClick={() => void handleConfirmKickoff()}
               className={secondaryActionClass}
             >
-              确认开工
+              直接开始
             </button>
             <button
               type="button"
               data-adoption-action="later"
               disabled={actionBusy}
               onClick={() => void handleLater()}
-              className={secondaryActionClass}
+              className={`${quietActionClass} ml-auto`}
             >
               稍后
             </button>

@@ -2219,7 +2219,7 @@ pub(crate) fn tool_definitions_for_session(
             );
             arr.push(json!({
                 "name": "propose_main_chat_action",
-                "description": "向科研主对话提交一张受控动作提议卡（Mesa 原生操作卡，由用户点击确认后才执行；你不能直接修改成果文件或越权调度）。允许的 kind 白名单仅限：view（查看）、draft（起草）、update_task_book（更新任务书）、import（导入）、start（启动步骤）、revisit（回访任务）、collaborate（多模型协作）、propose_rework（提出返工）、review（审阅）、schedule_draft（定时草案）。",
+                "description": "向科研主对话提交一张受控动作提议卡（Mesa 原生操作卡，由用户点击确认后才执行；你不能直接修改成果文件或越权调度）。主对话用来讨论、定方向和改任务书草稿，研究步骤不在这里做；用户说开始、继续或做某一步时，用 kind=start 提交启动卡，确认后在独立工作区执行。允许的 kind 白名单仅限：view（查看）、draft（起草）、update_task_book（更新任务书）、import（导入）、start（启动步骤）、revisit（回访任务）、collaborate（多模型协作）、propose_rework（提出返工）、review（审阅）、schedule_draft（定时草案）。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {

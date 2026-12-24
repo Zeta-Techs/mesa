@@ -3,6 +3,7 @@
  * - A12：空项目首屏主对话可直接自由聊天；非科研项目与普通子会话不误插科研设定卡；展开模板设定（含英文综述锁定英文、四项在前 + 更多设定折叠）后点「取消」或「先不设」，以及项目页 TemplatePickModal 点「先不套」，均 0 次写入落盘；
  * - A13 + S04：连点应用（同步 ref 锁）仅发 1 次 `apply_pipeline_template`，保留既有课题主题，步骤/设定/主题/文献来源/清 opt-out 同一次调用完成；成功后原地切换「要先讨论检索范围和筛选标准吗？」邀请，「一起讨论」只预填输入框不自动发送；F1 已套过英文综述的项目再次选择时 0 次追加、不弹「改名追加」、提示「已套用」。
  */
+import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -556,7 +557,7 @@ test("【T06 · A12】F0 空项目首屏可直接自由聊天；非科研与普�
       "直接自由聊天不得写任何项目配置或步骤",
     );
 
-    // 3. 点「撰写综述」原地展开设定：主题、用途、写作语言、文献来源四项在前，其余折叠在「更多设定」，且写作语言锁定英文不可选中文
+    // 3. 点「撰写综述」原地展开设定：主题、去向、文献来源在前，其余折叠在「更多设定」，英文写作只标在标题上
     await ui.act(async () => reviewBtn.click());
     await ui.flush(2);
     const settingsCard = ui.host.querySelector(
@@ -566,23 +567,13 @@ test("【T06 · A12】F0 空项目首屏可直接自由聊天；非科研与普�
     const settingsText = settingsCard!.textContent ?? "";
     assert.match(settingsText, /英文写作/);
     assert.match(settingsText, /主题/);
-    assert.match(settingsText, /用途（去向）/);
-    assert.match(settingsText, /写作语言/);
+    assert.match(settingsText, /去向/);
     assert.match(settingsText, /文献来源/);
+    assert.doesNotMatch(settingsText, /写作语言/, "英文综述只有英文，标在标题上，不再摆一个选不了的选项");
     assert.doesNotMatch(settingsText, /综述角度/, "其余 projectSettings 默认折叠在「更多设定」内");
-    const preview = [...settingsCard!.querySelectorAll("summary")].find((summary) => summary.textContent === "预览新增步骤与影响")!;
-    assert.equal((preview.parentElement as HTMLDetailsElement).open, true);
+    const preview = [...settingsCard!.querySelectorAll("summary")].find((summary) => summary.textContent === "会加入这 5 步")!;
+    assert.equal((preview.parentElement as HTMLDetailsElement).open, false);
     assert.equal(preview.parentElement!.querySelectorAll("li").length, 5);
-    const discuss = settingsCard!.querySelector<HTMLButtonElement>('button[aria-label="讨论综述任务书"]')!;
-    await ui.act(async () => discuss.click());
-    assert.match(ui.host.querySelector("textarea")?.value ?? "", /先讨论任务书/);
-    assert.equal(f0.calls.filter((call) => ["apply_pipeline_template", "write_task_draft", "chat_send"].includes(call.cmd)).length, 0);
-
-    const chineseLangBtn = [...settingsCard!.querySelectorAll("button")].find((b) =>
-      (b.textContent ?? "").includes("中文"),
-    ) as HTMLButtonElement | undefined;
-    assert.ok(chineseLangBtn, "应明确说明中文不可选");
-    assert.equal(chineseLangBtn!.disabled, true, "英文综述写作语言不能选中文伪装");
 
     const moreSettingsBtn = [...settingsCard!.querySelectorAll("button")].find((b) =>
       (b.textContent ?? "").includes("更多设定"),
@@ -810,7 +801,7 @@ test("【T06 · A13 & S04】F0 连点应用仅调 1 次 apply_pipeline_template 
     );
     assert.deepEqual(
       inviteButtons,
-      ["一起讨论", "预览任务书", "直接开始", "稍后"],
+      ["一起讨论", "直接开始", "预览任务书", "稍后"],
       "S04 邀请卡展示「一起讨论」「预览任务书」「直接开始」「稍后」（T08a 只读预览 + T09 直接开始）",
     );
 
@@ -825,7 +816,7 @@ test("【T06 · A13 & S04】F0 连点应用仅调 1 次 apply_pipeline_template 
     assert.equal(sentCount, 0, "点「一起讨论」只预填输入框，不得自动发送");
     const composer = ui0.host.querySelector("textarea") as HTMLTextAreaElement;
     assert.match(composer.value, /碱性电解水非贵金属催化剂长期稳定性/);
-    assert.match(composer.value, /在主对话里继续/);
+    assert.match(composer.value, /我说开始，就给我启动卡/);
   } finally {
     await ui0.cleanup();
     f0.cleanup();
@@ -1122,5 +1113,62 @@ test("B05/B06 缺本机引导记录时已有定稿优先进入定稿复核；材
   } finally {
     await ui.cleanup();
     f1.cleanup();
+  }
+});
+
+test("模板库开的项目：步骤已套好，进主对话先补设定再邀请第一步；「稍后」和聊开后都不丢引导", async () => {
+  const f0 = createF0BlankProjectsFixture();
+  const template = PIPELINE_TEMPLATES.find((t) => t.id === "review")!;
+  f0.researchConfig.steps = structuredClone(template.steps);
+  f0.researchConfig.settings = ["去向：（投期刊 / 毕业论文一章 / 课程作业）"];
+  const ui = mountUiHarness(f0.createInvoke());
+  const project = f0.projects[0]!;
+  const key = `mesa-research-onboarding:${project.id}`;
+  const phase = () => JSON.parse(ui.w.localStorage.getItem(key) ?? "null")?.phase;
+  const open = async (tab: string, messages: unknown[] = []) => {
+    await ui.act(async () => {
+      ui.root.render(ui.createElement(ui.ChatSurface, makeChatSurfaceProps({
+        key: tab, cwd: f0.researchRoot, tabId: "tab-library", reuseKey: f0.mainReuseKey, messages,
+      })));
+    });
+    await ui.flush(5);
+  };
+  const click = async (label: string) => {
+    const button = [...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === label);
+    assert.ok(button, `应有「${label}」`);
+    await ui.act(async () => button.click());
+    await ui.flush(4);
+  };
+  const invite = () => ui.host.querySelector("[data-research-main-invite='1']");
+  try {
+    ui.w.localStorage.setItem(key, JSON.stringify({
+      workspaceName: "lit-search", stepName: template.steps[0].name, templateName: template.name, phase: "settings",
+    }));
+    await open("first");
+    const card = ui.host.querySelector("[data-research-main-settings='review']");
+    assert.ok(card, "先出设定屏，不让人对着空输入框");
+    assert.doesNotMatch(card.textContent ?? "", /换个模板|会加入这/, "步骤已经套好，不再问加不加");
+    await click("投期刊");
+    f0.calls.length = 0;
+    await click("保存设定");
+    const applied = f0.calls.filter((c) => c.cmd === "apply_pipeline_template");
+    assert.equal(applied.length, 1);
+    assert.equal(applied[0]!.args.strategy, "replace");
+    assert.deepEqual((applied[0]!.args.steps as { name: string }[]).map((s) => s.name), template.steps.map((s) => s.name));
+    assert.ok((applied[0]!.args.projectSettings as string[]).includes("去向：投期刊"));
+    assert.ok(invite(), "补完设定接着邀请第一步");
+    assert.equal(phase(), "discussion");
+
+    await click("稍后");
+    assert.equal(invite(), null);
+    await open("reopened");
+    assert.ok(invite(), "点过「稍后」，空对话重开还能找回");
+    await click("一起讨论");
+    assert.equal(phase(), "parked");
+    await open("chatting", [{ id: "m1", role: "user", blocks: [{ kind: "text", text: "先聊边界" }], timestamp: null, usage: null }]);
+    assert.equal(invite(), null, "已经聊开的对话里不插卡");
+  } finally {
+    await ui.cleanup();
+    f0.cleanup();
   }
 });

@@ -3,7 +3,7 @@
  * - `previewTaskDraft`：空稿、桩稿、已有正文三种形态下写盘命令调用数恒为 0，后端命令序列与参数同抽取前 `loadTaskMdForStep` 完全一致；
  * - `seedTaskDraftIfEmpty`：空稿与仅含桩小节的草稿执行 1 次 `write_task_draft` 并返回 `true`，已有可执行正文时 0 次写盘并返回 `false`；
  * - `pickFocusTaskDraftStep` 与 `summarizeTaskDraftForRead`：定位第一个未开工步骤并提取简洁阅读版；
- * - `discussOpeningPrompt({ surface: "main-chat" })`：保留苏格拉底式提问与任务书读写边界，将「回 Mesa 点「开始」」改为「在主对话里继续」。
+ * - `discussOpeningPrompt({ surface: "main-chat" })`：保留苏格拉底式提问与任务书读写边界，结尾由「回 Mesa 点「开始」」改为「我说开始，就给我启动卡」。
  */
 import assert from "node:assert/strict";
 import test from "node:test";
@@ -299,7 +299,7 @@ test("pickFocusTaskDraftStep 与 summarizeTaskDraftForRead：焦点步骤定位�
   assert.doesNotMatch(summary.summaryMarkdown, /本机 Python/, "脚手架环境说明不在简洁阅读版占篇幅");
 });
 
-test("discussOpeningPrompt：主对话版改为「在主对话里继续」并支持带入课题主题，原独立标签版保持不变", () => {
+test("discussOpeningPrompt：主对话版说开始就出启动卡并带入课题主题，独立标签版回 Mesa 点「开始」", () => {
   const legacy = discussOpeningPrompt({
     stepName: "文献检索与筛选",
     relPath: ".ccode/drafts/lit-search.md",
@@ -315,10 +315,10 @@ test("discussOpeningPrompt：主对话版改为「在主对话里继续」并支
     topic: "碱性电解水非贵金属催化剂长期稳定性",
     openSettings: ["综述角度：（领域全景 / 聚焦某个子问题）"],
   });
-  assert.match(mainChat, /围绕「碱性电解水非贵金属催化剂长期稳定性」一起敲定/);
-  assert.match(mainChat, /在主对话里继续/);
+  assert.match(mainChat, /课题是「碱性电解水非贵金属催化剂长期稳定性」/);
+  assert.match(mainChat, /我说开始，就给我启动卡/);
   assert.doesNotMatch(mainChat, /回 Mesa 点「开始」/);
-  assert.match(mainChat, /一次只问一个问题/);
+  assert.match(mainChat, /一次只问我一个/);
   assert.match(mainChat, /## 已定方向/);
   assert.match(mainChat, /## 待拍板/);
 });

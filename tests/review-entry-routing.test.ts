@@ -37,6 +37,15 @@ test("A06 定稿、大纲和工作区稿件分别按实际接续任务选材", (
   assert.deepEqual(planReviewEntry({ ...run, selectedTask: workspace }).materialScope, ["/worktree/manuscript/review-final.md"]);
 });
 
+test("上一步已保存、没有任务在做时，接续点是下一步，不回头重做已保存的那步", () => {
+  const files = ["papers/included.json", "papers/included.md"];
+  const run = { files, activeTasks: [], acceptedFiles: files, intent: "write-review" } as const;
+  assert.equal(planReviewEntry({ ...run, savedStages: ["screening"] }).stage, "reading");
+  assert.equal(planReviewEntry({ ...run, savedStages: ["screening", "reading", "outline", "draft", "final"] }).stage, "final");
+  const working = { id: "lit-search", name: "补检索", stage: "screening" } as const;
+  assert.equal(planReviewEntry({ ...run, savedStages: ["screening"], activeTasks: [working] }).stage, "screening");
+});
+
 test("R41 稿件段落只给反馈，不强制建五步流程", () => {
   const plan = planReviewEntry({
     files: ["manuscript/draft.md", "outline.md"],

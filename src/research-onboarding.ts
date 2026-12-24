@@ -15,10 +15,12 @@ export interface PostApplyInviteState {
   topic: string;
 }
 
-type OnboardingPhase = "zotero" | "local" | "discussion" | "done";
+/** settings = 模板库开的项目，步骤已套好、设定还没填；parked = 聊开了或点了「稍后」，空对话里还能找回；done = 已开工 */
+type OnboardingPhase = "settings" | "zotero" | "local" | "discussion" | "parked" | "done";
+type OnboardingProject = Pick<ProjectDto, "path"> & { id?: string | null };
 type SavedOnboarding = { workspaceName: string; stepName: string; templateName: string; phase: OnboardingPhase };
 
-function onboardingKey(project: ProjectDto): string {
+function onboardingKey(project: OnboardingProject): string {
   return `mesa-research-onboarding:${project.id || pathKey(project.path, IS_WINDOWS)}`;
 }
 
@@ -27,7 +29,7 @@ export function onboardingInvitation(templateName: string, firstStep: ProjectSte
   return { templateName, firstStep, topic, question: invite.question, fallbackPrompt: invite.openerPrompt };
 }
 
-export function saveOnboarding(project: ProjectDto, firstStep: ProjectStepDto | undefined, templateName: string, phase: OnboardingPhase) {
+export function saveOnboarding(project: OnboardingProject, firstStep: ProjectStepDto | undefined, templateName: string, phase: OnboardingPhase) {
   if (!firstStep) return;
   try {
     localStorage.setItem(onboardingKey(project), JSON.stringify({
@@ -54,9 +56,9 @@ export function hasEstablishedReviewProgress(
 }
 
 export async function restoreOnboarding(
-  project: ProjectDto,
+  project: OnboardingProject,
   config: ProjectConfigDto,
-  options?: { inventory?: ReviewEntryInventory | null; probeFailed?: boolean },
+  options?: { inventory?: ReviewEntryInventory | null; probeFailed?: boolean; chatStarted?: boolean },
 ) {
   let saved: SavedOnboarding | null = null;
   try {
@@ -82,6 +84,8 @@ export async function restoreOnboarding(
     saved = { workspaceName: steps[0].workspaceName, stepName: steps[0].name, templateName: reviewTemplate.name, phase: "zotero" };
   }
   if (!saved || saved.phase === "done") return null;
+  // 已经聊开的对话里不再插邀请卡；第一步在别处开了工，邀请就算办完
+  if (saved.phase === "parked" && (options?.chatStarted || hasProgress)) return null;
   const firstStep = steps.find((step) => step.workspaceName === saved?.workspaceName && step.name === saved?.stepName);
   if (!firstStep) return null;
   let importStage: "local" | "zotero" | null = null;
@@ -94,5 +98,8 @@ export async function restoreOnboarding(
   } else if (saved.phase === "local") {
     importStage = "local";
   }
-  return { invitation: onboardingInvitation(saved.templateName, firstStep, config.topic?.trim() || ""), importStage };
+  const settingsTemplateId = saved.phase === "settings" && !options?.chatStarted
+    ? (PIPELINE_TEMPLATES.find((template) => template.name === saved?.templateName)?.id ?? null)
+    : null;
+  return { invitation: onboardingInvitation(saved.templateName, firstStep, config.topic?.trim() || ""), importStage, settingsTemplateId };
 }

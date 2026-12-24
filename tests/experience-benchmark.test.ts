@@ -172,7 +172,7 @@ test("R39 V39A/V39B 六条路径在临时项目文件、历次消息与可重读
 
   const ui = await mountExperienceUi(project, (config) => writeFileSync(configPath, JSON.stringify(config)));
   t.after(ui.close);
-  await t.test("首次开题可预览和填入任务书讨论，未确认前项目目录无写入", async () => {
+  await t.test("首次开题可预览要加的步骤，未确认前项目目录无写入", async () => {
     const first = classifyFirstUseScenario({
       activeCwd: root, homeDir: sandbox, projects: [project], profileCount: 0,
       userSessionCount: 0, hasLastChat: false, isOffline: true, isWindows,
@@ -184,9 +184,7 @@ test("R39 V39A/V39B 六条路径在临时项目文件、历次消息与可重读
     assert.equal(entry.stage, "task");
     await ui.renderStarter();
     await ui.clickButton("撰写综述");
-    assert.match(ui.host.textContent ?? "", /预览新增步骤与影响/);
-    await ui.clickButton("讨论综述任务书");
-    assert.match(JSON.stringify(ui.seeds), /先讨论任务书/);
+    assert.match(ui.host.textContent ?? "", /会加入这 5 步/);
     assert.deepEqual(readdirSync(root), []);
     assert.equal(existsSync(storagePath), false);
     assert.ok(!ui.calls.includes("apply_pipeline_template"));

@@ -24,8 +24,7 @@ export default function ReviewEntryStart({
   onRetryProbe?: () => void;
 }) {
   if (!plan && !probeError) return null;
-  const empty = plan?.kind === "new-template";
-  const label = plan ? (empty ? "讨论综述任务书" : `继续${REVIEW_STAGE_LABEL[plan.stage]}`) : "";
+  const label = plan ? `继续${REVIEW_STAGE_LABEL[plan.stage]}` : "";
   const materials = plan ? plan.materialScope.slice(0, MAX_MATERIALS) : [];
   return (
     <div className="space-y-2">
@@ -35,7 +34,7 @@ export default function ReviewEntryStart({
           data-review-probe-error="1"
           className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warn-text/30 bg-warn/25 px-3 py-2 text-xs text-warn-text"
         >
-          <span>暂时无法读取项目材料（{probeError}），可直接继续对话或重试探测。</span>
+          <span title={probeError}>项目材料没读出来，可以直接接着聊。</span>
           {onRetryProbe && (
             <button
               type="button"
@@ -43,7 +42,7 @@ export default function ReviewEntryStart({
               onClick={onRetryProbe}
               className={quietActionClass}
             >
-              重试读取综述材料
+              重试
             </button>
           )}
         </div>
@@ -69,12 +68,10 @@ export default function ReviewEntryStart({
             <p className="min-w-0 flex-1 basis-40">
               {/* 下拉框已经写着选中的任务名，不再重复一遍 */}
               {plan.existingTask && !(reviewTasks.length > 1 && selectedTaskId) ? `已有任务：${plan.existingTask.name}。` : ""}
-              {empty ? "先明确研究问题、纳排口径与交付范围。" : `建议从${REVIEW_STAGE_LABEL[plan.stage]}接续。`}
+              {`建议从${REVIEW_STAGE_LABEL[plan.stage]}接续。`}
             </p>
             <button type="button" className={`${primaryActionClass} ml-auto shrink-0`} aria-label={label} onClick={() => onSeed({
-              text: empty
-                ? "我想写一篇综述。先讨论任务书，请从研究问题、范围和已有材料中选一个最能决定下一步的问题来问我，暂不写文件或新开会话。"
-                : `请从${REVIEW_STAGE_LABEL[plan.stage]}接续${plan.existingTask ? `已有任务「${plan.existingTask.name}」` : "现有工作"}。先核对已确认的决定、可用材料和未处理分歧，给我需要判断的下一步，暂不写文件或新开会话。`,
+              text: `请从${REVIEW_STAGE_LABEL[plan.stage]}接续${plan.existingTask ? `已有任务「${plan.existingTask.name}」` : "现有工作"}。先核对已确认的决定、可用材料和未处理分歧，给我需要判断的下一步，暂不写文件或新开会话。`,
               paths: materials.map((file) => joinRepoPath(root, file)),
             })}>
               {label}

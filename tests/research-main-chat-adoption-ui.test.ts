@@ -14,9 +14,9 @@
  * - A30 UI 验收（F2 临时目录夹具：104 篇纳入、102 篇有全文、2 篇 `[仅摘要]` 含题名）：
  *   1. 成功合入后主对话邀请卡显示正式版本（含 T12 `v2` + 短哈希 + 保存时间）、`104 / 102 / 2` 及两篇仅摘要题名与「只能引用摘要层面的结论」（可折叠展开）；
  *   2. 卸载整个组件树再重新挂载（模拟关窗重开）：邀请卡仍在且内容一致；若保存后磁盘清单篇数变化，显示「保存后清单有变化」而不篡改原 104 / 102 / 2 快照；
- *   3. 点击「讨论下一步任务书」：经 `seedTaskDraftIfEmpty` 原地播种 `.ccode/drafts/lit-notes.md`，内容含正式版本（含 `appendUpstreamAcceptance` 的 `resultVersion`）、104 篇与仅摘要边界，关窗重开不再弹出；
+ *   3. 点击「一起讨论」：经 `seedTaskDraftIfEmpty` 原地播种 `.ccode/drafts/lit-notes.md`，内容含正式版本（含 `appendUpstreamAcceptance` 的 `resultVersion`）、104 篇与仅摘要边界，关窗重开不再弹出；
  *   4. 点击「稍后」：0 次任务书/工作区写入，立即收起，卸载重挂载后卡不再出现；
- *   5. 点击「确认开工」：进入 T09/T10 S07 开工方式选择宿主（不绕过门槛），卸载重挂载后旧邀请不再重复弹出。
+ *   5. 点击「直接开始」：进入 T09/T10 S07 开工方式选择宿主（不绕过门槛），卸载重挂载后旧邀请不再重复弹出。
  */
 import assert from "node:assert/strict";
 import {
@@ -272,7 +272,7 @@ test("buildAdoptionReceiptInput、resolveNextWorkflowStep、compareAdoptionLiveF
   };
   assert.equal(
     formatAdoptionInviteHeadline(invite),
-    "已保存 104 篇，其中 102 篇有全文。是否讨论「文献精读」任务书？",
+    "接下来：文献精读",
   );
   assert.ok(formatFormalVersionBadge(invite).includes("v2 · abcdef12"));
 
@@ -1360,27 +1360,24 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
     const initialHeadline = card.querySelector('[data-adoption-invite-headline="1"]')?.textContent ?? "";
     const initialVersion = card.querySelector('[data-adoption-formal-version="1"]')?.textContent ?? "";
     const initialCounts = card.querySelector('[data-adoption-saved-counts="1"]')?.textContent ?? "";
-    const initialBoundary = card.querySelector('[data-adoption-abstract-boundary="1"]')?.textContent ?? "";
 
     const nextStepTitle = fx.steps[1]!.name;
-    assert.equal(initialHeadline, `已保存 104 篇，其中 102 篇有全文。是否讨论「${nextStepTitle}」任务书？`);
+    assert.equal(initialHeadline, `接下来：${nextStepTitle}`);
     assert.ok(initialVersion.includes("v2"), `正式版本应含 T12 v 号：${initialVersion}`);
-    assert.ok(initialVersion.includes("a1b2c3d4"), `正式版本应含短哈希：${initialVersion}`);
+    assert.match(card.querySelector<HTMLElement>('[data-adoption-formal-version="1"]')!.title, /a1b2c3d4/, "短哈希放在悬停里");
     assert.ok(initialCounts.includes("104") && initialCounts.includes("102") && initialCounts.includes("2"));
-    assert.ok(initialBoundary.includes("以下 2 篇只有摘要，只能引用摘要层面的结论"));
-    assert.ok(initialBoundary.includes(fx.abstractTitle1));
-    assert.ok(initialBoundary.includes(fx.abstractTitle2));
 
-    // 测试题名折叠与展开按钮
+    // 只有摘要的篇目默认收起，点开才列题名
     const toggleBtn = card.querySelector<HTMLButtonElement>('[data-adoption-abstract-toggle="1"]')!;
     await act(async () => {
       toggleBtn.click();
     });
-    assert.equal(card.querySelector('[data-adoption-abstract-titles="1"]'), null, "点击收起后应隐藏题名列表");
+    const titles = card.querySelector('[data-adoption-abstract-titles="1"]')?.textContent ?? "";
+    assert.ok(titles.includes(fx.abstractTitle1) && titles.includes(fx.abstractTitle2));
     await act(async () => {
       toggleBtn.click();
     });
-    assert.ok(card.querySelector('[data-adoption-abstract-titles="1"]'), "再次点击后恢复展开题名列表");
+    assert.equal(card.querySelector('[data-adoption-abstract-titles="1"]'), null, "再点收起题名列表");
 
     // 3. 卸载组件再挂载（模拟关闭窗口再进入）：邀请卡仍在且内容一致
     await mainMount.unmount();
@@ -1395,8 +1392,7 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
       card.querySelector('[data-adoption-formal-version="1"]')?.textContent,
       initialVersion,
     );
-    assert.ok(card.textContent?.includes(fx.abstractTitle1));
-    assert.ok(card.textContent?.includes(fx.abstractTitle2));
+    assert.equal(card.querySelector('[data-adoption-saved-counts="1"]')?.textContent, initialCounts);
     assert.equal(card.querySelector('[data-adoption-counts-drift="1"]'), null);
 
     // 3b. 模拟保存后项目根清单新增 1 篇文献：重开后保留原 104/102/2 数字不篡改，并显式提示「保存后清单有变化」
@@ -1416,8 +1412,8 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
     mainMount = await mountMainInvite();
     card = mainMount.container.querySelector('[data-adoption-invite-card="1"]')!;
     assert.equal(
-      card.querySelector('[data-adoption-invite-headline="1"]')?.textContent,
-      `已保存 104 篇，其中 102 篇有全文。是否讨论「${nextStepTitle}」任务书？`,
+      card.querySelector('[data-adoption-saved-counts="1"]')?.textContent,
+      initialCounts,
       "保存后清单变化不得悄悄篡改保存快照数字",
     );
     const driftNode = card.querySelector('[data-adoption-counts-drift="1"]');
@@ -1428,7 +1424,7 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
     // 恢复原 104 篇清单以便继续测试播种
     writeFileSync(incPath, origIncRaw, "utf8");
 
-    // 4. 点「讨论下一步任务书」：经 seedTaskDraftIfEmpty 播种，内容含版本、104 篇和仅摘要边界；重开不再出现
+    // 4. 点「一起讨论」：经 seedTaskDraftIfEmpty 播种，内容含版本、104 篇和仅摘要边界；重开不再出现
     const discussBtn = card.querySelector<HTMLButtonElement>('[data-adoption-action="discuss"]')!;
     await act(async () => {
       discussBtn.click();
@@ -1436,7 +1432,7 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
     await flushEffects(act, 8);
 
     const seededDraftPath = join(fx.projectRoot, ".ccode", "drafts", "lit-notes.md");
-    assert.equal(existsSync(seededDraftPath), true, "点击讨论下一步任务书应播种精读步草稿");
+    assert.equal(existsSync(seededDraftPath), true, "点击一起讨论应播种精读步草稿");
     const seededDraft = readFileSync(seededDraftPath, "utf8");
     assert.ok(seededDraft.includes(fx.mergedVersionId), "播种草稿应引用完整正式版本 ID");
     assert.ok(seededDraft.includes("v2 · a1b2c3d4"), "播种草稿应包含正式版本短标识与 v 号");
@@ -1461,7 +1457,7 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
     assert.equal(
       mainMount.container.querySelector('[data-adoption-invite-card="1"]'),
       null,
-      "点过「讨论下一步任务书」后重开不得重复弹出旧邀请",
+      "点过「一起讨论」后重开不得重复弹出旧邀请",
     );
     await mainMount.unmount();
 
@@ -1514,7 +1510,7 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
     );
     await mainMount.unmount();
 
-    // 6. 新一版邀请测试点「确认开工」：走 T09/T10 S07 选择宿主（不绕过门槛直接建工作区），重挂载不再弹出
+    // 6. 新一版邀请测试点「直接开始」：走 T09/T10 S07 选择宿主（不绕过门槛直接建工作区），重挂载不再弹出
     await fx.invoke("record_adoption_invite", {
       projectRoot: fx.projectRoot,
       invite: {
@@ -1548,7 +1544,7 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
 
     assert.ok(
       mainMount.container.querySelector('[data-s07-kickoff-choice="1"]'),
-      "点「确认开工」应进入 T09/T10 S07 执行方式选择面板，不绕过开工确认门槛",
+      "点「直接开始」应进入 T09/T10 S07 执行方式选择面板，不绕过开工确认门槛",
     );
     assert.equal(
       fx.calls.some((c) => c.cmd === "create_workspace"),
@@ -1634,7 +1630,6 @@ test("右栏签字台「签字并保存进项目」成功态同源产出邀请�
     const card = host.querySelector('[data-adoption-invite-card="1"]');
     assert.ok(card, "右栏签字台保存成功后同样应在主对话弹出 S11 下一步邀请卡");
     assert.ok(card.textContent?.includes("104") && card.textContent?.includes("102"));
-    assert.ok(card.textContent?.includes(fx.abstractTitle1));
 
     // 先点「稍后」处理掉第一步邀请，再模拟最后一步保存成功：无下一步时不出邀请卡
     await act(async () => {

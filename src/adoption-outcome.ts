@@ -576,13 +576,7 @@ export function buildAdoptionInviteId(savedStepName: string, versionId: string):
 }
 
 export function formatAdoptionInviteHeadline(invite: AdoptionInviteDto): string {
-  const nextName = invite.nextStepName?.trim() || "下一步";
-  if (invite.facts.kind === "search" && (invite.facts.includedCount ?? 0) > 0) {
-    const inc = invite.facts.includedCount ?? 0;
-    const ft = invite.facts.fulltextCount ?? 0;
-    return `已保存 ${inc} 篇，其中 ${ft} 篇有全文。是否讨论「${nextName}」任务书？`;
-  }
-  return `「${invite.savedStepName}」已保存。是否讨论「${nextName}」任务书？`;
+  return `接下来：${invite.nextStepName?.trim() || "下一步"}`;
 }
 
 export function formatAbstractOnlyBoundaryLead(count: number): string {

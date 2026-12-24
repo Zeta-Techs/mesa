@@ -68,8 +68,10 @@ export async function readReviewEntryProject(
   const activeTasks: ReviewEntryTask[] = [];
   const otherTasks: ReviewEntryTask[] = [];
   const represented = new Set<string>();
-  const activeWorkspaces = (Array.isArray(workspaces) ? workspaces : [])
-    .filter((ws) => ws.status !== "archived" && !ws.mergedAt && samePath(ws.repoPath, root, isWindows));
+  const projectWorkspaces = (Array.isArray(workspaces) ? workspaces : [])
+    .filter((ws) => samePath(ws.repoPath, root, isWindows));
+  const activeWorkspaces = projectWorkspaces.filter((ws) => ws.status !== "archived" && !ws.mergedAt);
+  const savedStages = projectWorkspaces.flatMap((ws) => (ws.mergedAt ? (STAGES_BY_WORKSPACE.get(ws.name) ?? []) : []));
   const activeWorkspaceNames = new Set(activeWorkspaces.map((workspace) => workspace.name));
   const scopedWorkspaces = activeWorkspaces.filter((ws) => ws.worktreePath && STAGES_BY_WORKSPACE.has(ws.name));
   const workspaceFilesByName = new Map(
@@ -100,5 +102,5 @@ export async function readReviewEntryProject(
     }
   }
   const acceptedFiles = Array.isArray(acceptances) ? acceptances.flatMap((entry) => entry.paths) : [];
-  return { files, activeTasks, otherTasks, acceptedFiles };
+  return { files, activeTasks, otherTasks, acceptedFiles, savedStages };
 }

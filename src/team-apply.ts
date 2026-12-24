@@ -18,6 +18,7 @@ import type { ExpertDto } from "./experts";
 import { openProjectMain } from "./quick-chat-launch";
 import { mergePackAndLegacyDeskPresets } from "./space-layout";
 import { addPackToProject } from "./pack-add";
+import { saveOnboarding } from "./research-onboarding";
 import { importedScriptsNote } from "./task-packs";
 import { confirmDialog } from "./components/ConfirmDialog";
 import type { SubmissionMode } from "./pipeline-presets";
@@ -151,7 +152,7 @@ export async function applyTeamToProject(
  */
 export async function executeConfirmedFlowTemplateChange(input: {
   team: ExpertTeamViewModel;
-  targetProject: Pick<ProjectDto, "path" | "name" | "workMode"> | null;
+  targetProject: (Pick<ProjectDto, "path" | "name" | "workMode"> & { id?: string | null }) | null;
   comparison: FlowTemplateComparison;
   submissionMode: SubmissionMode;
   submissionRound: number;
@@ -189,6 +190,9 @@ export async function executeConfirmedFlowTemplateChange(input: {
         input.team.builtin?.id === "submission-rebuttal" ? input.submissionRound : null,
     });
   }
+  // 进主对话后接着填设定或讨论第一步，不让人对着空输入框找下一步；已有进展的项目由 restoreOnboarding 跳过
+  const first = input.team.source === "pack" ? input.team.pack?.steps[0] : input.team.steps[0];
+  saveOnboarding(p, first, input.team.name, input.team.builtin ? "settings" : "discussion");
   useAppStore.getState().bumpProjectsVersion();
   if (!input.quiet) {
     toast(`已将「${p.name}」的研究流程更新为「${input.team.name}」`, "success");

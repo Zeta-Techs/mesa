@@ -25,6 +25,8 @@ export interface ReviewEntryInventory {
   files: readonly string[];
   activeTasks: readonly ReviewEntryTask[];
   acceptedFiles?: readonly string[];
+  /** 已保存进项目的阶段：没有任务在做时，接续点是它后面那一步，不是回头重做它 */
+  savedStages?: readonly ReviewStage[];
   selectedTask?: ReviewEntryTask | null;
 }
 
@@ -87,6 +89,13 @@ function stageMaterials(stage: ReviewStage, files: readonly string[]): string[] 
   return [...new Set([...draft, ...priorities.flatMap((pattern) => files.filter((file) => pattern.test(file)))])];
 }
 
+const STAGE_ORDER: readonly ReviewStage[] = ["task", "screening", "reading", "outline", "draft", "final"];
+
+function stageAfterSaved(stage: ReviewStage, saved: readonly ReviewStage[] | undefined): ReviewStage {
+  const last = Math.max(-1, ...(saved ?? []).map((item) => STAGE_ORDER.indexOf(item)));
+  return last >= STAGE_ORDER.indexOf(stage) ? STAGE_ORDER[Math.min(last + 1, STAGE_ORDER.length - 1)] : stage;
+}
+
 export function planReviewEntry(context: Exclude<ReviewEntryContext, { intent: "feedback" }>): ReviewEntryPlan;
 export function planReviewEntry(context: Extract<ReviewEntryContext, { intent: "feedback" }>): ReviewEntryPlan | null;
 export function planReviewEntry(context: ReviewEntryContext): ReviewEntryPlan | null {
@@ -113,7 +122,7 @@ export function planReviewEntry(context: ReviewEntryContext): ReviewEntryPlan | 
   const inferred = confirmedStage !== "task" ? confirmedStage : inferStage(availableFiles);
   const activeStage = existingTask?.stage;
   const stage = activeStage === "final" && !selectedTask && !availableFiles.some((file) => FINAL_MANUSCRIPT.test(file))
-    ? inferred : activeStage ?? inferred;
+    ? inferred : activeStage ?? (existingTask ? inferred : stageAfterSaved(inferred, context.savedStages));
   const materialScope = stageMaterials(stage, availableFiles).map((file) => workspaceFiles?.[file] ?? file);
   if (context.intent === "temporary-review") {
     return {

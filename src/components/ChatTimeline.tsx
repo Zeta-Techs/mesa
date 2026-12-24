@@ -563,7 +563,7 @@ export default function ChatTimeline({
             emptyLayout && !emptyHasCard ? "pb-3 pt-4" : "pb-8 pt-8"
           }`}
         >
-          {!emptyLayout && (
+          {!emptyLayout && !adoptionInviteActive && (
             <ResearchMainStartCard cwd={cwd} tabId={tabId} reuseKey={reuseKey} onSeedInsert={onSeedInsert} resumeOnly />
           )}
           {emptyLayout && (
@@ -604,7 +604,7 @@ export default function ChatTimeline({
                   )}
                 </div>
               )}
-              {!launchPick?.resumeSessionId && (
+              {!launchPick?.resumeSessionId && !adoptionInviteActive && (
                 <ResearchMainStartCard
                   cwd={cwd}
                   tabId={tabId}
