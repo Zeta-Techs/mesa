@@ -16,7 +16,17 @@
  "checks": {
   "假网关收到主对话请求": true,
   "全局配置：外部 CLI 带的是 Mesa 写的密钥": true,
+  "全局配置：外部 CLI 带的是 Mesa 写的思考档": true,
+  "全局配置：外部 CLI 带的是 Mesa 写的温度": true,
+  "全局配置：外部 CLI 带的是 Mesa 写的输出上限": true,
   "全局配置：外部 CLI 用的是 Mesa 写的模型": true,
+  "原生：「完全访问」档不再问、命令真跑了": true,
+  "原生：后台小模型用在小请求上": true,
+  "原生：启动时选的思考档随请求带出": true,
+  "原生：回合中能插话": true,
+  "原生：审批在聊天里答、这一轮走完": true,
+  "原生：经通道停下这一轮": true,
+  "原生：经通道发出": true,
   "抓屏跑完": true,
   "旁路拿到会话文件": true,
   "旁路端到端通过": true,
@@ -50,20 +60,15 @@
     "tools"
    ],
    "contextHeadings": [
-    "<临时目录下的路径>",
     "Bundled",
     "Communicating With the User",
     "Core Mandates",
-    "Current auto-memory catalog (data, not instructions)",
-    "Examples (Illustrating Tone and Workflow)",
     "Exception",
     "Executing actions with care",
     "Final Reminder",
-    "How to save",
     "Interaction Details",
     "Keep technical artifacts unchanged",
     "Mixed-language input",
-    "New Applications",
     "Operational Guidelines",
     "Output language preference: auto",
     "Outside of Sandbox",
@@ -73,22 +78,18 @@
     "Software Engineering Tasks",
     "Tone and Style (CLI Interaction)",
     "Tool / system outputs",
-    "Types and where they go",
     "Using Your Tools",
-    "Using memory",
     "auto memory"
    ],
    "contextTags": [
     "available_skills",
     "description",
-    "example",
     "location",
     "name",
     "persisted-output",
-    "project-hash",
     "skill",
-    "slug",
-    "system-reminder"
+    "system-reminder",
+    "type"
    ],
    "headers": {
     "user-agent": "<有>"
@@ -105,7 +106,6 @@
     "exit_plan_mode",
     "glob",
     "grep_search",
-    "notebook_edit",
     "read_file",
     "run_shell_command",
     "skill",
@@ -146,20 +146,6 @@
     "version"
    ]
   },
-  "system/attribution_snapshot": {
-   "keys": [
-    "cwd",
-    "parentUuid",
-    "provenance",
-    "sessionId",
-    "subtype",
-    "systemPayload",
-    "timestamp",
-    "type",
-    "uuid",
-    "version"
-   ]
-  },
   "system/file_history_snapshot": {
    "keys": [
     "cwd",
@@ -174,7 +160,7 @@
     "version"
    ]
   },
-  "system/memory_catalog_snapshot": {
+  "system/permission_context_snapshot": {
    "keys": [
     "cwd",
     "message",
@@ -182,20 +168,6 @@
     "provenance",
     "sessionId",
     "subtype",
-    "timestamp",
-    "type",
-    "uuid",
-    "version"
-   ]
-  },
-  "system/ui_telemetry": {
-   "keys": [
-    "cwd",
-    "parentUuid",
-    "provenance",
-    "sessionId",
-    "subtype",
-    "systemPayload",
     "timestamp",
     "type",
     "uuid",
@@ -232,5 +204,5 @@
    ]
   }
  },
- "version": "0.28.4"
+ "version": "0.31.0"
 }

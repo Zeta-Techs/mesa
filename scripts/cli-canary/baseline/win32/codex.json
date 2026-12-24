@@ -7,6 +7,7 @@
   "kind": "codex",
   "statuses": [
    "-",
+   "running",
    "awaiting_approval",
    "running",
    "completed"
@@ -18,6 +19,14 @@
   "全局配置：外部 CLI 带的是 Mesa 写的思考档": true,
   "全局配置：外部 CLI 带的是 Mesa 写的自定义请求头": true,
   "全局配置：外部 CLI 用的是 Mesa 写的模型": true,
+  "原生：「先出方案」档的提问卡能弹、能答": true,
+  "原生：「完全访问」档不再问、命令真跑了": true,
+  "原生：启动时选的思考档随请求带出": true,
+  "原生：回合中能插话": true,
+  "原生：审批在聊天里答、这一轮走完": true,
+  "原生：终端画出这一轮": true,
+  "原生：经通道停下这一轮": true,
+  "原生：经通道发出": true,
   "取得到 Codex 默认提示词": true,
   "抓屏跑完": true,
   "旁路拿到会话文件": true,
@@ -81,11 +90,9 @@
     "When to request escalation",
     "Windows",
     "`update_plan`",
-    "prefix_rule guidance",
-    "request_user_input availability"
+    "prefix_rule guidance"
    ],
    "contextTags": [
-    "collaboration_mode",
     "current_date",
     "cwd",
     "environment_context",
@@ -106,14 +113,19 @@
    "path": "/codex/v1/responses",
    "systemHeadings": [],
    "tools": [
+    "close_agent",
     "create_goal",
     "exec_command",
     "get_goal",
-    "multi_agent_v1",
+    "list_agent_models",
     "request_user_input",
+    "resume_agent",
+    "send_input",
+    "spawn_agent",
     "update_goal",
     "update_plan",
     "view_image",
+    "wait_agent",
     "write_stdin"
    ]
   },
@@ -295,6 +307,7 @@
     "type"
    ],
    "payloadKeys": [
+    "model",
     "response_id",
     "root_turn_id",
     "session_id",
@@ -315,7 +328,6 @@
    "payloadKeys": [
     "approval_policy",
     "approvals_reviewer",
-    "collaboration_mode",
     "cwd",
     "disabled_plugin_ids",
     "model",
@@ -341,5 +353,5 @@
    ]
   }
  },
- "version": "0.172.0"
+ "version": "0.180.0"
 }
