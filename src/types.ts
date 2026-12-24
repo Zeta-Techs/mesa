@@ -324,7 +324,7 @@ export interface GatewayInput {
 export interface RoleModels {
   /** 后台小模型：会话标题、摘要、输入提示这类小任务 */
   small?: string | null;
-  /** 子 Agent 模型（Claude Code） */
+  /** 子 Agent 模型：主对话派出去的子任务 */
   subagent?: string | null;
   /** Claude 别名显式指向（sonnet / opus / fable → 模型；缺的跟默认）。null / 缺省 = 旧绑定，按名单顺序占槽 */
   slots?: Record<string, string> | null;
@@ -2287,6 +2287,8 @@ export interface AgentCapabilitiesDto {
   /** 支持分级（2026-11-02）：1 一等 / 2 维护级；tierNote 是悬停人话 */
   supportTier: 1 | 2;
   tierNote: string;
+  /** 连接弹层「怎么用这些模型」一块画什么 */
+  connectionForm: import("./agent-model-usage").ConnectionFormDto;
 }
 
 export interface RunDto {

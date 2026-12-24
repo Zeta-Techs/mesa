@@ -908,3 +908,15 @@ Agent 闲着时到的后台通知（后台命令 / 子 Agent 跑完、2.1.310 �
 | CodeBuddy | 20 分钟（文档） | `CODEBUDDY_FIRST_TOKEN_TIMEOUT_MS` / `CODEBUDDY_STREAM_TIMEOUT_MS`，Mesa 不写 |
 | Grok Build | 10 分钟（文档） | `[model.<id>]` 的 `inference_idle_timeout_secs`，启动覆盖层注不进，Mesa 不写 |
 | Kimi Code | 没有公开说明 | 二进制里有 `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS`，文档没写，不接 |
+
+## 18. 子 Agent 与后台任务用哪个模型（2026-12-24，假网关实测；实现 = `src-tauri/src/connection_form.rs`、`src-tauri/src/agents/side_models.rs`）
+
+假网关让主模型派一个子任务（`scripts/e2e-model-routing/gateway.py`，消息里带 `TRIGGER_SUBAGENT`），看子任务的请求带哪个模型、发到哪。Claude Code、Qwen、CodeBuddy 见各自小节。
+
+| CLI | 键 | 启动时带 | 写全局 | 别的连接写在全局里的值会不会影响 Mesa 会话 |
+|---|---|---|---|---|
+| Codex 0.180.0 | `agents.default_subagent_model` | `-c` 生效 | config.toml 生效 | 会；`-c` 传这次的模型能盖掉，传空串报错。模型必须在模型目录里，否则派子任务时报 `Unknown model … for spawn_agent` |
+| OpenCode 1.19.6 | `small_model`；`agent.general.model`、`agent.explore.model` | `OPENCODE_CONFIG_CONTENT` 生效 | opencode.json 生效 | 会：标题、子任务发到那条连接的网关；内联写这次的模型能盖掉。2.x 没有实测 |
+| Grok Build 1.0.116 | `[subagents.models]` | 不生效：`GROK_CONFIG` 覆盖层不认，`--agents` 改 general-purpose 也无效 | config.toml 生效 | 会，盖不掉。Mesa 不写 |
+| Kimi Code 2.11.0 | `[secondary_model.models."<别名>"]` | 不生效 | config.toml 生效 | 会，`KIMI_MODEL_*` 启动的会话也受影响，盖不掉。Mesa 不写 |
+| Gemini CLI | 没有设置键，内置别名（classifier、summarizer 等）固定用 flash-lite 类型号 | — | — | — |

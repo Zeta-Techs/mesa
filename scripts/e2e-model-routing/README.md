@@ -10,9 +10,10 @@ cd src-tauri && E2E_BASE=http://127.0.0.1:18950 E2E_OUT=/tmp/e2e-plans.json \
   cargo test --lib e2e_dump_launch_plans -- --ignored
 cd .. && python3 -I scripts/e2e-model-routing/drive.py /tmp/e2e-plans.json /tmp/e2e-gw.log
 # 只跑几家：在末尾加 agent id，如 claude-code codex
-# Claude 子 agent 也要核对：E2E_PROMPT="TRIGGER_SUBAGENT please"（假网关回一个 Agent 工具调用）
+# 子 Agent 也要核对：E2E_PROMPT="TRIGGER_SUBAGENT please"（假网关回一个派子 Agent 的工具调用，三种协议都认）
 # 生成计划时可加：E2E_EFFORT=high（看各家思考档在线上的形态，假网关日志 params 字段）、
 #                 E2E_SMALL=e2e-default（看「模型分工」的后台小模型是否用于标题 / 摘要）
+#                 E2E_SUBAGENT=e2e-default（看「模型分工」的子 Agent 模型，配上面的 TRIGGER_SUBAGENT）
 ```
 
 通过标准：每家的请求都带 `e2e-picked`（绑定名单第二个、即「这次选的」模型），路径符合该家协议

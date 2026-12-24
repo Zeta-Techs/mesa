@@ -33,15 +33,14 @@ pub struct RequestPolicy {
 }
 
 /// 绑定的「模型分工」（2026-10-17 用户：补齐槽位、子 agent 的规则要在连接里看得见、能自定义）。
-/// 只有能分开指定的 CLI 才消费：Claude Code（haiku 槽 / 子 agent）、Grok（会话标题与摘要、输入提示）、
-/// OpenCode（small_model）、Qwen（fastModel）、CodeBuddy（小模型 / 子 agent）。None = 跟主模型（这次启动选的模型；没选用名单第一个）
+/// 哪家能指定哪几项、在哪条路上生效见 `connection_form`。None = 跟主模型（这次启动选的模型；没选用名单第一个）
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleModels {
     /// 后台小模型：会话标题、摘要、输入提示这类小任务
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub small: Option<String>,
-    /// 子 Agent 模型（Claude Code、CodeBuddy 的 Task / Agent 工具派出的子任务）
+    /// 子 Agent 模型（主对话派出去的子任务）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<String>,
     /// Claude Code 别名显式指向（2026-10-30 用户拍板「模型映射表」）：键 sonnet / opus / fable → 名单里的模型，
@@ -49,7 +48,7 @@ pub struct RoleModels {
     /// （`agents::claude_slot_models`），在连接弹层里保存一次即转成显式
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slots: Option<BTreeMap<String, String>>,
-    /// 模型在 CLI 选择器里的显示名（模型 id → 名字）；没设用「连接名 · 模型」。目前 Claude Code 消费
+    /// 模型在 CLI 选择器里的显示名（模型 id → 名字）；没设用「连接名 · 模型」（`Profile::model_label`）
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub display_names: BTreeMap<String, String>,
 }
@@ -225,6 +224,19 @@ pub struct Profile {
 }
 
 impl Profile {
+    /// 模型在 CLI 选择器里的显示名：连接里改过就用改的，没改用「连接名 · 模型」
+    pub(crate) fn model_label(&self, model: &str) -> String {
+        match self.role_models.display_names.get(model) {
+            Some(name) => name.clone(),
+            None => format!("{} · {model}", self.name),
+        }
+    }
+
+    /// 连接指定的子 Agent 模型；不在名单里的不算（CLI 只认名单登记过的模型）
+    pub(crate) fn listed_subagent(&self) -> Option<&str> {
+        self.role_models.subagent.as_deref().filter(|m| self.models.iter().any(|x| x == m))
+    }
+
     /// 若该连接是隔离目录型官方账号（Claude CLAUDE_CONFIG_DIR / Codex CODEX_HOME），返回其隔离目录绝对路径
     pub fn official_isolated_dir(&self) -> Option<std::path::PathBuf> {
         if self.account_type != AccountType::Official {

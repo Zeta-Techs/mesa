@@ -1,0 +1,176 @@
+{
+  "agy": {
+    "aliasSlots": [],
+    "apiBackend": null,
+    "displayNames": null,
+    "note": "这条连接只在 Mesa 里启动时带上，不能设为全局。后台小任务固定用 Gemini 的轻量模型，中转没有它时只影响后台摘要。",
+    "protocols": [],
+    "roles": []
+  },
+  "claude-code": {
+    "aliasSlots": [
+      "sonnet",
+      "opus",
+      "fable"
+    ],
+    "apiBackend": null,
+    "displayNames": {
+      "hint": null,
+      "reach": "both"
+    },
+    "note": null,
+    "protocols": [],
+    "roles": [
+      {
+        "hint": "会话标题、网页摘要这类小任务用它；Claude 里的 haiku 也指向它",
+        "key": "small",
+        "label": "后台小模型",
+        "reach": "both"
+      },
+      {
+        "hint": "主对话派出去的子任务（Agent / Task 工具）用它",
+        "key": "subagent",
+        "label": "子 Agent 模型",
+        "reach": "both"
+      }
+    ]
+  },
+  "codebuddy": {
+    "aliasSlots": [],
+    "apiBackend": null,
+    "displayNames": null,
+    "note": null,
+    "protocols": [],
+    "roles": [
+      {
+        "hint": "会话标题、网页摘要和代码搜索子任务用它；设为全局后，外部终端里的会话标题仍用主模型",
+        "key": "small",
+        "label": "后台小模型",
+        "reach": "both"
+      },
+      {
+        "hint": "主对话派出去的子任务都用它，设了它搜索子任务也不再用后台小模型",
+        "key": "subagent",
+        "label": "子 Agent 模型",
+        "reach": "both"
+      }
+    ]
+  },
+  "codex": {
+    "aliasSlots": [],
+    "apiBackend": null,
+    "displayNames": null,
+    "note": "名单就是 Codex 选择器里的模型。设为全局后，已经开着的 Codex 和桌面客户端要重启才会换。",
+    "protocols": [],
+    "roles": [
+      {
+        "hint": "主对话派出去的子任务用它；需要 Codex 0.164 或更新的版本",
+        "key": "subagent",
+        "label": "子 Agent 模型",
+        "reach": "both"
+      }
+    ]
+  },
+  "cursor": {
+    "aliasSlots": [],
+    "apiBackend": null,
+    "displayNames": null,
+    "note": "这条连接只在 Mesa 里启动时带上；在外面直接开 Cursor，用的是它自己的登录。",
+    "protocols": [],
+    "roles": []
+  },
+  "gemini": {
+    "aliasSlots": [],
+    "apiBackend": null,
+    "displayNames": {
+      "hint": "Gemini 自带型号的名字改不了，只有中转自己的型号能改",
+      "reach": "global"
+    },
+    "note": "设为全局时会把 Gemini 的认证方式改成 API Key；选择器里的新模型要重启 Gemini 才出现。",
+    "protocols": [],
+    "roles": []
+  },
+  "grok": {
+    "aliasSlots": [],
+    "apiBackend": {
+      "defaultLabel": "默认（chat_completions）",
+      "hint": "这家中转用哪种接口和 Grok 对话。一般不用改；中转说明里写了要用 responses 或 messages 才选。中转自己的模型目录写明了接口时以目录为准。",
+      "options": [
+        "responses",
+        "messages"
+      ],
+      "reach": "global"
+    },
+    "displayNames": {
+      "hint": null,
+      "reach": "global"
+    },
+    "note": null,
+    "protocols": [],
+    "roles": [
+      {
+        "hint": "会话标题、摘要和输入框里的下一句提示用它",
+        "key": "small",
+        "label": "后台小模型",
+        "reach": "both"
+      }
+    ]
+  },
+  "kimi": {
+    "aliasSlots": [],
+    "apiBackend": null,
+    "displayNames": {
+      "hint": null,
+      "reach": "both"
+    },
+    "note": "能力库里查不到上下文长度的模型，设为全局时按 128K 写；知道真实长度可在网关库「能力声明」里填。",
+    "protocols": [
+      "kimi",
+      "openai",
+      "anthropic"
+    ],
+    "roles": []
+  },
+  "opencode": {
+    "aliasSlots": [],
+    "apiBackend": null,
+    "displayNames": {
+      "hint": null,
+      "reach": "both"
+    },
+    "note": null,
+    "protocols": [],
+    "roles": [
+      {
+        "hint": "会话标题这类小任务用它",
+        "key": "small",
+        "label": "后台小模型",
+        "reach": "both"
+      },
+      {
+        "hint": "主对话派出去的子任务（General、Explore 两种）用它",
+        "key": "subagent",
+        "label": "子 Agent 模型",
+        "reach": "both"
+      }
+    ]
+  },
+  "qwen": {
+    "aliasSlots": [],
+    "apiBackend": null,
+    "displayNames": null,
+    "note": null,
+    "protocols": [
+      "openai",
+      "anthropic"
+    ],
+    "roles": [
+      {
+        "hint": "会话标题、自动记忆整理和下一句提示用它",
+        "key": "small",
+        "label": "后台小模型",
+        "reach": "both"
+      }
+    ]
+  }
+}

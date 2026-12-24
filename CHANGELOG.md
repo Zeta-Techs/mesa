@@ -4,6 +4,8 @@
 
 ## 未发布
 
+- 编辑连接时，「怎么用这些模型」现在每家都有自己的一块，只列这家真能分开指定的：Codex（0.164 起）和 OpenCode 能单独指定子 Agent 模型，OpenCode、Kimi Code、Gemini CLI、Grok Build 能改模型在选择器里的显示名，只在「设为全局」后生效的会写明
+- 修好 OpenCode 有一条连接「设为全局」后，用别的连接开的对话把起标题和子任务发到那条连接上
 - 模型库补上 Claude Opus 5.6、Sonnet 5.6 等新型号的价格、上下文大小和能力
 - Qwen Code、CodeBuddy 的连接也能设「模型分工」：起标题、提示这类小任务可以交给便宜的模型，CodeBuddy 还能单独指定子 Agent 模型
 - 修好 OpenCode 启动较慢时聊天一直停在「正在连接」、收不到回复和审批：连不上会自动重连

@@ -350,7 +350,7 @@ Grok 还须同时写 `[models].default` = 本次启动模型（2026-09-20 1.0.34
 
 **网关兼容选项（2026-10-28 用户要求补齐，参照 cc-switch 预设的「供应商独有字段」）**：`Gateway.compat`（`GatewayCompat`：`timeout_secs` / `no_experimental_betas` / `no_thinking`），materialize 带进 `RequestPolicy.compat`；网关编辑表单「Header 与兼容选项」里改，`GatewayInput.compat` 为 None 时不改（别处的保存不能把它清掉）；进内容指纹与导入导出。只收二进制实证存在的键（Claude 2.1.308、Codex 0.164）：Claude `API_TIMEOUT_MS` + `CLAUDE_STREAM_IDLE_TIMEOUT_MS`（缺后一个时 5 分钟没回第一个字节照样断，2026-12-24 实测）/ `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` / `CLAUDE_CODE_DISABLE_THINKING`（`agents::claude_compat_env`），Codex 渠道 `stream_idle_timeout_ms`；**请求超时 2026-12-24 起也接 Qwen**（条目 `generationConfig.timeout` + `QWEN_STREAM_IDLE_TIMEOUT_MS`）、OpenCode（`headerTimeout` / `chunkTimeout`，不写总时长 `timeout`）、Gemini（`model.requestTimeoutMs`，只有设为全局写得进）；CodeBuddy、Grok 默认已等 20 / 10 分钟，不接，免得一个「调大」的选项反而调小。启动：Claude 写进 `--settings` 覆盖层（磁盘 env 盖过进程 env），没开而磁盘留着上一家开关的写空串；Codex `-c model_providers.<pid>.stream_idle_timeout_ms`。设为全局：Claude 开的写、没开的两个开关撤掉、超时没设不动（可能是用户自己的全局偏好）；Codex 共用渠道块整块重建，开了才写。
 
-**Codex 的另外几处模型与网页搜索（2026-10-28）**：`review_model`、`agents.default_subagent_model`、`memories.extract_model` / `consolidation_model` 另外点名模型（`agents::CODEX_SIDE_MODEL_KEYS`，0.164 都认 `-c`，隔离 CODEX_HOME 的 `config/read` 核对）。走中转启动时磁盘设过的经 `-c` 改成这次的模型（`codex_relay_model_args`，没设的不加，让 Codex 自己继承）；API 设为全局同样把设过的改成这次的模型，并写 `web_search = "disabled"`（与启动的 `codex_relay_compat_args` 同口径——之前只在启动里关，外部 Codex 走中转仍带网页搜索被拒）。官方设为全局撤 `openai_base_url`（会把内置 openai 改道）、值为 `disabled` 的 `web_search`，以及上面几处里不是官方模型的。
+**Codex 的另外几处模型与网页搜索（2026-10-28）**：`review_model`、`agents.default_subagent_model`、`memories.extract_model` / `consolidation_model` 另外点名模型（`agents::CODEX_SIDE_MODEL_KEYS`，0.164 都认 `-c`，隔离 CODEX_HOME 的 `config/read` 核对）。走中转启动时磁盘设过的经 `-c` 改成这次的模型（`codex_relay_model_args`，没设的不加，让 Codex 自己继承；连接指定了子 Agent 模型时 `agents.default_subagent_model` 用指定的）；API 设为全局同样把设过的改成这次的模型，并写 `web_search = "disabled"`（与启动的 `codex_relay_compat_args` 同口径——之前只在启动里关，外部 Codex 走中转仍带网页搜索被拒）。官方设为全局撤 `openai_base_url`（会把内置 openai 改道）、值为 `disabled` 的 `web_search`，以及上面几处里不是官方模型的。
 
 **Grok 标题 / 提示用的模型（2026-10-28）**：`[models].session_summary` / `prompt_suggestion` 没设时 Grok 用内置 grok-* 却发到默认模型的地址（中转不认，标题生成失败），设着的常是上一家的模型。API 设为全局（地址不是 x.ai 时）与启动覆盖层同口径：钉成连接「模型分工」的后台小模型，没指定用主模型。官方设为全局撤掉这两项里不是 grok 模型的。
 
@@ -689,11 +689,21 @@ Codex            → …
   依据：假网关实测，用户全局 settings 里的 HAIKU / 子 agent 模型原先会漏进 Mesa 会话（会话标题、子 agent 请求带着全局 glm-5.3 打到所选网关）。
   用户级 env 只读键名（`claude_user_settings_env_keys`），单测经 thread_local 注入、不读本机。
 - **模型分工 RoleModels（2026-10-17 用户：补齐规则要在连接里看得见、能改）**：绑定字段 `role_models { small, subagent }`（None = 跟主模型），
-  连接表单「模型分工」只对能分开指定的家显示（`src/role-models.ts`）：Claude Code（small → HAIKU 槽 + `ANTHROPIC_SMALL_FAST_MODEL`；
+  连接表单只对能分开指定的家显示（2026-12-24 起由后端规格 `connection_form.rs` 给，见下「连接表单规格」）：Claude Code（small → HAIKU 槽 + `ANTHROPIC_SMALL_FAST_MODEL`；
   subagent → 显式写 `CLAUDE_CODE_SUBAGENT_MODEL`）、Grok（small → overlay `[models].session_summary` + `prompt_suggestion`，
   未指定时钉成这次的主模型——用户全局常把它们指到别的网关；small 并入 allowed_models）、OpenCode（small → `small_model`）、
   Qwen（small → `fastModel`，只认名单内的，不设就不写）、CodeBuddy（2026-12-24：small / subagent → 两个环境变量，不设写空；规则在 `agents/codebuddy_models.rs`）。
   选项只能是名单里的模型；名单删掉的模型对应分工自动作废。启动时不改任何 CLI 配置文件，设为全局时一并写；导出导入随绑定带走。
+- **连接表单规格（2026-12-24，设计稿第二批）**：连接弹层「〈Agent〉怎么用这些模型」有哪几项、说明怎么写、在哪条路上生效，只在 `src-tauri/src/connection_form.rs` 一处定，
+  经 `agent_capabilities` 的 `connectionForm` 下发，前端 `AgentModelUsage` 照着画，**不在前端按 Agent 写分支**。加一项 = 规格加一条 + 注入 / 写盘接上，
+  `global_config/form_contract_tests.rs` 拿「设了」和「没设」各算一遍启动计划与写盘计划，规格写了没人消费、消费了没写都会红；
+  前端镜像（`SMALL_ROLE_AGENTS`、`AGENT_PROTOCOLS`）共读 `tests/fixtures/connection-forms.json`，改了规格用 `MESA_UPDATE_FIXTURES=1 cargo test connection_form` 重写。
+  - **只列这条连接自己说了算的**：某项只能写全局配置、写了会让 Mesa 里别的连接把请求发到这条连接的网关，且启动时盖不掉的，不给入口（Grok `[subagents.models]`、Kimi `[secondary_model]`，matrix §18）。
+  - 能力（思考档、温度、上下文）属于网关里的模型，不进这一块。
+  - **Codex 子 Agent**：`agents.default_subagent_model`，启动走 `-c`、设为全局写 config.toml，只在本机 Codex ≥ 0.164 且模型在名单里时写（不在模型目录里的，派子任务时 Codex 直接报错）。
+  - **OpenCode 子 Agent**：`agent.general.model` 与 `agent.explore.model`。磁盘上设过 `small_model` 或这两项的，启动时用内联配置盖成这次的模型（`agents::opencode_side_models`，只盖本进程），
+    不然标题与子任务会发到别的连接的网关。设为全局时没指定就撤掉还指着 Mesa 渠道的，用户自己指到别家渠道的不动。
+  - **显示名** `Profile::model_label`：没改过用「连接名 · 模型」。Claude、OpenCode、Kimi 两条路都生效；Gemini、Grok 的启动通道带不了，只在设为全局后生效。Codex、CodeBuddy 不给改（设计稿 §6 第 3 项）。
 - **Claude 显式别名映射（2026-10-30 用户拍板，设计稿 `docs/design-connection-agent-forms.md`）**：`role_models.slots`（sonnet / opus / fable → 名单里的模型，
   缺的键跟默认；haiku 仍是 `small`）与 `role_models.display_names`（模型 → /model 显示名，没设用「连接名 · 模型」）。`slots` 为 None = 旧绑定，
   `agents::claude_slot_models` 仍按名单前四个占槽；连接弹层保存时 `explicitClaudeRoles` 按同一规则算好写成显式（haiku 没设时 small 取名单第 3 个），

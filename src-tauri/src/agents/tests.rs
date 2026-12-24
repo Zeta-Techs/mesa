@@ -389,6 +389,10 @@ fn e2e_dump_launch_plans() {
         if let Ok(small) = std::env::var("E2E_SMALL") {
             p.role_models.small = Some(small);
         }
+        // E2E_SUBAGENT=e2e-default：同上，核对派出去的子任务（假网关触发词 TRIGGER_SUBAGENT）
+        if let Ok(sub) = std::env::var("E2E_SUBAGENT") {
+            p.role_models.subagent = Some(sub);
+        }
         // E2E_EFFORT=high：同时核对思考档在各家线上的形态（别家模型能不能吃到）
         if let Ok(effort) = std::env::var("E2E_EFFORT") {
             p.request_policy.reasoning_effort = Some(effort);
@@ -1649,9 +1653,9 @@ fn official_identity_reads_plan_and_email() {
 #[test]
 fn codex_relay_launch_points_side_models_at_this_model() {
     let cfg: toml::Value = toml::from_str("review_model = \"gpt-6-sol\"\n[agents]\ndefault_subagent_model = \"gpt-6-luna\"\n[memories]\nextract_model = \"m1\"\n").unwrap();
-    let args = codex_relay_model_args(Some(&cfg), "m1");
+    let args = codex_relay_model_args(Some(&cfg), Some("m1"), None);
     assert_eq!(args, vec!["-c", "review_model=\"m1\"", "-c", "agents.default_subagent_model=\"m1\""]);
-    assert!(codex_relay_model_args(None, "m1").is_empty());
+    assert!(codex_relay_model_args(None, Some("m1"), None).is_empty());
     tests::TEST_CODEX_CONFIG.with(|k| *k.borrow_mut() = Some(cfg));
     let plan = launch_plan(&profile("codex", Some("https://relay.example.com/v1")), Some("sk".into()), Some("deepseek-v4")).unwrap();
     assert!(plan.args.iter().any(|a| a == "review_model=\"deepseek-v4\""));

@@ -566,7 +566,11 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              # 官方账号连接按 Agent 认厂商（vendorForOfficialAgent）；
                              # 单色图标集合（currentColor 的要 mask 渲染）；tests/vendor-icon.test.ts
   components/VendorIcon.tsx  # 厂商小图标：单色用 mask 按文字色画、彩色用 img、认不出给首字占位；素材 assets/vendor-icons/（署名见 THIRD-PARTY）
-  components/ClaudeModelMapping.tsx # 连接弹层 Claude Code「怎么用这些模型」映射表（角色 → 模型、/model 显示名、1M 就地写能力声明）
+  agent-model-usage.ts       # 连接弹层「怎么用这些模型」的规格类型（后端 connection_form.rs 下发）、取过的规格缓存、保存前按规格过滤 roleModelsForSave
+                             #   （tests/agent-model-usage.test.ts 共读 tests/fixtures/connection-forms.json，连组件一起测）
+  components/AgentModelUsage.tsx # 连接弹层「〈Agent〉怎么用这些模型」：按规格画角色下拉、显示名、说明；有别名槽时交给 ClaudeModelMapping，这里不按 Agent 写分支
+  components/ModelDisplayNames.tsx # 改模型在 CLI 选择器里的显示名（收成一行，点开逐个填），AgentModelUsage 与 ClaudeModelMapping 共用
+  components/ClaudeModelMapping.tsx # 连接弹层 Claude Code「怎么用这些模型」映射表（角色 → 模型、1M 就地写能力声明）
   components/EffectPreview.tsx # 连接弹层底部「实际生效的设置」：preview_effect 逐项对照表（启动 vs 设为全局，按已保存的连接算）+ 原始参数折叠行
   components/GatewayLibrary.tsx # 连接页网关库：五槽/密钥/获取模型/按槽体检/逐模型策略三态；
                              # 思考档勾多档，开场默认单选（reasoning-effort.ts）
@@ -1247,7 +1251,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   config-file-editor.ts      # 「编辑配置文件」弹层的纯逻辑：ConfigFileDto、formatJsonText（只格式化严格 JSON）、fileHint、dirtyTags（tests/config-file-editor.test.ts）
   connection-form.ts         # 添加连接 / 网关库共用的表单纯逻辑：probeHint（失败下一步）、gatewayMissingSlot（网关缺不缺这家 Agent 的协议地址）、saveBlocker（保存前缺什么）、
                              #   gatewayHealth（网关库行状态）、modelHasPolicy、manualModelError（手填模型校验）
-  role-models.ts             # 连接的「模型分工」（后台小模型 / 子 Agent）与 Claude 别名映射：claudeAliasMap / claudeCustomOption 与 agents.rs claude_slot_models /
+  role-models.ts             # 连接的「模型分工」归一与 Claude 别名映射（哪家有哪几项由后端规格定，见 agent-model-usage.ts）：claudeAliasMap / claudeCustomOption 与 agents.rs claude_slot_models /
                              #   claude_custom_option 双端镜像（共读 tests/fixtures/claude-slots.json）；explicitClaudeRoles 把旧绑定按名单顺序转成显式映射
   help-links.ts              # 仓库与使用手册外链（REPO_URL / userGuideUrl）；仓库转 org 时与 updater endpoint、README 同步改
   popover-side.ts            # 聊天输入框小弹层往哪边开（pickPopoverSide：下面放得下就往下，贴底时往上）
@@ -1670,6 +1674,7 @@ src-tauri/src/
   agents/external_terminal.rs # 外部终端一次性 0600 启动包装、会话标题与接回命令行（Unix sh / Windows PowerShell）、Codex 客户端 provider 列表及 `mesa_helper launch` 命令格式化（2026-12-08 自 agents.rs 拆出）
   agents/external_os.rs      # 外部终端跨平台进程拉起与转义（macOS Ghostty / iTerm / Terminal.app AppleScript、Windows cmd/PowerShell 包装、Linux 终端模拟器回退及提炼接力命令行，2026-12-08 自 agents.rs 拆出）
   agents/codebuddy_models.rs # CodeBuddy 的模型条目：设为全局（models.json）与开对话（环境变量）共用；思考能力何时声明、模型分工的两个环境变量都在这里（2026-12-24）
+  agents/side_models.rs      # Codex、OpenCode 的旁路模型：子 Agent 模型的启动参数与全局写法，磁盘上别的连接留下的小模型 / 子 Agent 模型在启动时怎么盖掉（2026-12-24）
   agents/gateway_compat.rs   # 网关兼容选项 → 各家的键：Claude / Qwen / OpenCode 的请求超时与 Claude 两个开关，启动注入与「设为全局」共用（2026-12-24）
   agents/official_auth.rs    # 官方账号只读登录态探测（auth 文件与套餐识别）与 CLI 本地配置文件残留密钥冲突备份清理（2026-12-08 自 agents.rs 拆出）
   agy_readonly.rs            # Antigravity CLI 官方账号物理只读核查通道（未修改 `agy acp` default 模式 + 宿主 fail-closed 硬拒所有写/执行审批 + 多模态图与流式推送，供 ai::ai_inspect_readonly 调度）
@@ -1814,6 +1819,7 @@ src-tauri/src/
                              #   Mesa 旧明文块顺带改写），重建 Mesa 专用全局模型目录 codex-global.json（当前默认 + 老对话的模型，
                              #   官方模型照抄 models_cache.json）；check 体检 / layer 供设为全局与「补齐」；helper 拷到 <配置根>/bin/；
                              #   启动只刷目录文件、不碰 config.toml。红线：auth 与 env_key / bearer 不能并存（agents 启动见到 auth 不注 env_key）
+  global_config/display_names.rs # Gemini、Kimi「设为全局」时把用户改过的模型显示名写进它们自己的模型定义（2026-12-24）
   global_config.rs           # 「设为全局默认」：agent 级事务批次写入（备份/回滚/恢复）；Codex 一律写共用渠道 custom；
                              # 目标目录一律 cli_dir（= agent_specs::agent_config_root_with，认 CODEX_HOME 等搬迁变量；测试态不读环境）；
                              # 官方账号走 plan_official_writes（各家撤 API 键交回登录，整份比对 disk_equals_plans）；写成功即记
@@ -2770,6 +2776,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   红线：不给前端原值、不加「显示密钥」；可编辑清单 = global_config::editable_config_files（不含 Codex auth.json）
   effect_preview.rs          # 「实际生效的设置」对照表（preview_effect）：拿连接自己的地址 / 模型 / 密钥 / 窗口 / 请求参数去启动计划与设为全局后的文件里找落点，
                              #   不按家写映射；值出站前脱敏，密钥只给尾号与取法
+  connection_form.rs         # 连接表单规格：每家「怎么用这些模型」有哪几项（后台小模型 / 子 Agent / 别名槽 / 显示名 / API 后端）、说明文案、在哪条路上生效；
+                             #   随 agent_capabilities 下发。与注入 / 写盘互锁在 global_config/form_contract_tests.rs，前端共读夹具 tests/fixtures/connection-forms.json
   connection_snippet.rs      # 编辑连接弹层「配置」视图：connection_snippet_render / _parse，把一条连接按这家 CLI 格式（JSON / TOML）渲染成片段、解析回连接字段。
                              #   十家映射一张表（原生键 + mesa 小节），只收连接的键、多余的报错指去「编辑配置文件」；纯函数，不读写文件、不碰密钥原值
   config_dump.rs             # 生效配置自省（只读，不建/不改任何用户配置文件）：

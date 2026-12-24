@@ -10,6 +10,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+mod display_names;
+
 /// 一次计划好的写入或删除：tag 用于备份文件命名（kimi 两个 config.toml 靠它区分）；
 /// `remove == true` 表示事务内备份后删除目标文件（例如切回 Codex 官方账号时清理纯 API Key 的 auth.json）
 #[derive(Debug)]
@@ -1739,7 +1741,7 @@ fn patch_grok_config(
             crate::model_registry::model_context_size_for_config(m, profile.gateway_id.as_deref());
         let model_tbl = sub_table(doc.as_item_mut(), "model")?;
         let entry = sub_table(model_tbl, m)?;
-        entry["name"] = value(format!("{} · {m}", profile.name));
+        entry["name"] = value(profile.model_label(m));
         if let Some(u) = base_url {
             entry["base_url"] = value(u);
         }
@@ -1929,7 +1931,7 @@ fn extend_grok_plans(
         };
         let model_tbl = sub_table(doc.as_item_mut(), "model")?;
         let entry = sub_table(model_tbl, &model)?;
-        entry["name"] = toml_edit::value(format!("{} · {model}", binding.name));
+        entry["name"] = toml_edit::value(binding.model_label(&model));
         if let Some(u) = binding.base_url.as_deref() {
             entry["base_url"] = toml_edit::value(u);
         }
@@ -3144,6 +3146,7 @@ fn plan_writes(
                 profile.request_policy.reasoning_effort.as_deref(),
                 key,
             )?;
+            let content = agents::patch_codex_subagent(content, profile)?;
             let content = patch_codex_compat(&content, &profile.request_policy.compat)?;
             let content = patch_codex_relay_extras(
                 &content,
@@ -3184,7 +3187,7 @@ fn plan_writes(
                 &profile.models,
                 profile.gateway_id.as_deref(),
             )?;
-            let content = patch_gemini_extras(&content, profile)?;
+            let content = display_names::patch_gemini(patch_gemini_extras(&content, profile)?, profile)?;
             push("settings.json", path, content);
         }
         "qwen" => {
@@ -3215,7 +3218,7 @@ fn plan_writes(
                 &pid,
                 agents::opencode_v2(),
             )?;
-            push(tag, path, content);
+            push(tag, path, agents::patch_opencode_subagents(content, &pid, profile)?);
         }
         "codebuddy" => {
             let path = dir.join("settings.json");
@@ -3268,7 +3271,7 @@ fn plan_writes(
                     &profile.provider_name(),
                     profile.gateway_id.as_deref(),
                 )?;
-                let content = patch_kimi_effort(&content, profile, provider_type)?;
+                let content = display_names::patch_kimi(patch_kimi_effort(&content, profile, provider_type)?, profile)?;
                 let content = if tag == "config.toml" {
                     patch_kimi_env_alias(&content, profile, &profile.provider_name())?
                 } else {
@@ -4975,5 +4978,7 @@ fn to_cst_input(v: &Value) -> jsonc_parser::cst::CstInputValue {
     }
 }
 
+#[cfg(test)]
+mod form_contract_tests;
 #[cfg(test)]
 mod tests;

@@ -47,7 +47,7 @@ fn tmpdir(name: &str) -> PathBuf {
     dir
 }
 
-fn profile(agent: &str) -> Profile {
+pub(super) fn profile(agent: &str) -> Profile {
     Profile {
         id: "test".into(),
         agent: agent.into(),

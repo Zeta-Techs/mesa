@@ -29,6 +29,7 @@ mod combo;
 mod config_dump;
 mod cli_setup;
 mod config_editor;
+mod connection_form;
 mod connection_snippet;
 mod custom_runtime;
 mod dep_check;

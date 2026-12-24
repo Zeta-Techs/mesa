@@ -179,6 +179,7 @@ Qwen 官方登录停用都是读文档才发现的）。每次发版前（archit
 - **新写法上线前用真 CLI + 假网关跑一遍**，静态审查代替不了（AGENTS「动真实数据先干跑」）：`npm run canary -- --agents <家> --skip-screen` 会跑「全局配置」层；
   只想快速看一家，可按 `scripts/cli-canary/README.md`「全局配置」一行的做法单跑 `e2e_write_global_config` 再手动起 CLI。临时 HOME 建在用户目录下。
 - **双端镜像要同改**：Claude 别名槽（`agents.rs claude_slot_models` ↔ `src/role-models.ts claudeAliasMap`，共读 `tests/fixtures/claude-slots.json`）；
+  连接表单规格 `connection_form.rs` 与注入、写盘由 `global_config/form_contract_tests.rs` 互锁，加一项要两边一起接；
   通道表 `request_policy_support` 的 `persist` 格子与写盘函数由 `policy_channel_table_agrees_with_patch_functions` 互锁，改一边测试会拦。
 - 连接弹层「实际生效的设置」（`EffectPreview`）显示的就是 `preview_launch_plan` / `preview_profile_global` 的结果：改完自己打开看一眼对不对。
 - 用户看得见的变化同步 `CHANGELOG.md` 与 `docs/guide/user-guide.md` 第 9 章。
