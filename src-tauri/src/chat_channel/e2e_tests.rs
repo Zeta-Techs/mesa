@@ -450,6 +450,9 @@ fn run_once(
         }
     }
     println!("{agent}: 旁路报的会话先后 {sessions_seen:?}");
+    let mut connections: Vec<&'static str> = all.iter().filter_map(|s| s.connection).collect();
+    connections.dedup();
+    println!("{agent}: 通道连接先后 {connections:?}");
     let mut statuses: Vec<String> = Vec::new();
     for s in &all {
         let x = s.turn.as_ref().map(|t| t.status.to_string()).unwrap_or("-".into());

@@ -3466,6 +3466,23 @@ async fn opencode_headless_boot_session(
     Ok((sid, "startup"))
 }
 
+/// 等事件流应答的时限。OpenCode 1.x 启动时会把刚建好的实例换掉再建一次，撞在中间的请求从此没人应答（1.19.6 限到两核实测
+/// 四趟卡一趟）；不设时限就一直停在「正在连接」。应答头在连上时立刻发出，不受后面多久没有事件影响
+const EVENT_STREAM_WAIT_MS: u64 = 5_000;
+
+/// 连 OpenCode 的事件流；没起来、被拒、到点没应答都返回 None，由调用方重连
+async fn open_event_stream(client: &reqwest::Client, url: &str, password: &str, wait_ms: u64) -> Option<reqwest::Response> {
+    use std::future::Future;
+    let mut send = std::pin::pin!(client.get(url).header("Authorization", basic_auth(password)).send());
+    let mut nap = std::pin::pin!(tokio_sleep(wait_ms));
+    let resp = std::future::poll_fn(|cx| match send.as_mut().poll(cx) {
+        std::task::Poll::Ready(r) => std::task::Poll::Ready(r.ok()),
+        std::task::Poll::Pending => nap.as_mut().poll(cx).map(|_| None),
+    })
+    .await?;
+    resp.status().is_success().then_some(resp)
+}
+
 async fn opencode_loop(ch: Arc<Channel>, prep: Option<OpenCodePrep>) {
     let finish = |ch: &Arc<Channel>, on_exit: Option<Arc<dyn Fn() + Send + Sync>>| {
         disconnect(ch);
@@ -3507,33 +3524,15 @@ async fn opencode_loop(ch: Arc<Channel>, prep: Option<OpenCodePrep>) {
     let started = Instant::now();
     let base = format!("http://127.0.0.1:{port}");
     while !ch.stop.load(Ordering::Acquire) {
-        let resp = client
-            .get(format!("{base}/event"))
-            .header("Authorization", basic_auth(&password))
-            .send()
-            .await;
-        let Ok(mut resp) = resp else {
+        let Some(mut resp) = open_event_stream(&client, &format!("{base}/event"), &password, EVENT_STREAM_WAIT_MS).await else {
+            // TUI 的服务还没起来：开头 60 秒内重试，之后回退
             if started.elapsed() >= Duration::from_secs(60) {
                 finish(&ch, on_exit);
                 return;
             }
-            // TUI 的服务还没起来：开头 60 秒内重试，之后回退
-            let wait = if started.elapsed() < Duration::from_secs(60) {
-                300
-            } else {
-                3000
-            };
-            tokio_sleep(wait).await;
+            tokio_sleep(300).await;
             continue;
         };
-        if !resp.status().is_success() {
-            if started.elapsed() >= Duration::from_secs(60) {
-                finish(&ch, on_exit);
-                return;
-            }
-            tokio_sleep(1000).await;
-            continue;
-        }
         if let Some(b) = boot.take() {
             match opencode_headless_boot_session(&client, &base, &password, false, &b).await {
                 Ok((sid, src)) => {
@@ -3624,21 +3623,13 @@ async fn opencode2_loop(
     let mut state = OpenCode2State::default();
     let started = Instant::now();
     while !ch.stop.load(Ordering::Acquire) {
-        let resp = client
-            .get(format!("{base}/api/event"))
-            .header("Authorization", basic_auth(&password))
-            .send()
-            .await;
-        let mut resp = match resp {
-            Ok(r) if r.status().is_success() => r,
-            _ => {
-                if started.elapsed() >= Duration::from_secs(30) {
-                    finish(&ch, on_exit);
-                    return;
-                }
-                tokio_sleep(300).await;
-                continue;
+        let Some(mut resp) = open_event_stream(&client, &format!("{base}/api/event"), &password, EVENT_STREAM_WAIT_MS).await else {
+            if started.elapsed() >= Duration::from_secs(30) {
+                finish(&ch, on_exit);
+                return;
             }
+            tokio_sleep(300).await;
+            continue;
         };
         if let Some(b) = boot.take() {
             match opencode_headless_boot_session(&client, &base, &password, true, &b).await {

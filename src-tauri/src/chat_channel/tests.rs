@@ -1880,3 +1880,24 @@ fn streaming_fast_paths_preserve_exact_change_detection() {
     assert!(!acp.apply(ChannelEvent::ThinkingDelta("晚到思考".into()), 300));
     assert_eq!(acp.snap.live_text.as_deref(), Some("正文开始"));
 }
+
+/// OpenCode 1.x 启动中途换实例，撞上的那次请求永远没有应答：到点放弃，再连一次就接上
+#[test]
+fn opencode_event_stream_gives_up_on_a_silent_request_and_reconnects() {
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let url = format!("http://{}/event", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        let (silent, _) = listener.accept().unwrap();
+        let (mut ok, _) = listener.accept().unwrap();
+        let mut buf = [0u8; 2048];
+        let _ = ok.read(&mut buf);
+        ok.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\ndata: {}\n\n").unwrap();
+        drop(silent);
+    });
+    let client = crate::net::client(crate::net::Route::Loopback, None).unwrap();
+    tauri::async_runtime::block_on(async {
+        assert!(open_event_stream(&client, &url, "pw", 300).await.is_none());
+        assert!(open_event_stream(&client, &url, "pw", 10_000).await.is_some());
+    });
+    server.join().unwrap();
+}
