@@ -1186,6 +1186,7 @@ export default function TerminalStatusBar({
               totalTokens={ringTotalTokens}
               profileName={ringProfileName}
               snapshot={contextSnapshot}
+              cost={channel?.extras?.cost}
             />
           ) : !ownHidden && (contextSnapshot || (usage && usageTotal(usage) > 0)) ? (
             <ContextRing
@@ -1203,6 +1204,7 @@ export default function TerminalStatusBar({
               totalTokens={ringTotalTokens}
               profileName={ringProfileName}
               snapshot={contextSnapshot}
+              cost={channel?.extras?.cost}
               tokenLabel={
                 usage && usageTotal(usage) > 0
                   ? `${fmtTokensZh(usageTotal(usage))} token`
@@ -1236,6 +1238,8 @@ export default function TerminalStatusBar({
               onCompact={compact}
               totalTokens={ringTotalTokens}
               profileName={ringProfileName}
+              snapshot={contextSnapshot}
+              cost={channel?.extras?.cost}
               color={faint}
               warnColor={colors.yellow}
               trackColor={`${fg}26`}
