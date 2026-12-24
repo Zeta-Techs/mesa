@@ -6723,6 +6723,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             subagents={sessionWork.subagents}
             sessionTasks={sessionWork.backgroundTasks}
             tabId={focusedId}
+            session={focusedAgentId && focusedSessionLink?.file ? { agent: focusedAgentId, file: focusedSessionLink.file } : null}
             runs={bgRuns}
             ports={sortedBgPorts}
             runsState={bgRunsState}

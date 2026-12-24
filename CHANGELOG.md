@@ -4,6 +4,7 @@
 
 ## 未发布
 
+- 右栏「后台任务」里点开子 Agent，能看它从头到尾做了什么（Claude Code、Codex、OpenCode、Grok Build）
 - 修好新版 Cursor 的历史对话打开是空的：标题、正文和每一步都能看到了
 - Codex、OpenCode 的斜杠菜单会列出你装的技能和自定义命令，选了直接执行，不用切到终端；两家的 `!命令` 也直接在聊天里跑，输出当一步显示
 - Claude Code（API 连接）、OpenCode 在原生模式里换思考档不再重开对话，下一句就生效

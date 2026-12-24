@@ -19,6 +19,10 @@ test("后台任务：展示当前执行并投递停止，不自动再次运行",
     stdin: { contents: `export {createElement,act} from 'react'; export {createRoot} from 'react-dom/client'; export {default as Panel} from './src/components/BackgroundTasksPanel'; export {default as RightPaneTasks} from './src/components/RightPaneTasks';`, resolveDir: process.cwd(), loader: "tsx" },
     bundle: true, write: false, format: "cjs", platform: "node", jsx: "automatic",
     external: ["react", "react-dom/client", "react/jsx-runtime"], define: { "process.env.NODE_ENV": '"development"' },
+    plugins: [{ name: "conversation-stub", setup(b) {
+      b.onResolve({ filter: /\/ConversationView$/ }, (args) => ({ path: args.path, namespace: "conv" }));
+      b.onLoad({ filter: /.*/, namespace: "conv" }, () => ({ contents: `export default ({ messages }) => messages.flatMap((m) => m.blocks.map((x) => x.text)).join(" ");`, loader: "js" }));
+    } },],
   });
   const dom = new JSDOM('<div id="root"></div>', {url:"http://localhost/"});
   const restore: Array<[string, PropertyDescriptor | undefined]> = [];
@@ -37,6 +41,7 @@ test("后台任务：展示当前执行并投递停止，不自动再次运行",
     if(command === "run_cancel") return;
     if(command === "chat_channel_stop_task") { if ((args as {taskId:string}).taskId === "gone") throw "这个任务已经不在了"; return; }
     if(command === "list_projects") return [];
+    if(command === "get_subagent_conversation") return (args as {callId:string}).callId === "a1" ? [{role:"assistant",blocks:[{kind:"text",text:"先看目录结构",isError:false}]}] : null;
     throw new Error(command);
   }}});
   const compiled = {exports:{} as Record<string,any>};
@@ -108,6 +113,19 @@ test("后台任务：展示当前执行并投递停止，不自动再次运行",
     assert.deepEqual(calls.filter(([command]) => command === "chat_channel_stop_task"), [["chat_channel_stop_task", { tabId: "tab-1", taskId: "b1" }]]);
     await act(async () => stop("查代码")!.click());
     assert.ok(host.textContent?.includes("这个任务已经不在了"));
+
+    // 子 Agent 展开看它自己的过程：按派出它的那次调用去读；没有单独记录的家不给展开
+    const done = { detail: null, status: "completed", output: null, childStepCount: 0 };
+    const subagents = [{ ...done, id: "a1", title: "查代码" }, { ...done, id: "a2", title: "跑测试" }];
+    const rowButton = (title: string) => host.querySelector(`[title="${title}"]`)!.closest("button") as HTMLButtonElement;
+    await act(async()=>root2.render(h(RightPaneTasks, { ...idle, tabId: "tab-1", subagents, session: { agent: "codex", file: "/s/main.jsonl" } })));
+    await act(async () => rowButton("查代码").click());
+    assert.ok(host.textContent?.includes("先看目录结构"));
+    await act(async () => rowButton("跑测试").click());
+    assert.ok(host.textContent?.includes("没有找到它的完整记录"));
+    assert.deepEqual(calls.find(([command]) => command === "get_subagent_conversation"), ["get_subagent_conversation", { agent: "codex", filePath: "/s/main.jsonl", callId: "a1" }]);
+    await act(async()=>root2.render(h(RightPaneTasks, { ...idle, tabId: "tab-1", subagents, session: { agent: "kimi", file: "/s/main.jsonl" } })));
+    assert.equal(rowButton("查代码").disabled, true);
     await act(async()=>root2.unmount());
   } finally {
     dom.window.close();

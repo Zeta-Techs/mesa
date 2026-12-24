@@ -25,6 +25,7 @@ import {
 } from "../right-pane";
 import { confirmDialog } from "./ConfirmDialog";
 import { InlineNotice } from "./PageFrame";
+import SubagentTranscript from "./SubagentTranscript";
 import {
   canShowBackgroundEmptyState,
   formatLastSuccessTime,
@@ -53,6 +54,9 @@ function WorkStatusGlyph({ status }: { status: SessionWorkStatus }) {
   return <CheckCircle2 size={13} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />;
 }
 
+/** 子 Agent 的过程单独存着、能按那次调用找到的家（后端 sessions/subagent.rs 同一份名单） */
+const SUBAGENT_RECORD_AGENTS = new Set(["claude-code", "codex", "opencode", "grok"]);
+
 function statusBadgeText(status: SessionWorkStatus): string {
   if (status === "running") return "运行中";
   if (status === "failed") return "失败";
@@ -71,6 +75,7 @@ export default function RightPaneTasks({
   subagents = [],
   sessionTasks = [],
   tabId = null,
+  session = null,
   runs,
   ports,
   runsState = null,
@@ -90,6 +95,8 @@ export default function RightPaneTasks({
   sessionTasks?: readonly SessionBackgroundTaskItem[];
   /** 这段对话的标签：单独停一个任务时要 */
   tabId?: string | null;
+  /** 这段对话的会话文件：展开子 Agent 时读它自己的记录 */
+  session?: { agent: string; file: string } | null;
   runs: readonly RunDto[];
   ports: readonly PortInfoDto[];
   runsState?: SourceQuerySnapshot<RunDto> | null;
@@ -343,7 +350,8 @@ export default function RightPaneTasks({
             <div className="ccode-well flex flex-col gap-0.5 rounded-xl border border-hairline p-1">
               {visibleSubagents.map((item) => {
                 const open = Boolean(expandedIds[item.id]);
-                const hasExpandable = Boolean(item.output);
+                const canRead = session !== null && SUBAGENT_RECORD_AGENTS.has(session.agent);
+                const hasExpandable = Boolean(item.output) || canRead;
                 return (
                   <div key={item.id} className="rounded-lg transition-colors hover:bg-hover/60">
                     <div className="flex items-center">
@@ -382,6 +390,17 @@ export default function RightPaneTasks({
                       </button>
                       {stopSessionTaskButton(item)}
                     </div>
+                    {open && canRead && (
+                      <div className="mx-2 mb-2">
+                        <SubagentTranscript
+                          agent={session.agent}
+                          filePath={session.file}
+                          callId={item.id}
+                          running={item.status === "running"}
+                          cwd={cwd}
+                        />
+                      </div>
+                    )}
                     {open && item.output && (
                       <pre className="mx-2 mb-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border border-hairline bg-inset/70 px-2.5 py-2 font-mono text-micro leading-relaxed text-l2">
                         {item.output}

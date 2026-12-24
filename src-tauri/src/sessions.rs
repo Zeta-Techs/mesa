@@ -317,6 +317,7 @@ mod qwen;
 mod kimi;
 mod opencode;
 mod agy;
+pub(crate) mod subagent;
 
 pub(crate) use body::{hide_until_next, prompts_from, PromptRef};
 pub(crate) use claude::*;

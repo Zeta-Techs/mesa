@@ -274,6 +274,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
   components/RightPaneLauncher.tsx # 运行页右栏空态启动页（2026-12-01；2026-12-21 升级「打开」2×3 工具卡片格）：圆角搜索/地址直达框（search_files 与 :PORT/URL 跳转）+ 「打开」6 张实况工具卡片 + 完整项目概览与活跃后台任务行 + 本轮修改文件快捷芯片
   components/RightPaneTerminal.tsx # 运行页辅助终端（2026-12-01；2026-12-07 支持 runRequest 一键起带脚本名的专属标签并执行命令）：基于 shell_spawn + pty_subscribe/pty_ack 懒启动当前目录多标签 Shell，选区一键「发给主对话 / 问侧边对话」，支持右栏与主对话底抽屉无缝停靠切换
   components/RightPanePreview.tsx # 运行页本地预览面板（2026-12-01）：单条 36px 地址胶囊集成 portwatch 监听端口与本地 .html（HtmlPreview 沙箱），支持桌面/手机视口切换、带地址问 AI、一键「验收」（已配浏览器 MCP 时把当前地址、视口和验收要求发入主对话；未配时轻提示一键跳 MCP 页 Playwright 预设）与系统浏览器打开
+  components/SubagentTranscript.tsx # 右栏子 Agent 展开后的完整过程：只读，还在跑时 3 秒重读一次（tests/background-tasks-panel.test.ts）
   components/RightPaneTasks.tsx # 运行页后台任务与本地端口面板（2026-12-01；T03 科研项目迁入 HostJobsPanel；R04 分源消费 runsState/portsState 展示最后成功时间与显式重试）：按需汇总当前对话子 Agent、对话内后台命令、active_background_runs 与 list_listening_ports，支持全部/子 Agent/任务/端口筛选、展开输出、直达本地预览与停止；科研项目在「全部 / 任务」筛选下一并承载本机长作业、限流恢复票据、隔离体检、SSH 静态导入体检与 CLI 路径自检
   components/useScopedBackgroundTasks.ts # 工作台后台任务与监听端口分源轮询 Hook（自 TerminalPage.tsx 外抽，R04 / M08）：接入 background-tasks-state 按项目作用域与请求代次独立维护任务与端口快照，切项目隔离旧缓存并丢弃乱序响应
   components/RightPaneResearchSignoff.tsx # 运行页右栏科研签字台与任务清单（M1b，2026-12-14；T03/T05 默认落「任务与清单」并同源消费 useResearchChecklist，顶部汇总与底部内联待获取列表统一锚定检索步读源与 R12 写根，步骤状态区分已采纳/独立副本进行中/归档未采纳/未开始，归档未采纳副本只读展示；T04a/T04b 待确认文献与待获取全文均原地开大窗 PendingConfirmModal / PaywallModal，点 PDF 走聊天右栏文件，切项目/切步骤取消在途读写并丢弃迟到响应；T08a 挂载 RightPaneTaskDraftSection 承载焦点步骤任务书阅读与编辑；T10 挂载 ChecklistInProgressSection 承载「正在进行」四态继续回访）：承载科研项目的「任务与清单」与「审阅与签字」（锁定候选对象、独立重跑核验与四段科学差异、批量返工单、侧边意见带回与带期望候选编号的采纳合并），同屏单挂载互锁
@@ -1958,6 +1959,7 @@ src-tauri/src/
                              #   另认 QWEN_RUNTIME_DIR / runtimeOutputDir、CURSOR_DATA_DIR；扫描、删除白名单、导入、瘦身同源，禁写 home.join(".xxx")，2026-11-01）、
                              #   各家会话文件的解析一家一个子模块 sessions/{claude,codex,gemini,qwen,kimi,codebuddy,cursor,grok,opencode,agy}.rs
                              #   （2026-11-07 拆出；子模块 use super::*，父模块 use <家>::* 接回，改某家解析只开那一个文件）、
+  sessions/subagent.rs       # 子 Agent 的完整对话（2026-12-24）：按派出它的那次调用找到它自己的记录，四家各有对应关系；回前端前脱敏，最多 400 条（命令 get_subagent_conversation）
   sessions/body.rs           # 会话正文「现在这条线」（2026-12-24）：接上 Codex 引用的前段、剔掉 Claude / CodeBuddy / Qwen 撤掉的轮次，再交给分页与解析；也管「界面上这一句在文件里是哪条」
   sessions/claude.rs 等十份   # 各家会话格式解析，一家一份（claude.rs、codex.rs、gemini.rs、qwen.rs、opencode.rs、kimi.rs、agy.rs 留在主包，纯逻辑零 Tauri 依赖的 codebuddy.rs、cursor.rs、grok.rs 连同会话共享 DTO / JSONL 与 zstd 窗口读取 / 标题清洗 / 密钥打码原语及跨平台 dirs.rs、paths.rs、util.rs 已拆至独立 Workspace 子包 src-tauri/crates/mesa-session-parse）：
                              #   标题候选、正文与工具块、用量、时间、文件元数据；OpenCode 读 SQLite（opencode_db_candidates），agy 最大（多数据根与 brain/ 目录）

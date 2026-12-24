@@ -30,6 +30,10 @@ const bundle = await build({
   external: ["react", "react-dom/client", "react/jsx-runtime"],
   loader: { ".css": "empty", ".png": "dataurl", ".svg": "empty" },
   plugins: [
+    { name: "conversation-stub", setup(b) {
+      b.onResolve({ filter: /\/ConversationView$/ }, (args) => ({ path: args.path, namespace: "conv" }));
+      b.onLoad({ filter: /.*/, namespace: "conv" }, () => ({ contents: `export default ({ messages }) => messages.flatMap((m) => m.blocks.map((x) => x.text)).join(" ");`, loader: "js" }));
+    } },
     {
       name: "svg-raw-stub",
       setup(b) {
