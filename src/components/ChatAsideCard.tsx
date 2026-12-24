@@ -78,6 +78,7 @@ import {
 import type { MesaCommand } from "../composer-assist";
 import { createImeLock } from "../ime-guard";
 import { formatAsideCarryToSignoff, pushAsideCarryNote } from "../research-signoff";
+import { composerEnterAction, normalizeSendKey, sendKeyHint } from "../send-key";
 import { useAppStore } from "../store";
 import type { ChatMessageDto } from "../types";
 import AgentIcon from "./AgentIcon";
@@ -1097,6 +1098,7 @@ function ChatAsidePane({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const imeRef = useRef(createImeLock());
+  const sendKey = useAppStore((s) => normalizeSendKey(s.settings?.chatSendKey));
   const lastDraftSeedSeqRef = useRef(0);
   useEffect(() => () => imeRef.current.dispose(), []);
 
@@ -1732,7 +1734,7 @@ function ChatAsidePane({
                   onCollapse();
                   return;
                 }
-                if (e.key === "Enter" && !e.shiftKey) {
+                if (composerEnterAction(e, sendKey, false)) {
                   e.preventDefault();
                   submitDraft();
                 }
@@ -1753,7 +1755,7 @@ function ChatAsidePane({
                 title={
                   busy
                     ? "停止这次提问（原问题放回输入框）"
-                    : "发送侧边提问（Enter 发送 · Shift+Enter 换行 · Esc 收起）"
+                    : `发送侧边提问（${sendKeyHint(sendKey)} · Esc 收起）`
                 }
                 aria-label={busy ? "停止侧边提问" : "发送侧边提问"}
                 className="ccode-send-block"

@@ -272,6 +272,7 @@ export const SETTING_CONTROLS_INDEX: readonly SettingControlEntry[] = [
   makeCtrl("chat:code-font-size", "chat", "代码字号", ["代码块字号", "编辑器字号", "代码大小"]),
   makeCtrl("chat:live-preview", "chat", "实时预览", ["聊天预览", "排版预览"]),
   makeCtrl("chat:default-surface", "chat", "默认工作界面", ["打开对话时先显示", "默认聊天", "默认终端", "聊天模式", "终端模式", "整页步进器归宿"]),
+  makeCtrl("chat:send-key", "chat", "发送键", ["回车发送", "Enter", "Ctrl+Enter", "换行", "发送快捷键"]),
   makeCtrl("chat:process", "chat", "默认显示的过程", ["显示思考", "思考过程", "工具调用", "展开过程", "详细", "verbose"]),
   makeCtrl("chat:status-bar", "chat", "底部状态栏", ["状态栏"]),
   makeCtrl("chat:horizon-glow", "chat", "新对话地平光晕", ["地平光晕", "新对话背景"]),
@@ -303,6 +304,7 @@ export const SETTING_CONTROLS_INDEX: readonly SettingControlEntry[] = [
   makeCtrl("startup:notifications", "startup", "系统通知", ["桌面通知", "完成通知"]),
   makeCtrl("startup:nav-mode", "startup", "默认侧栏形态", ["默认导航形态", "隐藏侧栏", "展开侧栏", "图标侧栏"]),
   makeCtrl("startup:permissions", "startup", "系统权限", ["麦克风", "录屏", "截屏", "辅助功能", "隐私权限"], "macos"),
+  makeCtrl("startup:dictation-terms", "startup", "听写词典", ["专业词", "词典", "热词", "术语", "人名", "语音纠错"]),
   makeCtrl("startup:local-speech", "startup", "本地语音识别", ["离线语音", "语音模型", "SenseVoice", "Whisper", "听写", "语音输入"]),
 
   // 快捷键（含动态页切行与 T19 合并旧入口别称）

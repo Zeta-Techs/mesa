@@ -53,6 +53,7 @@ import {
   type DynamicSlashCommand,
 } from "../slash-commands";
 import { imeBlocksEnter } from "../ime-guard";
+import { composerEnterAction, normalizeSendKey, sendKeyHint, withSendKey } from "../send-key";
 import { escInterruptSafe } from "../agent-caps";
 import InsertMenuItems, { type InsertMenuLiveContext } from "./InsertMenuItems";
 import ImageModelMark from "./ImageModelMark";
@@ -218,6 +219,7 @@ function SendBlock({
   stop?: { title?: string | null };
   onClick: () => void;
 }) {
+  const sendKey = useAppStore((s) => normalizeSendKey(s.settings?.chatSendKey));
   return (
     <button
       type="button"
@@ -230,10 +232,10 @@ function SendBlock({
         stop
           ? (stop.title ?? "暂停当前生成（往终端发送 Esc；会话保留，可继续输入）")
           : queued
-            ? (queuedTitle ?? "排队：这一轮结束后处理（Enter 也是）")
+            ? withSendKey(queuedTitle ?? "排队：这一轮结束后处理（Enter 也是）", sendKey)
             : busy
               ? "正在发送…"
-              : "Enter 发送 · Shift+Enter 换行"
+              : sendKeyHint(sendKey)
       }
       aria-label={stop ? "暂停当前生成" : queued ? (!queuedLabel || queuedLabel === "排队" ? "排队发送" : queuedLabel) : "发送"}
       aria-busy={(!stop && busy) || undefined}
@@ -738,6 +740,7 @@ export default function ChatComposer({
   const toneFlash = toneFlashGiven ?? toneFlashOwn;
   const composerPetOn = useAppStore((s) => s.settings?.composerPet ?? true);
   const petVisible = Boolean(showPet && composerPetOn);
+  const sendKey = useAppStore((s) => normalizeSendKey(s.settings?.chatSendKey));
   const [petKeyBeat, setPetKeyBeat] = useState(0);
   const [petSendBeat, setPetSendBeat] = useState(0);
   const lastPetKeyBeatAtRef = useRef(0);
@@ -2467,24 +2470,16 @@ export default function ChatComposer({
                 closeStage();
                 return;
               }
-              // 生成中按 ⌘/Ctrl+Enter：有内容直接立即发送（停当前轮并发这一句）；空框触发当前队首「立即发送」
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !e.shiftKey && running) {
+              // 哪种回车算发送由设置定（send-key.ts）。立即发送：有内容停当前轮并发这一句，空框触发队首
+              const enter = composerEnterAction(e, sendKey, Boolean(running));
+              if (!enter) return;
+              e.preventDefault();
+              if (enter === "immediate") {
                 const empty = !value.trim() && attachments.length === 0 && !quote && annotations.length === 0;
-                if (empty) {
-                  if (onTriggerQueuedSendNow?.()) {
-                    e.preventDefault();
-                    return;
-                  }
-                } else if (onImmediateSend) {
-                  e.preventDefault();
-                  void submit(undefined, false, true);
-                  return;
-                }
+                if (empty && onTriggerQueuedSendNow?.()) return;
+                if (!empty && onImmediateSend) return void submit(undefined, false, true);
               }
-              if (e.key === "Enter" && !e.shiftKey) {
-                e.preventDefault();
-                void submit();
-              }
+              void submit();
             }}
             // 一行起，随内容长高（2026-10-23 用户：空态两行高太大，一行就行）
             rows={1}

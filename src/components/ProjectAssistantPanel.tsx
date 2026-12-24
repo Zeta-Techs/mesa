@@ -52,6 +52,7 @@ import MesaBuddy from "./MesaBuddy";
 import { MesaStatusLead } from "./MesaMark";
 import { absTime, relTime } from "../rel-time";
 import { toast } from "../toast";
+import { composerEnterAction, normalizeSendKey, sendKeyHint } from "../send-key";
 import { useAppStore } from "../store";
 import { createImeLock } from "../ime-guard";
 import { applySlotBindingUpdate } from "../chat-slot-model";
@@ -497,6 +498,7 @@ export default function ProjectAssistantPanel({
       : project;
 
   const profiles = useAppStore((s) => s.profiles);
+  const sendKey = useAppStore((s) => normalizeSendKey(s.settings?.chatSendKey));
   const [modelImageWarning, setModelImageWarning] = useState<string | null>(null);
   const [savingSlot, setSavingSlot] = useState(false);
   const [copiedTurnKey, setCopiedTurnKey] = useState<string | null>(null);
@@ -2339,7 +2341,7 @@ export default function ProjectAssistantPanel({
                     setSelectedExpertIds([]);
                     return;
                   }
-                  if (event.key === "Enter" && !event.shiftKey) {
+                  if (composerEnterAction(event, sendKey, false)) {
                     event.preventDefault();
                     submitComposer();
                   }
@@ -2384,7 +2386,7 @@ export default function ProjectAssistantPanel({
                     ? "停止这次提问（原问题放回输入框）"
                     : hasOwnerTarget
                       ? `放入「${ownerLabel}」待办箱`
-                      : "Enter 发送 · Shift+Enter 换行"
+                      : sendKeyHint(sendKey)
                 }
                 onClick={anyAsking ? () => stopAsk() : undefined}
               >

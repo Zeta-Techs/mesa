@@ -22,6 +22,8 @@ import { parseDeskDecoratedUserText } from "../collab-desk";
 import { IS_MAC } from "../hotkeys";
 import { cachedImageUrl } from "../image-cache";
 import { createImeLock } from "../ime-guard";
+import { composerEnterAction, newlineKeyLabel, normalizeSendKey, sendKeyLabel } from "../send-key";
+import { useAppStore } from "../store";
 
 export interface AcpQueueActions {
   withdraw: (id: string) => void;
@@ -54,6 +56,7 @@ function InlineQueuedEditor({
   const [attachments, setAttachments] = useState<EditableAttachmentLine[]>(parts.attachments);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const imeRef = useRef(createImeLock());
+  const sendKey = useAppStore((s) => normalizeSendKey(s.settings?.chatSendKey));
 
   useEffect(() => {
     const ime = imeRef.current;
@@ -106,7 +109,7 @@ function InlineQueuedEditor({
             onCancel();
             return;
           }
-          if (e.key === "Enter" && !e.shiftKey) {
+          if (composerEnterAction(e, sendKey, false)) {
             e.preventDefault();
             submitEdit();
           }
@@ -141,7 +144,7 @@ function InlineQueuedEditor({
         </div>
       )}
       <div className="mt-1.5 flex items-center justify-between gap-2 text-micro">
-        <span className="text-l4">Enter 保存 · Shift+Enter 换行 · Esc 取消</span>
+        <span className="text-l4">{sendKeyLabel(sendKey)} 保存 · {newlineKeyLabel(sendKey)} 换行 · Esc 取消</span>
         <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"

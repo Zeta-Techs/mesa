@@ -148,6 +148,7 @@ import {
 import { toast } from "../toast";
 import InternalSessionsCard from "../components/InternalSessionsCard";
 import SettingsThemeSection from "../components/SettingsThemeSection";
+import { DictationTermsRow, SendKeyRow } from "../components/SettingsInputRows";
 import { ChatProcessRow, ReadingLayoutRows } from "../components/SettingsReadingRows";
 import SettingsStorageSection, {
   useSettingsStorage,
@@ -1273,6 +1274,7 @@ export default function SettingsPage({
           />
         </Row>
 
+        <SendKeyRow settings={settings} patch={patch} />
         <ChatProcessRow settings={settings} patch={patch} />
 
         <Row
@@ -1857,6 +1859,7 @@ export default function SettingsPage({
         <SystemPermissionsPanel />
         <SubHeading title="本地语音识别" />
         <LocalSpeechSettingsCard />
+        <DictationTermsRow settings={settings} patch={patch} />
       </Section>
 
       {/* 快捷键：点击绑定钮进入录制态，按下新组合即保存；空串 = 禁用 */}

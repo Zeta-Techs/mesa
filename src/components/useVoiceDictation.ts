@@ -9,6 +9,7 @@ import {
   uint8ToBase64,
   type LocalSpeechStatusDto,
 } from "../local-speech";
+import { applyDictationTerms, parseDictationTerms } from "../dictation-dictionary";
 import { useAppStore } from "../store";
 import { openSystemPermissionGuide } from "./SystemPermissionDialog";
 import {
@@ -48,6 +49,10 @@ interface WebRecSession {
   pending: string | null;
   stopping: boolean;
 }
+
+/** 按听写词典改写识别结果；每次现取设置，改了词典不用重开对话 */
+const withTerms = (text: string) =>
+  applyDictationTerms(text, parseDictationTerms(useAppStore.getState().settings?.dictationTerms));
 
 /**
  * 语音口述输入 hook（主聊天层、项目群/项目助手、负责人私聊共用）：
@@ -131,7 +136,7 @@ export function useTeamComposerVoice({
         wavBase64: uint8ToBase64(wav),
       });
       if (!isLive(req)) return;
-      const cleaned = cleanDictatedTranscript(text) || text.trim();
+      const cleaned = withTerms(cleanDictatedTranscript(text) || text.trim());
       if (cleaned) {
         setValue((current) => mergeDictatedSegment(current, cleaned));
         onError?.(null);
@@ -269,7 +274,7 @@ export function useTeamComposerVoice({
       };
       rec.onresult = (event) => {
         if (webRecRef.current !== session) return;
-        writeWebTranscript(session, assembleSpeechTranscript(event.results), session.stopping);
+        writeWebTranscript(session, withTerms(assembleSpeechTranscript(event.results)), session.stopping);
       };
       rec.onerror = (ev) => {
         if (!finish()) return;

@@ -122,6 +122,10 @@ const KNOWN_CHAT_ACCENTS: [&str; 5] = ["off", "warm", "amber", "teal", "violet"]
 const KNOWN_CHAT_SCROLLBARS: [&str; 2] = ["auto", "always"];
 /// 与 src/chat-style.ts CHAT_WIDTHS 同表
 const KNOWN_CHAT_WIDTHS: [&str; 4] = ["auto", "narrow", "medium", "wide"];
+/// 与 src/send-key.ts SEND_KEYS 同表
+const KNOWN_SEND_KEYS: [&str; 2] = ["enter", "mod-enter"];
+/// 听写词典原文的长度上限（字符），与 src/dictation-dictionary.ts DICTATION_TERMS_MAX_CHARS 同值
+const DICTATION_TERMS_MAX_CHARS: usize = 8000;
 /// 与 src/chat-process.ts CHAT_PROCESS_LEVELS 同表
 const KNOWN_CHAT_PROCESS: [&str; 3] = ["compact", "thinking", "full"];
 /// 与 src/code-font.ts CODE_FONT_SIZES 同表；0 = 自动
@@ -331,6 +335,10 @@ pub struct AppSettingsDto {
     pub chat_scrollbar: Option<String>,
     /// 对话正文宽度（KNOWN_CHAT_WIDTHS）：auto = 按字数并随宽屏舒展（缺省），其余固定
     pub chat_width: Option<String>,
+    /// 聊天输入框的发送键（KNOWN_SEND_KEYS），缺省 enter
+    pub chat_send_key: Option<String>,
+    /// 听写词典原文：每行一个词，`词 = 听错的写法、…`；识别后由前端改写
+    pub dictation_terms: Option<String>,
     /// 一轮做完后默认显示多少过程（KNOWN_CHAT_PROCESS），缺省 compact = 收成一行
     pub chat_process: Option<String>,
     /// 代码字体：空 = 各处原样；"terminal" = 和终端一样；其余为字体族名
@@ -1109,6 +1117,12 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         chat_accent: Some(known_or(s.chat_accent, &KNOWN_CHAT_ACCENTS, "off")),
         chat_scrollbar: Some(known_or(s.chat_scrollbar, &KNOWN_CHAT_SCROLLBARS, "auto")),
         chat_width: Some(known_or(s.chat_width, &KNOWN_CHAT_WIDTHS, "auto")),
+        chat_send_key: Some(known_or(s.chat_send_key, &KNOWN_SEND_KEYS, "enter")),
+        dictation_terms: Some(
+            s.dictation_terms
+                .map(|v| v.chars().take(DICTATION_TERMS_MAX_CHARS).collect())
+                .unwrap_or_default(),
+        ),
         chat_process: Some(known_or(s.chat_process, &KNOWN_CHAT_PROCESS, "compact")),
         code_font_family: Some(s.code_font_family.map(|v| v.trim().to_string()).unwrap_or_default()),
         code_font_size: Some(
@@ -1357,6 +1371,12 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     }
     if patch.chat_width.is_some() {
         cur.chat_width = patch.chat_width;
+    }
+    if patch.chat_send_key.is_some() {
+        cur.chat_send_key = patch.chat_send_key;
+    }
+    if patch.dictation_terms.is_some() {
+        cur.dictation_terms = patch.dictation_terms;
     }
     if patch.chat_process.is_some() {
         cur.chat_process = patch.chat_process;
@@ -2321,6 +2341,36 @@ mod tests {
         );
         assert_eq!(cur.theme_dark, None);
         assert_eq!(cur.high_contrast, Some(true));
+    }
+
+    #[test]
+    fn input_settings_default_validate_and_merge() {
+        let full = with_defaults(AppSettingsDto::default());
+        assert_eq!(full.chat_send_key.as_deref(), Some("enter"));
+        assert_eq!(full.dictation_terms.as_deref(), Some(""));
+
+        let mut cur = AppSettingsDto::default();
+        merge(
+            &mut cur,
+            AppSettingsDto {
+                chat_send_key: Some("mod-enter".into()),
+                dictation_terms: Some("词".repeat(DICTATION_TERMS_MAX_CHARS + 5)),
+                ..Default::default()
+            },
+        );
+        let full = with_defaults(cur);
+        assert_eq!(full.chat_send_key.as_deref(), Some("mod-enter"));
+        assert_eq!(
+            full.dictation_terms.map(|v| v.chars().count()),
+            Some(DICTATION_TERMS_MAX_CHARS),
+            "超长按字符截断"
+        );
+        assert_eq!(
+            with_defaults(AppSettingsDto { chat_send_key: Some("tab".into()), ..Default::default() })
+                .chat_send_key
+                .as_deref(),
+            Some("enter")
+        );
     }
 
     #[test]

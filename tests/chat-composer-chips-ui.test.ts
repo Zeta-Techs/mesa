@@ -2306,6 +2306,54 @@ test("长对话搜索重新定位已在虚拟窗口外的命中，旧高亮清�
   } finally { await ui.close(); }
 });
 
+test("发送键：默认 Enter 发送；改成 Ctrl/⌘+Enter 后单按 Enter 不发送，按钮说明跟着变", async () => {
+  const ui = await mount();
+  const before = ui.useAppStore.getState().settings;
+  try {
+    const sent: string[] = [];
+    let immediate = 0;
+    const view = (running: boolean) =>
+      ui.h(ui.Composer, {
+        running,
+        onSend: async (t: string) => { sent.push(t); return null; },
+        onImmediateSend: async () => { immediate++; return null; },
+      });
+    const press = (init: Record<string, unknown>) =>
+      ui.act(async () => {
+        ui.el.querySelector("textarea")!.dispatchEvent(
+          new window.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...init }),
+        );
+      });
+    const title = () => ui.el.querySelector(".ccode-send-block")!.getAttribute("title") ?? "";
+
+    await ui.render(view(false));
+    assert.match(title(), /^Enter 发送 · Shift\+Enter 换行$/);
+    await typeInto(ui, "第一句");
+    await press({});
+    assert.equal(sent.length, 1);
+
+    await ui.act(async () => ui.useAppStore.setState({ settings: { ...(before ?? {}), chatSendKey: "mod-enter" } }));
+    assert.match(title(), /Enter 发送 · Enter 换行$/);
+    await typeInto(ui, "第二句");
+    await press({});
+    assert.equal(sent.length, 1, "Enter 只换行");
+    await press({ ctrlKey: true });
+    assert.equal(sent.length, 2);
+
+    await ui.render(view(true));
+    await typeInto(ui, "第三句");
+    await press({ ctrlKey: true });
+    assert.equal(sent.length, 3, "生成中按发送键是排队");
+    assert.equal(immediate, 0);
+    await typeInto(ui, "第四句");
+    await press({ ctrlKey: true, shiftKey: true });
+    assert.equal(immediate, 1, "多按一个 Shift 才停下当前这轮");
+  } finally {
+    await ui.act(async () => ui.useAppStore.setState({ settings: before }));
+    await ui.close();
+  }
+});
+
 test("确认快捷键不抢空搜索框，也不把只有引用的草稿当作空输入批准", async () => {
   const ui = await mount();
   try {
