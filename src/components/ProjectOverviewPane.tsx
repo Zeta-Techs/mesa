@@ -1,7 +1,7 @@
 /**
  * 右栏「项目概览」可扩展面板（T18 / R4，验收 A41，预留阶段 B R28 跨项目计划/通知/诊断扩展）：
  * - 入口：主对话标题区项目名旁的「概览」按钮、右栏顶条「＋ → 概览」或右栏空态启动页；
- * - 分区展示：研究/项目目标、阶段进展（已完成 / 当前 / 下一阶段）、同源资料数量（复用 T05 `useResearchChecklist`）、
+ * - 分区展示：研究/项目目标、阶段进展（已完成 / 当前 / 下一阶段）、文献数（复用 T05 `useResearchChecklist`）、
  *   最近决定（仅已确认记录与验收台账，不含模型推测）、需重核成果（复用 T17a `research_downstream_impact`）、
  *   定时任务（带时区下次运行、上次结果、AI/联网/费用标识与漏跑报告）、人工事项；
  * - 每行点击在当前工作空间直达对应文件、人工事项或定时结果子视图，关闭后回到概览原处；
@@ -15,7 +15,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   CalendarClock,
-  CheckCircle2,
   ChevronRight,
   FileText,
   LayoutList,
@@ -154,6 +153,13 @@ export default function ProjectOverviewPane({
   const [busyAction, setBusyAction] = useState(false);
 
   const [subView, setSubView] = useState<OverviewSubView | null>(null);
+  const [expandedSections, setExpandedSections] = useState<ReadonlySet<string>>(new Set());
+  const toggleSection = (id: string) =>
+    setExpandedSections((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
   const [lastOpenedFileBanner, setLastOpenedFileBanner] = useState<{
     relPath: string;
     line: number | null;
@@ -206,9 +212,10 @@ export default function ProjectOverviewPane({
         invoke<ProjectConfigReadDto | null>("read_project_config", { path: targetRoot }).catch(
           () => null,
         ),
-        invoke<ReadDocPreview | string | null>("read_file_preview", { path: taskMdAbs }).catch(
-          () => null,
-        ),
+        invoke<ReadDocPreview | string | null>("read_file_preview", {
+          path: taskMdAbs,
+          root: targetRoot,
+        }).catch(() => null),
         invoke<WorkspaceDto[] | null>("list_workspaces").catch(() => null),
         invoke<{ entries?: ProjectMemoryEntryLite[] } | null>("project_memory_read", {
           path: targetRoot,
@@ -376,6 +383,7 @@ export default function ProjectOverviewPane({
       }
       const doc = await invoke<ReadDocPreview | string | null>("read_file_preview", {
         path: absPath,
+        root: projectRoot,
       }).catch(() => null);
       const previewText =
         typeof doc === "string" ? doc : (doc?.text ?? doc?.content ?? "（无法读取文件预览）");
@@ -589,15 +597,17 @@ export default function ProjectOverviewPane({
             <ArrowLeft size={13} />
             返回概览
           </button>
-          <span className="min-w-0 flex-1 truncate font-medium text-l1">人工事项处理</span>
+          <span className="min-w-0 flex-1 truncate text-l3">{subView.step}</span>
         </div>
         <div
           data-testid="overview-human-task-detail"
           className="min-h-0 flex-1 space-y-3 overflow-auto p-3.5"
         >
           <div className="rounded-lg border border-hairline bg-strip p-3">
-            <div className="text-micro text-l3">所属步骤：{subView.step}</div>
-            <div className="mt-1 text-sm font-medium text-l1">{subView.title}</div>
+            <div className="text-sm font-medium text-l1">{subView.title}</div>
+            {liveTask?.guidance && (
+              <p className="mt-1 leading-5 text-l2">{liveTask.guidance}</p>
+            )}
             <div className="mt-1.5 flex items-center gap-2">
               <span
                 data-testid="overview-human-task-status"
@@ -621,7 +631,7 @@ export default function ProjectOverviewPane({
             </div>
 
             <label className="mt-3 block">
-              <span className="mb-1 block text-micro text-l3">本地核对备注（后台刷新不覆盖）</span>
+              <span className="mb-1 block text-micro text-l3">备注</span>
               <input
                 data-testid="overview-human-task-note-input"
                 className={fieldClass}
@@ -629,7 +639,7 @@ export default function ProjectOverviewPane({
                 onChange={(e) =>
                   setLocalTaskNoteByKey((prev) => ({ ...prev, [noteKey]: e.target.value }))
                 }
-                placeholder="可记下本次核对说明…"
+                placeholder="可不填"
               />
             </label>
 
@@ -644,8 +654,8 @@ export default function ProjectOverviewPane({
                 {busyAction
                   ? "处理中…"
                   : done
-                    ? "重新标记为待处理"
-                    : "标记已完成并发送回执"}
+                    ? "改回待处理"
+                    : "标记完成"}
               </button>
             </div>
           </div>
@@ -912,6 +922,67 @@ export default function ProjectOverviewPane({
     }
   };
 
+  const renderStat = (row: ProjectOverviewRow) => (
+    <button
+      key={row.id}
+      type="button"
+      data-testid={`overview-row-${row.id}`}
+      onClick={() => handleRowClick(row.target)}
+      title={row.meta ?? undefined}
+      className="flex min-w-16 flex-col items-start gap-0.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-hover"
+    >
+      <span className="text-micro text-l3">{row.label}</span>
+      <span className={`text-sm font-medium tabular-nums ${row.tone === "default" || !row.tone ? "text-l1" : renderRowTone(row.tone)}`}>
+        {row.value}
+      </span>
+    </button>
+  );
+
+  const renderRow = (row: ProjectOverviewRow) => (
+    <li key={row.id}>
+      <button
+        type="button"
+        data-testid={`overview-row-${row.id}`}
+        onClick={() => handleRowClick(row.target)}
+        className="flex w-full flex-col gap-0.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-hover"
+      >
+        <div className="flex w-full items-baseline justify-between gap-3">
+          <span className="min-w-0 flex-1 truncate text-l1" title={row.label}>
+            {row.label}
+          </span>
+          {row.value && (
+            <span
+              title={row.value}
+              className={`max-w-[65%] truncate text-micro tabular-nums ${renderRowTone(row.tone)}`}
+            >
+              {row.value}
+            </span>
+          )}
+        </div>
+        {row.meta && <div className="w-full truncate text-micro text-l3">{row.meta}</div>}
+        {row.badges && row.badges.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+            {row.badges.map((b) => (
+              <span
+                key={b.id}
+                className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro ${
+                  b.tone === "warn"
+                    ? "bg-warn/45 text-warn-text"
+                    : b.tone === "info"
+                      ? "bg-cta-pill text-cta-pill-text"
+                      : "bg-inset text-l3"
+                }`}
+              >
+                {b.tone === "warn" ? <ShieldAlert size={10} /> : <CalendarClock size={10} />}
+                {b.label}
+              </span>
+            ))}
+          </div>
+        )}
+      </button>
+    </li>
+  );
+
   return (
     <div
       data-testid="project-overview-pane"
@@ -944,7 +1015,7 @@ export default function ProjectOverviewPane({
             className="flex items-center justify-between gap-2 rounded-md border border-hairline bg-inset/60 px-2.5 py-1.5 text-micro text-l2"
           >
             <span className="truncate">
-              已在当前工作空间打开：{lastOpenedFileBanner.relPath}
+              已打开 {lastOpenedFileBanner.relPath}
               {lastOpenedFileBanner.line ? `:L${lastOpenedFileBanner.line}` : ""}
             </span>
             <button
@@ -1017,95 +1088,58 @@ export default function ProjectOverviewPane({
           );
         })}
 
-        {model.sections.map((sec) => (
-          <section
-            key={sec.id}
-            data-testid={`overview-section-${sec.kind}`}
-            className="rounded-lg border border-hairline bg-strip p-2.5"
-          >
-            <div className="mb-1.5 flex items-baseline justify-between gap-2 px-0.5">
-              <h3 className="text-xs font-semibold text-l1">{sec.title}</h3>
-              <div className="flex items-center gap-2">
-                {sec.subtitle && <span className="text-micro text-l4">{sec.subtitle}</span>}
-                {sec.kind === "schedules" && onOpenSchedules && (
-                  <button
-                    type="button"
-                    data-testid="overview-open-schedules-btn"
-                    onClick={onOpenSchedules}
-                    className="text-micro font-medium text-l3 transition-colors hover:text-l1"
-                  >
-                    管理定时任务
-                  </button>
-                )}
-              </div>
-            </div>
-            {sec.rows.length === 0 ? (
-              <p className="px-0.5 py-1 text-micro text-l4">{sec.emptyText}</p>
-            ) : (
-              <ul className="divide-y divide-hairline/60">
-                {sec.rows.map((row) => (
-                  <li key={row.id}>
+        {model.sections.map((sec) => {
+          const more = sec.moreRows ?? [];
+          const expanded = expandedSections.has(sec.id);
+          return (
+            <section
+              key={sec.id}
+              data-testid={`overview-section-${sec.kind}`}
+              className="border-b border-hairline pb-3 last:border-b-0"
+            >
+              <div className="mb-1 flex items-baseline justify-between gap-2 px-1.5">
+                <h3 className="text-micro font-medium text-l3">{sec.title}</h3>
+                <div className="flex items-center gap-2">
+                  {sec.subtitle && <span className="text-micro text-l4">{sec.subtitle}</span>}
+                  {sec.kind === "schedules" && onOpenSchedules && (
                     <button
                       type="button"
-                      data-testid={`overview-row-${row.id}`}
-                      onClick={() => handleRowClick(row.target)}
-                      className="flex w-full flex-col gap-1 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-hover"
+                      data-testid="overview-open-schedules-btn"
+                      onClick={onOpenSchedules}
+                      className="text-micro font-medium text-l3 transition-colors hover:text-l1"
                     >
-                      <div className="flex w-full items-center justify-between gap-2">
-                        <span className="min-w-0 flex-1 truncate font-medium text-l1">
-                          {row.label}
-                        </span>
-                        {row.value && (
-                          <span
-                            className={`shrink-0 font-mono text-micro font-medium ${renderRowTone(
-                              row.tone,
-                            )}`}
-                          >
-                            {row.value}
-                          </span>
-                        )}
-                        {row.target && (
-                          <ChevronRight size={12} className="shrink-0 text-l4" aria-hidden="true" />
-                        )}
-                      </div>
-                      {row.meta && (
-                        <div className="w-full truncate text-micro text-l3">{row.meta}</div>
-                      )}
-                      {row.badges && row.badges.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                          {row.badges.map((b) => (
-                            <span
-                              key={b.id}
-                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-micro ${
-                                b.tone === "warn"
-                                  ? "bg-warn/45 text-warn-text"
-                                  : b.tone === "info"
-                                    ? "bg-cta-pill text-cta-pill-text"
-                                    : "bg-inset text-l3"
-                              }`}
-                            >
-                              {b.tone === "warn" ? (
-                                <ShieldAlert size={10} />
-                              ) : (
-                                <CalendarClock size={10} />
-                              )}
-                              {b.label}
-                            </span>
-                          ))}
-                        </div>
-                      )}
+                      管理
                     </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-        ))}
-
-        <div className="flex items-center gap-1.5 px-1 text-micro text-l4">
-          <CheckCircle2 size={11} className="shrink-0" />
-          <span>全局 Token 用量与活跃度热力图仅在随手聊与用量统计页展示。</span>
-        </div>
+                  )}
+                </div>
+              </div>
+              {sec.layout === "stats" ? (
+                <div className="flex flex-wrap gap-x-1">{sec.rows.map(renderStat)}</div>
+              ) : (
+                <ul>{sec.rows.map(renderRow)}</ul>
+              )}
+              {more.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    data-testid={`overview-more-${sec.kind}`}
+                    aria-expanded={expanded}
+                    onClick={() => toggleSection(sec.id)}
+                    className="flex items-center gap-1 rounded-md px-1.5 py-1 text-micro text-l3 transition-colors hover:bg-hover hover:text-l1"
+                  >
+                    <ChevronRight
+                      size={11}
+                      aria-hidden="true"
+                      className={`transition-transform ${expanded ? "rotate-90" : ""}`}
+                    />
+                    {sec.moreLabel}
+                  </button>
+                  {expanded && <ul>{more.map(renderRow)}</ul>}
+                </>
+              )}
+            </section>
+          );
+        })}
       </div>
     </div>
   );

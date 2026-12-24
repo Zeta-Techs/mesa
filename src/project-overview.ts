@@ -6,10 +6,11 @@
  * - 最近决定仅采信 `project_memory` 的有效已确认条目（`state === "active"` 且无过期路径）与 `acceptance-log` 正式验收记录，
  *   绝不混入模型未确认推测；
  * - 需重核成果复用 T17a `ResearchImpactReportDto`（含 `freshness === "unknown"`「无法判断是否最新」原因）与来源已变更知识；
+ * - 空分区不出现；人工事项只摆当前和之前步骤没做完的，其余收进「更多」（2026-12-25）；
  * - 显式排除全局 Token 用量、订阅配额与活跃度热力图（留在随手聊空态卡或统计页）。
  */
 
-import { shortVersionId } from "./acceptance-log.ts";
+import { humanAcceptanceNote } from "./acceptance-log.ts";
 import type { MainChatReceiptInputDto } from "./main-chat-followup.ts";
 import { pathKey, samePath } from "./path-utils.ts";
 import type { ResearchChecklistSnapshot } from "./research-checklist.ts";
@@ -71,8 +72,12 @@ export interface ProjectOverviewSection {
   kind: OverviewSectionKind;
   title: string;
   subtitle?: string | null;
-  emptyText: string;
+  /** stats：几个数字横排成一条；默认逐行 */
+  layout?: "rows" | "stats";
   rows: ProjectOverviewRow[];
+  /** 默认收起的行，点 moreLabel 展开 */
+  moreRows?: ProjectOverviewRow[];
+  moreLabel?: string;
 }
 
 export interface ProjectOverviewRiskPrompt {
@@ -123,6 +128,24 @@ export interface ProjectOverviewModel {
   sections: ProjectOverviewSection[];
 }
 
+/** 「12-25 01:07」；读不出时间就留空。timeZone 是显示串「Asia/Shanghai (UTC+08:00)」，取前面的 IANA 名 */
+function shortLocalTime(iso: string | null | undefined, timeZone: string): string {
+  const at = iso ? new Date(iso) : null;
+  if (!at || Number.isNaN(at.getTime())) return "";
+  const options: Intl.DateTimeFormatOptions = {
+    month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  };
+  let fmt: Intl.DateTimeFormat;
+  try {
+    fmt = new Intl.DateTimeFormat("en-GB", { ...options, timeZone: timeZone.replace(/\s*\(.*$/, "") });
+  } catch {
+    fmt = new Intl.DateTimeFormat("en-GB", options); // 「本地时区」等认不出的名字按系统时区
+  }
+  const parts = fmt.formatToParts(at);
+  const pick = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
+  return `${pick("month")}-${pick("day")} ${pick("hour")}:${pick("minute")}`;
+}
+
 function firstMeaningfulGoalLine(raw: string | null | undefined): string | null {
   if (!raw) return null;
   for (const rawLine of raw.split(/\r?\n/)) {
@@ -171,15 +194,15 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
         {
           id: "goal-main",
           label: goalText,
-          meta: goalFromTaskBook ? "来源：任务书（TASK.md）" : "来源：项目设定",
+          meta: goalFromTaskBook ? "任务书" : "项目设定",
           target: { kind: "file", relPath: "TASK.md" },
         },
       ]
     : [
         {
           id: "goal-placeholder",
-          label: `${projectName}（点击查看或补充任务书目标）`,
-          meta: "TASK.md",
+          label: "还没写目标",
+          meta: "写进任务书",
           target: { kind: "file", relPath: "TASK.md" },
         },
       ];
@@ -210,11 +233,9 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
     const lastCompleted = completedNames[completedNames.length - 1];
     stageRows.push({
       id: "stage-completed",
-      label: "已完成阶段",
-      value:
-        completedNames.length > 0
-          ? completedNames.map((s) => s.name).join("、")
-          : "尚无已验收阶段",
+      label: "已完成",
+      value: `${completedNames.length} / ${steps.length}`,
+      meta: completedNames.map((s) => s.name).join("、") || null,
       tone: completedNames.length > 0 ? "ok" : "default",
       target: lastCompleted
         ? {
@@ -229,9 +250,8 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
       const cur: { idx: number; name: string; ws: string; running: boolean } = currentStep;
       stageRows.push({
         id: "stage-current",
-        label: "当前阶段",
+        label: cur.running ? "进行中" : "当前",
         value: cur.name,
-        meta: cur.running ? "进行中 / 有活跃工作区" : "待推进",
         tone: "accent",
         target: {
           kind: "stage",
@@ -245,7 +265,7 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
       const nxt: { idx: number; name: string; ws: string } = nextStep;
       stageRows.push({
         id: "stage-next",
-        label: "下一阶段",
+        label: "下一步",
         value: nxt.name,
         target: {
           kind: "stage",
@@ -275,7 +295,7 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
           id: "mat-included",
           label: "已纳入",
           value: `${cl.includedCount} 篇`,
-          meta: cl.candidateDiff?.hasChanges ? `候选另有未合入变更` : "项目正式清单",
+          meta: cl.candidateDiff?.hasChanges ? "另有未保存的变更" : null,
           target: { kind: "file", relPath: "papers/included.json" },
         },
         {
@@ -301,7 +321,7 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
       if (cl.pendingConfirmCount > 0) {
         materialRows.push({
           id: "mat-pending-confirm",
-          label: "待确认题录",
+          label: "待确认",
           value: `${cl.pendingConfirmCount} 篇`,
           tone: "warn",
           target: { kind: "checklist", focus: "tasks" },
@@ -321,7 +341,7 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
     decisionRows.push({
       id: `dec-mem-${mem.meta.id}`,
       label: cleanText.length > 96 ? `${cleanText.slice(0, 95)}…` : cleanText,
-      meta: "已确认项目知识",
+      meta: shortLocalTime(mem.meta.updatedAt || mem.meta.createdAt, tz) || null,
       target: { kind: "file", relPath: srcRel },
     });
   }
@@ -332,11 +352,14 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
   for (let i = 0; i < confirmedAccepts.length && decisionRows.length < 6; i += 1) {
     const acc = confirmedAccepts[i]!;
     const firstPath = acc.paths?.[0] || "TASK.md";
-    const ver = acc.versionId ? ` · ${shortVersionId(acc.versionId)}` : "";
+    const note = humanAcceptanceNote(acc.note);
+    const wsName = acc.goalName.split(" / ")[0]?.trim() ?? "";
+    const stepName = steps.find((st) => st.workspaceName === wsName)?.name ?? (wsName || acc.goalName);
+    const at = shortLocalTime(acc.decidedAt, tz);
     decisionRows.push({
       id: `dec-acc-${acc.decidedAt}-${i}`,
-      label: acc.note?.trim() || `已验收保存「${acc.goalName}」`,
-      meta: `核验验收记录${ver}`,
+      label: note || `已保存「${stepName}」`,
+      meta: [note ? stepName : null, at].filter(Boolean).join(" · ") || null,
       target: { kind: "file", relPath: firstPath },
     });
   }
@@ -491,13 +514,14 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
     }
   }
 
-  // 7. 人工事项
-  const humanRows: ProjectOverviewRow[] = input.humanTasks.map((ht) => ({
+  // 7. 人工事项：当前和之前步骤没做完的摆出来，后面步骤的与已完成的收起
+  const curIdx = (currentStep as { idx: number } | null)?.idx ?? steps.length - 1;
+  const humanRow = (ht: HumanTaskStateDto): ProjectOverviewRow => ({
     id: `ht-${ht.step}-${ht.title}`,
     label: ht.title,
-    value: ht.done ? "已完成" : "待处理",
-    meta: [ht.step, ht.target ? `落点：${ht.target}` : null].filter(Boolean).join(" · "),
-    tone: ht.done ? "ok" : "warn",
+    value: ht.done ? "已完成" : ht.optional ? "可选" : null,
+    meta: [ht.step, ht.target].filter(Boolean).join(" · "),
+    tone: ht.done ? "ok" : "default",
     target: {
       kind: "human_task",
       step: ht.step,
@@ -505,21 +529,27 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
       targetRelPath: ht.target ?? null,
       done: ht.done,
     },
-  }));
+  });
+  const isLater = (ht: HumanTaskStateDto) => steps.findIndex((st) => st.name === ht.step) > curIdx;
+  const openTasks = input.humanTasks.filter((ht) => !ht.done && !isLater(ht));
+  const laterTasks = input.humanTasks.filter((ht) => !ht.done && isLater(ht));
+  const doneTasks = input.humanTasks.filter((ht) => ht.done);
+  const humanMoreLabel = [
+    laterTasks.length > 0 ? `后面步骤 ${laterTasks.length}` : null,
+    doneTasks.length > 0 ? `已完成 ${doneTasks.length}` : null,
+  ].filter(Boolean).join(" · ");
 
   const sections: ProjectOverviewSection[] = [
     {
       id: "sec-goal",
       kind: "goal",
       title: isResearch ? "研究目标" : "项目目标",
-      emptyText: "尚未写入目标说明",
       rows: goalRows,
     },
     {
       id: "sec-stages",
       kind: "stages",
       title: "阶段进展",
-      emptyText: "当前项目未配置分阶段流程",
       rows: stageRows,
     },
     ...(isResearch
@@ -527,9 +557,8 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
           {
             id: "sec-materials",
             kind: "materials" as const,
-            title: "资料数量",
-            subtitle: "与顶栏清单同源计算",
-            emptyText: "尚无文献清单记录",
+            title: "文献",
+            layout: "stats" as const,
             rows: materialRows,
           },
         ]
@@ -538,31 +567,28 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
       id: "sec-decisions",
       kind: "decisions",
       title: "最近决定",
-      subtitle: "仅展示已确认决定与验收记录",
-      emptyText: "暂无已确认决定（模型未确认推测不在此展示）",
       rows: decisionRows,
     },
     {
       id: "sec-stale",
       kind: "stale_artifacts",
-      title: "需重核的成果",
-      emptyText: "当前无待重核的成果或过期引用",
+      title: "要重新核对",
       rows: staleRows,
     },
     {
       id: "sec-schedules",
       kind: "schedules",
       title: "定时任务",
-      subtitle: `时区：${tz}`,
-      emptyText: "当前项目暂无定时任务",
+      subtitle: tz,
       rows: scheduleRows,
     },
     {
       id: "sec-human-tasks",
       kind: "human_tasks",
       title: "人工事项",
-      emptyText: "当前项目无待办人工事项",
-      rows: humanRows,
+      rows: openTasks.map(humanRow),
+      moreRows: [...laterTasks, ...doneTasks].map(humanRow),
+      moreLabel: humanMoreLabel,
     },
     ...(input.extraSections ?? []),
   ];
@@ -572,7 +598,7 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
     workMode,
     timeZone: tz,
     riskPrompts,
-    sections,
+    sections: sections.filter((sec) => sec.rows.length > 0 || (sec.moreRows?.length ?? 0) > 0),
   };
 }
 

@@ -25,6 +25,14 @@ export function shortVersionId(versionId: string | undefined | null): string {
 const LEDGER_NAME_LABEL: Record<string, string> = { "lit-watch": "文献雷达" };
 /** 系统自动写的备注：与条目类型说的是同一件事，列表不再另起一行重复 */
 const AUTO_NOTES = new Set(["定时巡检采纳"]);
+/** 合并步骤时后端自动写的备注，带内部版本号（workspaces.rs「已合并进 …；非 Git 产物版本 …」） */
+const AUTO_MERGE_NOTE = /^已合并进 \S+；非 Git 产物版本 \S+$/;
+
+/** 人写的备注才返回；系统自动写的返回空串 */
+export function humanAcceptanceNote(note: string | null | undefined): string {
+  const text = note?.trim() ?? "";
+  return AUTO_NOTES.has(text) || AUTO_MERGE_NOTE.test(text) ? "" : text;
+}
 
 /** 设置抽屉验收记录的一行（2026-10-17 用户截图：原先三行一条——「巡检已采纳 · lit-watch ·
  *  f04cb236」「定时巡检采纳」「1 天前」，技能名、版本号是内部词，备注与类型重复）。
@@ -37,11 +45,10 @@ export function acceptanceEntryRow(entry: {
 }): { title: string; version: string; note: string } {
   const raw = entry.goalName.trim();
   const name = LEDGER_NAME_LABEL[raw] ?? (raw || "目标");
-  const note = entry.note?.trim() ?? "";
   return {
     title: `${name} · ${acceptanceKindLabel(entry.kind)}`,
     version: shortVersionId(entry.versionId),
-    note: AUTO_NOTES.has(note) ? "" : note,
+    note: humanAcceptanceNote(entry.note),
   };
 }
 

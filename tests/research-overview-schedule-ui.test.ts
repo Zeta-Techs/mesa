@@ -781,6 +781,8 @@ test("A41：从右栏项目概览同源核对资料数，原地打开文件、�
       }
       if (cmd === "read_file_preview") {
         const p = String(args.path ?? "");
+        // 后端 root 是必填参数，漏传时整条命令报错
+        if (!args.root) throw new Error("missing required key root");
         if (p.endsWith("TASK.md")) {
           return {
             text: "# 研究任务书\n\n系统梳理过渡金属基碱性析氢（HER）电催化剂的活性位点与衰减机制。\n",
@@ -932,7 +934,7 @@ test("A41：从右栏项目概览同源核对资料数，原地打开文件、�
     );
     assert.match(
       overviewPane.querySelector('[data-testid="overview-section-stages"]')?.textContent ?? "",
-      /已完成阶段/,
+      /已完成/,
     );
 
     // 同源资料数字：F2 采纳补料后正式清单共 119 篇（与 A37 T05 同源清单一致）
