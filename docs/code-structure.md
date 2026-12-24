@@ -2429,6 +2429,9 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   并支持 --origin-pack 导出 Mac 友好 Origin 三行表头 CSV 与风格包；disclose 离线汇总方法段、可用性与逐图 AI 清单草稿
   （技能脚本）figure-forge/scripts/fig_integrity.py  # 投稿前图像防重复初筛（2026-12-10）：查稿件重复引用、SHA-256 完全重复、8 向感知哈希缩放/翻转复用
                              #   与子块/单图内部象限裁切复用（排除 manifest 同源多格式副本）；结果进 .ccode/checks/fig-integrity.jsonl，明确不替代 Proofig
+  （技能参考）blender-research/references/  # pipelines-and-parts.md（两套渲染管线、9 类构件与锚点名）/ scripting-pitfalls.md（手写脚本避坑）/ batch-assets.md（成套素材批量管线）
+  （技能参考）endnote-bridge/references/  # import-file.md（导入字段与上下标）/ docx-fields.md（域稿格式与排查）/ existing-drafts.md（Word 增删写回、已有稿体检）
+  （技能参考）schematic-forge/references/  # figure-json.md（图纸语法、范例、内置图元）/ layout-styles.md（版式与视觉预设）/ image-model.md（出图模型无字底图）/ compose-and-replicate.md（组图、复刻、课题组风格）
   （技能脚本）schematic-forge/scripts/  # 科研示意图（2026-11-05，docs/archive/design/design-research-figures.md；2026-11-14 顶刊图层与原语升级；2026-12-07 editorial-indigo 极简白底升级）：figlib.py 图纸读取 /
                              #   内置 6 套顶刊配色（PALETTES，含 editorial-indigo）/ 字体库（系统字体按族名索引、缓存进临时目录）/ 量字排版（中西文分段选字体、显式断行、4% 余量）/
                              #   归一化图像锚点（hero_panel.anchors）/ 二次贝塞尔弯曲与分叉耦合反应箭头 / 参数化科学曲线（energy_steps、volcano_curve、dos_lobe）/

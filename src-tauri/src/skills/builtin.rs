@@ -120,6 +120,21 @@ pub(super) static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
         include_str!("../../resources/skills/lit-search/scripts/lit_records.py"),
     ),
     (
+        "endnote-bridge",
+        "references/docx-fields.md",
+        include_str!("../../resources/skills/endnote-bridge/references/docx-fields.md"),
+    ),
+    (
+        "endnote-bridge",
+        "references/existing-drafts.md",
+        include_str!("../../resources/skills/endnote-bridge/references/existing-drafts.md"),
+    ),
+    (
+        "endnote-bridge",
+        "references/import-file.md",
+        include_str!("../../resources/skills/endnote-bridge/references/import-file.md"),
+    ),
+    (
         "lit-search",
         "scripts/bridge.py",
         include_str!("../../resources/skills/endnote-bridge/scripts/bridge.py"),
@@ -236,6 +251,21 @@ pub(super) static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
     ),
     (
         "blender-research",
+        "references/batch-assets.md",
+        include_str!("../../resources/skills/blender-research/references/batch-assets.md"),
+    ),
+    (
+        "blender-research",
+        "references/pipelines-and-parts.md",
+        include_str!("../../resources/skills/blender-research/references/pipelines-and-parts.md"),
+    ),
+    (
+        "blender-research",
+        "references/scripting-pitfalls.md",
+        include_str!("../../resources/skills/blender-research/references/scripting-pitfalls.md"),
+    ),
+    (
+        "blender-research",
         "scripts/build_scene.py",
         include_str!("../../resources/skills/blender-research/scripts/build_scene.py"),
     ),
@@ -312,6 +342,26 @@ pub(super) static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
     ("figure-forge", "scripts/fig_evidence.py", include_str!("../../resources/skills/figure-forge/scripts/fig_evidence.py")),
     ("figure-forge", "scripts/fig_integrity.py", include_str!("../../resources/skills/figure-forge/scripts/fig_integrity.py")),
     ("figure-forge", "scripts/style_profile.py", include_str!("../../resources/skills/schematic-forge/scripts/style_profile.py")),
+    (
+        "schematic-forge",
+        "references/compose-and-replicate.md",
+        include_str!("../../resources/skills/schematic-forge/references/compose-and-replicate.md"),
+    ),
+    (
+        "schematic-forge",
+        "references/figure-json.md",
+        include_str!("../../resources/skills/schematic-forge/references/figure-json.md"),
+    ),
+    (
+        "schematic-forge",
+        "references/image-model.md",
+        include_str!("../../resources/skills/schematic-forge/references/image-model.md"),
+    ),
+    (
+        "schematic-forge",
+        "references/layout-styles.md",
+        include_str!("../../resources/skills/schematic-forge/references/layout-styles.md"),
+    ),
     (
         "schematic-forge",
         "scripts/figlib.py",
