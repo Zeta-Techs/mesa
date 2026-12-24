@@ -435,6 +435,8 @@ pub struct AppSettingsDto {
     /// 工作界面预设（2026-11-27 单一工作界面预设，沿用 `openSurface` 键）："chat"（默认，聊天模式默认走各家官方原生协议）/ "terminal"（终端模式）。
     /// 缺省与未知值 = chat；登录 / 更新 / 跑脚本等纯命令行任务始终在终端打开（前端 tab-surface.ts）
     pub open_surface: Option<String>,
+    /// 工作界面为终端时，列表里点开旧对话直接接进终端（默认关：先在聊天里看记录，发第一句才接回）
+    pub open_history_in_terminal: Option<bool>,
     /// 向 agent 主动告知终端底色（Windows 专用，默认开）。ConPTY 双向都不转发
     /// OSC 10/11 底色查询——子进程的查询到不了 xterm，回报也回不去子进程——
     /// 浅色主题下 agent 探不到底色就回落深色配色（输入框变深灰）。开 = attach 后
@@ -1219,6 +1221,7 @@ fn with_defaults(s: AppSettingsDto) -> AppSettingsDto {
         open_surface: Some(
             if s.open_surface.as_deref() == Some("terminal") { "terminal" } else { "chat" }.into(),
         ),
+        open_history_in_terminal: s.open_history_in_terminal.or(Some(false)),
         terminal_color_report: s.terminal_color_report.or(Some(true)),
         outbound_proxy: s.outbound_proxy.filter(|v| !v.trim().is_empty()),
         outbound_no_proxy: s
@@ -1502,6 +1505,9 @@ fn merge(cur: &mut AppSettingsDto, patch: AppSettingsDto) {
     }
     if patch.open_surface.is_some() {
         cur.open_surface = patch.open_surface;
+    }
+    if patch.open_history_in_terminal.is_some() {
+        cur.open_history_in_terminal = patch.open_history_in_terminal;
     }
     if patch.status_bar_in_chat.is_some() {
         cur.status_bar_in_chat = patch.status_bar_in_chat;

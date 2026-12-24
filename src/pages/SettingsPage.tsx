@@ -1275,6 +1275,18 @@ export default function SettingsPage({
             }
           />
         </Row>
+        <Row
+          label="旧对话直接进终端"
+          hint="工作界面选「终端」时可用。关着时，点开旧对话先看记录，发第一句才接回；打开后点开就启动 Agent，接回终端"
+          disabled={settings?.openSurface !== "terminal"}
+        >
+          <Toggle
+            label="旧对话直接进终端"
+            checked={settings?.openHistoryInTerminal ?? false}
+            disabled={settings?.openSurface !== "terminal"}
+            onChange={(checked) => patch({ openHistoryInTerminal: checked })}
+          />
+        </Row>
 
         <SendKeyRow settings={settings} patch={patch} />
         <ChatProcessRow settings={settings} patch={patch} />

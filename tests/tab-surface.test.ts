@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { launchSurface, openSurfaceDefault, shouldDeferTerminal, shouldSyncBlankTabSurface, stripAnsiLog, topBarModeSpec } from "../src/tab-surface.ts";
+import { forkSurface, historyGoesToTerminal, launchSurface, openSurfaceDefault, shouldDeferTerminal, shouldSyncBlankTabSurface, stripAnsiLog, topBarModeSpec } from "../src/tab-surface.ts";
 
 test("设置只认 terminal，缺省与乱值都是聊天", () => {
   assert.equal(openSurfaceDefault(undefined), "chat");
@@ -166,4 +166,21 @@ test("shouldDeferTerminal：纯协议原生聊天即使 autoStart 也推迟建 x
     shouldDeferTerminal({ coveredByChat: true, autoStart: false, resumeKick: false, expectPureProtocolNative: false }),
     true,
   );
+});
+
+test("分叉跟工作界面走；设为终端但只有聊天协议能整段分叉的留在聊天里", () => {
+  const fork = (setting: string, over: Partial<Parameters<typeof forkSurface>[0]> = {}) =>
+    forkSurface({ setting, partial: false, cliFork: true, protocolFork: true, ...over });
+  assert.equal(fork("chat"), "chat");
+  assert.equal(fork("terminal"), "terminal");
+  assert.equal(fork("terminal", { cliFork: false }), "chat");
+  assert.equal(fork("terminal", { cliFork: false, protocolFork: false }), "terminal", "都不能分叉：依据摘要新开，仍在终端");
+  assert.equal(fork("terminal", { cliFork: false, partial: true }), "terminal");
+});
+
+test("旧对话直接进终端：只在工作界面是终端时生效，默认关", () => {
+  assert.equal(historyGoesToTerminal(null), false);
+  assert.equal(historyGoesToTerminal({ openSurface: "terminal" }), false);
+  assert.equal(historyGoesToTerminal({ openSurface: "terminal", openHistoryInTerminal: true }), true);
+  assert.equal(historyGoesToTerminal({ openSurface: "chat", openHistoryInTerminal: true }), false);
 });

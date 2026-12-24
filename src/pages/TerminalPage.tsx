@@ -240,7 +240,7 @@ import {
   serializeRecoverableTerminalState,
   TERMINAL_TABS_STORAGE_KEY,
 } from "../terminal-tab-persistence";
-import { launchSurface, openSurfaceDefault, shouldSyncBlankTabSurface, topBarModeSpec, type TopBarModeSpec } from "../tab-surface";
+import { forkSurface, historyGoesToTerminal, launchSurface, openSurfaceDefault, shouldSyncBlankTabSurface, topBarModeSpec, type TopBarModeSpec } from "../tab-surface";
 import { invalidateResumeLookup } from "../quick-chat-launch";
 import { isBrowserMcpName } from "../mcp-presets";
 import { tabRunInput, type RunOverviewInput } from "../run-overview";
@@ -2970,8 +2970,10 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       const savedConfig = typeof source.nativeMode === "boolean" ? null : await invoke<{ nativeMode?: boolean | null }>("session_resume_config", { agent: source.agentId, sessionId: source.sessionId, filePath: source.file }).catch(() => null);
       const inheritedNative = typeof source.nativeMode === "boolean" ? source.nativeMode : typeof savedConfig?.nativeMode === "boolean" ? savedConfig.nativeMode : undefined;
       const chosenAcct = profiles.find((p) => p.id === profileId)?.accountType ?? null;
-      const forkWillRunNative = Boolean(inheritedNative ?? true) && nativeModeAllowed(source.agentId, chosenAcct) && nativeRuntime(source.agentId);
       const target = await invoke<HandoffTargetDto[]>("handoff_targets").then((targets) => targets.find((t) => t.id === source.agentId)).catch(() => undefined);
+      const forkTo = forkSurface({ setting: useAppStore.getState().settings?.openSurface, partial: untilText != null, cliFork: Boolean(target?.nativeFork), protocolFork: Boolean(target?.channelFork) && nativeModeAllowed(source.agentId, chosenAcct) });
+      const forkNative = forkTo === "chat" ? inheritedNative : false;
+      const forkWillRunNative = Boolean(forkNative ?? true) && nativeModeAllowed(source.agentId, chosenAcct) && nativeRuntime(source.agentId);
       const plan = planForkExecution({
         agentId: source.agentId, agentLabel: agentLabel(source.agentId), untilText, targetNativeFork: target?.nativeFork, targetChannelFork: target?.channelFork, forkWillRunNative,
         cwd: source.cwd, sourcePermission: normalizePermissionTier({ readonly: source.readonly, permission: source.permission, permissionMode: source.permissionMode }),
@@ -2985,9 +2987,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         const forkTabId = addTab({
           cwd: source.cwd, title: source.title || "分叉的对话", agentId: source.agentId, profileId, model: source.model ?? undefined,
           forkSessionId: source.sessionId, forkSource: { agent: source.agentId, sessionId: source.sessionId },
-          ...(plan.targetPermission === "discuss" ? { readonly: true, permission: "discuss" as const } : {}), autoStart: plan.autoStart, nativeMode: inheritedNative,
+          ...(plan.targetPermission === "discuss" ? { readonly: true, permission: "discuss" as const } : {}), autoStart: plan.autoStart, nativeMode: forkNative,
         });
-        setSurfaceModeByTab((prev) => ({ ...prev, [forkTabId]: "chat" }));
+        setSurfaceModeByTab((prev) => ({ ...prev, [forkTabId]: forkTo }));
         void invoke<ConversationPageDto>("get_session_conversation_page", { agent: source.agentId, filePath: source.file, before: null, around: null })
           .then((page) => setForkPreview((prev) => ({ ...prev, [forkTabId]: page.messages }))).catch(() => {});
         return forkTabId;
@@ -3002,10 +3004,12 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       const draft = formatHandoffSummaryForkDraft({ briefRelPath, sourceTitle: source.title, manifest });
       const forkTabId = addTab({
         cwd: source.cwd, title: `依据交接摘要新开 · ${source.title || "当前对话"}`, agentId: source.agentId, profileId, model: source.model ?? undefined,
-        readonly: true, permission: "discuss", forkSource: { agent: source.agentId, sessionId: source.sessionId }, autoStart: false, nativeMode: inheritedNative,
+        readonly: true, permission: "discuss", forkSource: { agent: source.agentId, sessionId: source.sessionId }, autoStart: false, nativeMode: forkNative,
+        // 终端里没有聊天输入框：草稿放进启动面板，改好再点启动
+        initialPrompt: forkTo === "terminal" ? draft : undefined,
       });
-      setSurfaceModeByTab((prev) => ({ ...prev, [forkTabId]: "chat" }));
-      setChatInsertByTab((prev) => ({ ...prev, [forkTabId]: { text: draft, send: false, token: Date.now() } }));
+      setSurfaceModeByTab((prev) => ({ ...prev, [forkTabId]: forkTo }));
+      if (forkTo === "chat") setChatInsertByTab((prev) => ({ ...prev, [forkTabId]: { text: draft, send: false, token: Date.now() } }));
       return forkTabId;
     } catch (e) {
       void alertDialog(`分叉失败：${String(e)}`);
@@ -3179,6 +3183,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       // 显式打开另一任务的终端时，不让上一次任务审阅继续盖住新标签；后台静默启动不打断当前审阅
       if (!pendingTerminal.background) setReviewPath(null);
       const pt = pendingTerminal;
+      // 列表点开的旧对话先看记录、不起进程；设置里打开「旧对话直接进终端」时当场接回
+      const recordOnly = Boolean(pt.resumeLazy) && !historyGoesToTerminal(useAppStore.getState().settings);
       const prevActiveId = activeId;
       // 会话恢复：显式带了原配置（runId 恢复）时优先原配置；否则依次
       // autoLaunchProfileId → ccode.lastProfile → 该 Agent 首个配置；
@@ -3187,8 +3193,8 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       let profileId = pt.profileId;
       let model = pt.model;
       let effort = pt.effort ?? null;
-      // 列表里点开的对话（resumeLazy）只摆记录、不起进程，发第一句才接回
-      let autoStart = (!!pt.resume && !pt.resumeLazy) || !!pt.autoStart;
+      // 只看记录的（recordOnly）只摆记录、不起进程，发第一句才接回
+      let autoStart = (!!pt.resume && !recordOnly) || !!pt.autoStart;
       if (pt.resume && launchAgentId) {
         const wishedProfileId =
           safeLocalGet(`ccode.lastProfile.${pt.resume.agentId}`) ||
@@ -3224,7 +3230,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         } else if (pick.channelChanged) {
           autoStart = false;
           toast(
-            pt.resumeLazy
+            recordOnly
               ? "已换成项目默认的连接。这条对话上次用的渠道不同，发第一句时按这条连接接回。"
               : "已换成项目默认的连接。这条对话上次用的渠道不同，确认后点运行。",
             "info",
@@ -3252,9 +3258,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         }
         const st = statusesRef.current[existing.id];
         // Agent 还在跑：只聚焦。回落 shell / 已退出：同一标签再 launch，不另开一套抢锁。
-        // 只打开不接回（resumeLazy）的不重启：切过去看着，发第一句再接
+        // 只看记录的不重启：切过去看着，发第一句再接
         const kick = pt.resume
-          ? !pt.resumeLazy && shouldRelaunchResumeTab(st)
+          ? !recordOnly && shouldRelaunchResumeTab(st)
           : Boolean(pt.autoStart && st && !st.running);
         // 闲置标签把启动栏改成这次交接的配置（步骤绑定或接回的原会话）。
         // 正在跑的不改，活会话仍是原来那家 Agent。
@@ -3360,7 +3366,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
         pt.shellOnly || pt.customRuntimeId
           ? undefined
           : (pt.nativeMode ?? (plannedSurface === "chat"));
-      const isLazyHistory = Boolean(pt.resume && pt.resumeLazy);
+      const isLazyHistory = Boolean(pt.resume && recordOnly);
       const resumeToTerminal = Boolean(
         !pt.surface &&
           !pt.shellOnly &&

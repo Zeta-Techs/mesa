@@ -1156,7 +1156,7 @@ terminal-cwd.ts            # 目录读取错误统一人话（FileTree / Termina
   tab-drag.ts                # 标签条拖拽排序纯逻辑（侧栏项目树、连接页分组共用）：位移钳制 + 目标槽位判定（>= 中线守末槽边界）+ 高矮不一的块的让位 / 吸附
                              # （tabDragShift / tabDragSettleDx，侧栏项目树展开对话后用；tests/tab-drag.test.ts）
   tab-surface.ts             # 打开对话先显示聊天还是终端（2026-10-22，2026-11-30 新对话同步跟设置，tests/tab-surface.test.ts）：设置 openSurface 默认值 +
-                             # pendingTerminal 落标签定层（shell 恒终端 / 写死照写 / 复用不动 / 新开跟设置）+ shouldSyncBlankTabSurface（切换设置同步空白未启动标签）；进对话的入口（含新对话）禁写死 surface
+                             # pendingTerminal 落标签定层（shell 恒终端 / 写死照写 / 复用不动 / 新开跟设置）+ shouldSyncBlankTabSurface（切换设置同步空白未启动标签）+ forkSurface（分叉跟设置）+ historyGoesToTerminal（旧对话直接进终端）；进对话的入口（含新对话）禁写死 surface
   terminal-palettes.ts       # 终端调色板共享表（设置页与终端同源）：四套深色 + 四套配对浅色 twin，
 terminal-font.ts           # 终端字体族单一出处（设置页下拉与 xterm 建链共用，禁页面各自拼字体串）：TERMINAL_FONT_CHOICES（加字体＝加一条；ui-monospace 是 macOS 拿系统等宽 SF Mono 的唯一写法、SF Mono 需自装并如实标注）；terminalFontStack＝已选族名排最前＋共享回退链（读 App.css --font-mono 与全局等宽同一出处，MONO_FALLBACK_STACK 字面量仅供无 DOM/读空兜底，测试比对防漂移），去重不去末位 monospace；2026-09-21 实测：回退链里 ui-monospace 必须排在 Menlo 之前否则永远落 Menlo，默认 JetBrains Mono 对齐 Ghostty 自带（tests/terminal-font.test.ts）
                              # ANSI 16 色 + 光标 + 选区全在表内；resolvePaletteId 按主题亮暗自动换 twin；

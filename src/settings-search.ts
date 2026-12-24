@@ -88,7 +88,7 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     aliases: [
       "聊天字号", "聊天字体", "正文大小", "对话字号", "对话字体", "衬线", "楷体", "现代黑体", "阅读", "排版",
       "行内代码", "行内代码颜色", "代码颜色", "聊天滚动条", "滚动条", "常显", "聊天预览", "实时预览",
-      "工作界面", "默认工作界面", "打开对话时先显示", "聊天模式", "终端模式", "原生模式", "聊天层", "终端层", "默认聊天", "默认终端",
+      "工作界面", "默认工作界面", "旧对话直接进终端", "打开对话时先显示", "聊天模式", "终端模式", "原生模式", "聊天层", "终端层", "默认聊天", "默认终端",
       "状态栏", "底部状态栏",
       "地平光晕", "新对话地平光晕", "新对话背景", "光晕", "概览卡", "科研概览卡", "新对话科研概览卡", "热力图",
       "chat", "typography", "reading", "scrollbar", "composer",
@@ -272,6 +272,7 @@ export const SETTING_CONTROLS_INDEX: readonly SettingControlEntry[] = [
   makeCtrl("chat:code-font-size", "chat", "代码字号", ["代码块字号", "编辑器字号", "代码大小"]),
   makeCtrl("chat:live-preview", "chat", "实时预览", ["聊天预览", "排版预览"]),
   makeCtrl("chat:default-surface", "chat", "默认工作界面", ["打开对话时先显示", "默认聊天", "默认终端", "聊天模式", "终端模式", "整页步进器归宿"]),
+  makeCtrl("chat:history-in-terminal", "chat", "旧对话直接进终端", ["打开旧对话", "接回终端", "历史对话进终端"]),
   makeCtrl("chat:send-key", "chat", "发送键", ["回车发送", "Enter", "Ctrl+Enter", "换行", "发送快捷键"]),
   makeCtrl("chat:process", "chat", "过程详细程度", ["简洁", "常规", "显示思考", "详尽", "详细", "思考过程", "工具调用", "展开过程", "默认显示的过程", "verbose"]),
   makeCtrl("chat:status-bar", "chat", "底部状态栏", ["状态栏"]),

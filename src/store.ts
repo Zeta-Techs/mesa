@@ -270,6 +270,8 @@ export interface AppSettings {
   statusBar?: boolean;
   /** 工作界面预设（默认聊天，聊天模式默认走各家原生协议；终端模式走原生 TUI，见 tab-surface.ts） */
   openSurface?: "chat" | "terminal";
+  /** 工作界面为终端时，列表里点开旧对话直接接进终端（默认关：先看记录，发第一句才接回） */
+  openHistoryInTerminal?: boolean;
   /** 向 Agent 主动告知终端底色（Windows 专用，默认开）：ConPTY 吞掉 OSC 10/11
       底色查询，浅色主题下 Agent 会回落深色；开 = attach 后主动推当前主题前景/底色 */
   terminalColorReport?: boolean;
