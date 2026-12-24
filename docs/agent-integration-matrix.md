@@ -792,6 +792,22 @@ idle → working → idle 一次，不是在回答问题）。Kimi 2.4.0 起也�
 
 **Cursor 会话文件的写法（2026.12.23 安装包 `324.index.js`，未登录没实测）**：每行 `{role, message: {content: [{type: text, text} | {type: tool_use, name, input}]}}`，不带 `type`、时间和编号，也不记工具结果；回合结束另有一行 `{type: turn_ended, status}`；加密思考写成 `[REDACTED]`。
 
+**插件、钩子、规则与记忆文件各在哪（2026-12-24，按安装包自带文档、接口定义与源码字符串核对，`cli_setup.rs`；`<根>` 是各家配置目录）**：
+
+| CLI | 插件 | 钩子 | 权限规则 | 记忆与规则文件 |
+|---|---|---|---|---|
+| Claude Code、CodeBuddy | `settings.json` 的 `enabledPlugins` | `settings.json` 的 `hooks`；`disableAllHooks` 全关 | `permissions.allow / ask / deny` | `CLAUDE.md` / `CODEBUDDY.md`、`*.local.md`、`rules/*.md`；Claude 另有 `projects/<目录>/memory/MEMORY.md` |
+| Codex | `config.toml` 的 `[plugins."名@市场"] enabled` | `hooks.json`、`config.toml` 的 `hooks` | `rules/*.rules` 的 `prefix_rule(pattern, decision)` | `AGENTS.md`、`AGENTS.override.md` |
+| Gemini CLI | `extensions/<名>/gemini-extension.json` | `settings.json` 的 `hooks` | `policies/*.toml` 的 `[[rule]]`（项目级目前不生效）、`tools.allowed / exclude` | `GEMINI.md` |
+| Qwen Code | `extensions/<名>/qwen-extension.json` | 同上 | `permissions.*`；旧写法 `tools.allowed / exclude` | `QWEN.md`、`rules/`、`memories/MEMORY.md` |
+| OpenCode | `opencode.json` 的 `plugin`、`plugin(s)/*.ts` | 没有 | `permission`：`{工具: 决定}` 或 `{工具: {模式: 决定}}` | `AGENTS.md` |
+| Kimi Code | `plugins/installed.json` | `config.toml` 的 `[[hooks]]` | `config.toml` 的 `[[permission.rules]] {decision, pattern}` | `AGENTS.md` |
+| Grok Build | `config.toml` 的 `[plugins] enabled / disabled` | `hooks/*.json` | `[permission] allow / ask / deny` | `AGENTS.md`、`CLAUDE.md`、`rules/*.md` |
+| Cursor CLI | 不列（没核到清单位置） | `hooks.json` | `cli-config.json`、项目 `cli.json` 的 `permissions` | `rules/*.mdc`、`AGENTS.md` |
+| Antigravity CLI | `~/.gemini/config/config.json` 的 `plugins` | `~/.gemini/config/hooks.json`（命名组） | `settings.json` 的 `permissions` | `~/.gemini/config/` 与项目里的 `AGENTS.md`、`GEMINI.md` |
+
+扩展在 `extension-enablement.json` 里单独停用的，这里仍显示为装着。
+
 **做完后的思考从会话文件读（2026-12-24 逐家核对，决定「过程详细程度」能显示多少）**：Claude `thinking` 块、Codex `reasoning` 的摘要、Qwen `parts[].thought`、Kimi `think`、OpenCode `reasoning` part、Antigravity `thinking`、Grok `chat_history.jsonl` 的 `{type: reasoning, summary: [{text}]}`（V，本机会话；只有加密内容时 `summary` 为空）、CodeBuddy `{type: reasoning, content: [], rawContent: [{type: reasoning_text, text}]}`（V，本机会话）、Gemini `type: gemini` 消息的 `thoughts: [{subject, description}]`（0.74.1 源码 `recordThought`，本机没有带思考的样本）。Cursor 的会话文件只解析出用户与助手文字，步骤和思考都没有（本机无样本，未核实是否另有记录）。
 
 **生成中再发一句（2026-10-22，聊天层排队 / 立即发送，`src/mid-turn-send.ts`）**：本机假网关逐家实测（`chat-capture.py` 的 `QUEUE_*` 一幕：先让它跑一条

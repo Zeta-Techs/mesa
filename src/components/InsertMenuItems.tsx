@@ -15,6 +15,7 @@ import {
   type BuiltinToolMenuDisplayState,
 } from "../session-builtin-tools";
 import { triggerMainChatActionCardsRefresh } from "../main-chat-actions";
+import { openCliSetup } from "./CliSetupDialog";
 import LiveMcpStatus from "./LiveMcpStatus";
 
 export interface InsertMenuLiveContext {
@@ -435,6 +436,18 @@ export default function InsertMenuItems({
               管理 MCP 分发 →（变更对重载或新会话生效）
             </button>
           )}
+        </li>
+      )}
+
+      {liveContext?.agentId && (
+        <li className="px-1">
+          <button
+            type="button"
+            onClick={() => openCliSetup(liveContext.agentId!, liveContext.cwd ?? null)}
+            className="w-full rounded-sm px-2 py-1.5 text-left text-micro text-l4 hover:bg-hover hover:text-l2"
+          >
+            查看插件、钩子与规则 →
+          </button>
         </li>
       )}
     </>

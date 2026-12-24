@@ -24,6 +24,7 @@ import {
   FileDown,
   ArrowDown,
   ArrowUp,
+  Blocks,
   Clock,
   Globe,
   GripVertical,
@@ -137,6 +138,7 @@ import {
   tabDragTarget,
 } from "../tab-drag";
 import { HoverTip, useHoverTip } from "../components/HoverTip";
+import { openCliSetup } from "../components/CliSetupDialog";
 import { alertDialog, confirmDialog } from "../components/ConfirmDialog";
 import {
   ExternalTerminalDialog,
@@ -6783,6 +6785,12 @@ export default function ProfilesPage({ visible }: { visible: boolean }) {
                   },
                 ]
               : []),
+            {
+              icon: Blocks,
+              label: "插件、钩子与规则…",
+              title: "只读查看这家 Agent 装了哪些插件、设了哪些钩子和权限规则、会读哪些记忆文件",
+              onSelect: () => openCliSetup(groupMenu.agentId, null),
+            },
             {
               icon: Undo2,
               label: "撤销上次写入",

@@ -27,6 +27,7 @@ mod ccode_home;
 mod coding;
 mod combo;
 mod config_dump;
+mod cli_setup;
 mod config_editor;
 mod connection_snippet;
 mod custom_runtime;
@@ -789,6 +790,7 @@ pub fn run() {
             client_open::client_open_launch,
             client_open::client_restart,
             global_config::restore_global_backup,
+            cli_setup::cli_setup_overview,
             config_editor::config_files_read,
             config_editor::config_file_save,
             connection_snippet::connection_snippet_render,

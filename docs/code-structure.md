@@ -458,6 +458,7 @@ components/AskAiModal.tsx  # 「问 AI」弹层（App 全局挂一份，store.as
   components/PagePanel.tsx  # 整页面板外壳（连接页添加 / 编辑连接、网关库）：盖住内容区、fixed 对齐 .ccode-app-main、右侧滑入；‹ 返回 / Esc、
                              #   底栏常驻、内容居中单列；打开时主内容区 inert，hidden 时藏起不卸载（design-system「整页面板」）
   components/MonacoField.tsx # 表单里的受控 Monaco 输入框（编辑连接「配置」视图，ProfilesPage 懒加载）；没设过 MonacoEnvironment / 主题时自己补
+  components/CliSetupDialog.tsx # 「插件、钩子与规则」只读一览：挂在应用外壳，openCliSetup(agent, cwd) 打开（「＋」菜单与连接页 ⋯ 两处；tests/session-options-ui.test.ts）
   components/ConfigFileEditorDialog.tsx # 连接页 Agent ⋯「编辑配置文件…」弹层（ProfilesPage 懒加载）：按文件分页签的 Monaco 编辑器，每文件一个 model；
                              #   没设过 MonacoEnvironment / 主题时自己补（单独打开时文件预览可能还没加载）；保存后只刷新这一页
   components/ConfirmDialog.tsx # 全局确认/提示框（confirmDialog/alertDialog，126 处共用）：语气图标 + 结构化正文（标题/对照表/注意条，
@@ -2761,6 +2762,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   mac_fullscreen.rs          # macOS 订阅 NSWindow 将进 / 将出全屏通知，emit window:fullscreen-will-change（只报不改；前端壳底色借此跟系统动画淡变）
   diagnostics.rs             # 诊断包：系统/WebView/GPU/输入法、功能开关、日志、进程生命周期采集与 ZIP 导出；R37 新增 preview_compact_diagnostics / export_compact_diagnostics_bundle；bundle_dir/BUNDLE_FILE_PREFIX 是反馈附件闸门的同一出处
   compact.rs                 # 精简诊断预览与导出（R37，位于 diagnostics/）：默认不含原始日志与研究内容，强清洗私密标题/项目名、三平台本机路径与密钥，支持按段剔除字段
+  cli_setup.rs               # 一家 CLI 的插件 / 钩子 / 记忆文件 / 权限规则（2026-12-24）：只读配置文件与目录，不启动 CLI；文字先脱敏，读不懂的文件单独报（命令 cli_setup_overview）
   config_editor.rs           # 连接页「编辑配置文件」：config_files_read / config_file_save。密钥换成可还原占位（«已隐藏密钥 ···末4位 #哈希»）才出 Rust，
                              #   保存时重读磁盘按哈希还原、核版本、按格式校验，写盘只经 global_config::write_user_edit（同锁同批次备份）。
                              #   红线：不给前端原值、不加「显示密钥」；可编辑清单 = global_config::editable_config_files（不含 Codex auth.json）

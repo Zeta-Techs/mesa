@@ -73,6 +73,7 @@ import RailQuotaStrip, { useRailQuotaItems } from "./components/RailQuotaStrip";
 import { ConfirmDialogHost, confirmDialog, confirmDialogOpen } from "./components/ConfirmDialog";
 import { formatQuitDialogPlan, type QuitHostJobSummaryDto } from "./host-jobs";
 import { SystemPermissionDialogHost, systemPermissionDialogOpen } from "./components/SystemPermissionDialog";
+import { CliSetupDialogHost } from "./components/CliSetupDialog";
 import { DoctorDialogHost } from "./components/DoctorDialog";
 import { markCoachTipSeen } from "./coach-tips";
 import { HoverTip, useHoverTip } from "./components/HoverTip";
@@ -3365,6 +3366,7 @@ function App() {
           <SystemPermissionDialogHost />
           {/* 项目体检框（doctorGate）：z-60，在评审覆盖层之上、确认框之下 */}
           <DoctorDialogHost />
+          <CliSetupDialogHost />
           {/* 上手引导：首次判定、全屏向导、每做完一步的提示 */}
           <OnboardingHost ready={bootDataReady} />
           <ToastHost />

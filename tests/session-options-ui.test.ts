@@ -11,7 +11,8 @@ const bundle = await build({
   stdin: {
     contents: `export {createElement, act} from 'react'; export {createRoot} from 'react-dom/client';
       export {default as SessionOptions} from './src/components/SessionOptions';
-      export {default as LiveMcpStatus} from './src/components/LiveMcpStatus';`,
+      export {default as LiveMcpStatus} from './src/components/LiveMcpStatus';
+      export {CliSetupDialogHost, openCliSetup} from './src/components/CliSetupDialog';`,
     resolveDir: process.cwd(),
     loader: "tsx",
   },
@@ -53,7 +54,7 @@ async function mount(invoke: (cmd: string, args: any) => unknown) {
   });
   const compiled = { exports: {} as Record<string, any> };
   new Function("require", "module", "exports", bundle.outputFiles[0].text)(createRequire(import.meta.url), compiled, compiled.exports);
-  const { createElement: h, act, createRoot, SessionOptions, LiveMcpStatus } = compiled.exports;
+  const { createElement: h, act, createRoot, SessionOptions, LiveMcpStatus, CliSetupDialogHost, openCliSetup } = compiled.exports;
   const doc = dom.window.document;
   const root = createRoot(doc.getElementById("root")!);
   return {
@@ -62,6 +63,10 @@ async function mount(invoke: (cmd: string, args: any) => unknown) {
     doc,
     options: (channel: unknown) => act(async () => root.render(h(SessionOptions, { channel }))),
     mcp: (tabId: string) => act(async () => root.render(h(LiveMcpStatus, { tabId }))),
+    setup: async (agentId: string, cwd: string | null) => {
+      await act(async () => root.render(h(CliSetupDialogHost)));
+      await act(async () => openCliSetup(agentId, cwd));
+    },
     named: (label: string) => doc.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`),
     close: async () => {
       await act(async () => root.unmount());
@@ -169,6 +174,30 @@ test("MCP 真实连接：写明状态与工具数，没连上的能重连；这�
     assert.equal(view.named("重连 origin"), null);
     await view.mcp("none");
     assert.equal(view.doc.querySelector("li"), null);
+  } finally {
+    await view.close();
+  }
+});
+
+test("插件、钩子与规则：分四块只读列出，关掉的、读不懂的都写明", async () => {
+  const row = { detail: "", project: false, path: "/h/.claude/settings.json", enabled: true };
+  const view = await mount((cmd) => {
+    if (cmd !== "cli_setup_overview") throw new Error(cmd);
+    return {
+      items: [
+        { ...row, kind: "plugin", name: "lsp@market", enabled: false },
+        { ...row, kind: "rule", name: "deny", detail: "Read(.env)", project: true },
+      ],
+      unreadable: ["/p/.claude/settings.json"],
+    };
+  });
+  try {
+    await view.setup("claude-code", "/p");
+    assert.deepEqual(view.calls[0], ["cli_setup_overview", { agent: "claude-code", cwd: "/p" }]);
+    const text = view.doc.body.textContent!;
+    for (const want of ["插件、钩子与规则 · Claude Code", "lsp@market已关闭", "拒绝Read(.env)项目", "没有设钩子", "读不懂这个文件"]) {
+      assert.ok(text.includes(want), want);
+    }
   } finally {
     await view.close();
   }
