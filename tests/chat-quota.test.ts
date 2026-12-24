@@ -6,6 +6,7 @@ import {
   QUOTA_TICKS,
   resolveChatQuotaView,
   walletRingRemainPct,
+  withPushedQuota,
 } from "../src/chat-quota.ts";
 import type { Gateway, GatewayBalanceDto, PlanQuotaDto, Profile } from "../src/types.ts";
 
@@ -85,6 +86,19 @@ function makeWalletRow(overrides: Partial<GatewayBalanceDto>): GatewayBalanceDto
     ...overrides,
   };
 }
+
+test("withPushedQuota：对话里推来的额度只改这条连接变了的那一窗，没变就还是原来那份", () => {
+  const profile = makeProfile({});
+  const other = makePlanRow({ gatewayId: "official:codex", provider: "codex" });
+  const rows = [other, makePlanRow({})];
+  const pushed = (usedPercent: number, resetsAt: number | null = null) => [{ window: "five_hour", usedPercent, resetsAt, used: null, total: null }];
+  const next = withPushedQuota(profile, rows, pushed(37, 60_000));
+  assert.deepEqual(next[1].windows.map((w) => [w.usedPercent, w.resetsAt]), [[37, 60_000], [64, null]]);
+  assert.equal(next[0], other);
+  assert.equal(withPushedQuota(profile, rows, pushed(12)), rows);
+  assert.equal(withPushedQuota(profile, rows, []), rows);
+  assert.equal(withPushedQuota(null, rows, pushed(37)), rows);
+});
 
 test("resolveChatQuotaView：订阅按自然序保留 5h 与周双窗，并按最紧窗口定分档", () => {
   const profile = makeProfile({ id: "p-claude", agent: "claude-code", accountType: "official" });

@@ -594,6 +594,28 @@ fn parse_codex_rate_limits(body: &serde_json::Value, now: i64) -> Result<CodexLi
     Ok(CodexLimits { plan, windows, cards, card_count, blocked })
 }
 
+/// 对话进行中 Codex 推来的额度变化（`account/rateLimits/updated`）：只有它自己那份套餐窗口，别的限额不混进来
+pub(crate) fn codex_pushed_windows(params: &serde_json::Value) -> Vec<PlanQuotaWindowDto> {
+    match params.pointer("/rateLimits/limitId").and_then(|x| x.as_str()) {
+        None | Some("codex") => parse_codex_rate_limits(params, 0).map(|l| l.windows).unwrap_or_default(),
+        _ => Vec::new(),
+    }
+}
+
+/// 对话进行中 Claude 推来的额度变化（`rate_limit_event`）：只认带了用量的 5 小时 / 本周两窗
+pub(crate) fn claude_pushed_windows(msg: &serde_json::Value) -> Vec<PlanQuotaWindowDto> {
+    let kind = msg.pointer("/rate_limit_info/rateLimitType").and_then(|x| x.as_str());
+    let window = match kind {
+        Some("five_hour") => WINDOW_FIVE_HOUR,
+        Some("seven_day") => WINDOW_WEEKLY,
+        _ => return Vec::new(),
+    };
+    let info = crate::ai::ai_effort::extract_rate_limit_event(msg);
+    let Some(used) = info.and_then(|i| i.utilization_pct) else { return Vec::new() };
+    let resets = msg.pointer("/rate_limit_info/resetsAt").and_then(|x| x.as_i64()).filter(|s| *s > 0).map(|s| s * 1000);
+    vec![window_dto(window, used, resets)]
+}
+
 /// app-server 一次读到的账号与额度
 struct CodexSnapshot {
     email: Option<String>,
@@ -1250,6 +1272,19 @@ mod tests {
         assert_eq!(claude_plan_label(Some("pro"), Some("pro")).as_deref(), Some("Pro"));
         assert_eq!(claude_plan_label(Some("max"), Some("default_claude_max_20x")).as_deref(), Some("Max 20x"));
         assert_eq!(claude_plan_label(None, Some("pro")), None);
+    }
+
+    #[test]
+    fn pushed_windows_update_only_the_plan_limits() {
+        let codex = |id: &str| serde_json::json!({ "rateLimits": { "limitId": id, "primary": { "usedPercent": 42, "windowDurationMins": 300, "resetsAt": 60 } } });
+        let w = codex_pushed_windows(&codex("codex"));
+        assert_eq!((w.len(), w[0].window.as_str(), w[0].used_percent, w[0].resets_at), (1, WINDOW_FIVE_HOUR, 42.0, Some(60_000)));
+        assert!(codex_pushed_windows(&codex("other_model")).is_empty());
+        let claude = |kind: &str| serde_json::json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "allowed_warning", "rateLimitType": kind, "utilization": 0.81, "resetsAt": 60 } });
+        assert_eq!(claude_pushed_windows(&claude("seven_day"))[0].used_percent, 81.0);
+        assert!(claude_pushed_windows(&claude("overage")).is_empty());
+        // 没带用量的那种（只说「允许」）不动现有的数
+        assert!(claude_pushed_windows(&serde_json::json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "allowed", "rateLimitType": "five_hour" } })).is_empty());
     }
 
     #[test]

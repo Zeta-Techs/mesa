@@ -719,6 +719,8 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 | codebuddy 2.191.5 | `_codebuddy.ai/session/rollback {sessionId, targetMessageId, files: false, reason: resend_edit}`（V） | 不写；下一句的 `parentId` 指回更早处（V） |
 | opencode 1.19.6 | `/session/{id}/revert` 会一并改回文件，不接 | — |
 
+**对话中的额度变化（2026-12-24，`official_quota.rs`）**：Codex 0.180.0 推 `account/rateLimits/updated {rateLimits: {limitId, primary, secondary}}`，只认 `limitId` 为空或 `codex` 的那份（V：本机假网关）；Claude Code 推 `rate_limit_event {rate_limit_info: {rateLimitType, utilization, resetsAt}}`，按现有解析接上，没有用真实订阅账号跑过（I）。
+
 ### 14.1 终端模式与结构化旁路（2026-10-20 起，PTY 共存与兼容回退链）
 
 **目标**：TUI 照常跑在 PTY 里，同时让 CLI 自己把「会话是哪个、这一轮在哪步、在等批准什么、正在写什么」用结构化事件交给 Mesa；

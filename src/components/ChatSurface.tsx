@@ -2210,6 +2210,7 @@ export default function ChatSurface({
   const quotaRing = activeQuotaProfileId ? (
     <ChatQuotaRing
       profileId={activeQuotaProfileId}
+      pushed={channel?.extras?.quota}
       onMeterPreview={showComposerMeter}
       onMeterClear={clearComposerMeter}
     />

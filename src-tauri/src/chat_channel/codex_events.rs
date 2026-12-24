@@ -436,6 +436,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     out.push(ChannelEvent::Usage(ChannelUsageDto { used, size }));
                 }
             }
+            "account/rateLimits/updated" => out.extend(extras::quota(crate::official_quota::codex_pushed_windows(&params))),
             "thread/goal/updated" | "thread/goal/cleared" => out.push(goal::codex_event(&params)),
             "turn/plan/updated" => {
                 if let Some(arr) = params.get("plan").and_then(Value::as_array) {

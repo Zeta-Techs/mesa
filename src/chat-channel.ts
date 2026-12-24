@@ -5,6 +5,7 @@
  *
  * 优先级：旁路说了算的事，读会话文件 / 读屏的推断只补空缺（旁路没接上的家照旧走原来那套）。
  */
+import type { PlanQuotaWindowDto } from "./types.ts";
 import { samePath } from "./path-utils.ts";
 import { describeTurnFailure } from "./turn-failure.ts";
 import { lineDiff, parsePatch, unwrapPowerShell, type DiffLine } from "./tool-activity.ts";
@@ -146,6 +147,8 @@ export interface ChannelExtras {
   canSteer?: boolean;
   /** 这段对话退回过几次：变了就整份重读会话记录 */
   rewinds?: number;
+  /** 对话进行中 CLI 推来的套餐额度（只有变了的窗口） */
+  quota?: PlanQuotaWindowDto[];
 }
 
 export interface ChannelGoal {

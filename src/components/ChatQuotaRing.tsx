@@ -3,12 +3,13 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { Eye, EyeOff, RefreshCw } from "lucide-react";
 import { useAppStore } from "../store";
-import type { GatewayBalanceDto, PlanQuotaDto } from "../types";
+import type { PlanQuotaWindowDto, GatewayBalanceDto, PlanQuotaDto } from "../types";
 import {
   profileQuotaKind,
   QUOTA_TICKS,
   quotaFilledTicks,
   resolveChatQuotaView,
+  withPushedQuota,
   shortWindowTag,
   type ChatQuotaTone,
 } from "../chat-quota";
@@ -205,10 +206,13 @@ export function QuotaTicks({ remainPct, tone }: { remainPct: number; tone: ChatQ
  */
 export default function ChatQuotaRing({
   profileId,
+  pushed,
   onMeterPreview,
   onMeterClear,
 }: {
   profileId: string | null | undefined;
+  /** 对话进行中 CLI 推来的额度：并进这条连接那一行，不用等下次查询 */
+  pushed?: PlanQuotaWindowDto[];
   /** 悬停时向输入框上方的光学刻度尺汇报实时读数；传了它就改为「悬停显刻度、点击开详情卡」 */
   onMeterPreview?: (preview: ComposerMeterPreview) => void;
   /** 移开或点开详情卡时清掉输入框上方读数（immediate=true 立刻收起，false 短防抖平滑衔接相邻圆环） */
@@ -251,6 +255,14 @@ export default function ChatQuotaRing({
       }
     }
   }, [expectedKind]);
+
+  // 每次推送只并一次：之后手动刷新到的数更新，不能再被旧推送盖回去
+  const pushedKey = JSON.stringify(pushed ?? []);
+  useEffect(() => {
+    const rows = useAppStore.getState().planQuotaRows;
+    const next = withPushedQuota(profile, rows, JSON.parse(pushedKey) as PlanQuotaWindowDto[]);
+    if (next !== rows) useAppStore.getState().setPlanQuotaRows(next);
+  }, [pushedKey, profile]);
 
   const view = useMemo(
     () => resolveChatQuotaView(profile, planRows, walletRows, gateways),

@@ -593,6 +593,7 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
             if msg.get("type").and_then(Value::as_str) == Some("system") {
                 events.extend(extras::claude_system(msg));
             }
+            events.extend(extras::quota(crate::official_quota::claude_pushed_windows(msg)));
             if matches!(msg.get("type").and_then(Value::as_str), Some("assistant" | "user")) {
                 if let Some(ev) = refresh_transcript(ch) {
                     events.push(ev);

@@ -45,6 +45,9 @@ pub struct NativeExtrasDto {
     /// 这段对话退回过几次：前端看它变了就整份重读
     #[serde(skip_serializing_if = "is_zero")]
     pub rewinds: u32,
+    /// 对话进行中推来的套餐额度（只有变了的窗口）
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub quota: Vec<crate::subscription_quota::PlanQuotaWindowDto>,
 }
 
 fn is_zero(n: &u32) -> bool {
@@ -109,6 +112,7 @@ pub(crate) enum ExtrasPatch {
     Goal(Option<GoalDto>),
     CanSteer(bool),
     Rewound,
+    Quota(Vec<crate::subscription_quota::PlanQuotaWindowDto>),
 }
 
 impl NativeExtrasDto {
@@ -132,6 +136,10 @@ impl NativeExtrasDto {
             }
             ExtrasPatch::Suggestion(s) => self.suggestion = s,
             ExtrasPatch::Goal(g) => self.goal = g,
+            ExtrasPatch::Quota(list) => {
+                self.quota.retain(|w| !list.iter().any(|n| n.window == w.window));
+                self.quota.extend(list);
+            }
             ExtrasPatch::CanSteer(on) => self.can_steer = on,
             ExtrasPatch::Rewound => {
                 self.rewinds += 1;
@@ -340,6 +348,11 @@ pub(super) fn claude_system(msg: &Value) -> Vec<ChannelEvent> {
         }
         _ => Vec::new(),
     }
+}
+
+/// 推来的额度变化；没有可用的窗口就不发
+pub(super) fn quota(windows: Vec<crate::subscription_quota::PlanQuotaWindowDto>) -> Option<ChannelEvent> {
+    (!windows.is_empty()).then(|| ChannelEvent::Extras(ExtrasPatch::Quota(windows)))
 }
 
 /// ACP 家在标准之外自己发的通知

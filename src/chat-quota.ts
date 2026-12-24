@@ -180,6 +180,24 @@ export function profileQuotaKind(
   return null;
 }
 
+/** 把对话里推来的额度并进这条连接那一行；没有变化时返回原数组 */
+export function withPushedQuota(
+  profile: Profile | null | undefined,
+  planRows: PlanQuotaDto[],
+  pushed: readonly PlanQuotaWindowDto[] | null | undefined,
+): PlanQuotaDto[] {
+  const row = profile && pushed?.length ? findPlanRowForProfile(profile, planRows) : null;
+  if (!row?.ok) return planRows;
+  let changed = false;
+  const windows = row.windows.map((w) => {
+    const next = pushed!.find((p) => p.window === w.window);
+    if (!next || (next.usedPercent === w.usedPercent && (next.resetsAt ?? w.resetsAt) === w.resetsAt)) return w;
+    changed = true;
+    return { ...w, usedPercent: next.usedPercent, resetsAt: next.resetsAt ?? w.resetsAt };
+  });
+  return changed ? planRows.map((r) => (r === row ? { ...row, windows } : r)) : planRows;
+}
+
 /** 为聊天底栏微环解析当前 Profile 对应的订阅余量或网关钱包余额；无有效数据时返回 null（不占空位） */
 export function resolveChatQuotaView(
   profile: Profile | null | undefined,
