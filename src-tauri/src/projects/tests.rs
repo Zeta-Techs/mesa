@@ -1957,6 +1957,20 @@ fn apply_template_merges_settings_and_topic_without_overwriting_real_answers() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// 普通项目在主对话里套上研究流程要变成科研项目；代码 / 日常工作项目保留自己的类型
+#[test]
+fn apply_template_turns_plain_project_into_research_only() {
+    let dir = temp_dir("apply-work-mode");
+    for (mode, expected) in [("chat", "research"), ("coding", "coding"), ("office", "office")] {
+        let root = dir.join(mode);
+        write(&config_path(&root), &format!("work_mode = \"{mode}\"\n"));
+        let step = StepDto { name: "文献检索".into(), ..StepDto::default() };
+        apply_pipeline_template_at(&root, vec![step], Vec::new(), "append", None, None, None).unwrap();
+        assert_eq!(read_config_at(&root).config.work_mode, expected, "{mode}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[test]
 fn apply_template_all_skipped_without_metadata_leaves_opt_out_file_untouched() {
     let dir = temp_dir("apply-allskip-optout");

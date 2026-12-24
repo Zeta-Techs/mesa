@@ -5097,6 +5097,10 @@ pub(crate) fn apply_pipeline_template_at_with_lit_source(
         || has_topic;
     if template_selected {
         cfg.pipeline_opt_out = false;
+        // 普通项目在主对话里套上研究流程就成了科研项目；不改的话科研通则、文献清单、项目页都不出现
+        if cfg.work_mode == "chat" && !cfg.steps.is_empty() {
+            cfg.work_mode = "research".into();
+        }
     }
     match submission_mode {
         Some(mode) => {
