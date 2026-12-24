@@ -772,3 +772,139 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
     }
     (out, send)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn joined() -> (CodexState, Tracker) {
+        let mut st = CodexState { thread: Some("main".into()), ..Default::default() };
+        let mut t = Tracker::new("t", "codex", "codex");
+        play(&mut st, &mut t, 1, &[json!({ "method": "turn/started", "params": { "threadId": "main", "turn": { "id": "u1" } } })]);
+        (st, t)
+    }
+
+    fn play(st: &mut CodexState, t: &mut Tracker, now: i64, msgs: &[Value]) {
+        for m in msgs {
+            for ev in map_codex(m, st).0 {
+                t.apply(ev, now);
+            }
+        }
+    }
+
+    fn item(thread: &str, phase: &str, item: Value) -> Value {
+        json!({ "method": format!("item/{phase}"), "params": { "threadId": thread, "item": item } })
+    }
+
+    /// 0.180.0 实录：主对话先结束，子 Agent 才来要审批、跑命令（退出码 3）、交结果
+    #[test]
+    fn child_thread_asks_runs_and_reports_on_its_own_row() {
+        let (mut st, mut t) = joined();
+        let spawn = |status: &str, to: Value| json!({ "type": "collabAgentToolCall", "id": "c1", "tool": "spawnAgent", "status": status,
+            "senderThreadId": "main", "receiverThreadIds": to, "prompt": "查三篇文献", "agentsStates": {} });
+        play(&mut st, &mut t, 2, &[
+            item("main", "started", spawn("inProgress", json!([]))),
+            item("main", "completed", spawn("completed", json!(["sub"]))),
+            json!({ "method": "turn/started", "params": { "threadId": "sub", "turn": { "id": "u2" } } }),
+            json!({ "method": "thread/status/changed", "params": { "threadId": "main", "status": { "type": "idle" } } }),
+            json!({ "method": "turn/completed", "params": { "threadId": "main", "turn": { "id": "u1", "status": "completed" } } }),
+        ]);
+        let spawned = t.snap.live_tools.iter().find(|x| x.call_id == "c1").unwrap();
+        assert_eq!((spawned.name.as_str(), spawned.status.as_str()), ("spawn_agent", "completed"));
+        assert_eq!(t.snap.turn.as_ref().unwrap().status, "completed");
+        let task = &t.snap.extras.tasks[0];
+        assert_eq!((task.id.as_str(), task.tool_use_id.as_deref(), task.kind, task.status, task.title.as_str()), ("sub", Some("c1"), "agent", "running", "查三篇文献"));
+
+        let cmd = |status: &str, out: Value| json!({ "type": "commandExecution", "id": "x1", "command": "python a.py", "status": status, "aggregatedOutput": out });
+        play(&mut st, &mut t, 9_000, &[
+            item("sub", "started", cmd("inProgress", Value::Null)),
+            json!({ "method": "item/commandExecution/requestApproval", "id": 0, "params": { "threadId": "sub", "turnId": "u2", "itemId": "x1", "command": "python a.py" } }),
+        ]);
+        let a = t.snap.approval.clone().unwrap();
+        assert_eq!((a.request_id.as_deref(), a.replyable, a.command.as_deref(), a.origin.as_deref()), (Some("0"), true, Some("python a.py"), Some("子 Agent「查三篇文献」")));
+        assert_eq!(st.children.waiting(), Some("sub"));
+        assert!(st.pending.contains_key("0"), "能从聊天里答");
+
+        play(&mut st, &mut t, 9_100, &[json!({ "method": "serverRequest/resolved", "params": { "threadId": "sub", "requestId": 0 } })]);
+        assert!(t.snap.approval.is_none());
+        assert_eq!(t.snap.turn.as_ref().unwrap().status, "completed", "替它开的那一轮要收掉");
+
+        play(&mut st, &mut t, 9_200, &[
+            json!({ "method": "item/commandExecution/outputDelta", "params": { "threadId": "sub", "itemId": "x1", "delta": "0\r\n" } }),
+            json!({ "method": "item/commandExecution/outputDelta", "params": { "threadId": "sub", "itemId": "x1", "delta": "1\r\n" } }),
+        ]);
+        let live = |t: &Tracker| t.snap.live_tools.iter().find(|x| x.call_id == "x1").cloned().unwrap();
+        assert_eq!((live(&t).parent_id.as_deref(), live(&t).output_tail.as_deref()), (Some("c1"), Some("0\r\n1\r\n")));
+        play(&mut st, &mut t, 9_300, &[
+            item("sub", "completed", cmd("failed", json!("0\r\n1\r\n2\r\n"))),
+            item("sub", "completed", json!({ "type": "agentMessage", "id": "m", "text": "找到三篇" })),
+            json!({ "method": "turn/completed", "params": { "threadId": "sub", "turn": { "id": "u2", "status": "completed" } } }),
+        ]);
+        assert_eq!((live(&t).status.as_str(), live(&t).output_tail.as_deref()), ("failed", Some("0\r\n1\r\n2\r\n")));
+        let task = &t.snap.extras.tasks[0];
+        assert_eq!((task.status, task.output.as_deref()), ("completed", Some("找到三篇")));
+        assert!(t.snap.live_text.is_none(), "子 Agent 的话不进主对话");
+    }
+
+    /// 子 Agent 改文件的审批请求里不带内容，要从它前一步补；不能拿主对话最近那个工具充数
+    #[test]
+    fn child_file_change_shows_its_own_diff() {
+        let (mut st, mut t) = joined();
+        play(&mut st, &mut t, 2, &[
+            item("main", "started", json!({ "type": "commandExecution", "id": "m1", "command": "ls" })),
+            item("main", "started", json!({ "type": "subAgentActivity", "id": "c1", "kind": "started", "agentThreadId": "sub", "agentPath": "/root/writer" })),
+            item("sub", "started", json!({ "type": "fileChange", "id": "f1", "status": "inProgress", "changes": [{ "path": "a.txt", "kind": { "type": "update" }, "diff": "@@ -1 +1 @@\n-a\n+b" }] })),
+            json!({ "method": "item/fileChange/requestApproval", "id": 7, "params": { "threadId": "sub", "itemId": "f1" } }),
+        ]);
+        let a = t.snap.approval.as_ref().unwrap();
+        assert_eq!((a.path.as_deref(), a.origin.as_deref()), (Some("a.txt"), Some("子 Agent「writer」")));
+        assert!(a.diff.as_deref().is_some_and(|d| d.contains("+b")));
+    }
+
+    #[test]
+    fn web_search_images_and_failures_are_steps_too() {
+        let (mut st, mut t) = joined();
+        play(&mut st, &mut t, 2, &[
+            item("main", "started", json!({ "type": "webSearch", "id": "w1", "query": "mesa", "action": { "type": "search", "query": "mesa" }, "results": null })),
+            item("main", "completed", json!({ "type": "webSearch", "id": "w1", "query": "mesa", "action": { "type": "openPage", "url": "https://a.b" }, "results": null })),
+            item("main", "completed", json!({ "type": "imageView", "id": "v1", "path": "C:/a.png" })),
+            item("main", "completed", json!({ "type": "imageGeneration", "id": "g1", "status": "completed", "revisedPrompt": "a dot", "result": "AAAA" })),
+            item("main", "started", json!({ "type": "mcpToolCall", "id": "p1", "tool": "lookup", "arguments": { "q": 1 }, "status": "inProgress" })),
+            json!({ "method": "item/mcpToolCall/progress", "params": { "threadId": "main", "itemId": "p1", "message": "50%" } }),
+        ]);
+        let get = |t: &Tracker, id: &str| t.snap.live_tools.iter().find(|x| x.call_id == id).cloned().unwrap();
+        assert_eq!((get(&t, "w1").name.as_str(), get(&t, "w1").status.as_str()), ("web_search", "completed"));
+        assert!(get(&t, "w1").input.contains("https://a.b"));
+        assert_eq!(get(&t, "v1").name, "view_image");
+        assert!(!get(&t, "g1").input.contains("AAAA"), "图片内容不进快照");
+        assert_eq!(get(&t, "p1").output_tail.as_deref(), Some("50%\n"));
+        play(&mut st, &mut t, 3, &[item("main", "completed", json!({ "type": "mcpToolCall", "id": "p1", "tool": "lookup", "arguments": { "q": 1 }, "status": "failed", "error": { "message": "连不上" } }))]);
+        assert_eq!((get(&t, "p1").status.as_str(), get(&t, "p1").output_tail.as_deref()), ("failed", Some("连不上")));
+    }
+
+    #[test]
+    fn extra_permissions_are_answered_with_the_whole_body() {
+        let (mut st, mut t) = joined();
+        play(&mut st, &mut t, 2, &[json!({ "method": "item/permissions/requestApproval", "id": 3, "params": { "threadId": "main", "itemId": "i", "reason": "要下载",
+            "permissions": { "network": { "enabled": true }, "fileSystem": { "read": null, "write": ["D:/out"] } } } })]);
+        let a = t.snap.approval.as_ref().unwrap();
+        assert!(a.replyable);
+        assert_eq!(a.detail.as_deref(), Some("要下载\n访问网络\n写入 D:/out"));
+        let body = |d: &str| codex_resolve_decision(&st.pending["3"], d).unwrap();
+        assert_eq!(body("allow")["scope"], "turn");
+        assert_eq!(body("allow_always")["permissions"]["fileSystem"]["write"][0], "D:/out");
+        assert_eq!(body("deny"), json!({ "permissions": {}, "scope": "turn" }));
+    }
+
+    #[test]
+    fn notices_say_what_changed_and_skip_the_noise() {
+        let (mut st, _) = joined();
+        let mut said = |m: Value| map_codex(&m, &mut st).0.into_iter().find_map(|e| match e { ChannelEvent::Notice(t) => Some(t), _ => None });
+        assert_eq!(said(json!({ "method": "warning", "params": { "threadId": "main", "message": "Model metadata for `x` not found." } })), None);
+        assert_eq!(said(json!({ "method": "configWarning", "params": { "summary": "`[features].collab` is deprecated." } })), None);
+        assert!(said(json!({ "method": "warning", "params": { "threadId": "main", "message": "Long threads can be less accurate" } })).unwrap().contains("Long threads"));
+        assert_eq!(said(json!({ "method": "model/rerouted", "params": { "threadId": "main", "fromModel": "a", "toModel": "b", "reason": "x" } })).unwrap(), "这一轮 a 临时换成了 b");
+        let review = json!({ "method": "item/autoApprovalReview/completed", "params": { "threadId": "main", "review": { "status": "denied", "rationale": "会删文件" }, "action": { "type": "command", "command": "rm -rf x" } } });
+        assert_eq!(said(review).unwrap(), "自动审查没有放行：rm -rf x（会删文件）");
+    }
+}
