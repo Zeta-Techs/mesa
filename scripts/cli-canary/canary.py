@@ -172,6 +172,9 @@ def tool_names(body):
             out.extend(f.get("name", "") for f in t["functionDeclarations"] if isinstance(f, dict))
         elif isinstance(t.get("function"), dict):
             out.append(t["function"].get("name", ""))
+        # Responses 的工具组：展开成组里的工具。Codex 0.180 把提问工具收进 message_user 组，只记组名会误报成「提问工具没了」
+        elif t.get("type") == "namespace" and isinstance(t.get("tools"), list):
+            out.extend(x.get("name", "") for x in t["tools"] if isinstance(x, dict))
         else:
             out.append(t.get("name") or t.get("type") or "")
     return sorted(set(out))
@@ -591,6 +594,12 @@ def native_phase(agent, gw, out, adir):
                 checks["原生：回合中能插话"] = "回合中经通道插话 → Ok" in text
             checks["原生：经通道停下这一轮"] = (code == 0 and "官方接口已确认停止" in text
                                               and (ch.get("statuses") or [])[-1:] == ["cancelled"])
+    if agent == "codex":
+        # 提问工具只在「先出方案」档能用，上面几趟碰不到；工具清单里换了名字或分组时，靠这一项分清是真没了还是只挪了位置
+        code, text = run([cargo(), "test", "--lib", "e2e_codex_plan_mode_and_request_user_input", "--", "--ignored", "--nocapture"],
+                         cwd=os.path.join(ROOT, "src-tauri"), env=dict(os.environ, MESA_E2E_REAL_CLI="1"), timeout=600)
+        open(os.path.join(adir, "native-ask.log"), "w", encoding="utf-8").write(text)
+        checks["原生：「先出方案」档的提问卡能弹、能答"] = code == 0 and "1 passed" in text
     return checks
 
 

@@ -2150,6 +2150,18 @@ fn e2e_opencode_headless_lazy_tui() {
 /// 2) 假 Responses 网关触发 `request_user_input` → Mesa 快照出现 `replyable=true` 且带结构化 `questions` 的原生提问卡；
 /// 3) 调 `reply_impl` 按 `question.id` 回传答案 → 卡片立即结案（不闪兜底卡），Codex 收到 `function_call_output` 完成本轮；
 /// 4) 调 `set_permission_impl("auto")` 切出「先出方案」→ 第二轮回落 `default` 模式（不再携带 `request_user_input` 工具）。
+/// 请求里有没有这个工具：平铺的给 `Some("")`，收在工具组里的给组名（Codex 0.180 把提问工具收进 `message_user` 组）
+fn codex_tool_namespace(body: &Value, name: &str) -> Option<String> {
+    let named = |t: &Value| t.get("name").and_then(Value::as_str) == Some(name);
+    body.get("tools")?.as_array()?.iter().find_map(|t| {
+        if named(t) {
+            return Some(String::new());
+        }
+        let inner = t.get("tools")?.as_array()?;
+        inner.iter().any(named).then(|| t["name"].as_str().unwrap_or_default().to_string())
+    })
+}
+
 #[test]
 #[ignore]
 fn e2e_codex_plan_mode_and_request_user_input() {
@@ -2249,10 +2261,7 @@ fn e2e_codex_plan_mode_and_request_user_input() {
             let body: Value = serde_json::from_slice(&raw_body).unwrap_or(Value::Null);
             let raw_str = String::from_utf8_lossy(&raw_body).into_owned();
             let model = body.get("model").and_then(Value::as_str).unwrap_or("e2e-plan-model").to_string();
-            let has_req_input_tool = body
-                .get("tools")
-                .and_then(Value::as_array)
-                .is_some_and(|arr| arr.iter().any(|t| t.get("name").and_then(Value::as_str) == Some("request_user_input")));
+            let ask_ns = codex_tool_namespace(&body, "request_user_input");
             let has_tool_output = raw_str.contains("\"function_call_output\"");
             bodies_bg.lock().unwrap().push(body.clone());
 
@@ -2270,7 +2279,7 @@ fn e2e_codex_plan_mode_and_request_user_input() {
             });
             push_ev("response.created", json!({ "type": "response.created", "response": base_resp }));
 
-            let item = if has_req_input_tool && !has_tool_output && raw_str.contains("ASK_NOW") {
+            let item = if ask_ns.is_some() && !has_tool_output && raw_str.contains("ASK_NOW") {
                 let args_str = json!({
                     "questions": [{
                         "id": "q_fmt",
@@ -2283,7 +2292,7 @@ fn e2e_codex_plan_mode_and_request_user_input() {
                     }]
                 })
                 .to_string();
-                let item = json!({
+                let mut item = json!({
                     "id": "fc_ask_1",
                     "type": "function_call",
                     "status": "completed",
@@ -2291,6 +2300,9 @@ fn e2e_codex_plan_mode_and_request_user_input() {
                     "name": "request_user_input",
                     "arguments": args_str
                 });
+                if let Some(ns) = ask_ns.as_deref().filter(|n| !n.is_empty()) {
+                    item["namespace"] = json!(ns);
+                }
                 push_ev("response.output_item.added", json!({
                     "type": "response.output_item.added",
                     "output_index": 0,
@@ -2485,12 +2497,7 @@ fn e2e_codex_plan_mode_and_request_user_input() {
 
     let bodies = seen_bodies.lock().unwrap();
     assert!(bodies.len() >= 3, "应至少发出 3 次模型请求（提问、答复后出方案、切出 Plan 后实施），实际 {}", bodies.len());
-    let has_tool = |b: &Value, name: &str| {
-        b.get("tools")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| arr.iter().any(|t| t.get("name").and_then(Value::as_str) == Some(name)))
-    };
-    assert!(has_tool(&bodies[0], "request_user_input"), "先出方案首轮应进入 Plan 模式并暴露 request_user_input 工具");
+    assert!(codex_tool_namespace(&bodies[0], "request_user_input").is_some(), "先出方案首轮应进入 Plan 模式并暴露 request_user_input 工具");
     let req2_str = bodies[1].to_string();
     assert!(req2_str.contains("Markdown"), "第二轮请求应带回用户选中的 Markdown 答案: {req2_str}");
     let last_req = bodies.last().unwrap();

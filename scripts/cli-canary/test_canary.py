@@ -67,6 +67,11 @@ class DiffTest(unittest.TestCase):
     def test_running_flicker_is_no_change(self):
         self.assertEqual(canary.diff(base(), base(channel__statuses=["-", "completed"])), [])
 
+    def test_tool_groups_are_expanded(self):
+        flat = {"tools": [{"type": "function", "name": "request_user_input"}]}
+        grouped = {"tools": [{"type": "namespace", "name": "message_user", "tools": flat["tools"]}]}
+        self.assertEqual(canary.tool_names(grouped), canary.tool_names(flat))
+
     def test_names_inside_mesa_identifiers_count(self):
         self.assertTrue(canary.mesa_mentions("request_user_input"))
         self.assertFalse(canary.mesa_mentions("NoSuchToolXyz"))
