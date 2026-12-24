@@ -11,7 +11,7 @@
 
 use super::context_usage;
 use super::{
-    ask, extras, feed, now_ms, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
+    ask, extras, feed, now_ms, session_options, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
     LiveToolDiffDto, NativeConfigDto, Prepared, Replier,
 };
 use serde_json::{json, Value};
@@ -81,7 +81,7 @@ pub(crate) struct AcpState {
     /// 会话文件找到了没有（新会话第一轮之后才落盘）
     transcript: Option<String>,
     /// initialize 协商出的 ACP 协议版本（0 = 还没协商，按 v1 处理）
-    protocol: u64,
+    pub(super) protocol: u64,
     /// v2：这一轮还在跑（session/prompt 回包只确认收下，idle 的 state_update 才收这一轮）
     running: bool,
     /// v2：configOptions 里 category = "mode" 那一项的 configId（热切权限用）
@@ -585,7 +585,7 @@ fn resume_request_with_mcp(protocol: u64, sid: &str, cwd: &str, mcp_servers: &Va
 }
 
 /// 选项值的配置请求：v1 不带 type 即按 id 取值；v2 必须写 `type: "id"`
-fn config_params(protocol: u64, sid: &str, config_id: &str, value: &str) -> Value {
+pub(super) fn config_params(protocol: u64, sid: &str, config_id: &str, value: &str) -> Value {
     let mut p = json!({ "sessionId": sid, "configId": config_id, "value": value });
     if protocol >= 2 {
         p["type"] = json!("id");
@@ -663,7 +663,7 @@ pub(crate) fn idle_end_events(update: &Value) -> Option<Vec<ChannelEvent>> {
     Some(vec![ChannelEvent::TurnEnd { reason: Some(stop.to_string()) }])
 }
 
-fn error_text(reply: &Value) -> Option<String> {
+pub(super) fn error_text(reply: &Value) -> Option<String> {
     reply.get("error").map(|e| {
         let text = e.get("message").and_then(Value::as_str).unwrap_or("请求被拒绝");
         crate::sessions::redact_sensitive_text(text)
@@ -871,6 +871,9 @@ fn open_session(
         ChannelEvent::Connected,
         ChannelEvent::Session { id: sid.clone(), path, source: resume.map(|_| "resume".to_string()) },
     ];
+    if let Some(all) = opened.pointer("/result/configOptions").and_then(Value::as_array) {
+        open_events.push(session_options::from_config_options(all));
+    }
     if let Some(dto) = cfg.to_dto() {
         open_events.push(ChannelEvent::NativeConfig(dto));
     }
@@ -926,6 +929,7 @@ fn open_session(
                             feed(ch, vec![ChannelEvent::Notice(format!("没能换成 Mesa 选的{what} {want}：{e}"))]);
                         } else if let Some(arr) = r.pointer("/result/configOptions").and_then(Value::as_array) {
                             cfg.merge_config_options(arr);
+                            feed(ch, vec![session_options::from_config_options(arr)]);
                         } else if id == "model" {
                             cfg.current_model = clean_model_value(&want);
                         } else {
@@ -1189,7 +1193,7 @@ pub(crate) fn resolve_acp_effort_value(config_id: &str, offered: &[String], effo
 }
 
 /// 配置项的编号：v1 叫 `id`，v2 改叫 `configId`
-fn config_id_of(o: &Value) -> Option<&str> {
+pub(super) fn config_id_of(o: &Value) -> Option<&str> {
     o.get("configId").or_else(|| o.get("id")).and_then(Value::as_str)
 }
 
@@ -1543,6 +1547,7 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                             apply_acp_config(&mut st, &info);
                             info.to_dto()
                         });
+                        feed(ch, vec![session_options::from_config_options(arr)]);
                         if let Some(dto) = dto {
                             feed(ch, vec![ChannelEvent::NativeConfig(dto)]);
                         }
@@ -2391,6 +2396,9 @@ pub(crate) fn set_model(ch: &Channel, model: &str) -> Result<String, String> {
         apply_acp_config(&mut st, &info);
         info.to_dto()
     });
+    if let Some(all) = r.pointer("/result/configOptions").and_then(Value::as_array) {
+        feed(ch, vec![session_options::from_config_options(all)]);
+    }
     if let Some(dto) = dto {
         feed(ch, vec![ChannelEvent::NativeConfig(dto)]);
     }
@@ -2426,6 +2434,9 @@ pub(crate) fn set_effort(ch: &Channel, effort: &str) -> Result<String, String> {
         apply_acp_config(&mut st, &info);
         info.to_dto()
     });
+    if let Some(all) = r.pointer("/result/configOptions").and_then(Value::as_array) {
+        feed(ch, vec![session_options::from_config_options(all)]);
+    }
     if let Some(dto) = dto {
         feed(ch, vec![ChannelEvent::NativeConfig(dto)]);
     }

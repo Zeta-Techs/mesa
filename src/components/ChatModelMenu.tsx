@@ -51,6 +51,7 @@ import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import { relayAgentRows, relayModeRows, type RelayAgentRow } from "../chat-relay";
 import { evaluateRelayPreflight, normalizePermissionTier } from "../aside-fork-relay";
 import ContextRing from "./ContextRing";
+import SessionOptions from "./SessionOptions";
 import type { ContextSnapshot } from "../composer-assist";
 import { effortDepth, effortTone } from "../effort-depth";
 import type { LaunchCombo } from "../launch-combos";
@@ -921,6 +922,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
   }
 
   // ---- 模型名单区 ----
+  const modelNotes = runtime?.channel?.extras?.modelNotes;
   const modelSection = (() => {
     const list = (
       <ul className="space-y-0.5">
@@ -949,9 +951,9 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                       {blocked.split("，")[0]}，不能对话
                     </span>
                   ) : (
-                    (caps.labels[m] || nameOf(m).text !== m) && (
+                    (caps.labels[m] || modelNotes?.[m] || nameOf(m).text !== m) && (
                       <span className="mt-0.5 block truncate text-micro leading-4 text-l4">
-                        {[nameOf(m).text !== m ? m : "", caps.labels[m] ?? ""].filter(Boolean).join(" · ")}
+                        {[nameOf(m).text !== m ? m : "", modelNotes?.[m] ?? "", caps.labels[m] ?? ""].filter(Boolean).join(" · ")}
                       </span>
                     )
                   )}
@@ -1903,6 +1905,7 @@ export default function ChatModelMenu(props: LaunchProps | RuntimeProps) {
                       <p className={note}>{agentLabel} 不回显当前模型，切完以终端里显示的为准。</p>
                     )}
                     {!launch && rt.combo?.mixedModelsNote && <p className={note}>{rt.combo.mixedModelsNote}</p>}
+                    {!launch && !next && <SessionOptions channel={runtime?.channel} />}
                   </div>
                 )}
 

@@ -16,7 +16,7 @@ use super::acp::{
     accept, extract_prompt_images, write_line, writer_of, AcpPrep, PromptImage,
 };
 use super::{
-    ask, extras, feed, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier,
+    ask, extras, feed, session_options, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -224,6 +224,10 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
             Some("control_response" | "system" | "assistant" | "result" | "stream_event")
         ) {
             initialized = true;
+        }
+        // 开头那次握手的回包：可选的输出风格
+        if msg.pointer("/response/request_id").and_then(Value::as_str) == Some(init_rid.as_str()) {
+            feed(&ch, session_options::from_claude_initialize(&msg).into_iter().collect());
         }
         handle(&ch, &msg);
     }

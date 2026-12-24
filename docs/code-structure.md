@@ -1014,6 +1014,7 @@ __conv-harness.tsx         # 本地截图 harness（非产品代码，.gitignore
   chat-channel.ts            # 结构化旁路快照的前端纯逻辑：回合状态 → 注意力、会话跟随（lock / switch / hint）、实时文字、
                              # 审批卡标题 / 预览（命令 / 差异）/ 可回复的按钮、hooks 审批「屏上回到输入框 = 已答」（hooksApprovalAnswered）
                              # （tests/chat-channel.test.ts）；TerminalView 的 applyChannel 消费
+  session-options.ts         # CLI 会话选项 → 界面写法：认识的写中文，不认识的照原文，只有开关两档的画开关
   slash-commands.ts          # 聊天斜杠命令保守常用集（未全量调研的 agent 只给 /help；tests/slash-commands.test.ts）
   ime-guard.ts               # 输入法组词期间 Enter / Esc 守卫与 createImeLock 跨帧锁（WKWebView 确认或取消候选时 isComposing 已假；tests/ime-guard.test.ts）
   notify.ts                  # 长任务 OS 通知：「待确认」跃迁 + 未聚焦 + 30s 去抖；「一轮做完」按 turnDoneNotify（默认不发，2026-12-24），两种各算各的间隔（notifyKind）；
@@ -1257,6 +1258,8 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   components/AutoCompactControl.tsx # 上下文卡底部的「自动压缩阈值」下拉框：写 CLI 配置的家先确认，改完给「现在重开」（tests/context-ring-ui.test.ts）
   components/ContextDetails.tsx # 上下文卡的延迟加载行与逐项明细（一次展开一类）
   components/ChatContextRing.tsx # 聊天输入框里的上下文圆环：把标签状态、旁路快照、还没启动时选的连接拼成 ContextRing 的参数
+  components/SessionOptions.tsx # 模型菜单底部「这段对话的选项」：开关或下拉，改不成说明原因（tests/session-options-ui.test.ts）
+  components/LiveMcpStatus.tsx # 「＋」菜单里这段对话的 MCP 连接状态与重连；打开菜单时问一次，问不到不显示（tests/session-options-ui.test.ts）
   components/ContextRing.tsx # 上下文用量圆环：模型芯片左边（状态栏在时由聊天底栏展示，14px MicroRing；7 家有逐轮用量的 CLI 常显 0% 起，Grok/CodeBuddy/Cursor 不占位；模型窗口未知时以 token 读数触发）与终端底栏右区共用；接入输入框 onMeterPreview 时改为「悬停在输入框上方光学刻度尺实时点亮读数、点击才展开完整详情浮层」（终端底栏等未接输入框处保留悬停直出浮层），全 7 家零等待秒出纯本地估算分类色条、缓存复用/本步新增拆解与压缩次数，Antigravity 同步秒读本地子智能体库，Claude/Qwen 在继续/运行会话空闲后静默校准一次 `/context` 并由 projectCalibratedBreakdown 跨轮实时投射（历史预览不起进程、无手动校准按钮）
   components/ChatQuotaRing.tsx # 聊天底栏「订阅余量 / 网关余额」静默单环（紧挨上下文圆环右侧、模型芯片左侧，不画竖线）：14px MicroRing + 窗口标签（5h / 7d）+ 最紧窗口**剩余**百分比（2026-12-03 起写剩余；2026-12-04 起预付钱包与限额密钥统一走 MicroRing + 余额，比例由 chat-quota.ts walletRingRemainPct 计算）；接入输入框 onMeterPreview 时改为「悬停在输入框上方光学刻度尺实时点亮读数、点击才展开 .ccode-float-surface 详情卡」（顶栏「X 用量」+ 更新时间、右侧套餐档位与刷新；每窗「N 限额 …… 剩余积分」+ 40 格剩余刻度条 QuotaTicks +「剩余 N% …… planResetClock 短重置时刻」）；复用 store.planQuotaRows / walletBalanceRows 与本地快照秒出，并导出 ensurePlanQuotaFresh / ensureWalletBalanceFresh / fetchPlanQuota / fetchWalletBalance / QuotaTicks 供侧栏各家用量条共用
   rail-quota.ts              # 侧栏底部「各家用量圆环」纯逻辑与样式偏好（2026-12-04，2026-12-18 支持全部圆环/极简单环双样式）：buildRailQuotaItems 汇总各家订阅套餐与合并后的钱包网关并遵守用量页隐藏/排序偏好与隐私遮罩，compactWalletCaption 紧凑金额格式，shouldFetchRailQuotas 按本机配置与已装 CLI 按需拉取，railQuotaScrollMask 提供多环溢出渐隐遮罩，pickPrimaryRailQuotaItem / sortRailQuotaItemsForOverview 负责单环选主与总览排序，getRailQuotaStyleSnapshot / setRailQuotaStyle / subscribeRailQuotaStyle / normalizeRailQuotaStyle 持久化 `multi`（全部圆环）与 `single`（极简单环）偏好（tests/rail-quota.test.ts）
@@ -1900,6 +1903,8 @@ src-tauri/src/
   chat_channel/ask.rs        # 弹问与提问（2026-12-24）：各家「请用户选一项 / 填点东西」的请求（Claude elicitation、ACP elicitation/create、Grok 两个扩展方法、Codex MCP 弹问、OpenCode question）→ 同一种提问表单，答案按各家形状回；open / withdraw / cancel_all / try_reply，解析与回包是纯函数（单测样本取自实测）
   chat_channel/dto.rs        # 聊天层快照的全部数据结构（前端 src/chat-channel.ts 同形；2026-12-24 自 chat_channel.rs 拆出）
   chat_channel/extras.rs     # 各家原生通道多给的状态（2026-12-24）：后台任务真实状态与单独停止（命令 chat_channel_stop_task）、过载重试与压缩过程的说法；各家通知 → ExtrasPatch 都是纯函数，Qwen / Codex 不通知的由 poll_tasks 问
+  chat_channel/session_options.rs # CLI 自己给的会话选项（2026-12-24）：ACP configOptions 与 Claude 输出风格 → SessionOptionDto，改动走 session/set_config_option 或 apply_flag_settings；CodeBuddy 模型的积分倍率也在这里取（命令 chat_channel_set_option）
+  chat_channel/mcp_live.rs   # 这段对话里 MCP 的真实连接与重连（2026-12-24）：直接问正在跑的 CLI，五家回包转成 LiveMcpDto；不接对话内开关（命令 chat_channel_mcp_status / chat_channel_mcp_reconnect）
   chat_channel/context_usage.rs # 对话开着时直接向 CLI 要上下文分类（2026-12-24）：Claude 控制请求、Qwen / Grok 的 ACP 扩展方法、CodeBuddy 用量帧，四个解析器都转成 ContextBreakdownDto；Grok 不推用量，回合结束后 poll_total 问一次总量（单测 context_usage/tests.rs，样本取自实测回包）
   chat_channel/codex_ws.rs   # Codex app-server 本机最小 RFC 6455 WebSocket 客户端（握手、客户端掩码编码、分片拼接与 ping/pong，不另引外部依赖；2026-12-08 自 chat_channel.rs 拆出）
   chat_channel/codex_rpc.rs  # Codex app-server 状态结构（CodexState / CodexHeadlessBoot / CodexPendingApproval）、无头建线、权限与协作模式请求及结构化审批决策解析（2026-12-08 自 chat_channel.rs 拆出）

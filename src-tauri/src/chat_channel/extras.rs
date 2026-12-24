@@ -10,7 +10,9 @@
 //!   `thread/backgroundTerminals/list`。
 //! - Kimi、OpenCode、Antigravity、Gemini 没有这类接口，右栏照旧从工具参数和结果里推断。
 
+use super::session_options::SessionOptionDto;
 use super::*;
+use std::collections::BTreeMap;
 
 /// 任务表最多留几条（结束得早的先丢）
 const TASKS_CAP: usize = 60;
@@ -24,6 +26,15 @@ pub struct NativeExtrasDto {
     /// 后台任务（命令 / 子 Agent）的真实状态
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tasks: Vec<BackgroundTaskDto>,
+    /// CLI 自己给的会话选项（session_options.rs）
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<SessionOptionDto>,
+    /// 模型 id → 附注（CodeBuddy 的积分倍率）
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_notes: BTreeMap<String, String>,
+    /// CLI 猜的下一句（Qwen）；新一轮开始就清
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub suggestion: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -78,11 +89,30 @@ pub(crate) enum ExtrasPatch {
     Running(Vec<TaskPatch>),
     /// CLI 给的整张表（含已经结束的）
     Tasks(Vec<TaskPatch>),
+    Options { options: Vec<SessionOptionDto>, model_notes: BTreeMap<String, String> },
+    OptionValue { id: String, value: String },
+    Suggestion(Option<String>),
 }
 
 impl NativeExtrasDto {
+    /// 换了一段会话（如 /clear）：进程没换，选项照旧
+    pub(super) fn new_session(&mut self) {
+        self.tasks.clear();
+        self.suggestion = None;
+    }
+
     pub(super) fn apply(&mut self, patch: ExtrasPatch, now: i64) {
         match patch {
+            ExtrasPatch::Options { options, model_notes } => {
+                self.options = options;
+                self.model_notes = model_notes;
+            }
+            ExtrasPatch::OptionValue { id, value } => {
+                if let Some(o) = self.options.iter_mut().find(|o| o.id == id) {
+                    o.value = value;
+                }
+            }
+            ExtrasPatch::Suggestion(s) => self.suggestion = s,
             ExtrasPatch::Task(p) => self.upsert(p, now),
             ExtrasPatch::Tasks(list) => list.into_iter().for_each(|p| self.upsert(p, now)),
             ExtrasPatch::Running(list) => {
@@ -318,6 +348,7 @@ pub(super) fn acp_notification(method: &str, p: &Value) -> Vec<ChannelEvent> {
                 int(p, "delayMs"),
             ))]
         }
+        "qwen/notify/session/prompt-suggestion" => one(ExtrasPatch::Suggestion(clean_at(p, "suggestion", 400))),
         _ => Vec::new(),
     }
 }
@@ -430,17 +461,17 @@ fn codex_tasks(r: &Value) -> Vec<TaskPatch> {
 // ===== 主动问与停止 =====
 
 /// 这条通道现在接的是哪家（Claude 原生与 Codex 各有自己的状态，其余看 ACP）
-fn agent_of(ch: &Channel) -> String {
+pub(super) fn agent_of(ch: &Channel) -> String {
     ch.tracker.lock().map(|t| t.snap.agent.clone()).unwrap_or_default()
 }
 
-fn acp_session(ch: &Channel) -> Result<String, String> {
+pub(super) fn acp_session(ch: &Channel) -> Result<String, String> {
     ch.acp.lock().map_err(|_| "实时通道已关闭")?.session.clone().ok_or_else(|| "还没开好这段对话".into())
 }
 
 /// 发 ACP 扩展请求，取 result（Grok 的扩展方法外面还包了一层 result）
-fn acp_call(ch: &Channel, method: &str, params: Value) -> Result<Value, String> {
-    let reply = acp::call(ch, method, params, CALL_TIMEOUT)?;
+pub(super) fn acp_call(ch: &Channel, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
+    let reply = acp::call(ch, method, params, timeout)?;
     if let Some(e) = reply.get("error") {
         let why = e.get("message").and_then(Value::as_str).unwrap_or("这家拒绝了这次请求");
         return Err(crate::sessions::redact_sensitive_text(why));
@@ -457,7 +488,7 @@ fn fetch_tasks(ch: &Channel) -> Option<ExtrasPatch> {
     match agent_of(ch).as_str() {
         "qwen" => {
             let sid = acp_session(ch).ok()?;
-            acp_call(ch, "qwen/status/session/tasks", json!({ "sessionId": sid })).ok().map(|r| ExtrasPatch::Tasks(qwen_tasks(&r)))
+            acp_call(ch, "qwen/status/session/tasks", json!({ "sessionId": sid }), CALL_TIMEOUT).ok().map(|r| ExtrasPatch::Tasks(qwen_tasks(&r)))
         }
         "codex" => codex_request(ch, "thread/backgroundTerminals/list", |t| json!({ "threadId": t }))
             .ok()
@@ -508,7 +539,7 @@ fn stop_task(ch: &Arc<Channel>, id: &str) -> Result<(), String> {
         // 状态由随后的通知改
         "claude-code" => claude_native::call_control(ch, json!({ "subtype": "stop_task", "task_id": id })).map(|_| ()),
         "grok" => {
-            let r = acp_call(ch, "_x.ai/task/kill", json!({ "sessionId": acp_session(ch)?, "taskId": id }))?;
+            let r = acp_call(ch, "_x.ai/task/kill", json!({ "sessionId": acp_session(ch)?, "taskId": id }), CALL_TIMEOUT)?;
             match r.get("outcome").and_then(Value::as_str) {
                 Some("not_found") => Err("这个任务已经结束了".into()),
                 _ => Ok(()),
@@ -516,7 +547,7 @@ fn stop_task(ch: &Arc<Channel>, id: &str) -> Result<(), String> {
         }
         "codebuddy" => {
             let params = json!({ "sessionId": acp_session(ch)?, "terminalId": id });
-            let r = acp_call(ch, "_codebuddy.ai/session/cancelBackgroundTask", params)?;
+            let r = acp_call(ch, "_codebuddy.ai/session/cancelBackgroundTask", params, CALL_TIMEOUT)?;
             match r.get("outcome").and_then(Value::as_str) {
                 Some("cancel_failed") => Err("CodeBuddy 没能停下这个任务".into()),
                 Some("not_found" | "already_exited") => {
@@ -528,7 +559,7 @@ fn stop_task(ch: &Arc<Channel>, id: &str) -> Result<(), String> {
         }
         "qwen" => {
             let params = json!({ "sessionId": acp_session(ch)?, "taskId": id, "taskKind": source_kind });
-            acp_call(ch, "qwen/control/session/task/cancel", params)?;
+            acp_call(ch, "qwen/control/session/task/cancel", params, CALL_TIMEOUT)?;
             feed(ch, one(ExtrasPatch::Task(TaskPatch { id: id.into(), status: Some("cancelled"), ..Default::default() })));
             Ok(())
         }
@@ -666,6 +697,18 @@ mod tests {
         assert_eq!(claude_system(&json!({ "subtype": "status", "status": "requesting" })), [ChannelEvent::StatusLine(None)]);
         let done = claude_system(&json!({ "subtype": "compact_boundary", "compact_metadata": { "trigger": "auto", "pre_tokens": 182_000, "post_tokens": 2587 } }));
         assert_eq!(done[1], ChannelEvent::Notice("已自动压缩上下文：18.2 万 → 2587 token".into()));
+    }
+
+    #[test]
+    fn new_session_keeps_options_and_suggestion_replaces() {
+        let mut x = NativeExtrasDto::default();
+        let option = SessionOptionDto { id: "sandbox".into(), value: "false".into(), ..Default::default() };
+        x.apply(ExtrasPatch::Options { options: vec![option], model_notes: BTreeMap::new() }, 1);
+        x.apply(ExtrasPatch::OptionValue { id: "sandbox".into(), value: "true".into() }, 2);
+        apply(acp_notification("qwen/notify/session/prompt-suggestion", &json!({ "suggestion": "跑一下测试" })), &mut x, 3);
+        assert_eq!(x.suggestion.as_deref(), Some("跑一下测试"));
+        x.new_session();
+        assert_eq!((x.suggestion.clone(), x.options[0].value.as_str()), (None, "true"));
     }
 
     #[test]

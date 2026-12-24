@@ -37,6 +37,10 @@ mod codex_ws;
 mod dto;
 /// 原生通道多给的：后台任务、重试、压缩
 pub(crate) mod extras;
+/// 这段对话里 MCP 服务的真实状态与重连
+pub(crate) mod mcp_live;
+/// CLI 自己给的会话选项
+pub(crate) mod session_options;
 pub use dto::*;
 use extras::ExtrasPatch;
 pub(crate) use codex_events::*;
@@ -249,6 +253,7 @@ impl Tracker {
         self.snap.live_text = None;
         self.snap.plan.clear();
         self.snap.live_tools.clear();
+        self.snap.extras.suggestion = None;
         self.snap.approval = None;
         self.approval_call = None;
         self.approval_choices.clear();
@@ -820,7 +825,7 @@ impl Tracker {
                     self.snap.plan.clear();
                     self.snap.live_tools.clear();
                     self.snap.usage = None;
-                    self.snap.extras = Default::default();
+                    self.snap.extras.new_session();
                     self.snap.transcript_path = None;
                     self.snap.session_source = None;
                     self.tools.clear();

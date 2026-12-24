@@ -5796,7 +5796,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                         liveReplyStyled={sessionByTab[t.id]?.liveReplyStyled ?? null}
                         liveTokens={sessionByTab[t.id]?.liveTokens ?? null}
                         liveThinking={sessionByTab[t.id]?.liveThinking ?? null}
-                        promptSuggestion={sessionByTab[t.id]?.promptSuggestion ?? null}
+                        promptSuggestion={sessionByTab[t.id]?.promptSuggestion ?? sessionByTab[t.id]?.channel?.extras?.suggestion ?? null}
                         mesaCommands={mesaCommandsFor(t.id)}
                         externalInsert={chatInsertByTab[t.id] ?? null}
                         onExternalInsertConsumed={() =>

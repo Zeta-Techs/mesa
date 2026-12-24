@@ -667,7 +667,7 @@ export default function ChatComposer({
    *  进程活着但停在提示符时不要传 true——那时要点发送，Esc 会误伤 TUI。
    *  Grok Build 不适用（非 prompt 态 Esc 会退出整进程），调用方按 Agent 过滤。 */
   running?: boolean;
-  toolRuntime?: Pick<InsertMenuLiveContext, "running" | "mcpStartup" | "nativeChannel" | "dynamicCommands">;
+  toolRuntime?: Pick<InsertMenuLiveContext, "tabId" | "running" | "mcpStartup" | "nativeChannel" | "dynamicCommands">;
   /** 聊天空态居中时收窄到约 720px（与问候、起手提示同宽）；开聊后回到正常宽度 */
   narrow?: boolean;
   /** 暂停当前生成（往终端写 Esc——不是退出会话；输入文字后仍可用 Enter 发送） */

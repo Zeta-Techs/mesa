@@ -2520,7 +2520,7 @@ export default function ChatSurface({
         recipientBar={recipient.reviewFollowup.bar ?? recipient.bar}
         recipientLabel={recipient.reviewFollowup.target?.alias ?? recipient.recipientLabel}
         isFirstTurn={shownMessages.length === 0}
-        toolRuntime={{ running, nativeChannel: Boolean(channel?.connection === "connected" && channel.sessionId === sessionId), mcpStartup: channel?.connection === "connected" && channel.sessionId === sessionId ? channel.mcpStartup : undefined, dynamicCommands: channel?.connection === "connected" && channel.sessionId === sessionId ? channel.commands : undefined }}
+        toolRuntime={{ tabId: channel?.tabId, running, nativeChannel: Boolean(channel?.connection === "connected" && channel.sessionId === sessionId), mcpStartup: channel?.connection === "connected" && channel.sessionId === sessionId ? channel.mcpStartup : undefined, dynamicCommands: channel?.connection === "connected" && channel.sessionId === sessionId ? channel.commands : undefined }}
         annotationScope={recipient.reviewFollowup.draftKey ?? tabId} plainTextRecipient={Boolean(recipient.reviewFollowup.target)}
         queueTray={
           acpQueue && acpQueue.items.length > 0 && acpQueueActions ? (

@@ -692,6 +692,16 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 | codex 0.180.0 | 不通知，问 `thread/backgroundTerminals/list {threadId}`，只列在跑的 | `thread/backgroundTerminals/terminate {threadId, processId}` | 压缩是 `contextCompaction` 条目的开始与结束，不带数字 |
 | kimi、opencode、agy、gemini | 没有接口，右栏按工具参数与结果推断 | — | — |
 
+**会话选项、MCP 实况与猜下一句（2026-12-24，本机假网关逐家实测，`chat_channel/session_options.rs`、`mcp_live.rs`）**：
+
+| CLI（实测版本） | 会话选项 | MCP 状态 / 重连 | 猜下一句 |
+|---|---|---|---|
+| claude-code 2.1.357 | `initialize` 回包列出输出风格；`apply_flag_settings` 改，是合并不是替换，下一句生效，不写用户配置（V） | `mcp_status` / `mcp_reconnect`（V） | 终端里读屏 |
+| qwen 0.31.0 | `configOptions` 的 `workflow_mode` | `qwen/status/workspace/mcp` / `qwen/control/workspace/mcp/restart`，重连约 4.5 秒（V） | `qwen/notify/session/prompt-suggestion {suggestion}` |
+| codebuddy 2.191.5 | `configOptions` 的 `sandbox`、`multitask`、`context_window`；布尔项回写必须带 `type: boolean`，不带会被拒（V） | 没有 | 没有 |
+| opencode 1.19.6 | 没有 | `GET /mcp` / `POST /mcp/<名>/connect`（V） | 没有 |
+| grok 1.0.116、codex 0.180.0 | 没有 | `_x.ai/mcp/list`、`mcpServerStatus/list`，只能看（V） | 没有 |
+
 ### 14.1 终端模式与结构化旁路（2026-10-20 起，PTY 共存与兼容回退链）
 
 **目标**：TUI 照常跑在 PTY 里，同时让 CLI 自己把「会话是哪个、这一轮在哪步、在等批准什么、正在写什么」用结构化事件交给 Mesa；

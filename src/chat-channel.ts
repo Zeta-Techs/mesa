@@ -134,6 +134,20 @@ export interface ChannelBackgroundTask {
 /** 各家原生通道多给的东西（后端 chat_channel/extras.rs），没有的字段不带 */
 export interface ChannelExtras {
   tasks?: ChannelBackgroundTask[];
+  /** CLI 自己给的会话选项（模型、思考档、权限档之外的），怎么写见 session-options.ts */
+  options?: ChannelSessionOption[];
+  /** 模型 id → 附注（CodeBuddy 的积分倍率） */
+  modelNotes?: Readonly<Record<string, string>>;
+  /** CLI 猜的下一句（Qwen Code） */
+  suggestion?: string;
+}
+
+export interface ChannelSessionOption {
+  id: string;
+  name: string;
+  description?: string;
+  value: string;
+  choices: { value: string; name: string; description?: string }[];
 }
 
 export type McpStartupStatus = "starting" | "ready" | "failed" | "cancelled";

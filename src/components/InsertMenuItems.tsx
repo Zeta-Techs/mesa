@@ -15,9 +15,12 @@ import {
   type BuiltinToolMenuDisplayState,
 } from "../session-builtin-tools";
 import { triggerMainChatActionCardsRefresh } from "../main-chat-actions";
+import LiveMcpStatus from "./LiveMcpStatus";
 
 export interface InsertMenuLiveContext {
   agentId?: string | null;
+  /** 运行页标签：问正在跑的 CLI 各个 MCP 连没连上 */
+  tabId?: string | null;
   cwd?: string | null;
   running?: boolean;
   isReadOnly?: boolean;
@@ -260,6 +263,8 @@ export default function InsertMenuItems({
           </button>
         </li>
       ))}
+
+      {liveContext?.running && liveContext.nativeChannel && liveContext.tabId && <LiveMcpStatus tabId={liveContext.tabId} />}
 
       {pendingReload.length > 0 && (
         <li
