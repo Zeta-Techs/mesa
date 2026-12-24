@@ -18,6 +18,7 @@ components/SettingsPrimitives.tsx # 设置页通用排版积木与独立外观�
 components/SettingsHotkeysAndRuntime.tsx # 设置页快捷键与运行时管理子块（2026-12-08 自 SettingsPage.tsx 拆出）：HotkeyCapture / HotkeysSection 窗口级互斥快捷键录制与冲突校验、TerminalShellRow 本机可用 Shell 选择、UninstallRow 二次输原名确认卸载、CustomRuntimeBlock 自定义 Runtime 增删改表单
 components/SettingsStatsBudgetSection.tsx # 设置页「用量与预算」分区与持久编辑状态控制器（useSettingsStatsBudget / SettingsStatsBudgetSection，自 SettingsPage.tsx 拆出）：汇率、每日花费安全上限启用开关与金额分离校验（防非法/空值误解除上限、回车失焦合并单次保存）以及自定义定价表格按请求代次与编辑版本锁防异步覆盖
 components/SettingsInputRows.tsx # 设置里的输入行（2026-12-24）：发送键（SendKeyRow，聊天分区）、听写词典（DictationTermsRow，通用分区，失焦保存）
+components/SettingsLocalPrefRows.tsx # 设置里与菜单同步的本机偏好（2026-12-24）：自动收尾旧对话（同侧栏 ⋯ 菜单）、提交信息风格（同状态栏提交菜单），都经 local-pref.ts
 components/SettingsReadingRows.tsx # 设置 → 聊天里的阅读行（2026-12-24）：正文宽度、代码字体与字号（ReadingLayoutRows）、默认显示的过程（ChatProcessRow）
 components/SettingsSystemRows.tsx # 设置 → 通用里的系统类行（2026-12-24）：登录时启动（状态从系统现查，不存 Mesa 设置）、一轮做完时提醒、运行时保持唤醒与用电池时也保持
 components/SettingsThemeSection.tsx # 设置 → 外观「主题与配色」（2026-12-24 自 SettingsPage.tsx 拆出）：内置十四套深浅两排、跟随开关、「我的配色」色卡增删改名、调色条、复制 / 导入配色
@@ -215,6 +216,7 @@ research-acceptance.ts     # 上游科研验收提醒的一行（KickoffConfirmD
   components/ExternalEditorIcon.tsx # 工作概览外部编辑器与系统文件管理器图标（2026-12-07）：Antigravity / Cursor 复用 AgentIcon，VS Code / 访达 / Zed / Windsurf / Trae / Sublime Text / Xcode 使用自绘极简矢量标，不新增第三方资产依赖
   components/UsageFilterBar.tsx # 用量页 Agent 与项目自绘浮层筛选栏（2026-12-07）：替代系统原生 <select>，Agent 行带官方图标与会话数，项目浮层支持搜索并按「我的项目 / 随手聊（合并全部 scratch*）/ 其他目录（默认折叠）」分组
 session-mention.ts           # 输入框 @引用旧对话纯逻辑（2026-12-07，tests/session-mention.test.ts）：同项目优先检索历史对话、剥离 @查询、从已脱敏分页消息抽末尾核心问答并格式化跨会话上下文块
+local-pref.ts                # 本机偏好的读写与同步（useLocalPref，2026-12-24）：同一项在两处能改时用，一处改了另一处当场跟着变
 dictation-dictionary.ts      # 听写词典（2026-12-24）：离线模型与系统听写都不收热词，识别出文字后按词典改写，useVoiceDictation 两条路径共用；
                              #   长度上限与 settings.rs 同值（tests/dictation-dictionary.test.ts）
 send-key.ts                  # 聊天输入框的发送键（2026-12-24）：composerEnterAction 判一次回车是发送 / 立即发送 / 换行，按钮与排队说明的键名也由这里给；

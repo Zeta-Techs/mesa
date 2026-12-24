@@ -82,6 +82,7 @@ import RenameProjectModal from "./RenameProjectModal";
 import RailTitle from "./RailTitle";
 import CoachTip, { showFloatingCoach } from "./CoachTip";
 import { noteMouseCloseChat } from "./shortcut-nudges";
+import { useLocalPref } from "../local-pref";
 import { toast } from "../toast";
 import { AGENTS, type ProjectDto, type SessionMetaDto, type TaskDto, type WorkspaceDto } from "../types";
 import {
@@ -108,7 +109,6 @@ import {
   scratchDot,
   staleAutoSettleChats,
   staleScratchChats,
-  type AutoSettleDays,
   SIDEBAR_CHAT_LIMIT,
   SIDEBAR_CHAT_STEP,
   sidebarChatTitle,
@@ -2436,13 +2436,8 @@ function ProjectTreeBody({
   }, [terminalRunInputs, unreadSet]);
 
   /** 自动收尾旧对话天数偏好（默认 0 关闭；开启后仅静默归档久未活跃且未受保护的对话） */
-  const [autoSettleDays, setAutoSettleDays] = useState<AutoSettleDays>(() => {
-    try {
-      return parseAutoSettleDays(localStorage.getItem(AUTO_SETTLE_DAYS_KEY));
-    } catch {
-      return 0;
-    }
-  });
+  const [autoSettleRaw, setAutoSettleRaw] = useLocalPref(AUTO_SETTLE_DAYS_KEY);
+  const autoSettleDays = parseAutoSettleDays(autoSettleRaw);
   const autoSettleRunningRef = useRef(false);
   const autoSettleLastSigRef = useRef("");
   useEffect(() => {
@@ -2461,13 +2456,8 @@ function ProjectTreeBody({
 
   function cycleAutoSettleDays() {
     const next = nextAutoSettleDays(autoSettleDays);
-    setAutoSettleDays(next);
     autoSettleLastSigRef.current = "";
-    try {
-      localStorage.setItem(AUTO_SETTLE_DAYS_KEY, String(next));
-    } catch {
-      /* 忽略存储失败 */
-    }
+    setAutoSettleRaw(String(next));
     toast(
       next === 0
         ? "已关闭自动收尾旧对话"

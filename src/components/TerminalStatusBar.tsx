@@ -7,6 +7,7 @@ import { isTerminalIdle } from "../terminal-welcome";
 import { useRuntimeModelEffort } from "../runtime-model-effort";
 import ContextRing from "./ContextRing";
 import { contextTarget } from "../auto-compact";
+import { COMMIT_STYLE_KEY, useLocalPref } from "../local-pref";
 import type { ChatChannelSnapshot } from "../chat-channel";
 import type { ContextSnapshot } from "../composer-assist";
 import {
@@ -228,11 +229,7 @@ export default function TerminalStatusBar({
       ? "dry"
       : "auto",
   );
-  const [stylePref, setStylePref] = useState(() =>
-    typeof localStorage !== "undefined"
-      ? (localStorage.getItem("ccode.commitStyle") ?? "")
-      : "",
-  );
+  const [stylePref, saveStyle] = useLocalPref(COMMIT_STYLE_KEY);
   const [splitOpen, setSplitOpen] = useState(false);
   const [successHash, setSuccessHash] = useState<string | null>(null);
   const [errToast, setErrToast] = useState<string | null>(null);
@@ -242,12 +239,6 @@ export default function TerminalStatusBar({
     setMode(m);
     try {
       localStorage.setItem("ccode.commitPushMode", m);
-    } catch {}
-  }
-  function saveStyle(s: string) {
-    setStylePref(s);
-    try {
-      localStorage.setItem("ccode.commitStyle", s);
     } catch {}
   }
 

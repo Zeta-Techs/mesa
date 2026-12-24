@@ -92,6 +92,7 @@ async function renderSettings(
   const patches: Record<string, unknown>[] = [];
   const data = {
     storageError: options.storageError ?? false, saveError: false, settingsLoads: 0, profilesLoads: 0,
+    loginStart: { enabled: false, unavailable: null as string | null },
     themes: [] as unknown[], themeChanges: [] as unknown[], toasts: [] as unknown[],
     store: {
       settings: {
@@ -127,6 +128,11 @@ async function renderSettings(
       invoke: async (command: string, args: unknown) => {
         calls.push({ command, args });
         if (command === "font_status") return [];
+        if (command === "login_start_status") return data.loginStart;
+        if (command === "login_start_set") {
+          if (data.saveError) throw new Error("系统没有保存这项设置");
+          return (data.loginStart = { enabled: (args as { enabled: boolean }).enabled, unavailable: null });
+        }
         if (command === "read_pricing_file") {
           return options.readPricingImpl ? await options.readPricingImpl() : "";
         }
@@ -423,6 +429,77 @@ test("会话自动命名开关在 AI 与 Agent 分区：默认开，点一下 pa
     assert.equal(toggle.getAttribute("aria-checked"), "true");
     await view.act(async () => toggle.click());
     assert.deepEqual(view.patches, [{ autoTitleSessions: false }]);
+  } finally { await view.close(); }
+});
+
+const switchOf = (view: { content: () => HTMLElement }, label: string) =>
+  view.content().querySelector<HTMLButtonElement>(`button[role="switch"][aria-label="${label}"]`)!;
+
+test("登录时启动：状态从系统现查，拨动写回系统而不是 Mesa 设置；写失败时开关不动，开发版不能拨", async () => {
+  const view = await renderSettings();
+  try {
+    await view.select("通用");
+    assert.equal(switchOf(view, "登录时启动").getAttribute("aria-checked"), "false");
+    view.data.saveError = true;
+    await view.click("登录时启动");
+    assert.equal(switchOf(view, "登录时启动").getAttribute("aria-checked"), "false", "没写成就不显示为开");
+    view.data.saveError = false;
+    await view.click("登录时启动");
+    assert.equal(switchOf(view, "登录时启动").getAttribute("aria-checked"), "true");
+    assert.deepEqual(view.patches, []);
+
+    view.data.loginStart = { enabled: false, unavailable: "开发版不登记登录启动，请在正式版里开" };
+    await view.select("聊天");
+    await view.select("通用");
+    assert.equal(switchOf(view, "登录时启动").disabled, true);
+    assert.match(view.content().textContent ?? "", /开发版不登记登录启动/);
+  } finally { await view.close(); }
+});
+
+test("一轮做完时提醒、保持唤醒：缺省不提醒、保持；关掉总开关后不再列出电池那一项", async () => {
+  const view = await renderSettings();
+  try {
+    await view.select("通用");
+    await view.click("离开窗口时");
+    assert.equal(switchOf(view, "运行时保持唤醒").getAttribute("aria-checked"), "true");
+    await view.click("用电池时也保持唤醒");
+    await view.click("运行时保持唤醒");
+    assert.deepEqual(view.patches, [
+      { turnDoneNotify: "unfocused" },
+      { keepAwakeOnBattery: false },
+      { keepAwake: false },
+    ]);
+    await view.render();
+    assert.equal(switchOf(view, "用电池时也保持唤醒"), null);
+  } finally { await view.close(); }
+});
+
+test("听写词典失焦才保存；自动收尾与提交信息风格写进本机那一份，和菜单里是同一项", async () => {
+  const view = await renderSettings();
+  try {
+    const type = (el: HTMLInputElement | HTMLTextAreaElement, text: string) =>
+      view.act(async () => {
+        const proto = el.tagName === "INPUT" ? view.dom.window.HTMLInputElement : view.dom.window.HTMLTextAreaElement;
+        Object.getOwnPropertyDescriptor(proto.prototype, "value")!.set!.call(el, text);
+        el.dispatchEvent(new view.dom.window.Event("input", { bubbles: true }));
+      });
+    await view.select("通用");
+    const dict = view.content().querySelector<HTMLTextAreaElement>('textarea[aria-label="听写词典"]')!;
+    await view.act(async () => dict.focus());
+    await type(dict, "PyTorch\n类器官 = 类七关");
+    assert.match(view.content().textContent ?? "", /共 2 个词/);
+    assert.deepEqual(view.patches, [], "输入途中不保存");
+    await view.act(async () => dict.blur());
+    assert.deepEqual(view.patches, [{ dictationTerms: "PyTorch\n类器官 = 类七关" }]);
+
+    await view.click("14 天");
+    assert.equal(view.dom.window.localStorage.getItem("ccode.sidebar.autoSettleDays"), "14");
+    await view.select("AI 与 Agent");
+    const style = view.content().querySelector<HTMLInputElement>('input[aria-label="提交信息风格"]')!;
+    await type(style, "全英文");
+    assert.equal(view.dom.window.localStorage.getItem("ccode.commitStyle"), "全英文");
+    assert.equal(style.value, "全英文");
+    assert.equal(view.patches.length, 1, "本机偏好不写进设置文件");
   } finally { await view.close(); }
 });
 

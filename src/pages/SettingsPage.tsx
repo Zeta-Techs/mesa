@@ -149,6 +149,7 @@ import { toast } from "../toast";
 import InternalSessionsCard from "../components/InternalSessionsCard";
 import SettingsThemeSection from "../components/SettingsThemeSection";
 import { DictationTermsRow, SendKeyRow } from "../components/SettingsInputRows";
+import { AutoSettleRow, CommitStyleRow } from "../components/SettingsLocalPrefRows";
 import { ChatProcessRow, ReadingLayoutRows } from "../components/SettingsReadingRows";
 import { KeepAwakeRows, LoginStartRow, TurnDoneNotifyRow } from "../components/SettingsSystemRows";
 import SettingsStorageSection, {
@@ -1861,6 +1862,8 @@ export default function SettingsPage({
           />
         </Row>
 
+        <AutoSettleRow />
+
         <SubHeading title="系统权限" />
         <SystemPermissionsPanel />
         <SubHeading title="本地语音识别" />
@@ -1969,6 +1972,8 @@ export default function SettingsPage({
             onChange={(v) => patch({ autoTitleSessions: v })}
           />
         </Row>
+
+        <CommitStyleRow />
 
         {IS_WINDOWS && (
           <Row
