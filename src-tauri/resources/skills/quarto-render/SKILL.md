@@ -34,7 +34,7 @@ quarto render manuscript/<稿件>.md --to docx --output-dir ../output
 quarto render manuscript/<稿件>.md --to pdf --output-dir ../output
 ```
 
-- 目录写 **`../output`**：它相对稿件所在目录解析，少了 `../` 会落进 `manuscript/output/`，还会把上一份清掉。
+- 目录写 **`../output`**：它相对稿件所在目录解析，少了 `../` 会落进 `manuscript/output/`，还会把上一份清掉。稿件就在项目根时照步骤里给的脚本写 `output`，并且**必须带 `--no-clean`**，否则 Quarto 会先清空整个 `output/`，前面步骤的成品一起没。
 - 不加 `--output <文件名>`；项目根不放 `_quarto.yml`（需要配置就放 `manuscript/_quarto.yml`）。两种都会把成品写到别处。`output/` 要在 `.gitignore` 里，没有就补上。
 - **先 Word 后 PDF**，Word 不走 LaTeX，能先交出可审的稿。
 - 首次渲 PDF 会现装宏包，看到 `installing …` 就等它装完。

@@ -1142,23 +1142,24 @@ const DATA_PROCESSING_STEPS: ProjectStepDto[] = [
     workspaceName: "data-report",
     brief:
       "把发现写成给人看的报告 analysis-report.md：背景与数据口径 → 主要发现 → 结论 → 建议 → 局限。课题主题没填时只写描述性摘要，不从结果倒推当初要研究什么。\n" +
-      "1. 数字都取自 eda-report.md，引用「## 结论条目」的编号；不重新计算，不引入新数据。状态不是已认可的不写成确证，证据不足的标 [待验证]。\n" +
+      "1. 报告是给不看 Markdown 的人的成品：数字都取自 eda-report.md，不重新计算、不引入新数据；对应的结论编号写成注释 `<!-- C001 -->` 跟在句后，渲出来看不见。状态不是已认可的不写成确证，证据不足的标 [待验证]，这个标记照常渲出来。\n" +
       "2. 主要发现分「探索发现」和「确证结论」两小节：只有事先标了「待确证」、又在留出或新的数据上按写好的计划检验过的，才进确证结论。\n" +
       "3. 每条建议对应一条发现，有直接数据支撑的排前，间接推断的排后并注明。「## 局限」写数据质量、样本偏差和方法局限；[待验证] 不因列入局限就升级为结论。\n" +
       "4. 核对：来自 analysis/summary-stats.json 的数字按 {skill:research-writing}「数字追溯」登记进 analysis/numbers.json（location 指 analysis-report.md:行），跑 num_check --numbers analysis/numbers.json --coverage --files analysis-report.md；按 {skill:stats-check} 跑 stat_check --files analysis-report.md，问题写进 analysis/stats-check-report.md。\n" +
       "5. " + verificationListClause("analysis-report.md", { marker: "[待验证]", checkFile: "analysis/stats-check-report.md", list: "analysis/verification-decisions.md", checkItems: "未解决的统计问题", source: "结论条目编号或图表" }) + "\n" +
       "6. 按 {skill:quarto-render} 把报告渲成 Word 和 PDF 放 output/，给不看 Markdown 的人。\n" +
       "完成标准：每条建议都有对应的发现；数字核对通过；Word 和 PDF 能打开；清洗步留下的 [待确认] 不在这一步清掉。\n" +
-      QUALITY_STATUS,
+      QUALITY_STATUS.replace("报告开头写", "成品里不放验收摘要，在 analysis/stats-check-report.md 这份报告开头写"),
     expectedArtifacts: ["analysis-report.md", "analysis/numbers.json", "analysis/stats-check-report.md", "analysis/verification-decisions.md", "output/analysis-report.docx", "output/analysis-report.pdf"],
     acceptanceCriteria: ["machine:contains:analysis-report.md::局限"],
     inputs: ["eda-report.md", "figures/*", "data-dictionary.md", "cleaning/cleaned-data-manifest.md", "cleaning/rules.md", "analysis/stats-check-eda.md", "analysis/reproduce.py"],
     optionalInputs: ["analysis/summary-stats.json"],
     skills: ["research-writing", "stats-check", "quarto-render"],
-    // 报告在项目根：--output-dir 相对稿件所在目录解析，根目录稿件写 output（一级目录稿件才是 ../output），成品都落项目根 output/
+    // 报告在项目根：--output-dir 相对稿件所在目录解析，根目录稿件写 output（一级目录稿件才是 ../output），成品都落项目根 output/。
+    // --no-clean 不能少：输出目录在稿件目录之内时 Quarto 会先把它清空，前面步骤放在 output/ 的成品、先渲的 Word 都会没
     run: [
-      { name: "export-docx", command: "quarto render analysis-report.md --to docx --output-dir output", default: true },
-      { name: "render-report", command: "quarto render analysis-report.md --to pdf --output-dir output", default: true },
+      { name: "export-docx", command: "quarto render analysis-report.md --to docx --output-dir output --no-clean", default: true },
+      { name: "render-report", command: "quarto render analysis-report.md --to pdf --output-dir output --no-clean", default: true },
     ],
     decisions: [],
     humanTasks: [

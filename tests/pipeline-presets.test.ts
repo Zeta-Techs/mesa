@@ -319,6 +319,8 @@ test("quarto render 的产物落点：--output-dir 按稿件深度指回项目�
         const expected = depth === 1 ? "output" : "../output";
         assert.match(run.command, new RegExp(`--output-dir ${expected.replace(/\./g, "\\.")}(\\s|$)`), `${step.name}/${run.name} --output-dir 应为 ${expected}`);
         assert.doesNotMatch(run.command, /\s--output\s/, `${step.name}/${run.name} 不能带 --output`);
+        // 输出目录在稿件目录之内时 Quarto 先清空它（2026-12-25 实测：根目录报告把 output/ 里前几步的成品删光）
+        if (depth === 1) assert.match(run.command, /\s--no-clean(\s|$)/, `${step.name}/${run.name} 根目录稿件要带 --no-clean`);
       }
     }
   }
