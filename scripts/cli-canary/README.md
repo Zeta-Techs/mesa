@@ -60,13 +60,13 @@
 | 旁路 | Mesa `chat_channel` 端到端：认出会话、回合状态序列（比较时不看一闪而过的 `running`）、审批形态 | `e2e_channel`（`E2E_CLEAN_HOME` + `E2E_KEEP`） |
 | 会话 | 会话文件的记录类型与字段；Mesa 解析器读出用户这句、工具调用 / 结果、回复 | 同上留下的 `transcript.jsonl` / `parsed.json` |
 | 画面 | 审批菜单认不认得出、实时预览读不读得到 | `chat-capture.py`（`CLEAN_HOME`）+ `capture-check.ts` |
-| 原生模式 | 聊天层经通道发起这一轮、在聊天里答审批、经通道停下，一个键都不往终端里敲：Codex（`turn/start` / `turn/interrupt`）、Qwen（Dual Output `submit`，没有停止）、OpenCode 1.x（`prompt_async`，发出那趟用 `E2E_RESUME` 在接回的那段里发）终端照样画出；Kimi（ACP）、Claude Code（`claude -p` 双向 stream-json）经 stdio 桥、没有终端界面，先 `cargo build --bin mesa_helper`。只进检查、不进指纹（2026-11-26，两个平台都跑，`docs/design-chat-native-mode.md`） | `e2e_channel` 加 `E2E_NATIVE`（`native_phase`） |
+| 原生模式 | 聊天层经通道发起这一轮、在聊天里答审批、经通道停下，一个键都不往终端里敲；2026-12-24 起另查：「请求批准」档必须弹审批、「完全访问」档不再问，启动时选的思考档随请求带出，回合中能插话（后两项只查本机实测过的家，见 `NATIVE_EFFORT` / `NATIVE_STEER`）。Codex（`turn/start` / `turn/interrupt`）、OpenCode 1.x（`prompt_async`，发出那趟用 `E2E_RESUME` 在接回的那段里发）终端照样画出；Kimi、Qwen、Gemini、CodeBuddy、Grok（ACP）与 Claude Code（`claude -p` 双向 stream-json）经 stdio 桥、没有终端界面，先 `cargo build --bin mesa_helper`。只进检查、不进指纹（2026-11-26，两个平台都跑，`docs/design-chat-native-mode.md`） | `e2e_channel` 加 `E2E_NATIVE`（`native_phase`） |
 | Cursor | 只走自家云端、没登录发不出对话，请求与画面不比；核对 `--help` 里 Mesa 用的参数还在、`cursor-agent acp` 答得上握手且仍收 `cursor_login`（2026-12-24 起；此前一项检查都没有，核对版本却自动前移） | `cursor_phase` |
 | Codex 提示词 | 本机 Codex 的默认提示词还取得到（Mesa 给 Codex 的 `base_instructions` 来源） | `codex_instructions_extract_real` |
 | Claude 模型别名 | `claude --help` 举的别名 Mesa 都收了（名单 `tests/fixtures/claude-model-aliases.json`）；每个别名都换得出型号 | `model_aliases_probe_real` |
 | Gemini 模型别名 | `tests/fixtures/gemini-model-aliases.json` 里每个别名都换得出型号（Gemini 帮助不列别名，新增别名靠更新日志） | `model_aliases_probe_real_gemini` |
 | Antigravity 模型入口 | `agy --help` 仍保留 `models` 子命令（官方切全局与模型列表依赖它） | `agy_models_phase` |
-| 全局配置 | 「设为全局」写进去的配置，外部直接用 CLI 时还认不认：模型是 `e2e-global`、密钥是 `sk-e2e-global`（假网关只记密钥末 8 位），并按各家实证支持核对已落盘的采样参数 / 输出上限 / 思考档 / 自定义请求头引用。Cursor 不支持设为全局，不跑。临时 HOME 靠 `HOME` / `USERPROFILE`，Codex 另设 `CODEX_HOME`（Windows 上它不认这两个，会读本机 `~/.codex`）；写计划那一步去掉本机的搬迁变量，免得写进真实配置目录 | `e2e_write_global_config`（Mesa 真写计划写进临时 HOME）+ 各家无头命令（`global_phase`） |
+| 全局配置 | 「设为全局」写进去的配置，外部直接用 CLI 时还认不认：模型是 `e2e-global`、密钥是 `sk-e2e-global`（假网关只记密钥末 8 位），并按各家实证支持核对已落盘的采样参数 / 输出上限 / 思考档 / 自定义请求头引用；Claude 另核对它自己报的上下文窗口等于 Mesa 写的。Cursor 不支持设为全局，不跑。临时 HOME 靠 `HOME` / `USERPROFILE`，Codex 另设 `CODEX_HOME`（Windows 上它不认这两个，会读本机 `~/.codex`）；写计划那一步去掉本机的搬迁变量，免得写进真实配置目录 | `e2e_write_global_config`（Mesa 真写计划写进临时 HOME）+ 各家无头命令（`global_phase`） |
 
 跑法（仓库根目录，三平台同一个写法；`run.mjs` 会自己找能跑的 Python 3）：
 

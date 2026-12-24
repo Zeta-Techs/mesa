@@ -299,10 +299,10 @@ class Gateway:
         self.proc.terminate()
 
 
-def make_plans(gw, out):
+def make_plans(gw, out, **extra):
     """Mesa 的真实启动计划（Claude 的 --settings 文件 60 秒后会被 Mesa 清理，每个阶段前重新生成）"""
     plans = os.path.join(out, "plans.json")
-    env = dict(os.environ, E2E_BASE=gw.base, E2E_OUT=plans)
+    env = dict(os.environ, E2E_BASE=gw.base, E2E_OUT=plans, **extra)
     code, text = run([cargo(), "test", "--lib", "e2e_dump_launch_plans", "--", "--ignored"],
                      cwd=os.path.join(ROOT, "src-tauri"), env=env, timeout=1800)
     if code != 0 or not os.path.exists(plans):
@@ -366,7 +366,7 @@ def screen_phase(agent, gw, out, adir, deps, keep_home=None):
 # 「全局配置」层（2026-10-30）：外部终端里直接用 CLI 的无头命令。Cursor 不支持设为全局；
 # agy 只支持官方 Google 账号设为全局（API 密钥 / 中转只从环境变量读，Mesa 不改用户 shell 配置），均不跑
 GLOBAL_PROMPT = "say ok"
-GLOBAL_CMD = {"claude-code": ["-p"], "codex": ["exec", "--skip-git-repo-check"], "gemini": ["-p"], "qwen": ["-p"],
+GLOBAL_CMD = {"claude-code": ["--output-format", "json", "-p"], "codex": ["exec", "--skip-git-repo-check"], "gemini": ["-p"], "qwen": ["-p"],
               "opencode": ["run"], "kimi": ["-p"], "codebuddy": ["-p"], "grok": ["-p"],
               # 2.x 不带 --standalone 会拉起常驻的共享后台服务、跑完不退（临时 HOME 里留一个进程）；读全局配置两者一样
               "opencode2": ["run", "--standalone"]}
@@ -487,6 +487,8 @@ def global_phase(agent, gw, adir):
     if agent in OFFLINE:
         cenv.update(OFFLINE_ENV)
     mark = gw.mark()
+    settings = os.path.join(home, ".claude", "settings.json")
+    window = json.load(open(settings, encoding="utf-8")).get("env", {}).get("CLAUDE_CODE_MAX_CONTEXT_TOKENS") if agent == "claude-code" else None
     code, text = run([bin_path(agent), *GLOBAL_CMD[agent], GLOBAL_PROMPT], cwd=work, env=cenv, timeout=180)
     open(os.path.join(adir, "global-run.log"), "w", encoding="utf-8").write(f"exit {code}\n{text}")
     time.sleep(0.5)
@@ -502,6 +504,10 @@ def global_phase(agent, gw, adir):
         "全局配置：外部 CLI 用的是 Mesa 写的模型": bool(model_hit),
         "全局配置：外部 CLI 带的是 Mesa 写的密钥": any(r.get("authTail") == "sk-e2e-global"[-8:] for r in model_hit),
     }
+    if agent == "claude-code":
+        # Claude 自己报的窗口要等于 Mesa 写的：2.1.323 起不认识的模型被当成 100 万，对话到真实上限才报「上下文超长」
+        got = re.findall(r'"contextWindow":\s*(\d+)', text)
+        out["全局配置：Claude 认的上下文窗口是 Mesa 写的"] = bool(window) and set(got) == {str(window)}
     expect = GLOBAL_POLICY_EXPECT.get(agent, ())
     if "temp" in expect:
         out["全局配置：外部 CLI 带的是 Mesa 写的温度"] = any(
@@ -525,11 +531,14 @@ NATIVE_DUAL = {"codex", "opencode", "opencode2"}
 NATIVE_RUNTIME = {"kimi", "claude-code", "gemini", "codebuddy", "grok", "qwen"}
 # 停止也经通道的家
 NATIVE_STOP = {"codex", "opencode", "opencode2", "kimi", "claude-code", "gemini", "codebuddy", "grok", "qwen"}
+# 以下两组只列本机逐家实测过的（2026-12-24）：回合中能插话的；启动时选的思考档会随请求带出的
+NATIVE_STEER = {"claude-code", "codex", "qwen", "codebuddy", "grok", "opencode"}
+NATIVE_EFFORT = {"claude-code", "codex", "qwen", "codebuddy", "opencode"}
 
 
 def native_phase(agent, gw, out, adir):
     """原生模式：聊天层经通道发起这一轮、在聊天里答审批、经通道停下，一个键都不往终端里敲（macOS / Windows 双平台）。
-    e2e_channel 的 E2E_NATIVE 跑两趟（发出 + 审批、发出 + 停止）。双客户端的家另核对终端里的 TUI
+    e2e_channel 的 E2E_NATIVE 跑三趟（「请求批准」档发出 + 审批、发出 + 插话 + 停止、「完全访问」档不再问）。双客户端的家另核对终端里的 TUI
     画出了这一轮；纯协议运行时的家要随包的 mesa_helper（stdio 桥），先 cargo build --bin mesa_helper。
     OpenCode 1.x / 2.x 认出对话要等第一句建会话：发出那趟用 E2E_RESUME 在接回的那段里经通道发。只进检查、不进指纹"""
     checks = {}
@@ -540,9 +549,15 @@ def native_phase(agent, gw, out, adir):
             return {"原生：建得出 stdio 桥（mesa_helper）": False}
     runs = [("native", {"E2E_RESUME": "1"} if agent in ("opencode", "opencode2") else {})]
     if agent in NATIVE_STOP:
-        runs.append(("native-stop", {"E2E_INTERRUPT_MS": "2500", "E2E_PROMPT": "TRIGGER_LONG 讲长一点"}))
+        steer = {"E2E_STEER_MS": "1000", "E2E_INTERRUPT_MS": "3500"} if agent in NATIVE_STEER else {"E2E_INTERRUPT_MS": "2500"}
+        runs.append(("native-stop", {"E2E_PROMPT": "TRIGGER_LONG 讲长一点", **steer}))
+    # 没有「请求批准」档的家（OpenCode）两档分不出来，不跑
+    if "ask" in (json.load(open(make_plans(gw, out), encoding="utf-8")).get(mesa(agent), {}).get("permission") or {}):
+        runs.append(("native-full", {"E2E_TIER": "full", "E2E_PROMPT": DEFAULT_TOOL_PROMPT}))
     for name, extra in runs:
-        plans = make_plans(gw, out)
+        plans = make_plans(gw, out, **({"E2E_EFFORT": "low"} if name == "native" and agent in NATIVE_EFFORT else {}))
+        has_ask = any(n == "native-full" for n, _ in runs)
+        mark = gw.mark()
         keep = os.path.join(adir, name)
         env = dict(os.environ, MESA_E2E_REAL_CLI="1", E2E_PLANS=plans, E2E_AGENT=mesa(agent), E2E_CLEAN_HOME="1",
                    E2E_KEEP=keep, E2E_NATIVE="1", **extra)
@@ -557,9 +572,16 @@ def native_phase(agent, gw, out, adir):
             checks["原生：经通道发出"] = code == 0 and "经通道发出" in text
             if agent in NATIVE_DUAL:
                 checks["原生：终端画出这一轮"] = "终端画出了通道发的这一轮：true" in text
-            # 这一档弹了审批就必须能在聊天里答（OpenCode 默认档这一句不问）
-            checks["原生：审批在聊天里答、这一轮走完"] = bool(ch.get("done")) and (not ch.get("approvalKind") or bool(ch.get("approvalReplyable")))
+            # 「请求批准」档必须弹审批、且能在聊天里答（OpenCode 没有这一档，默认不问）
+            checks["原生：审批在聊天里答、这一轮走完"] = bool(ch.get("done")) and bool(ch.get("approvalReplyable") if has_ask else not ch.get("approvalKind"))
+            if agent in NATIVE_EFFORT:
+                checks["原生：启动时选的思考档随请求带出"] = any(_req_effort(r) == "low" for r in gw.since(mark))
+        elif name == "native-full":
+            # 权限放宽 / 收紧都要是真的（2026-12：Kimi 新版两档含义对调，选「帮我批准」实际什么都不问）
+            checks["原生：「完全访问」档不再问、命令真跑了"] = code == 0 and bool(ch.get("done")) and not ch.get("approvalKind")
         else:
+            if agent in NATIVE_STEER:
+                checks["原生：回合中能插话"] = "回合中经通道插话 → Ok" in text
             checks["原生：经通道停下这一轮"] = (code == 0 and "官方接口已确认停止" in text
                                               and (ch.get("statuses") or [])[-1:] == ["cancelled"])
     return checks

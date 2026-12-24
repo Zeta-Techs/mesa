@@ -329,7 +329,8 @@ fn run_once(
     let mut steered = false;
     while started.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(300));
-        if let (Some(ms), None) = (interrupt_ms, esc_at) {
+        // 又插话又停止：先插话再停（慢机器上两个时限可能同时到点）
+        if let (Some(ms), None, true) = (interrupt_ms, esc_at, steer_ms.is_none() || steered) {
             if started.elapsed() >= Duration::from_millis(ms) {
                 if agent == "opencode" || native {
                     let snap = chat_channel_snapshot("e2e-tab".into()).unwrap_or_default();
@@ -350,7 +351,8 @@ fn run_once(
             }
         }
         if let (Some(ms), false, true) = (steer_ms, steered, native) {
-            if started.elapsed() >= Duration::from_millis(ms) {
+            let open = chat_channel_snapshot("e2e-tab".into()).is_some_and(|s| is_open(&s.turn));
+            if open && started.elapsed() >= Duration::from_millis(ms) {
                 let r = send_impl("e2e-tab", "STEER_MARK 补一句");
                 println!("{agent}: 回合中经通道插话 → {r:?}");
                 steered = true;
