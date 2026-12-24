@@ -76,9 +76,9 @@ const MANUSCRIPT_FINALS = [
 ];
 
 
-/** 初稿正文字体：开工时问，写在本步工作区。商量会话只改任务书，不能写这些文件。 */
+/** 初稿正文字体：有合理默认、换了只要重渲一次，不停下来问（2026-12-25 改，原先渲染前问一次）。 */
 const DRAFT_TYPEFACE =
-  "正文字体在第一次渲染前问人一次：默认英文 Times New Roman、中文宋体，人可以改这两个名字。这是一次决定，不要另开话题。按回答运行 {skill:quarto-render} 技能的 scripts/manuscript_font.py，写入 YAML 的 mainfont 和 CJKmainfont，并生成 manuscript/reference.docx 与 manuscript/typeface.md。不要先渲完再重渲。PDF 用 xelatex。脚本同时把 reference-doc 写进 YAML 的 format.docx，Word 自动套 manuscript/reference.docx（出来是等线就是没套上）。中文默认「宋体」由脚本按平台等值映射（Windows SimSun / macOS Songti SC / Linux Noto Serif CJK SC 等），命中任一合法宋体即算通过；整族皆缺或自选字体本机缺失时停下说明，不私自改换其他字族。";
+  "正文字体默认英文 Times New Roman、中文宋体，「已定方向」或项目规则写了别的就用那个，不停下来问；报告里写一句用了什么，想换说一声，重渲即可。第一次渲染前先跑 {skill:quarto-render} 技能的 scripts/manuscript_font.py（写好 YAML，生成 manuscript/typeface.md 与 Word 模板 manuscript/reference.docx）。本机缺指定字体时停下说明，不私自换。";
 
 /** 科研质量门复用文字，不增加编排层；报告状态不替代人的验收。 */
 const QUALITY_STATUS =

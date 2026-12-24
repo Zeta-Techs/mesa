@@ -46,6 +46,8 @@ test("没选引用样式仍渲，不定期刊不交空的目标期刊文件", ()
       (draft.expectedArtifacts ?? []).includes("manuscript/reference.docx"),
       `${id} 初稿要登记 reference.docx`,
     );
+    // 字体有合理默认、改了只需重渲：不让写到一半的初稿停下等人（2026-12-25）
+    assert.match(draft.brief, /写了别的就用那个，不停下来问/, `${id} 初稿不为字体停下`);
     const final = t.steps.find((s) =>
       ["polish", "research-paper-polish", "thesis-final"].includes(s.workspaceName ?? ""),
     )!;

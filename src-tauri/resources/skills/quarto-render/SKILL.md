@@ -14,7 +14,7 @@ provides: [quarto-render]
 ## 1. 渲之前
 
 - 跑 `quarto check`，quarto、pandoc、PDF 引擎缺哪个先装哪个（顺序见参考文件），不带病渲染。
-- **字体在第一次渲染前问一次**，默认英文 Times New Roman、中文宋体。用 `scripts/manuscript_font.py` 写进 YAML，它同时生成 `manuscript/reference.docx`（Word 样式）、`manuscript/typeface.md`、参考文献过滤器 `references.lua`，并设好 xelatex、三线表和首行缩进。第一次渲染就用这套，不要先用默认字体渲完再重渲。后面的步骤读 `typeface.md` 沿用，不重问；商量任务书的对话里不写这些文件。本机没有指定字体就停下说明，不私自换。
+- **字体在第一次渲染前定好**：默认英文 Times New Roman、中文宋体，用户指定过就用指定的，不为这个停下来问；交付时写一句用了什么、怎么换。用 `scripts/manuscript_font.py` 写进 YAML，它同时生成 `manuscript/reference.docx`（Word 样式）、`manuscript/typeface.md`、参考文献过滤器 `references.lua`，并设好 xelatex、三线表和首行缩进。第一次渲染就用这套，不要先用默认字体渲完再重渲。后面的步骤读 `typeface.md` 沿用，不重问；商量任务书的对话里不写这些文件。本机没有指定字体就停下说明，不私自换。
 - 旧稿的 YAML 缺 `reference-doc`、`filters` 或 `include-in-header`，重跑一次字体脚本就补上。
 
 YAML 里关于引用的几行：

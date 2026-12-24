@@ -315,7 +315,7 @@ Mac 没装 Homebrew 时：Git 这一行会弹出系统的 Xcode 命令行工具�
 | 1 | 文献检索与筛选 | 定文献来源、决定纳入 / 排除、补付费墙全文 | 检索、去重、按标准初筛、下开放获取 PDF | `papers/screening.md`、`included.md`、`included.json`、`to-fetch.md`、两份 RIS |
 | 2 | 精读笔记 | 确认精读篇目、边读边补想法 | 逐篇读 PDF 写八段笔记、补 `references.bib` | `notes/*.md`、`references.bib` |
 | 3 | 大纲 | 审核大纲、决定章节框架 | 提炼研究空白、拆解范式综述、构造框架 | `manuscript/outline.md` |
-| 4 | 初稿 | 定正文字体、审核初稿、写修改意见 | 按大纲与笔记成稿、配图、渲染 | `manuscript/draft.md`、PDF、Word |
+| 4 | 初稿 | 审核初稿、写修改意见 | 按大纲与笔记成稿、配图、渲染 | `manuscript/draft.md`、PDF、Word |
 | 5 | 润色定稿 | 定引用样式 / 目标期刊、逐条确认审查报告的处理意见 | 审查、润色、核对引用、出最终稿 | `output/` 下 PDF、Word、EndNote 版、Zotero 版 |
 
 一篇综述要多久、花多少 token，取决于纳入篇数和你用的模型，这里不给一个会过期的数字。用量页按每次运行记录费用。
@@ -568,11 +568,11 @@ AI 交付后、保存进项目前，人工事项 **抽查 3 篇笔记** 下面�
 
 **目标：** 一份完整英文初稿，能渲染成 PDF 和 Word。
 
-#### 开始后你要回答：正文字体
+#### 正文字体
 
-初稿开始后、第一次渲染前，AI 会问一次正文字体。默认英文 **Times New Roman**、中文 **宋体**，可以改成别的名字。字体必须在本机装好，没装会直接报错，不会偷偷换字体。定稿沿用这一套。
+正文默认英文 **Times New Roman**、中文 **宋体**，不会停下来问你。想用别的，开工前在「跟 AI 商量一下」里说，或初稿出来后让 AI 换掉再渲一次。字体必须在本机装好，没装会停下说明，不会偷偷换成别的。
 
-这个问题在 AI 开始执行后的对话里问，不在「跟 AI 商量一下」里（那边只改任务书）。回答会写进 `manuscript/typeface.md` 和 `manuscript/reference.docx`，第一次渲染就用这套字。字体脚本同时在稿件开头的 YAML 里写上 Word 模板（`format.docx` 的 `reference-doc`），所以不管是流程线上的渲染脚本还是 AI 手敲的命令，出来的 Word 都是这套字；Word 打开是等线，就是这一行丢了，让 AI 补上再渲。
+用了什么字体写在 `manuscript/typeface.md`，Word 模板是 `manuscript/reference.docx`，定稿沿用这一套。Word 打开是等线，说明稿件开头的 `reference-doc` 一行丢了，让 AI 补上再渲。
 
 #### AI 做什么
 
