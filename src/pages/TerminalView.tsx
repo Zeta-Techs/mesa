@@ -113,7 +113,7 @@ import {
   decideNativeFallback,
   nativeRuntimeKind,
   resolveExitResumeSessionId,
-  wantsChannelSend,
+  isChannelCommand, wantsChannelSend,
   channelAttention,
   channelCanAnswer,
   channelDeliversLiveText,
@@ -7772,6 +7772,7 @@ export const TerminalView = memo(function TerminalView({
       // 全十家原生模式（ACP 七家 + Claude / Codex / OpenCode 原生）：本轮仍在运行（或刚发出还没收到首个快照）时
       // 暂存在 Mesa 队列里，回合结束后按序自动发出；发出前支持编辑、撤回、立即发送（三家 steer 家还支持「插进这一轮」）
       const snap = channelRef.current;
+      if (nativeModeRef.current && isChannelCommand(message, snap?.kind)) return deliverAfterRelaunch(currentPtyId, message);
       if (
         supportsMesaQueue(snap, nativeModeRef.current) &&
         channelOwnsSend(message) &&

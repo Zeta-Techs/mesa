@@ -10,6 +10,7 @@
 //!   `thread/backgroundTerminals/list`。
 //! - Kimi、OpenCode、Antigravity、Gemini 没有这类接口，右栏照旧从工具参数和结果里推断。
 
+use super::goal::GoalDto;
 use super::session_options::SessionOptionDto;
 use super::*;
 use std::collections::BTreeMap;
@@ -35,6 +36,9 @@ pub struct NativeExtrasDto {
     /// CLI 猜的下一句（Qwen）；新一轮开始就清
     #[serde(skip_serializing_if = "Option::is_none")]
     pub suggestion: Option<String>,
+    /// 正在盯的目标（goal.rs）
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub goal: Option<GoalDto>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -92,6 +96,7 @@ pub(crate) enum ExtrasPatch {
     Options { options: Vec<SessionOptionDto>, model_notes: BTreeMap<String, String> },
     OptionValue { id: String, value: String },
     Suggestion(Option<String>),
+    Goal(Option<GoalDto>),
 }
 
 impl NativeExtrasDto {
@@ -99,6 +104,7 @@ impl NativeExtrasDto {
     pub(super) fn new_session(&mut self) {
         self.tasks.clear();
         self.suggestion = None;
+        self.goal = None;
     }
 
     pub(super) fn apply(&mut self, patch: ExtrasPatch, now: i64) {
@@ -113,6 +119,7 @@ impl NativeExtrasDto {
                 }
             }
             ExtrasPatch::Suggestion(s) => self.suggestion = s,
+            ExtrasPatch::Goal(g) => self.goal = g,
             ExtrasPatch::Task(p) => self.upsert(p, now),
             ExtrasPatch::Tasks(list) => list.into_iter().for_each(|p| self.upsert(p, now)),
             ExtrasPatch::Running(list) => {

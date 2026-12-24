@@ -37,6 +37,8 @@ mod codex_ws;
 mod dto;
 /// 原生通道多给的：后台任务、重试、压缩
 pub(crate) mod extras;
+/// 目标：CLI 自己一轮接一轮做到完成
+pub(crate) mod goal;
 /// 这段对话里 MCP 服务的真实状态与重连
 pub(crate) mod mcp_live;
 /// CLI 自己给的会话选项
@@ -4091,9 +4093,13 @@ fn codex_loop(
                     let _ = ws_send(&writer, &msg);
                 }
                 let ended = events.iter().any(|e| matches!(e, ChannelEvent::TurnEnd { .. }));
+                let opened = headless && events.iter().any(|e| matches!(e, ChannelEvent::Session { source: Some(_), .. }));
                 feed(&ch, events);
                 if ended {
                     extras::poll_tasks(&ch);
+                }
+                if opened {
+                    goal::refresh(&ch);
                 }
                 if fallback_triggered {
                     // 等 flusher（150ms 周期）把 NativeFallback 快照推给前端再触发退出收尾，让前端顺畅改走兼容模式重开
@@ -4350,7 +4356,10 @@ async fn interrupt_impl(tab_id: &str, session_id: &str, turn_seq: u32) -> Result
         t.snap.kind
     };
     if kind == "acp" {
-        return acp::cancel(&ch);
+        acp::cancel(&ch)?;
+        let ch = ch.clone();
+        std::thread::spawn(move || goal::pause_if_active(&ch));
+        return Ok(());
     }
     if kind == "claude-native" {
         return claude_native::cancel(&ch);
@@ -4366,6 +4375,7 @@ async fn interrupt_impl(tab_id: &str, session_id: &str, turn_seq: u32) -> Result
             .ok_or("找不到正在跑的这一轮，请到终端停止")?;
         let ch2 = ch.clone();
         tauri::async_runtime::spawn_blocking(move || {
+            goal::pause_if_active(&ch2);
             codex_request(&ch2, "turn/interrupt", |thread| json!({ "threadId": thread, "turnId": turn }))
         })
         .await
@@ -4633,6 +4643,20 @@ pub async fn chat_channel_send(tab_id: String, text: String) -> Result<(), Strin
         .map_err(|e| e.to_string())?
 }
 
+/// Codex 自带的代码审查（`review/start`，0.180 实测）：不带说明 = 审查还没提交的改动，带说明 = 按说明审查。
+/// 就在这段对话里跑，结论作为一条普通回复落进会话文件
+fn codex_review(ch: &Channel, instructions: &str) -> Result<(), String> {
+    let (target, said) = if instructions.is_empty() {
+        (json!({ "type": "uncommittedChanges" }), "正在审查还没提交的改动".to_string())
+    } else {
+        let short: String = instructions.chars().take(60).collect();
+        (json!({ "type": "custom", "instructions": instructions }), format!("正在审查：{short}"))
+    };
+    codex_request(ch, "review/start", |t| json!({ "threadId": t, "target": target, "delivery": "inline" }))?;
+    feed(ch, vec![ChannelEvent::Notice(said)]);
+    Ok(())
+}
+
 fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
     let text = text.trim();
     if text.is_empty() {
@@ -4662,6 +4686,15 @@ fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
         })?;
         feed(&ch, vec![ChannelEvent::Notice("正在压缩上下文".into())]);
         return Ok(());
+    }
+    if let Some(rest) = text.strip_prefix("/goal").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
+        return goal::slash(&ch, rest);
+    }
+    if let Some(rest) = text.strip_prefix("/review").filter(|r| r.is_empty() || r.starts_with(char::is_whitespace)) {
+        if running {
+            return Err("这一轮还没结束，等它结束再审查".into());
+        }
+        return codex_review(&ch, rest.trim());
     }
     if running {
         // 这一轮还在跑：同终端里回合中按回车，插进正在跑的这一轮（turn/steer，带当前回合 id 作前提，

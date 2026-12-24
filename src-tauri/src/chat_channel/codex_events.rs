@@ -436,6 +436,7 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                     out.push(ChannelEvent::Usage(ChannelUsageDto { used, size }));
                 }
             }
+            "thread/goal/updated" | "thread/goal/cleared" => out.push(goal::codex_event(&params)),
             "turn/plan/updated" => {
                 if let Some(arr) = params.get("plan").and_then(Value::as_array) {
                     let entries: Vec<ChannelPlanEntryDto> = arr

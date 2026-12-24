@@ -11,7 +11,7 @@
 
 use super::context_usage;
 use super::{
-    ask, extras, feed, now_ms, session_options, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
+    ask, extras, feed, goal, now_ms, session_options, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
     LiveToolDiffDto, NativeConfigDto, Prepared, Replier,
 };
 use serde_json::{json, Value};
@@ -722,7 +722,12 @@ pub(crate) fn run(ch: Arc<Channel>, prep: AcpPrep) {
         expect_effort.as_deref(),
         &mcp_servers,
     ) {
-        Ok(()) => context_usage::poll_total(&ch),
+        Ok(()) => {
+            context_usage::poll_total(&ch);
+            if ch.acp.lock().is_ok_and(|s| s.agent == "qwen") {
+                goal::refresh(&ch);
+            }
+        }
         Err(err) => {
             feed(
                 &ch,
@@ -1651,7 +1656,9 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
         (Some(m), None) => {
             let p = msg.get("params").unwrap_or(&Value::Null);
             let ours = ch.acp.lock().is_ok_and(|s| !s.loading && s.session.as_deref() == p.get("sessionId").and_then(Value::as_str));
-            if ours {
+            if ours && m == "qwen/notify/session/goal-changed" {
+                goal::refresh(ch);
+            } else if ours {
                 feed(ch, extras::acp_notification(m, p));
             }
         }

@@ -140,6 +140,17 @@ export interface ChannelExtras {
   modelNotes?: Readonly<Record<string, string>>;
   /** CLI 猜的下一句（Qwen Code） */
   suggestion?: string;
+  /** 正在盯的目标（Codex / Qwen Code）：CLI 会自己一轮接一轮做 */
+  goal?: ChannelGoal;
+}
+
+export interface ChannelGoal {
+  objective: string;
+  status: "active" | "paused" | "blocked" | "limited" | "complete";
+  tokensUsed?: number;
+  tokenBudget?: number;
+  seconds?: number;
+  reason?: string;
 }
 
 export interface ChannelSessionOption {
@@ -373,6 +384,11 @@ export function interruptRoute(opts: {
   return { viaChannel: false, sessionId: null };
 }
 
+/** Codex 的 /goal、/review：后端直接调它的接口，不是对话里的一句话，不画用户气泡，也不必拉起终端 */
+export function isChannelCommand(message: string, kind?: ChannelKind | null): boolean {
+  return kind === "codex" && /^\/(goal|review)(\s|$)/.test(message.trim());
+}
+
 /** 原生模式下这句该不该经通道发：斜杠 / ! 命令一般交给终端，Codex / OpenCode 的 /compact 原生走协议压缩不必拉起 TUI */
 export function wantsChannelSend(
   native: boolean,
@@ -382,6 +398,7 @@ export function wantsChannelSend(
   if (!native) return false;
   const trimmed = message.trim();
   if ((kind === "codex" || kind === "opencode") && trimmed === "/compact") return true;
+  if (isChannelCommand(message, kind)) return true;
   return !/^[/!]/.test(trimmed);
 }
 

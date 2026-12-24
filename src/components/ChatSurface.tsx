@@ -142,6 +142,7 @@ import {
 } from "../chat-channel";
 import { supportsMesaQueue, supportsMesaQueueSteer, type AcpQueueState } from "../acp-queue";
 import AcpQueuedBubbles, { type AcpQueueActions } from "./AcpQueuedBubbles";
+import GoalBar from "./GoalBar";
 import CheckpointRewindDialog, { useCheckpointRewind } from "./CheckpointRewindDialog";
 import {
   type CheckpointEntry,
@@ -2510,6 +2511,7 @@ export default function ChatSurface({
           return { error: err };
         }}
       />
+      <GoalBar channel={channel} />
       <ChatComposer
         disabled={!canSend}
         busy={busy}
