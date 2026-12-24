@@ -704,6 +704,8 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 
 Codex 的 `webSearch` / `imageView` / `imageGeneration` 条目与会话文件里的 `web_search_call` / `image_generation_call`（图在 `result`，base64）同一个 id。命令边跑边出 `item/commandExecution/outputDelta`（逐块）；OpenCode 每次给 `state.metadata.output` 全量。
 
+**图片随消息发（2026-12-24）**：Codex `turn/start`、`turn/steer` 的 `input` 加 `{type: image, url: data:…}`；OpenCode 1.x `parts` 加 `{type: file, mime, url: data:…}`，2.x `files: [{uri}]`（没实测）。生成中插话：Kimi、CodeBuddy 用普通 ACP 图片块；Grok `_x.ai/interject` 另带 `content`（ACP 块，实测收下；太小的图它自己丢掉并告诉模型）；Qwen 的取话回包另带 `items: [{messageId, displayText, content}]`。
+
 **会话选项、MCP 实况与猜下一句（2026-12-24，本机假网关逐家实测，`chat_channel/session_options.rs`、`mcp_live.rs`）**：
 
 | CLI（实测版本） | 会话选项 | MCP 状态 / 重连 | 猜下一句 |

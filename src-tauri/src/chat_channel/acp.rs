@@ -1537,7 +1537,7 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                 return ask::open(ch, rpc_key(id), call_id, "elicitation", ask);
             }
             if m == "craft/drainMidTurnQueue" {
-                let _ = write_line(writer, &json!({ "jsonrpc": "2.0", "id": id, "result": { "messages": steer::drain(ch) } }));
+                let _ = write_line(writer, &json!({ "jsonrpc": "2.0", "id": id, "result": steer::handover(ch) }));
                 return;
             }
             if m != "session/request_permission" {
@@ -2271,6 +2271,13 @@ pub(super) struct PromptImage {
     pub(super) data_b64: String,
 }
 
+impl PromptImage {
+    /// Codex 与 OpenCode 收 data URL
+    pub(super) fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.data_b64)
+    }
+}
+
 /// 仅对光栅图片（PNG / JPEG / GIF / WebP）编码多模态 image 块；SVG 等矢量图跳过走纯路径文本
 pub(super) fn image_mime_for_path(path: &str) -> Option<&'static str> {
     let ext = Path::new(path).extension()?.to_str()?.to_ascii_lowercase();
@@ -2387,12 +2394,23 @@ pub(crate) fn build_acp_prompt_blocks(text: &str, images: &[PromptImage]) -> Val
     Value::Array(blocks)
 }
 
+/// 要发的这句话连同里面的图。读盘与 base64 编码在锁外执行，避免持锁阻塞读线程
+pub(super) fn prompt_blocks(ch: &Channel, text: &str) -> Value {
+    let (supports_image, cwd) = ch.acp.lock().map(|st| (st.supports_image, st.cwd.clone())).unwrap_or_default();
+    let images = if supports_image {
+        extract_prompt_images(text, (!cwd.is_empty()).then_some(cwd.as_str()))
+    } else {
+        Vec::new()
+    };
+    build_acp_prompt_blocks(text, &images)
+}
+
 /// 把一句话并进正在跑的这一轮（CodeBuddy）：回包怎么算见 `AcpState::steer`
-pub(super) fn prompt_into_turn(ch: &Channel, sid: &str, text: &str) -> Result<(), String> {
+pub(super) fn prompt_into_turn(ch: &Channel, sid: &str, prompt: Value) -> Result<(), String> {
     let writer = writer_of(ch)?;
     let msg = {
         let mut st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
-        let (id, msg) = st.request("session/prompt", json!({ "sessionId": sid, "prompt": build_acp_prompt_blocks(text, &[]) }));
+        let (id, msg) = st.request("session/prompt", json!({ "sessionId": sid, "prompt": prompt }));
         st.steer = Some(id);
         msg
     };
@@ -2402,7 +2420,7 @@ pub(super) fn prompt_into_turn(ch: &Channel, sid: &str, text: &str) -> Result<()
 /// 原生模式发一句：session/prompt 的回包要等这一轮结束才到，这里不等，先开回合
 pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
     let writer = writer_of(ch)?;
-    let (supports_image, cwd) = {
+    {
         let st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
         if st.session.is_none() {
             return Err("还没开好这段对话，稍等一下再发".into());
@@ -2411,15 +2429,8 @@ pub(crate) fn send(ch: &Channel, text: &str) -> Result<(), String> {
             drop(st);
             return steer::send(ch, text);
         }
-        (st.supports_image, st.cwd.clone())
-    };
-    // 读盘与 base64 编码在锁外执行，避免持锁阻塞读线程
-    let images = if supports_image {
-        extract_prompt_images(text, (!cwd.is_empty()).then_some(cwd.as_str()))
-    } else {
-        Vec::new()
-    };
-    let prompt_blocks = build_acp_prompt_blocks(text, &images);
+    }
+    let prompt_blocks = prompt_blocks(ch, text);
     let msg = {
         let mut st = ch.acp.lock().map_err(|_| "实时通道已关闭")?;
         let sid = st.session.clone().ok_or("还没开好这段对话，稍等一下再发")?;

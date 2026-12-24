@@ -1855,17 +1855,17 @@ fn opencode_prompt_request_with_runtime_handles_model_agent_and_compact() {
         discuss: true,
     };
     let r1 = Replier::OpenCode { port: 18001, password: "p1".into() };
-    let (u1, _, b1) = opencode_prompt_request_with_runtime(&r1, "ses_1", "分析一下", &rt).unwrap();
+    let (u1, _, b1) = opencode_prompt_request_with_runtime(&r1, "ses_1", "分析一下", &[], &rt).unwrap();
     assert_eq!(u1.as_str(), "http://127.0.0.1:18001/session/ses_1/prompt_async");
     assert_eq!(b1["model"], json!({ "providerID": "ccode-oc", "modelID": "e2e-picked" }));
     assert_eq!(b1["agent"], "plan");
 
-    let (uc1, _, bc1) = opencode_prompt_request_with_runtime(&r1, "ses_1", "/compact", &rt).unwrap();
+    let (uc1, _, bc1) = opencode_prompt_request_with_runtime(&r1, "ses_1", "/compact", &[], &rt).unwrap();
     assert_eq!(uc1.as_str(), "http://127.0.0.1:18001/session/ses_1/summarize");
     assert_eq!(bc1, json!({ "providerID": "ccode-oc", "modelID": "e2e-picked" }));
 
     let r2 = Replier::OpenCode2 { base: "http://127.0.0.1:18002".into(), password: "p2".into() };
-    let (uc2, _, bc2) = opencode_prompt_request_with_runtime(&r2, "ses_2", "/compact", &rt).unwrap();
+    let (uc2, _, bc2) = opencode_prompt_request_with_runtime(&r2, "ses_2", "/compact", &[], &rt).unwrap();
     assert_eq!(uc2.as_str(), "http://127.0.0.1:18002/api/session/ses_2/compact");
     assert_eq!(bc2, json!({}));
 }

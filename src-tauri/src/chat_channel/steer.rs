@@ -30,7 +30,7 @@ pub(super) fn send(ch: &Channel, text: &str) -> Result<(), String> {
     };
     match agent.as_str() {
         "kimi" => {
-            let r = ask("_session/steering", json!({ "sessionId": sid, "prompt": acp::build_acp_prompt_blocks(text, &[]) }))?;
+            let r = ask("_session/steering", json!({ "sessionId": sid, "prompt": acp::prompt_blocks(ch, text) }))?;
             match r.pointer("/result/outcome").and_then(Value::as_str) {
                 None | Some("injected") => Ok(()),
                 Some(_) => Err("没能插进这一轮，它可能刚好结束了，请再发一次".into()),
@@ -38,9 +38,9 @@ pub(super) fn send(ch: &Channel, text: &str) -> Result<(), String> {
         }
         "grok" => {
             let id = uuid::Uuid::new_v4().to_string();
-            ask("_x.ai/interject", json!({ "sessionId": sid, "text": text, "interjectionId": id })).map(|_| ())
+            ask("_x.ai/interject", json!({ "sessionId": sid, "text": text, "interjectionId": id, "content": acp::prompt_blocks(ch, text) })).map(|_| ())
         }
-        "codebuddy" => acp::prompt_into_turn(ch, &sid, text),
+        "codebuddy" => acp::prompt_into_turn(ch, &sid, acp::prompt_blocks(ch, text)),
         "qwen" => {
             ch.acp.lock().map_err(|_| "实时通道已关闭")?.mid_turn.push(text.to_string());
             Ok(())
@@ -49,8 +49,17 @@ pub(super) fn send(ch: &Channel, text: &str) -> Result<(), String> {
     }
 }
 
-/// Qwen 来取：交出攒着的几句
-pub(super) fn drain(ch: &Channel) -> Vec<String> {
+/// Qwen 来取：交出攒着的几句。`messages` 是旧形状（只有字），`items` 里带图
+pub(super) fn handover(ch: &Channel) -> Value {
+    let messages = drain(ch);
+    let items: Vec<Value> = messages
+        .iter()
+        .map(|m| json!({ "messageId": uuid::Uuid::new_v4().to_string(), "displayText": m, "content": acp::prompt_blocks(ch, m) }))
+        .collect();
+    json!({ "messages": messages, "items": items, "hasQueuedPrompt": false })
+}
+
+fn drain(ch: &Channel) -> Vec<String> {
     ch.acp.lock().map(|mut st| std::mem::take(&mut st.mid_turn)).unwrap_or_default()
 }
 

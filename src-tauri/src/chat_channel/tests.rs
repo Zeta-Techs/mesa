@@ -846,6 +846,16 @@ fn opencode_prompt_request_matches_v1_and_v2_openapi() {
     assert_eq!(u2.as_str(), "http://127.0.0.1:18002/api/session/ses_2/prompt");
     assert_eq!(pw2, "p2");
     assert_eq!(b2, json!({ "text": "继续检查" }));
+
+    // 带图的话把图一起交给模型，路径照旧留在文字里
+    let img = [acp::PromptImage { mime: "image/png", data_b64: "AAAA".into() }];
+    let text = "C:/a.png\n看看这张";
+    let rt = OpenCodeRuntime::default();
+    let (_, _, b1) = opencode_prompt_request_with_runtime(&r1, "ses_1", text, &img, &rt).unwrap();
+    let (_, _, b2) = opencode_prompt_request_with_runtime(&r2, "ses_2", text, &img, &rt).unwrap();
+    assert_eq!((b1["parts"][0]["text"].as_str(), b1["parts"][1]["mime"].as_str()), (Some(text), Some("image/png")));
+    assert_eq!(b1["parts"][1]["url"], "data:image/png;base64,AAAA");
+    assert_eq!(b2["files"][0]["uri"], "data:image/png;base64,AAAA");
 }
 
 /// 关标签 / 切换模式时 close_channel 也要主动断开原生模式的 ACP / Claude 连接，立即唤醒读线程

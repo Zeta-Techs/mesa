@@ -4422,6 +4422,10 @@ fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
         }
         return codex_review(&ch, rest.trim());
     }
+    // 图直接交给模型看：只给路径的话，Codex 要先想到去打开它
+    let mut input: Vec<Value> =
+        acp::extract_prompt_images(text, None).iter().map(|i| json!({ "type": "image", "url": i.data_url() })).collect();
+    input.push(json!({ "type": "text", "text": text }));
     if running {
         // 这一轮还在跑：同终端里回合中按回车，插进正在跑的这一轮（turn/steer，带当前回合 id 作前提，
         // 回合刚好换了就被拒、不会插错轮）
@@ -4433,7 +4437,7 @@ fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
             .clone()
             .ok_or("这一轮还没结束，等它结束或先停止再发")?;
         codex_request(&ch, "turn/steer", |thread| {
-            json!({ "threadId": thread, "expectedTurnId": turn, "input": [{ "type": "text", "text": text }] })
+            json!({ "threadId": thread, "expectedTurnId": turn, "input": input })
         })?;
         return Ok(());
     }
@@ -4457,7 +4461,7 @@ fn send_impl(tab_id: &str, text: &str) -> Result<(), String> {
     let (result, cm_applied) = codex_request_with_collaboration_mode(
         &ch,
         "turn/start",
-        |thread| json!({ "threadId": thread, "input": [{ "type": "text", "text": text }] }),
+        |thread| json!({ "threadId": thread, "input": input }),
         cm.as_ref(),
     )?;
     if let Ok(mut st) = ch.codex.lock() {
@@ -4566,13 +4570,14 @@ fn opencode_prompt_request(
     sid: &str,
     text: &str,
 ) -> Result<(reqwest::Url, String, Value), String> {
-    opencode_prompt_request_with_runtime(replier, sid, text, &OpenCodeRuntime::default())
+    opencode_prompt_request_with_runtime(replier, sid, text, &[], &OpenCodeRuntime::default())
 }
 
 fn opencode_prompt_request_with_runtime(
     replier: &Replier,
     sid: &str,
     text: &str,
+    images: &[acp::PromptImage],
     rt: &OpenCodeRuntime,
 ) -> Result<(reqwest::Url, String, Value), String> {
     let compact = text.trim() == "/compact";
@@ -4590,7 +4595,9 @@ fn opencode_prompt_request_with_runtime(
                 )
             } else {
                 let mut obj = serde_json::Map::new();
-                obj.insert("parts".into(), json!([{ "type": "text", "text": text }]));
+                let mut parts = vec![json!({ "type": "text", "text": text })];
+                parts.extend(images.iter().map(|i| json!({ "type": "file", "mime": i.mime, "url": i.data_url() })));
+                obj.insert("parts".into(), json!(parts));
                 if let (Some(pid), Some(mid)) = (rt.provider_id.as_deref(), rt.model_id.as_deref()) {
                     obj.insert("model".into(), json!({ "providerID": pid, "modelID": mid }));
                 }
@@ -4618,7 +4625,11 @@ fn opencode_prompt_request_with_runtime(
                     format!("{}/", base.trim_end_matches('/')),
                     password.clone(),
                     vec!["api", "session", sid, "prompt"],
-                    json!({ "text": text }),
+                    if images.is_empty() {
+                        json!({ "text": text })
+                    } else {
+                        json!({ "text": text, "files": images.iter().map(|i| json!({ "uri": i.data_url() })).collect::<Vec<_>>() })
+                    },
                 )
             }
         }
@@ -4648,12 +4659,13 @@ fn opencode_prompt(ch: &Channel, text: &str) -> Result<(), String> {
         return Err("这一轮还没结束，等它结束再压缩上下文".into());
     }
     let rt = ch.opencode.lock().map(|r| r.clone()).unwrap_or_default();
+    let images = acp::extract_prompt_images(text, None);
     let (url, password, body) = {
         let guard = ch.replier.lock().map_err(|_| "实时通道已关闭")?;
         let replier = guard
             .as_ref()
             .ok_or_else(|| "这版 OpenCode 还不能从聊天直接发，请改用终端模式打开".to_string())?;
-        opencode_prompt_request_with_runtime(replier, &sid, text, &rt)?
+        opencode_prompt_request_with_runtime(replier, &sid, text, &images, &rt)?
     };
     let status = tauri::async_runtime::block_on(async move {
         crate::net::client(crate::net::Route::Loopback, Some(Duration::from_secs(10)))?
