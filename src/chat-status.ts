@@ -142,10 +142,12 @@ export function chatStatus(input: ChatStatusInput): ChatStatus {
   }
   const thought = thinkingHeadline(input.thinking);
   if (thought) return { kind: "thinking", text: thought };
+  const line = input.statusLine?.trim();
+  // 压缩上下文时 CLI 不做别的事：盖过旧的步骤和思考摘要，免得看着像卡住
+  if (line?.startsWith("正在压缩上下文")) return { kind: "cli", text: line };
   if (turn.planStep) return { kind: "plan", text: turn.planStep };
   const settled = thinkingHeadline(turn.lastThought);
   if (settled) return { kind: "thinking", text: settled };
-  const line = input.statusLine?.trim();
   if (line && !GENERIC_STATUS_RE.test(line)) return { kind: "cli", text: clip(line, 72) };
   return { kind: "waiting", text: "思考中" };
 }

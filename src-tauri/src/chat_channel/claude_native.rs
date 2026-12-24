@@ -16,7 +16,7 @@ use super::acp::{
     accept, extract_prompt_images, write_line, writer_of, AcpPrep, PromptImage,
 };
 use super::{
-    ask, feed, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier,
+    ask, extras, feed, Channel, ChannelCommandDto, ChannelEvent, NativeConfigDto, Prepared, Replier,
 };
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -586,6 +586,9 @@ fn handle(ch: &Arc<Channel>, msg: &Value) {
         _ => {
             let mut events = map_message(msg);
             events.extend(map_live_tool_patches(msg));
+            if msg.get("type").and_then(Value::as_str) == Some("system") {
+                events.extend(extras::claude_system(msg));
+            }
             if matches!(msg.get("type").and_then(Value::as_str), Some("assistant" | "user")) {
                 if let Some(ev) = refresh_transcript(ch) {
                     events.push(ev);

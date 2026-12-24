@@ -1392,6 +1392,7 @@ pub fn run() {
             chat_channel::chat_channel_set_effort,
             context_breakdown::context_breakdown,
             chat_channel::context_usage::chat_channel_context_usage,
+            chat_channel::extras::chat_channel_stop_task,
             auto_compact::auto_compact_state,
             auto_compact::auto_compact_set,
             ai::ai_prompt,

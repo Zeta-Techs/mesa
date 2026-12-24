@@ -35,6 +35,7 @@ test("后台任务：展示当前执行并投递停止，不自动再次运行",
       return [{id:"run-test",agent:"codex",taskRef:"摘要"}];
     }
     if(command === "run_cancel") return;
+    if(command === "chat_channel_stop_task") { if ((args as {taskId:string}).taskId === "gone") throw "这个任务已经不在了"; return; }
     if(command === "list_projects") return [];
     throw new Error(command);
   }}});
@@ -93,6 +94,20 @@ test("后台任务：展示当前执行并投递停止，不自动再次运行",
     assert.ok(host.textContent?.includes("后台任务与监听端口查询均失败"));
     assert.equal(host.textContent?.includes("当前没有运行中的子 Agent、后台任务或本地端口"), false);
     assert.ok(!calls.some(([command]) => command.includes("spawn")));
+
+    // 对话后台任务：有任务号才给「停止」，点它只停这一个，停不掉就把原因写出来
+    const idle = { runs: [], ports: [], loading: false, error: null, onRefresh: () => {}, onOpenPreviewUrl: () => {} };
+    const row = { detail: null, status: "running", isDaemon: false, output: null };
+    await act(async()=>root2.render(h(RightPaneTasks, { ...idle, tabId: "tab-1",
+      subagents: [{ id: "a1", title: "查代码", detail: null, status: "running", output: null, childStepCount: 0, stopId: "gone" }],
+      sessionTasks: [{ ...row, id: "t1", title: "起服务", stopId: "b1" }, { ...row, id: "t2", title: "推断出来的" }],
+    })));
+    const stop = (title: string) => host.querySelector(`button[aria-label="停止「${title}」"]`) as HTMLButtonElement | null;
+    assert.equal(stop("推断出来的"), null);
+    await act(async () => stop("起服务")!.click());
+    assert.deepEqual(calls.filter(([command]) => command === "chat_channel_stop_task"), [["chat_channel_stop_task", { tabId: "tab-1", taskId: "b1" }]]);
+    await act(async () => stop("查代码")!.click());
+    assert.ok(host.textContent?.includes("这个任务已经不在了"));
     await act(async()=>root2.unmount());
   } finally {
     dom.window.close();

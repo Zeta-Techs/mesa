@@ -681,6 +681,17 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 | opencode 2.x | `form.created` | 本机没装 2.x，没测，仍只提示、去终端答 | — |
 | codebuddy 2.191.5 | ACP 模式下提问工具不可用 | — | — |
 
+**后台任务、重试与压缩（2026-12-24，本机假网关逐家实测，`chat_channel/extras.rs`）**：
+
+| CLI（实测版本） | 后台任务状态 | 单独停止 | 重试 / 压缩 |
+|---|---|---|---|
+| claude-code 2.1.357 | `system` 消息 `background_tasks_changed {tasks}`（只列在跑的）、`task_started {task_id, tool_use_id, is_backgrounded, task_type: local_bash\|local_agent}`、`task_updated {task_id, patch: {status, end_time}}`、`task_notification {status: completed\|failed\|stopped, summary}`（V） | `control_request {subtype: stop_task, task_id}`；前台子 Agent 也能停（V） | `api_retry {attempt, max_retries, retry_delay_ms, error_status}`；`status {status: compacting}` → `compact_boundary {compact_metadata: {trigger, pre_tokens, post_tokens}}`（V） |
+| grok 1.0.116 | `_x.ai/session_notification` 的 `background_tasks {tasks: [{task_id, command, status, started_at, ended_at, exit_code, signal}]}`，整张表；被停掉的报 `failed` + `signal: killed`（V） | `_x.ai/task/kill {sessionId, taskId}` → `{outcome}`（V） | `retry_state {type: retrying, attempt, max_retries, reason}`，状态码只写在 `reason` 里（V） |
+| codebuddy 2.191.5 | 声明 `clientCapabilities._meta["codebuddy.ai"].terminalOutput` 后发 `terminal_update {terminalId, command}`，结束带 `exitStatus`；是不是后台看工具结果里的 `Status: Running in background`（V） | `_codebuddy.ai/session/cancelBackgroundTask {sessionId, terminalId}`（V） | 没有 |
+| qwen 0.31.0 | 不通知，问 `qwen/status/session/tasks {sessionId}`（V） | `qwen/control/session/task/cancel {sessionId, taskId, taskKind}`（V） | `qwen/notify/session/retry-status {active, attempt, maxRetries, delayMs, statusCode}`（V） |
+| codex 0.180.0 | 不通知，问 `thread/backgroundTerminals/list {threadId}`，只列在跑的 | `thread/backgroundTerminals/terminate {threadId, processId}` | 压缩是 `contextCompaction` 条目的开始与结束，不带数字 |
+| kimi、opencode、agy、gemini | 没有接口，右栏按工具参数与结果推断 | — | — |
+
 ### 14.1 终端模式与结构化旁路（2026-10-20 起，PTY 共存与兼容回退链）
 
 **目标**：TUI 照常跑在 PTY 里，同时让 CLI 自己把「会话是哪个、这一轮在哪步、在等批准什么、正在写什么」用结构化事件交给 Mesa；

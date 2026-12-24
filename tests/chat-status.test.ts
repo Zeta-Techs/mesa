@@ -34,6 +34,13 @@ test("CLI 自己报的现状（程序状态）：比「思考中」多说了点�
   assert.deepEqual(chatStatus({ ...base, statusLine: "Waiting for response…" }), { kind: "waiting", text: "思考中" });
   // 旁路的工具、思考摘要在它前面
   assert.equal(chatStatus({ ...base, statusLine: "x", thinking: "**读配置**" }).kind, "thinking");
+  // 压缩时别的都停着：压缩提示盖过先前留下的思考摘要
+  const thought: ChatMessageDto[] = [
+    { role: "user", timestamp: null, usage: null, blocks: [{ kind: "text", text: "继续", toolName: null }] },
+    { role: "assistant", timestamp: null, usage: null, blocks: [{ kind: "thinking", text: "**先看测试**", toolName: null }] },
+  ];
+  assert.equal(chatStatus({ ...base, messages: thought }).kind, "thinking");
+  assert.deepEqual(chatStatus({ ...base, messages: thought, statusLine: "正在压缩上下文…" }), { kind: "cli", text: "正在压缩上下文…" });
 });
 
 test("什么都还没有：刚发出就写「思考中」，和 M▁ 同一帧出（2026-10-26）", () => {

@@ -6,6 +6,8 @@
 
 - 修好几家 Agent 的提问在聊天里答不了：Qwen Code、Kimi Code 的提问以前只有「允许 / 拒绝」，点允许等于替你选第一项；Grok Build 的提问直接失败；现在都是能选能填的表单，OpenCode、Codex 也不用再去终端回答
 - MCP 服务要你补充信息时，聊天里直接出表单；以前 Claude Code 会一直等下去。Codex 询问能不能用某个 MCP 工具时，可以选「本会话都允许」或「以后都允许」
+- 右栏「后台任务」显示后台命令和子 Agent 的真实状态，不再刚启动就写「已完成」；每一项可以单独停止，不影响对话。支持 Claude Code、Codex、Qwen Code、Grok Build、CodeBuddy
+- Claude Code、Qwen Code、Grok Build 遇到服务繁忙或限流时，聊天里会写明第几次重试、多久后再试；Claude Code 和 Codex 压缩上下文时有「正在压缩」提示，Claude Code 压完还会写压缩前后各多少 token
 - 点开上下文圆环能看得更细：Claude Code（API 连接）、Qwen Code、Grok Build、CodeBuddy 直接显示 CLI 自己的统计，MCP 工具、技能、记忆文件可以点开看每一项占多少，延迟加载的工具单独列出
 - 跟随系统深浅时，深色、浅色可以各选一套主题，自己存的配色也能选；以前只能用同名的一对，自定义配色不跟随
 - 设置 → 聊天新增「正文宽度」（自动 / 窄 / 中 / 宽）、「代码字体」「代码字号」（代码块、改动差异、文件预览共用一处）和「默认显示的过程」：一轮做完后可以只留一行、显示思考，或把每条命令的输出和改动全部展开

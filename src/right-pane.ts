@@ -3,7 +3,7 @@
  * 与 DOM / React 解耦，可直接用 `node --test tests/right-pane.test.ts` 单测。
  */
 import type { ChatMessageDto, PortInfoDto } from "./types.ts";
-import type { ChannelLiveTool } from "./chat-channel.ts";
+import type { ChannelBackgroundTask, ChannelLiveTool } from "./chat-channel.ts";
 import { joinRepoPath, normSep, pathWithin } from "./path-utils.ts";
 
 /** 右侧本地预览 iframe 允许内嵌的地址：仅限本机回环（与 tauri.conf.json frame-src 白名单一致） */
@@ -375,6 +375,8 @@ export interface SessionSubagentItem {
   status: SessionWorkStatus;
   output: string | null;
   childStepCount: number;
+  /** 能单独停时，停止命令要的任务号 */
+  stopId?: string;
 }
 
 export interface SessionBackgroundTaskItem {
@@ -384,6 +386,8 @@ export interface SessionBackgroundTaskItem {
   status: SessionWorkStatus;
   isDaemon: boolean;
   output: string | null;
+  /** 能单独停时，停止命令要的任务号 */
+  stopId?: string;
 }
 
 export interface SessionWorkSummary {
@@ -550,11 +554,16 @@ function sortWorkItems<T extends { status: SessionWorkStatus }>(items: readonly 
  * 1) 子 Agent 清单（各家 Agent / Task / invoke_subagent / spawn_agent / swarm add）；
  * 2) 当前对话内启动的后台任务 / 命令（run_in_background / IsDaemon / Monitor / 异步转后台命令）。
  * 排序规则：进行中的置顶，其余按最新优先；同 callId 去重并合并实时状态与输出尾段。
+ * 原生通道报了真实状态的（channelTasks），以它为准：后台任务的工具结果一返回就算「成功」，光看对话会误判成已完成。
  */
 export function extractSessionWorkItems(
   messages: readonly ChatMessageDto[],
   liveTools?: readonly ChannelLiveTool[] | null,
-  opts?: { agentBusy?: boolean; sessionAlive?: boolean },
+  opts?: {
+    agentBusy?: boolean;
+    sessionAlive?: boolean;
+    channelTasks?: readonly ChannelBackgroundTask[] | null;
+  },
 ): SessionWorkSummary {
   const agentBusy = Boolean(opts?.agentBusy);
   const sessionAlive = Boolean(opts?.sessionAlive ?? agentBusy);
@@ -739,6 +748,34 @@ export function extractSessionWorkItems(
         status: stats.running > 0 ? "running" : stats.failed > 0 ? "failed" : "completed",
         output: null,
         childStepCount: stats.total,
+      });
+    }
+  }
+
+  for (const task of opts?.channelTasks ?? []) {
+    const stopId = task.status === "running" ? task.id : undefined;
+    const id = task.toolUseId ?? task.id;
+    if (task.kind === "agent") {
+      const existing = subagentMap.get(id);
+      upsertSubagent({
+        id,
+        title: existing?.title || task.title || "子 Agent",
+        detail: existing?.detail ?? null,
+        status: task.status,
+        output: capOutput(task.output) ?? existing?.output ?? null,
+        childStepCount: existing?.childStepCount ?? 0,
+        stopId,
+      });
+    } else if (task.background) {
+      const existing = bgMap.get(id);
+      upsertBg({
+        id,
+        title: existing?.title || task.title || "后台命令",
+        detail: existing?.detail ?? task.detail ?? null,
+        status: task.status,
+        isDaemon: existing?.isDaemon ?? false,
+        output: existing?.output ?? capOutput(task.output),
+        stopId,
       });
     }
   }

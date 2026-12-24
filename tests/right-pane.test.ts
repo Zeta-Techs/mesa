@@ -235,6 +235,41 @@ test("extractSessionTouchedFiles 保留 ~/.claude 外部路径与 .env/.gitignor
   );
 });
 
+test("原生通道报了真实状态的后台任务以它为准，能单独停的带上任务号", () => {
+  const use = (callId: string, toolName: string, input: unknown) => ({ kind: "tool_use" as const, toolName, callId, text: JSON.stringify(input) });
+  const done = (callId: string, text: string) => ({ kind: "tool_result" as const, toolName: null, callId, text });
+  const msg = (role: string, blocks: ChatMessageDto["blocks"]): ChatMessageDto => ({ role, timestamp: null, usage: null, blocks });
+  const messages = [
+    msg("user", [{ kind: "text", text: "起服务并查一下", toolName: null }]),
+    msg("assistant", [
+      use("t1", "Bash", { command: "npm run dev", description: "起服务", run_in_background: true }),
+      use("a1", "Agent", { description: "查代码", prompt: "…", run_in_background: true }),
+    ]),
+    msg("user", [done("t1", "Command running in background with ID: b1"), done("a1", "Async agent launched")]),
+  ];
+  // 只看对话：工具结果一返回就像做完了
+  const guessed = extractSessionWorkItems(messages, null, { sessionAlive: true });
+  assert.deepEqual([guessed.backgroundTasks[0].status, guessed.subagents[0].status], ["completed", "completed"]);
+
+  const work = extractSessionWorkItems(messages, null, {
+    sessionAlive: true,
+    channelTasks: [
+      { id: "b1", toolUseId: "t1", kind: "command", title: "起服务", status: "running", background: true },
+      { id: "ag9", toolUseId: "a1", kind: "agent", title: "查代码", status: "running", background: true },
+      { id: "b2", kind: "command", title: "sleep 9", detail: "sleep 9", status: "failed", output: "退出码 2", background: true },
+      { id: "fg", toolUseId: "t9", kind: "command", title: "npm test", status: "running", background: false },
+    ],
+  });
+  assert.deepEqual(
+    work.backgroundTasks.map((t) => [t.id, t.title, t.status, t.stopId, t.output]),
+    [
+      ["t1", "起服务", "running", "b1", "Command running in background with ID: b1"],
+      ["b2", "sleep 9", "failed", undefined, "退出码 2"],
+    ],
+  );
+  assert.deepEqual(work.subagents.map((s) => [s.id, s.title, s.status, s.stopId]), [["a1", "查代码", "running", "ag9"]]);
+});
+
 test("extractSessionWorkItems 汇总各家子 Agent 与对话内后台任务并合并 liveTools 实时状态", () => {
   const messages: ChatMessageDto[] = [
     {

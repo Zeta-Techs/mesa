@@ -1344,6 +1344,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
   const focusedStatus = focusedId ? statuses[focusedId] : undefined;
   const focusedConv = focusedSessionLink?.conv ?? [];
   const focusedLiveTools = focusedSessionLink?.channel?.liveTools ?? null;
+  const focusedChannelTasks = focusedSessionLink?.channel?.extras?.tasks ?? null;
   const focusedAgentBusy = Boolean(
     focusedStatus?.attention === "working" ||
       focusedStatus?.attention === "confirm" ||
@@ -1359,8 +1360,9 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       extractSessionWorkItems(focusedConv, focusedLiveTools, {
         agentBusy: focusedAgentBusy,
         sessionAlive: focusedSessionAlive,
+        channelTasks: focusedChannelTasks,
       }),
-    [focusedConv, focusedLiveTools, focusedAgentBusy, focusedSessionAlive],
+    [focusedConv, focusedLiveTools, focusedAgentBusy, focusedSessionAlive, focusedChannelTasks],
   );
   const activeSubagentCount = useMemo(
     () => sessionWork.subagents.filter((s) => s.status === "running").length,
@@ -4216,6 +4218,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
       ? extractSessionWorkItems(link.conv ?? [], link.channel?.liveTools ?? null, {
           agentBusy: Boolean(s?.attention === "working" || s?.attention === "confirm" || link.pendingReply),
           sessionAlive: Boolean(s?.running || s?.ptyId),
+          channelTasks: link.channel?.extras?.tasks,
         })
       : { subagents: [], backgroundTasks: [] };
     let ptyAlive = false;
@@ -6708,6 +6711,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
           <RightPaneTasks
             subagents={sessionWork.subagents}
             sessionTasks={sessionWork.backgroundTasks}
+            tabId={focusedId}
             runs={bgRuns}
             ports={sortedBgPorts}
             runsState={bgRunsState}

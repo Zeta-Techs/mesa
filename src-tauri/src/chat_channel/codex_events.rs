@@ -516,7 +516,11 @@ pub(crate) fn map_codex(msg: &Value, st: &mut CodexState) -> (Vec<ChannelEvent>,
                         }
                     }
                     "contextCompaction" if started => {
-                        out.push(ChannelEvent::Notice("正在压缩上下文".into()))
+                        out.push(ChannelEvent::StatusLine(Some("正在压缩上下文…".into())));
+                    }
+                    "contextCompaction" => {
+                        out.push(ChannelEvent::StatusLine(None));
+                        out.push(ChannelEvent::Notice("已压缩上下文".into()));
                     }
                     _ => {}
                 }

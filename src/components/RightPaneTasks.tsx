@@ -63,13 +63,14 @@ function statusBadgeText(status: SessionWorkStatus): string {
 /**
  * 后台任务与本地端口面板（按需从 `+` 菜单或概览打开，不再藏死在设置诊断区和项目页）：
  * - 子 Agent：当前对话派出的子 Agent 清单、状态、子步骤计数与可展开结果；
- * - 对话后台任务：当前对话内放进后台运行的命令与监控任务（只读查看状态与输出）；
+ * - 对话后台任务：当前对话内放进后台运行的命令与监控任务（看状态与输出；CLI 支持时可单独停止）；
  * - 本地监听端口：当前项目监听端口（一键进「本地预览」或停止进程）；
  * - 无头后台运行：Mesa 无头后台 Run（定时雷达、项目助手、后台任务，可一键停止）。
  */
 export default function RightPaneTasks({
   subagents = [],
   sessionTasks = [],
+  tabId = null,
   runs,
   ports,
   runsState = null,
@@ -87,6 +88,8 @@ export default function RightPaneTasks({
 }: {
   subagents?: readonly SessionSubagentItem[];
   sessionTasks?: readonly SessionBackgroundTaskItem[];
+  /** 这段对话的标签：单独停一个任务时要 */
+  tabId?: string | null;
   runs: readonly RunDto[];
   ports: readonly PortInfoDto[];
   runsState?: SourceQuerySnapshot<RunDto> | null;
@@ -170,6 +173,35 @@ export default function RightPaneTasks({
     } finally {
       setBusyId(null);
     }
+  }
+
+  /** 停掉对话里的一个后台任务或子 Agent；状态由通道快照推回来 */
+  async function stopSessionTask(taskId: string) {
+    setBusyId(`task:${taskId}`);
+    setActionErr(null);
+    try {
+      await invoke("chat_channel_stop_task", { tabId, taskId });
+    } catch (reason) {
+      setActionErr(String(reason));
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function stopSessionTaskButton(item: { stopId?: string; title: string }) {
+    if (!item.stopId || !tabId) return null;
+    const stopping = busyId === `task:${item.stopId}`;
+    return (
+      <button
+        type="button"
+        disabled={stopping}
+        aria-label={`停止「${item.title}」`}
+        onClick={() => void stopSessionTask(item.stopId!)}
+        className="mr-1 inline-flex h-6 shrink-0 items-center rounded-md px-2 text-micro text-l3 transition-colors hover:bg-hover hover:text-err-text disabled:opacity-45"
+      >
+        {stopping ? "停止中…" : "停止"}
+      </button>
+    );
   }
 
   async function killPort(port: PortInfoDto) {
@@ -314,39 +346,42 @@ export default function RightPaneTasks({
                 const hasExpandable = Boolean(item.output);
                 return (
                   <div key={item.id} className="rounded-lg transition-colors hover:bg-hover/60">
-                    <button
-                      type="button"
-                      disabled={!hasExpandable}
-                      onClick={() => hasExpandable && toggleExpand(item.id)}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left ${
-                        hasExpandable ? "cursor-pointer" : "cursor-default"
-                      }`}
-                    >
-                      <WorkStatusGlyph status={item.status} />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs text-l1" title={item.title}>
-                          {item.title}
-                        </div>
-                        {(item.detail || item.childStepCount > 0 || item.status !== "completed") && (
-                          <div className="flex items-center gap-1.5 truncate text-micro text-l4">
-                            <span>{statusBadgeText(item.status)}</span>
-                            {item.detail && <span>· {item.detail}</span>}
-                            {item.childStepCount > 0 && (
-                              <span className="tabular-nums">· {item.childStepCount} 步</span>
-                            )}
+                    <div className="flex items-center">
+                      <button
+                        type="button"
+                        disabled={!hasExpandable}
+                        onClick={() => hasExpandable && toggleExpand(item.id)}
+                        className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left ${
+                          hasExpandable ? "cursor-pointer" : "cursor-default"
+                        }`}
+                      >
+                        <WorkStatusGlyph status={item.status} />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs text-l1" title={item.title}>
+                            {item.title}
                           </div>
-                        )}
-                      </div>
-                      {hasExpandable && (
-                        <span className="shrink-0 text-l4">
-                          {open ? (
-                            <ChevronDown size={12} aria-hidden="true" />
-                          ) : (
-                            <ChevronRight size={12} aria-hidden="true" />
+                          {(item.detail || item.childStepCount > 0 || item.status !== "completed") && (
+                            <div className="flex items-center gap-1.5 truncate text-micro text-l4">
+                              <span>{statusBadgeText(item.status)}</span>
+                              {item.detail && <span>· {item.detail}</span>}
+                              {item.childStepCount > 0 && (
+                                <span className="tabular-nums">· {item.childStepCount} 步</span>
+                              )}
+                            </div>
                           )}
-                        </span>
-                      )}
-                    </button>
+                        </div>
+                        {hasExpandable && (
+                          <span className="shrink-0 text-l4">
+                            {open ? (
+                              <ChevronDown size={12} aria-hidden="true" />
+                            ) : (
+                              <ChevronRight size={12} aria-hidden="true" />
+                            )}
+                          </span>
+                        )}
+                      </button>
+                      {stopSessionTaskButton(item)}
+                    </div>
                     {open && item.output && (
                       <pre className="mx-2 mb-2 max-h-48 overflow-auto whitespace-pre-wrap break-words rounded-md border border-hairline bg-inset/70 px-2.5 py-2 font-mono text-micro leading-relaxed text-l2">
                         {item.output}
@@ -371,55 +406,58 @@ export default function RightPaneTasks({
                 const hasExpandable = Boolean(task.output || task.detail);
                 return (
                   <div key={task.id} className="rounded-lg transition-colors hover:bg-hover/60">
-                    <button
-                      type="button"
-                      disabled={!hasExpandable}
-                      onClick={() => hasExpandable && toggleExpand(task.id)}
-                      className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left ${
-                        hasExpandable ? "cursor-pointer" : "cursor-default"
-                      }`}
-                    >
-                      <TerminalIcon
-                        size={13}
-                        strokeWidth={1.8}
-                        className={`shrink-0 ${
-                          task.status === "running"
-                            ? "text-cta-pill-text"
-                            : task.status === "failed"
-                              ? "text-err-text"
-                              : "text-l4"
+                    <div className="flex items-center">
+                      <button
+                        type="button"
+                        disabled={!hasExpandable}
+                        onClick={() => hasExpandable && toggleExpand(task.id)}
+                        className={`flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left ${
+                          hasExpandable ? "cursor-pointer" : "cursor-default"
                         }`}
-                        aria-hidden="true"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs text-l1" title={task.title}>
-                          {task.title}
+                      >
+                        <TerminalIcon
+                          size={13}
+                          strokeWidth={1.8}
+                          className={`shrink-0 ${
+                            task.status === "running"
+                              ? "text-cta-pill-text"
+                              : task.status === "failed"
+                                ? "text-err-text"
+                                : "text-l4"
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs text-l1" title={task.title}>
+                            {task.title}
+                          </div>
+                          <div className="flex items-center gap-1.5 truncate text-micro text-l4">
+                            <span
+                              className={
+                                task.status === "running"
+                                  ? "text-cta-pill-text"
+                                  : task.status === "failed"
+                                    ? "text-err-text"
+                                    : undefined
+                              }
+                            >
+                              {statusBadgeText(task.status)}
+                            </span>
+                            {task.detail && <span className="truncate font-mono">· {task.detail}</span>}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-1.5 truncate text-micro text-l4">
-                          <span
-                            className={
-                              task.status === "running"
-                                ? "text-cta-pill-text"
-                                : task.status === "failed"
-                                  ? "text-err-text"
-                                  : undefined
-                            }
-                          >
-                            {statusBadgeText(task.status)}
+                        {hasExpandable && (
+                          <span className="shrink-0 text-l4">
+                            {open ? (
+                              <ChevronDown size={12} aria-hidden="true" />
+                            ) : (
+                              <ChevronRight size={12} aria-hidden="true" />
+                            )}
                           </span>
-                          {task.detail && <span className="truncate font-mono">· {task.detail}</span>}
-                        </div>
-                      </div>
-                      {hasExpandable && (
-                        <span className="shrink-0 text-l4">
-                          {open ? (
-                            <ChevronDown size={12} aria-hidden="true" />
-                          ) : (
-                            <ChevronRight size={12} aria-hidden="true" />
-                          )}
-                        </span>
-                      )}
-                    </button>
+                        )}
+                      </button>
+                      {stopSessionTaskButton(task)}
+                    </div>
                     {open && (task.detail || task.output) && (
                       <div className="mx-2 mb-2 space-y-1.5">
                         {task.detail && (

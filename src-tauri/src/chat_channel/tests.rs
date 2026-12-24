@@ -367,6 +367,7 @@ fn test_channel(tab: &str) -> Arc<Channel> {
         acp: Mutex::new(acp::AcpState::default()),
         claude: Mutex::new(claude_native::ClaudeState::default()),
         asks: Mutex::default(),
+        polling: AtomicBool::new(false),
         sidecar_pid: Mutex::new(None),
         dir: None,
     })

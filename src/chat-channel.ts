@@ -115,6 +115,27 @@ export interface ChannelLiveTool {
   endedAt?: number | null;
 }
 
+/** 原生通道报的一个后台任务（命令 / 子 Agent），状态以它为准 */
+export interface ChannelBackgroundTask {
+  id: string;
+  /** 起它的那次工具调用 */
+  toolUseId?: string;
+  kind: "command" | "agent";
+  title: string;
+  detail?: string;
+  status: "running" | "completed" | "failed" | "cancelled";
+  output?: string;
+  /** false = 占着回合的前台那一步，只为给它一个停止按钮 */
+  background: boolean;
+  startedAt?: number;
+  endedAt?: number;
+}
+
+/** 各家原生通道多给的东西（后端 chat_channel/extras.rs），没有的字段不带 */
+export interface ChannelExtras {
+  tasks?: ChannelBackgroundTask[];
+}
+
 export type McpStartupStatus = "starting" | "ready" | "failed" | "cancelled";
 
 export interface ChatChannelSnapshot {
@@ -156,6 +177,8 @@ export interface ChatChannelSnapshot {
   thinkingLive?: string | null;
   /** 这个进程里起过几个后台任务（run_in_background 的命令 / 子 Agent、Claude 的 Monitor）；看不到工具参数的旁路为 0；旧版后端没有 */
   backgroundStarted?: number;
+  /** 各家原生通道多给的：后台任务真实状态等；旧版后端没有 */
+  extras?: ChannelExtras;
   /** 这条旁路能不能替聊天层发话（后端按家与版本定：Codex、Qwen、OpenCode 1.x、原生模式的 Kimi / Claude）；旧版后端没有这个字段 */
   canSend?: boolean;
 }

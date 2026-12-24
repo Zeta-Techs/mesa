@@ -11,7 +11,7 @@
 
 use super::context_usage;
 use super::{
-    ask, feed, now_ms, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
+    ask, extras, feed, now_ms, ApprovalChoiceDto, Channel, ChannelCommandDto, ChannelEvent, ChannelPlanEntryDto, ChannelUsageDto,
     LiveToolDiffDto, NativeConfigDto, Prepared, Replier,
 };
 use serde_json::{json, Value};
@@ -523,7 +523,9 @@ fn initialize_params(version: u64) -> Value {
     let mut p = json!({
         "protocolVersion": version,
         // elicitation：不声明的话，Kimi / Qwen 的提问会改走普通审批，点「允许」等于替人选了第一项（见 ask.rs）
-        "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false, "elicitation": { "form": {} } },
+        "clientCapabilities": { "fs": { "readTextFile": false, "writeTextFile": false }, "terminal": false, "elicitation": { "form": {} },
+            // CodeBuddy 据此广播终端的开始与退出（后台任务的真实状态，extras.rs）；其余家不认就忽略
+            "_meta": { "codebuddy.ai": { "terminalOutput": true } } },
         "clientInfo": { "name": "mesa", "title": "Mesa", "version": env!("CARGO_PKG_VERSION") }
     });
     if version >= 2 {
@@ -1425,6 +1427,7 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                 }
                 feed(ch, events);
                 context_usage::poll_total(ch);
+                extras::poll_tasks(ch);
             }
         }
         // 对方的请求：只认审批与提问，别的一律回「不支持」（初始化时也没声明文件 / 终端能力）
@@ -1524,6 +1527,7 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                             }
                             feed(ch, events);
                             context_usage::poll_total(ch);
+                            extras::poll_tasks(ch);
                         }
                         return;
                     }
@@ -1547,6 +1551,7 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                 }
                 context_usage::remember(ch, update);
                 let mut events = map_update(update);
+                events.extend(extras::acp_update(update));
                 if let Some(patch) = map_live_tool_patch(update, None) {
                     events.push(patch);
                 }
@@ -1559,6 +1564,14 @@ fn handle(ch: &Arc<Channel>, writer: &Mutex<TcpStream>, msg: &Value) {
                     }
                 }
                 feed(ch, events);
+            }
+        }
+        // 标准之外的通知（Grok / Qwen 自己的扩展）：只认这段对话的，载入历史时重放的不算
+        (Some(m), None) => {
+            let p = msg.get("params").unwrap_or(&Value::Null);
+            let ours = ch.acp.lock().is_ok_and(|s| !s.loading && s.session.as_deref() == p.get("sessionId").and_then(Value::as_str));
+            if ours {
+                feed(ch, extras::acp_notification(m, p));
             }
         }
         _ => {}
