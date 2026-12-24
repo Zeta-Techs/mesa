@@ -34,6 +34,7 @@ import {
   isSettingOptionHidden,
   parseSettingLine,
   partitionMainChatSettings,
+  topicPlaceholder,
 } from "../setting-choices";
 import { useAppStore } from "../store";
 import {
@@ -291,7 +292,7 @@ export default function ResearchMainStartCard({
     () =>
       selectedTpl
         ? partitionMainChatSettings(selectedTpl.id, parsedSettings)
-        : { purposeIndex: -1, languageIndex: -1, moreIndices: [], fixedEnglish: false },
+        : { purposeIndex: -1, languageIndex: -1, moreIndices: [], foldMore: false, fixedEnglish: false },
     [selectedTpl, parsedSettings],
   );
 
@@ -845,11 +846,7 @@ export default function ResearchMainStartCard({
                 topicEditedRef.current = true;
                 setTopic(e.target.value);
               }}
-              placeholder={
-                selectedTpl.id === "review"
-                  ? "这篇综述主要回答什么问题？（如 碱性电解水非贵金属催化剂的工业电流密度稳定性）"
-                  : "这项研究主要回答什么问题？"
-              }
+              placeholder={topicPlaceholder(selectedTpl.id)}
             />
           </label>
 
@@ -937,31 +934,33 @@ export default function ResearchMainStartCard({
             </div>
           </div>}
 
-          {/* 5. 其余 projectSettings 折叠在「更多设定」 */}
+          {/* 5. 其余 projectSettings：多于两项才折叠在「更多设定」 */}
           {partition.moreIndices.length > 0 && (
-            <div className="pt-0.5">
-              <button
-                type="button"
-                aria-expanded={moreSettingsOpen}
-                onClick={() => setMoreSettingsOpen((v) => !v)}
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-              >
-                {moreSettingsOpen ? (
-                  <ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
-                ) : (
-                  <ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" />
-                )}
-                <span>更多设定</span>
-                <span className="text-micro text-l4">
-                  （
-                  {moreFilledCount > 0
-                    ? `已选 ${moreFilledCount}/${partition.moreIndices.length}`
-                    : `${partition.moreIndices.length} 项可选`}
-                  ）
-                </span>
-              </button>
-              {moreSettingsOpen && (
-                <div className="mt-2 space-y-2">
+            <div className={partition.foldMore ? "pt-0.5" : undefined}>
+              {partition.foldMore && (
+                <button
+                  type="button"
+                  aria-expanded={moreSettingsOpen}
+                  onClick={() => setMoreSettingsOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
+                >
+                  {moreSettingsOpen ? (
+                    <ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                  <span>更多设定</span>
+                  <span className="text-micro text-l4">
+                    （
+                    {moreFilledCount > 0
+                      ? `已选 ${moreFilledCount}/${partition.moreIndices.length}`
+                      : `${partition.moreIndices.length} 项可选`}
+                    ）
+                  </span>
+                </button>
+              )}
+              {(moreSettingsOpen || !partition.foldMore) && (
+                <div className={`space-y-2 ${partition.foldMore ? "mt-2" : ""}`}>
                   {partition.moreIndices.map((idx) => {
                     const field = parsedSettings[idx];
                     if (!field) return null;

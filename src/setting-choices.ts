@@ -191,8 +191,10 @@ export interface MainChatSettingPartition {
   purposeIndex: number;
   /** 「写作语言」对应的 projectSettings 下标；<0 表示模板无此项（固定英文或独立补充） */
   languageIndex: number;
-  /** 折叠进「更多设定」的其余 projectSettings 下标 */
+  /** 其余 projectSettings 下标 */
   moreIndices: number[];
+  /** 其余项是否收进「更多设定」：只剩一两项时直接摆出来，不让人多点一次（数据处理的「数据放在哪」） */
+  foldMore: boolean;
   /** 模板是否固定英文写作（内置 review 英文综述禁止选中文伪装） */
   fixedEnglish: boolean;
 }
@@ -213,7 +215,22 @@ export function partitionMainChatSettings(
   for (let i = 0; i < parsedSettings.length; i += 1) {
     if (i !== purposeIndex && i !== languageIndex) moreIndices.push(i);
   }
-  return { purposeIndex, languageIndex, moreIndices, fixedEnglish };
+  return { purposeIndex, languageIndex, moreIndices, foldMore: moreIndices.length > 2, fixedEnglish };
+}
+
+/** 「主题」输入框的提示：按模板问该问的事 */
+export function topicPlaceholder(templateId: string): string {
+  switch (templateId) {
+    case "review":
+      return "这篇综述主要回答什么问题？（如 碱性电解水非贵金属催化剂的工业电流密度稳定性）";
+    case "data-processing":
+      return "想从这份数据里弄清什么？";
+    case "submission-rebuttal":
+    case "latex-paper":
+      return "稿件题目";
+    default:
+      return "这项研究主要回答什么问题？";
+  }
 }
 
 /** 应用模板后的 S04 讨论邀请文案与主对话输入框预填开场白（不自动发送、不落盘草稿） */

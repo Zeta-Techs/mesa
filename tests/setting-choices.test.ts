@@ -8,6 +8,7 @@ import {
   isSettingOptionHidden,
   parseSettingLine,
   partitionMainChatSettings,
+  topicPlaceholder,
 } from "../src/setting-choices.ts";
 import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
 
@@ -83,6 +84,16 @@ test("主对话设定卡分区：首屏四项覆盖内置模板，英文综述�
   assert.equal(paperFields[paperPart.purposeIndex]?.q, "目标期刊");
   assert.equal(paperFields[paperPart.languageIndex]?.q, "语种");
   assert.equal(paperPart.moreIndices.length, 3);
+  assert.equal(reviewPart.foldMore && paperPart.foldMore, true);
+
+  // 只剩一两项时不折叠：「数据放在哪」是数据处理最先要答的事
+  const data = PIPELINE_TEMPLATES.find((t) => t.id === "data-processing")!;
+  const dataFields = data.projectSettings!.map(parseSettingLine);
+  const dataPart = partitionMainChatSettings(data.id, dataFields);
+  assert.deepEqual(dataPart.moreIndices.map((i) => dataFields[i]?.q), ["数据放在哪", "数据敏感级别"]);
+  assert.equal(dataPart.foldMore, false);
+  assert.match(topicPlaceholder(data.id), /数据/);
+  assert.notEqual(topicPlaceholder("latex-paper"), topicPlaceholder("research-paper"));
 
   const inviteLit = buildPostApplyInvitation(review.steps[0], "碱性电解水催化剂");
   assert.equal(inviteLit.question, "要先讨论检索范围和筛选标准吗？");
