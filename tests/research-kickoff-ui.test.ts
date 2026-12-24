@@ -69,7 +69,7 @@ test("实际开工确认：上游摘要可见，决定可填写/撤回，最终�
     const recorded = parseDecisions(confirmed).get(step.decisions![0].q)!;
     assert.match(recorded, /\[批准指定范围\]/);
     assert.match(recorded, /选择方案 A，批准 design v2；许可依据 E1/);
-    assert.match(confirmed,/G3 数据与实现/);
+    assert.match(confirmed,/最小试验：核对样本单位/);
     assert.ok(!calls.includes('write_task_draft'),'确认弹层不悄悄改盘，最终任务书由既有开工链落盘');
   }finally{await act(async()=>root.unmount());dom.window.close();for(const[key,d]of restore){if(d)Object.defineProperty(globalThis,key,d);else Reflect.deleteProperty(globalThis,key);}}
 });

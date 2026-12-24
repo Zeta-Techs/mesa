@@ -17,7 +17,7 @@ test("任务书减重不靠删阶段/门禁：共用摘要一次，格式适配�
   // 历史：2026-09 到 2026-12 逐条加合同，从 review 21798 涨到 42522、论文 32338 涨到 50737（逐次记录见 git 历史）。
   // 2026-12-25 精简：做法只留在技能里，任务书只写交什么、怎么算完成、哪些事必须问人；
   // next-actions.json 合同去掉（step-next-actions.ts 会从台账合成），machine: 验收行换成一句人话。
-  const before: Record<string, number> = { review: 19600, "research-paper": 33000, "data-processing": 13500, thesis: 32000, "submission-rebuttal": 9400, "latex-paper": 13700 };
+  const before: Record<string, number> = { review: 19600, "research-paper": 30300, "data-processing": 12800, thesis: 29800, "submission-rebuttal": 8200, "latex-paper": 12600 };
   for (const t of PIPELINE_TEMPLATES) {
     const tasks = md(t.id);
     const total = tasks.reduce((n, s) => n+s.length, 0);
@@ -30,7 +30,7 @@ test("任务书减重不靠删阶段/门禁：共用摘要一次，格式适配�
   }
   const format = find("submission-rebuttal").steps[0];
   assert.doesNotMatch(format.brief, /投稿就绪由人确认/);
-  assert.match(format.brief, /交下一步投稿材料统一关闭/);
+  assert.match(format.brief, /交给下一步「投稿材料」统一处理/);
   assert.match(find("submission-rebuttal").steps[1].brief, /投稿就绪由人确认/);
   assert.match(pipelineStepsForTemplate(find("submission-rebuttal"), "revision", 2)[0].brief, /投稿就绪由人确认/);
 });

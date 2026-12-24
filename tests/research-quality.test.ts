@@ -50,16 +50,16 @@ test("关键开工必须有人的证据答案，不接受空草稿、讨论种�
   }
 });
 
-test("正式实验均携带 G2/G3、冻结计划、实现检查及全矩阵运行证据", () => {
+test("正式实验均携带设计定版与最小试验要求、冻结计划、实现检查及全矩阵运行证据", () => {
   for (const [id, design, run] of [["research-paper", "exp-design", "exp-run"], ["thesis", "methodology", "thesis-exp-run"]]) {
-    assert.match(md(id, design), /G2 设计与分析计划/);
+    assert.match(md(id, design), /设计定版前要写清/);
     for (const token of ["已看过", "训练折", "测试结果", "停止规则", "必要伦理", "总成本", "备选方案"]) assert.ok(md(id, design).includes(token), token);
     const s = step(id, run);
     for (const path of ["results/run-manifest.json", "results/implementation-check.md", "results/matrix.json"]) assert.ok(s.expectedArtifacts.includes(path));
     assert.ok(s.inputs?.includes("experiments/matrix.json"));
     assert.ok(s.acceptanceCriteria?.includes("machine:same-ids:experiments/matrix.json::results/matrix.json"));
     assert.ok(s.acceptanceCriteria?.includes("machine:same-ids:experiments/matrix.json::results/run-manifest.json"));
-    for (const token of ["G3 数据与实现", "已知答案", "dataHash", "codeVersion", "environment", "command", "随机种子", "备份", "不覆盖旧运行"]) assert.ok(md(id, run).includes(token), token);
+    for (const token of ["最小试验", "已知答案", "dataHash", "codeVersion", "environment", "command", "随机种子", "备份", "不覆盖旧运行"]) assert.ok(md(id, run).includes(token), token);
   }
 });
 
@@ -97,10 +97,10 @@ test("十类失败模式在真实 TASK.md/技能中对应拦截要求，不宣�
   for (const [name, text, pattern] of cases) assert.match(text, pattern, name);
 });
 
-test("G4 独立复算和 G5 人工放行/归档覆盖两种实证与全部成稿出口", () => {
+test("独立复算和人工放行/归档覆盖两种实证与全部成稿出口", () => {
   for (const [id, workspace] of [["research-paper", "exp-analysis"], ["thesis", "thesis-exp-analysis"]]) {
     const text = md(id, workspace);
-    for (const token of ["G4", "容差", "未覆盖范围", "独立实现", "主要论断—证据", "人裁决", "不多数投票"]) assert.ok(text.includes(token), token);
+    for (const token of ["结论要经得起查", "容差", "未覆盖范围", "独立实现", "主要论断—证据", "人裁决", "不多数投票"]) assert.ok(text.includes(token), token);
   }
   for (const [id, workspace] of [["review", "polish"], ["research-paper", "research-paper-polish"], ["thesis", "thesis-final"], ["submission-rebuttal", "submission-materials"], ["latex-paper", "latex-final"]]) {
     const text = md(id, workspace);
@@ -258,7 +258,7 @@ test("实际开工链：未答决定或任务书写入失败时不会调用终�
   await start({ ...opts, taskMdOverride: approved });
   assert.equal(calls.at(-1), "open_terminal");
   assert.equal(writes[0], approved);
-  assert.match(writes[0], /G3 数据与实现/);
+  assert.match(writes[0], /最小试验：核对样本单位/);
 });
 
 test("R36 / V36A：运行、核验、采纳三态分离，五档清单统计与离线目录篡改差异回溯证据", () => {

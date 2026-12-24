@@ -206,13 +206,7 @@ const DYNAMIC_SECTION_ANCHORS: readonly {
   },
   {
     heading: "## 本步骤脚本",
-    insertBefore: [
-      "## 本机 Python",
-      "## 项目资源",
-      "## 上一步产物（提货单）",
-      "## 产物目录",
-      "## 收尾",
-    ],
+    insertBefore: [], // 排在最后（task-md.ts）：编译脚本一条就几千字符
   },
   {
     heading: "## 本机 Python",

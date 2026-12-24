@@ -161,20 +161,17 @@ test("每套模板有自己的纪律，没填的全局设定留占位", () => {
   );
 });
 
-test("Zotero 检索只默认挂三套科研文献步骤；定稿默认交两份域稿", () => {
+test("检索步默认不挂 Zotero；定稿默认交两份域稿", () => {
   const citeSteps = new Set(["polish", "research-paper-polish", "thesis-final", "journal-format"]);
   for (const id of ["review", "research-paper", "thesis"]) {
     const template = PIPELINE_TEMPLATES.find((t) => t.id === id);
     assert.ok(template, `缺少模板：${id}`);
     const searchStep = template.steps.find((step) => step.skills.includes("lit-search"));
     assert.ok(searchStep, `${id} 缺少文献检索步骤`);
-    if (id === "review") {
-      assert.equal(searchStep.skills.includes("zotero-sync"), false, "综述检索不默认挂 Zotero");
-      assert.equal(searchStep.expectedArtifacts.includes("papers/zotero-sync.md"), false);
-    } else {
-      assert.ok(searchStep.skills.includes("zotero-sync"), `${id} 文献检索步骤未挂载 zotero-sync`);
-    }
-    assert.deepEqual(searchStep.requiredSkills, ["lit-search"], `${id} 的 zotero-sync 应为可选技能`);
+    // 项目工具选了 Zotero 才由 withResearchTools 挂上；往文献库同步统一在初稿步由人点（2026-12-25 三套对齐）
+    assert.equal(searchStep.skills.includes("zotero-sync"), false, `${id} 检索不默认挂 Zotero`);
+    assert.equal(searchStep.expectedArtifacts.includes("papers/zotero-sync.md"), false);
+    assert.deepEqual(searchStep.requiredSkills, ["lit-search"], `${id} 检索步只要求 lit-search`);
     assert.ok(!searchStep.skills.includes("origin-plot"));
     assert.ok(!searchStep.skills.includes("endnote-bridge"));
   }

@@ -297,22 +297,24 @@ export function renderTaskMd(
         (r) => r.name.trim() && r.command.trim() && step.brief.includes(r.name.trim()),
       )
     : [];
+  // 编译脚本一条就几千字符，放到最后，别把正文隔断
+  const scriptLines: string[] = [];
   if (runScripts.length > 0) {
-    lines.push("", "## 本步骤脚本（Windows）", "简报里说「run 脚本 <名字>」时按下面的命令执行，在本工作区根目录运行：");
+    scriptLines.push("", "## 本步骤脚本（Windows）", "简报里说「run 脚本 <名字>」时按下面的命令执行，在本工作区根目录运行：");
     for (const r of runScripts) {
       const win = r.commandWindows?.trim();
       if (win) {
-        lines.push(
+        scriptLines.push(
           `- ${r.name}`,
           `  - 命令工具是 PowerShell 时：\`${win}\``,
           `  - 命令工具是 Git Bash 时：\`${r.command.trim()}\``,
         );
       } else {
-        lines.push(`- ${r.name}：\`${r.command.trim()}\``);
+        scriptLines.push(`- ${r.name}：\`${r.command.trim()}\``);
       }
     }
     if (runScripts.some((r) => !r.commandWindows?.trim() && looksPosixShell(r.command))) {
-      lines.push(
+      scriptLines.push(
         "没给 PowerShell 写法的条目用 Git Bash 执行（一般在 C:\\Program Files\\Git\\bin\\bash.exe），不要改写。",
       );
     }
@@ -485,6 +487,7 @@ export function renderTaskMd(
     "## 收尾",
     "做到完成标准后，把源稿、脚本与清单全部提交——不提交，系统会认为这一步仍在进行中。提交因权限或没配 git 署名失败时别重试、别改 git 配置，回复里说明，人会在评审页提交。",
     "最后的回复按「做了什么 / 要你判断的 / 对下游的影响」三段写。",
+    ...scriptLines,
   );
   return `${lines.join("\n")}\n`;
 }
