@@ -121,7 +121,7 @@ def pack(L, a, lines, heads, lib, wanted):
     skim = table_rows(L, Path(a.skim))
     data = table_rows(L, Path(a.extraction))
     evidence = L._outline_section_table_rows("\n".join(lines), "证据综合表")
-    notes = []
+    notes, due = [], []
     for want in wanted:
         name = want.strip().lstrip("§").rstrip(".")
         hits = [h for h in heads if h[2] == name] or [h for h in heads if name and name in h[1] and planned(lines[h[3]:h[4]])]
@@ -148,6 +148,7 @@ def pack(L, a, lines, heads, lib, wanted):
                     print(f"  - 摘要：{x['abstract'][:ABSTRACT_CHARS]}")
             for text in data.get(k.casefold(), []):
                 print(f"  - 抽取：{text}")
+        due += [f"{title}｜{v}" for v in visuals(lines[start + 1:end])]
         low = {k.casefold() for k in keys}
         rows = [r for r in evidence if r and any(k.casefold() in low for k in L._outline_cited_keys_line(r[0]))]
         if rows:
@@ -156,7 +157,20 @@ def pack(L, a, lines, heads, lib, wanted):
         print()
     if notes:
         print("动笔前读这些笔记：" + " ".join(notes))
+    if due:
+        print("\n大纲给这里定了图表，和正文一起写进稿子（做不成的在回复里说明原因）：")
+        print("\n".join(f"- {v}" for v in due))
     return 0
+
+
+def visuals(lines):
+    """大纲给这一节定的图和表（「- 用图：」「- 表：」），写「无」的不算。"""
+    out = []
+    for raw in lines:
+        hit = re.match(r"^\s*[-*]\s*\**(用图|图|表|用表)\**\s*[：:]\s*(.+)$", raw)
+        if hit and not re.match(r"(无|不用|—|-)([。；，、\s（(]|$)", hit.group(2)):
+            out.append(f"{hit.group(1)}：{hit.group(2).strip()[:160]}")
+    return out
 
 
 def add_arguments(sub) -> None:
