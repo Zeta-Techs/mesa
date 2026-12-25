@@ -1,7 +1,7 @@
 {
  "agy": {
   "acp": "用上：原生模式（仅官方登录账号，chat_channel/acp.rs）",
-  "program-status": "用上：默认旁路（1.5.8 起，Windows 不接）",
+  "program-status": "用上：默认旁路（1.5.8 起；Windows 2026-12-25 起）",
   "remote": "不接：--remote-agent / remote-control 是云端远程会话与后台遥控，不是本机终端旁路",
   "server": "不接：mic-serve 是跨主机传麦克风音频，不是会话旁路",
   "stream-json": "不接：只在 -p -o stream-json 无头模式"
@@ -36,12 +36,12 @@
  },
  "grok": {
   "acp": "用上：原生模式（grok agent --no-leader stdio，chat_channel/acp.rs）",
-  "program-status": "用上：没开全局 hooks 时的旁路（Windows 不接）",
+  "program-status": "用上：没开全局 hooks 时的旁路（Windows 上它不报，改读窗口标题）",
   "stream-json": "不接：只在无头模式"
  },
  "kimi": {
   "acp": "用上：原生模式（kimi acp，chat_channel/acp.rs）",
-  "program-status": "用上：2.4 起（2026-11-04 接，Windows 不接）",
+  "program-status": "用上：2.4 起（2026-11-04 接；Windows 2026-12-25 起，启动时带 PI_PROGRAM_STATUS=1）",
   "remote": "不接：本机 Web 服务的远程入口，不挂在交互 TUI 上",
   "server": "不接：kimi web 是独立的本机 Web 服务，不挂在交互 TUI 上",
   "stream-json": "不接：只在 prompt 无头模式"

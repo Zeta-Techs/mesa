@@ -1,14 +1,33 @@
 {
  "agent": "kimi",
- "channel": null,
+ "channel": {
+  "approvalKind": "other",
+  "approvalReplyable": false,
+  "approvalTool": null,
+  "kind": "program-status",
+  "statuses": [
+   "-",
+   "running",
+   "awaiting_approval",
+   "running",
+   "completed"
+  ]
+ },
  "checks": {
   "假网关收到主对话请求": true,
   "全局配置：外部 CLI 带的是 Mesa 写的密钥": true,
   "全局配置：外部 CLI 用的是 Mesa 写的模型": true,
-  "抓屏留下会话文件": true,
+  "原生：审批在聊天里答、这一轮走完": true,
+  "原生：经通道停下这一轮": true,
+  "原生：经通道发出": true,
   "抓屏跑完": true,
+  "旁路拿到会话文件": true,
+  "旁路端到端通过": true,
+  "解析器读到回复": true,
+  "解析器读到工具结果": true,
   "解析器读到工具调用": true,
-  "解析器读到用户这句": true
+  "解析器读到用户这句": true,
+  "这一轮走完": true
  },
  "parsed": {
   "blockKinds": [
@@ -78,13 +97,10 @@
     "TaskStop",
     "TodoList",
     "UpdateGoal",
-    "WaitFor",
     "Write"
    ]
   },
-  "other": [
-   "/kimi/v1/chat/completions tools=True"
-  ]
+  "other": []
  },
  "screen": {
   "liveReplySupported": true,
@@ -232,17 +248,15 @@
     "type"
    ]
   },
-  "token_counting.turn_recorded": {
+  "tool_select.initialized": {
    "keys": [
     "agentId",
-    "length",
     "time",
-    "tokens",
-    "turnId",
+    "tools",
     "type"
    ]
   },
-  "tool_select.initialized": {
+  "tools.settled": {
    "keys": [
     "agentId",
     "time",
@@ -253,6 +267,7 @@
   "turn.ended": {
    "keys": [
     "agentId",
+    "continuation",
     "durationMs",
     "modelSteps",
     "reason",
@@ -285,5 +300,5 @@
    ]
   }
  },
- "version": "2.7.3"
+ "version": "2.11.0"
 }

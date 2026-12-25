@@ -55,6 +55,8 @@ class DiffTest(unittest.TestCase):
             base(request__main__path="/v2"),
             base(request__other=["/v1 tools=False"]),
             base(channel__kind="osc"),
+            base(channel=None),
+            base(channel={"kind": None, "statuses": []}),
             base(channel__statuses=["-", "running"]),
             base(transcript__assistant={"blocks": ["text"], "keys": ["noSuchFieldXyz"]}),
             base(transcript__assistant={"blocks": ["text", "new_block"], "keys": ["message", "noSuchFieldXyz"]}),

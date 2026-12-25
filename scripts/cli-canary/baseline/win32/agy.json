@@ -1,17 +1,34 @@
 {
  "agent": "agy",
- "channel": null,
+ "channel": {
+  "approvalKind": "execute",
+  "approvalReplyable": false,
+  "approvalTool": "Bash",
+  "kind": "program-status",
+  "statuses": [
+   "-",
+   "running",
+   "awaiting_approval",
+   "running",
+   "completed"
+  ]
+ },
  "checks": {
   "假网关收到主对话请求": true,
   "帮助里仍有 models 子命令": true,
-  "抓屏留下会话文件": true,
   "抓屏跑完": true,
+  "旁路拿到会话文件": true,
+  "旁路端到端通过": true,
+  "解析器读到回复": true,
+  "解析器读到工具结果": true,
   "解析器读到工具调用": true,
-  "解析器读到用户这句": true
+  "解析器读到用户这句": true,
+  "这一轮走完": true
  },
  "parsed": {
   "blockKinds": [
    "assistant:text",
+   "assistant:tool_result",
    "assistant:tool_use",
    "user:text"
   ],
@@ -55,8 +72,7 @@
    ]
   },
   "other": [
-   "/agy/v1beta/models/e2e-picked:streamGenerateContent tools=True",
-   "/agy/v1beta/models/gemini-3.1-flash-lite-preview:streamGenerateContent tools=False"
+   "/agy/v1beta/models/gemini-3.1-flash-lite:streamGenerateContent tools=False"
   ]
  },
  "screen": {
@@ -73,6 +89,17 @@
   "previewReadable": true
  },
  "transcript": {
+  "GENERIC": {
+   "keys": [
+    "content",
+    "created_at",
+    "exit_code",
+    "source",
+    "status",
+    "step_index",
+    "type"
+   ]
+  },
   "PLANNER_RESPONSE": {
    "keys": [
     "cache_read_tokens",
@@ -99,5 +126,5 @@
    ]
   }
  },
- "version": "1.5.20"
+ "version": "1.6.4"
 }

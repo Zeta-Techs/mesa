@@ -623,9 +623,9 @@ fn temp_home_transcript(agent: &str, home: &Path, session_id: Option<&str>) -> O
     None
 }
 
-/// 程序状态旁路的三家（Grok / Kimi / agy）在 Windows 上金丝雀只抓屏：抓屏留下的临时 HOME 里
-/// 只有这一段对话，按 Mesa 的会话根目录布局取这家最新的会话本体（不认会话 id）
-fn kept_home_transcript(agent: &str, home: &Path) -> Option<String> {
+/// 旁路连会话 id 也不报的家（`program-status`）：临时 HOME 里只有这一段对话，按 Mesa 的会话根目录布局取最新的会话本体。
+/// agy 不在这里：上面的 temp_home_transcript 没有 id 时就取最新
+fn newest_home_transcript(agent: &str, home: &Path) -> Option<String> {
     fn newest(dir: &Path, depth: usize, want: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
         let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
         let mut stack = vec![(dir.to_path_buf(), 0)];
@@ -650,7 +650,10 @@ fn kept_home_transcript(agent: &str, home: &Path) -> Option<String> {
     let roots = crate::sessions::SessionRoots::at(home);
     let named = |name: &'static str| move |p: &Path| p.file_name().is_some_and(|n| n == name);
     let found = match agent {
-        "agy" => return temp_home_transcript(agent, home, None),
+        // tmp/<slug>/chats/session-*.jsonl
+        "gemini" => newest(&roots.gemini.join("tmp"), 3, &|p: &Path| {
+            p.extension().is_some_and(|x| x == "jsonl") && p.parent().and_then(|d| d.file_name()).is_some_and(|n| n == "chats")
+        }),
         // sessions/<encoded-cwd>/<session-id>/updates.jsonl
         "grok" => newest(&roots.grok.join("sessions"), 3, &named("updates.jsonl")),
         // 新版 kimi-code：sessions/…/<sessionDir>/agents/main/wire.jsonl（agents/agent-* 是子 agent）
@@ -664,7 +667,7 @@ fn kept_home_transcript(agent: &str, home: &Path) -> Option<String> {
 }
 
 #[test]
-fn kept_home_transcript_finds_grok_kimi_main_and_skips_subagents() {
+fn newest_home_transcript_finds_main_session_and_skips_subagents() {
     let home = std::env::temp_dir().join(format!("ccode-kept-{}", uuid::Uuid::new_v4()));
     let grok = home.join(".grok").join("sessions").join("C%3A%5Cwork").join("s1");
     std::fs::create_dir_all(&grok).unwrap();
@@ -675,33 +678,17 @@ fn kept_home_transcript_finds_grok_kimi_main_and_skips_subagents() {
     std::fs::create_dir_all(kimi.join("agent-x")).unwrap();
     std::fs::write(kimi.join("main").join("wire.jsonl"), "{}\n").unwrap();
     std::fs::write(kimi.join("agent-x").join("wire.jsonl"), "{}\n").unwrap();
-    let g = kept_home_transcript("grok", &home).unwrap();
+    let gemini = home.join(".gemini").join("tmp").join("work");
+    std::fs::create_dir_all(gemini.join("chats")).unwrap();
+    std::fs::write(gemini.join("logs.json"), "[]").unwrap();
+    std::fs::write(gemini.join("chats").join("session-1.jsonl"), "{}\n").unwrap();
+    let g = newest_home_transcript("grok", &home).unwrap();
     assert!(g.ends_with("updates.jsonl"), "{g}");
-    let k = kept_home_transcript("kimi", &home).unwrap();
+    let k = newest_home_transcript("kimi", &home).unwrap();
     assert!(Path::new(&k).parent().unwrap().ends_with("main"), "{k}");
-    assert_eq!(kept_home_transcript("gemini", &home), None);
+    assert!(newest_home_transcript("gemini", &home).unwrap().ends_with("session-1.jsonl"));
+    assert_eq!(newest_home_transcript("qwen", &home), None);
     let _ = std::fs::remove_dir_all(&home);
-}
-
-/// E2E_PARSE_HOME=<抓屏留下的临时 HOME>、E2E_AGENT、E2E_KEEP（CLI 金丝雀，Windows 上的 Grok / Kimi / agy）：
-/// 留下会话文件原件与 Mesa 解析器读出的对话，同 e2e_channel 的 E2E_KEEP 产物
-#[test]
-#[ignore]
-fn e2e_parse_kept_home() {
-    let agent = std::env::var("E2E_AGENT").expect("E2E_AGENT");
-    let home = PathBuf::from(std::env::var("E2E_PARSE_HOME").expect("E2E_PARSE_HOME"));
-    let keep = PathBuf::from(std::env::var("E2E_KEEP").expect("E2E_KEEP"));
-    std::fs::create_dir_all(&keep).unwrap();
-    let path = kept_home_transcript(&agent, &home);
-    println!("{agent}: 临时 HOME 里的会话文件 {path:?}");
-    if let Some(p) = &path {
-        let _ = std::fs::copy(p, keep.join("transcript.jsonl"));
-    }
-    let parsed = path
-        .as_deref()
-        .map(|p| crate::sessions::conversation_impl_raw(&agent, p))
-        .unwrap_or_default();
-    std::fs::write(keep.join("parsed.json"), serde_json::to_string_pretty(&parsed).unwrap()).unwrap();
 }
 
 /// E2E_CLEAR=1：走完再发 /clear 看会话跟随；E2E_RESUME=1：停掉后按 Mesa 的恢复参数接回这段对话再跑一轮
@@ -923,12 +910,13 @@ fn e2e_channel() {
     if let Ok(keep) = std::env::var("E2E_KEEP") {
         let keep = Path::new(&keep);
         std::fs::create_dir_all(keep).unwrap();
-        // 程序状态旁路（Grok）不报会话文件：临时 HOME 里只有这一段对话，扫一遍取这家最新的那份
+        // 程序状态旁路不报会话文件：临时 HOME 里只有这一段对话，扫一遍取这家最新的那份
         let path = first.last.transcript_path.clone().or_else(|| {
             // Windows 上 crate::dirs::home_dir 不认 HOME / USERPROFILE，Mesa 的扫描看的是本机真实 HOME，
-            // 会拿到用户自己最近的一段旧对话（2026-10-25 实测 Qwen / OpenCode）：直接在临时 HOME 里按会话 id 找
+            // 会拿到用户自己最近的一段旧对话（2026-10-25 实测 Qwen / OpenCode）：直接在临时 HOME 里找，有会话 id 的按 id
             if cfg!(windows) {
-                return temp_home_transcript(&agent, &home, first.last.session_id.as_deref());
+                return temp_home_transcript(&agent, &home, first.last.session_id.as_deref())
+                    .or_else(|| newest_home_transcript(&agent, &home));
             }
             crate::sessions::scan_sessions()
                 .sessions

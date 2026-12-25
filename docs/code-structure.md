@@ -1178,11 +1178,10 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
    回放抓屏的原始输出（CAP_RAW=1）、逐块读屏接预览，数重复 / 漏行；resume-drive.py 用 e2e_dump_resume_plans 按内嵌终端的恢复口径给本机真实老对话出计划、拉起真 CLI 接着问一句（能分叉的先分叉，Codex 用副本，不写原对话）；见其 README）
   （scripts/cli-canary/：CLI 金丝雀——canary.py 串起假网关 E2E_DUMP、chat_channel 的 e2e_channel（E2E_CLEAN_HOME / E2E_KEEP 留会话原件与
    解析结果）、chat-capture 抓屏，抽指纹与 baseline/<平台>/<agent>.json 比，报告附两版之间更新日志的相关条目；
-   .github/workflows/cli-canary.yml 每天在 macOS / Windows 跑；2026-10-22 起九家、2026-11-14 加入 agy（十家）：有旁路的八家跑旁路端到端（Kimi 2026-11-04、agy 2026-11-14 加入），
-   Gemini 只抓屏，Cursor 连不上假网关，只核对参数与 ACP 握手（cursor_phase，2026-12-24）；判红只看 Mesa 用得着的变化（matters，单测 test_canary.py）；基线 version 随包进应用（src/cli-verified.ts）；2026-10-30 加「全局配置」层：global_phase 用
+   .github/workflows/cli-canary.yml 每天在 macOS / Windows 跑；2026-10-22 起九家、2026-11-14 加入 agy（十家）：有旁路的家跑旁路端到端（Kimi 2026-11-04、agy 2026-11-14 加入；
+   Windows 上 Grok / Kimi / agy / Gemini 2026-12-25 加入，会话文件由 newest_home_transcript 从临时 HOME 取），Gemini 在 macOS 只抓屏，Cursor 连不上假网关，只核对参数与 ACP 握手（cursor_phase，2026-12-24）；判红只看 Mesa 用得着的变化（matters，单测 test_canary.py）；基线 version 随包进应用（src/cli-verified.ts）；2026-10-30 加「全局配置」层：global_phase 用
    global_config 的 e2e_write_global_config 把真写计划写进临时 HOME、不经 Mesa 起 CLI，核对模型与密钥；2026-11-04 加「上游通道雷达」：
    upstream_phase 看伪终端探询 / --help / 更新日志里的结构化通道线索，与 upstream.json 的结论比，新线索不算红、upstream_issue.py 开 / 追加 issue（2026-11-25 起由工作流的 upstream-radar 任务在两平台跑完后按顺序发）；
-   2026-11-25 Windows 上不跑旁路端到端的 Grok / Kimi / agy 抓屏留临时 HOME（CAP_KEEP），chat_channel 的 e2e_parse_kept_home 取会话交解析器核对；
    2026-11-26 加原生层：native_phase 用 e2e_channel 的 E2E_NATIVE 跑发出 + 审批、发出 + 停止两趟（Codex、Qwen、OpenCode、Kimi、Claude Code；Qwen 无停止），只进检查；见其 README）
   （scripts/native-probe/：聊天层原生模式第 0 步探针（2026-11-26，docs/archive/design/design-chat-native-mode.md）——prepare.py 起假网关并按 e2e_dump_launch_plans
    出计划；claude_probe.py 驱动 claude -p 双向 stream-json（can_use_tool 审批 / 提问表单 / 计划模式 / 斜杠命令 / 续接）；acp_probe.py 是通用 ACP 客户端
