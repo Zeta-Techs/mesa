@@ -147,6 +147,8 @@ test("followupPrompt / followupScale：精读按篇、其他按文件；超长�
   const outline = followupPrompt({ upstream: "文献精读与笔记", notesIds: null, files });
   assert.match(outline, /另有 3 个/);
   assert.match(outline, /本轮改了什么/);
+  // 初稿、定稿的主要产物就是稿件，改动记录进了正文会被渲进 PDF 和 Word（2026-12-25 返工走查）
+  assert.match(outline, /稿件时，这一节写进 manuscript\/section-status\.md 或 changelog\.md，不进正文/);
   assert.match(outline, /本轮之前没做完的.*照 TASK\.md 接着做/);
   assert.equal(followupScale({ upstream: "x", notesIds: [], files: [] }), "");
   assert.match(followupScale({ upstream: "x", notesIds: ["a"], files: [] }), /只处理这 1 篇/);
@@ -286,7 +288,7 @@ test("回头 / 跟进开场话按步骤类型补一句做法；文献两步不�
   const { reworkPrompt, followupPrompt } = await import("../src/step-loop.ts");
   const rework = { fromStep: "结果分析", topics: ["缺失值改成删除"], reason: "插补让组间差异虚高", clues: "", scale: null, relPath: ".ccode/rework/1.json" };
   const clean = reworkPrompt(rework, { isSearch: false, projectRoot: "/p", date: "11-06", clause: "先改 cleaning/rules.md。" });
-  assert.match(clean, /这是一轮修改.*\n[\s\S]*「## 修改轮（11-06）」一节，写清改了什么、改了哪些文件。先改 cleaning\/rules\.md。/);
+  assert.match(clean, /这是一轮修改.*\n[\s\S]*「## 修改轮（11-06）」一节，写清改了什么、改了哪些文件[^\n]*不进正文。先改 cleaning\/rules\.md。/);
   const search = reworkPrompt(rework, { isSearch: true, projectRoot: "/p", date: "11-06", clause: "不该出现" });
   assert.doesNotMatch(search, /不该出现/);
   const follow = followupPrompt({ upstream: "清洗与整理", notesIds: null, files: ["cleaning/rules.md"], clause: "重跑脚本，不手改。" });

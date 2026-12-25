@@ -273,7 +273,7 @@ export function reworkPrompt(
       : opts.isNotes
         ? `单上点名的篇（或这些主题下该精读的篇）${FULL_NOTES_CLAUSE}收尾跑 lit_records.py bib 补 references.bib；notes/handoff.md 的写作约束按新笔记改到现在成立的样子（新补的约束加上，不再成立的删掉），不记改动经过；最后在对话里列出补了哪几篇、改了哪些文件。`
         : "在本步已有产物上修改，用户确认过的内容不推翻；" +
-          `在本步主要报告末尾追加「## 修改轮（${opts.date}）」一节，写清改了什么、改了哪些文件。` +
+          `在本步主要报告末尾追加「## 修改轮（${opts.date}）」一节，写清改了什么、改了哪些文件；稿件要渲染成 PDF 或 Word 的，这一节写进 manuscript/section-status.md 或 changelog.md，不进正文。` +
           (opts.clause ? opts.clause : ""),
     `补料单原件：${joinRoot(opts.projectRoot, rework.relPath)}。`,
     KEEP_WORKING_CLAUSE,
@@ -547,7 +547,7 @@ export function followupPrompt(opts: {
     head,
     "这些文件在本步上次保存之后改过：",
     ...shown,
-    "先读这些改动，只修改受它们影响的部分；本轮之前没做完的（还没问完的问、没写的节）照 TASK.md 接着做；用户确认过的内容不推翻。在本步主要产物末尾追加「## 本轮改了什么」一节，逐条写改了哪里、因为上游哪处变化。",
+    "先读这些改动，只修改受它们影响的部分；本轮之前没做完的（还没问完的问、没写的节）照 TASK.md 接着做；用户确认过的内容不推翻。在本步主要产物末尾追加「## 本轮改了什么」一节，逐条写改了哪里、因为上游哪处变化；产物是要渲染成 PDF 或 Word 的稿件时，这一节写进 manuscript/section-status.md 或 changelog.md，不进正文。",
     ...(opts.clause ? [opts.clause] : []),
     KEEP_WORKING_CLAUSE,
   ].join("\n");
