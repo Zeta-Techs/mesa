@@ -1335,11 +1335,11 @@ export default function TaskCardsSection({
     let pendingPapers: PendingFulltextChoice[] = [];
     for (const root of dataRoots) {
       try {
-        const idxFile = await readResearchFile(root, "notes/index.json");
+        const idxFile = await readResearchLedger(root, "notes/index.json");
         if (!idxFile.truncated) {
           let incText: string | null = null;
           try {
-            const incFile = await readResearchFile(root, "papers/included.json");
+            const incFile = await readResearchLedger(root, "papers/included.json");
             if (!incFile.truncated) incText = incFile.text;
           } catch {
             /* included.json 缺失照样可列 bibKey */
@@ -2144,7 +2144,7 @@ export default function TaskCardsSection({
                 <span className="flex min-w-0 items-center gap-2">
                   <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-warn-text" />
                   <span>
-                    距「{refresh.step}」保存已 {refresh.days} 天，投稿前可快速增补近期新发表文献
+                    距「{refresh.step}」保存已 {refresh.days} 天，可先补上这段时间新发表的文献
                   </span>
                 </span>
                 <button
@@ -2286,7 +2286,7 @@ export default function TaskCardsSection({
                   {nearestLit ? "补文献…" : "退回上一步修改…"}
                 </button>
               );
-              // 定稿前更新检索（科研流程补全 §2）：检索那一步保存超过 14 天，定稿还没保存过时给入口，点了走退回补料
+              // 更新检索（科研流程补全 §2）：隔多久给入口见 searchRefreshHint，点了走退回补料
               const refresh = searchRefreshHint(
                 steps,
                 steps.map((st) => stepKind(st, skillProvides)),
@@ -2302,7 +2302,7 @@ export default function TaskCardsSection({
                 <button
                   type="button"
                   onClick={() => void openRework({ target: refresh.step, ...searchRefreshDraft(refresh.savedAt) })}
-                  title={`「${refresh.step}」上次保存是 ${refresh.days} 天前：投稿前按原检索式补一轮这段时间新发表的文献，再顺着精读、大纲、初稿跟进`}
+                  title={`「${refresh.step}」上次保存是 ${refresh.days} 天前：按原检索式补一轮这段时间新发表的文献，再顺着后面的步骤跟进`}
                   className="shrink-0 rounded-sm text-xs text-warn-text underline-offset-2 hover:underline"
                 >
                   更新检索（已 {refresh.days} 天）…

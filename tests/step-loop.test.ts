@@ -54,6 +54,9 @@ test("reworkPrompt：补料单原文进指令；检索步与其他步写法不�
   assert.doesNotMatch(search, /线索：|规模/);
   assert.match(search, /先看单上这些节在大纲里要写什么.*按这些去找/);
   assert.match(search, /按技能「引用扩展」/);
+  assert.match(search, /search --update/);
+  assert.doesNotMatch(search, /handoff-lit-intake/, "没有积累就不提");
+  assert.match(reworkPrompt(rework, { isSearch: true, projectRoot: "/p", date: "11-05", intake: true }), /单上写了带上雷达积累的，读工作副本里的 \.ccode\/handoff-lit-intake\.md/);
   const other = reworkPrompt({ ...rework, clues: "Zhang 2024", scale: 8 }, { isSearch: false, projectRoot: "C:\\p", date: "11-05" });
   assert.match(other, /线索：Zhang 2024/);
   assert.match(other, /不超过 8 篇/);
@@ -299,20 +302,24 @@ test("回头 / 跟进开场话按步骤类型补一句做法；文献两步不�
   assert.doesNotMatch(followupPrompt({ upstream: "x", notesIds: ["a"], files: [], clause: "重跑脚本" }), /重跑脚本/, "精读按篇跟进不加");
 });
 
-test("searchRefreshHint：定稿类还没保存、检索保存超过 14 天才提示；检索在补、定稿已保存不提示", async () => {
+test("searchRefreshHint：定稿前隔 14 天、其余写作步与已保存的定稿隔 60 天提示；检索在补不提示", async () => {
   const { searchRefreshHint, searchRefreshDraft } = await import("../src/step-loop.ts");
   const steps = [{ name: "检索" }, { name: "精读" }, { name: "初稿" }, { name: "定稿" }];
   const kinds = ["search", "notes", "writing", "final"];
   const saved = (n: string) => (n === "检索" ? "2026-10-01T00:00:00Z" : null);
   const now = Date.parse("2026-11-07T00:00:00Z");
   assert.deepEqual(searchRefreshHint(steps, kinds, ["done", "done", "done", "pending"], saved, 3, now), { step: "检索", savedAt: "2026-10-01T00:00:00Z", days: 37 });
-  assert.equal(searchRefreshHint(steps, kinds, ["done", "done", "done", "done"], saved, 3, now), null, "定稿已保存");
+  assert.equal(searchRefreshHint(steps, kinds, ["done", "done", "done", "done"], saved, 3, now), null, "定稿已保存、不到 60 天");
+  const later = Date.parse("2026-12-10T00:00:00Z");
+  for (const [focus, last] of [[3, "done"], [2, "pending"], [1, "pending"]] as const)
+    assert.equal(searchRefreshHint(steps, kinds, ["done", "done", "done", last], saved, focus, later)?.days, 70, "隔几个月回来，写到哪一步都能更新检索");
+  assert.equal(searchRefreshHint(steps, ["search", "experiment", "writing", "final"], ["done", "done", "done", "pending"], saved, 1, later), null, "实验步不提示");
   assert.equal(searchRefreshHint(steps, kinds, ["active", "done", "done", "pending"], saved, 3, now), null, "检索正在补");
-  assert.equal(searchRefreshHint(steps, kinds, ["done", "done", "done", "pending"], saved, 2, now), null, "不是定稿类");
+  assert.equal(searchRefreshHint(steps, kinds, ["done", "done", "done", "pending"], saved, 2, now), null, "写作步不到 60 天");
   assert.equal(searchRefreshHint(steps, kinds, ["done", "done", "done", "pending"], () => "2026-11-01T00:00:00Z", 3, now), null, "不到 14 天");
   const d = searchRefreshDraft("2026-10-01T08:00:00Z");
   assert.match(d.topics, /^更新检索：2026-10-0[12] 以来新发表的文献/);
-  assert.match(d.reason, /投稿前/);
+  assert.match(d.topics, /\n带上雷达积累/, "单独一行，不想带就删掉");
 });
 
 test("意见回流：处理意见的开场话；按「去向：退回」归成补料单预填", async () => {

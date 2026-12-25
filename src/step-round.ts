@@ -211,10 +211,16 @@ export async function sendReworkRound(input: ReworkSend, onRestored?: () => void
       reads: input.reads ?? [],
     },
   });
+  const lit = litKind(target, input.provides);
+  // 积累清单不进 git，并最新内容带不过来；补检轮重新取一份，带不带由补料单上那一行说了算（2026-12-25）
+  const intake =
+    lit.isSearch &&
+    (await invoke<boolean>("freeze_reading_list_intake", { projectRoot: projectPath, worktreePath: ws.worktreePath }).catch(() => false));
   const d = new Date();
   const prompt = withLatestNote(
     reworkPrompt(rework, {
-      ...litKind(target, input.provides),
+      ...lit,
+      intake,
       clause: ROUND_CLAUSE[stepKind(target, input.provides)],
       projectRoot: projectPath,
       date: `${d.getMonth() + 1}-${d.getDate()}`,

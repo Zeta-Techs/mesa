@@ -237,7 +237,7 @@ const FULL_NOTES_CLAUSE =
 
 export function reworkPrompt(
   rework: Pick<ReworkDto, "fromStep" | "topics" | "reason" | "clues" | "scale" | "relPath" | "reads">,
-  opts: { isSearch: boolean; isNotes?: boolean; projectRoot: string; date: string; clause?: string; fromWorktreePath?: string | null },
+  opts: { isSearch: boolean; isNotes?: boolean; projectRoot: string; date: string; clause?: string; fromWorktreePath?: string | null; intake?: boolean },
 ): string {
   const lit = opts.isSearch || !!opts.isNotes;
   const lines = [
@@ -269,6 +269,9 @@ export function reworkPrompt(
   }
   if (opts.isSearch) {
     lines.push("线索里点名了种子文献（例如某几篇综述）的，按技能「引用扩展」从它们的参考文献和被引里找，只收和单上主题对得上的。");
+    lines.push("更新检索跑文献脚本 search --update：沿用原来的检索式，只取上次检索以后的，判过的不再出现。");
+    if (opts.intake)
+      lines.push("单上写了带上雷达积累的，读工作副本里的 .ccode/handoff-lit-intake.md（这一轮开始时刚取的），清单里还没有的按 TASK.md 的进料规则写进清单；单上没写就不看它。");
   }
   lines.push(
     opts.isSearch
@@ -822,8 +825,9 @@ export function loopHint(
 }
 
 /**
- * 定稿前更新检索（2026-11-07 科研流程补全 §2）：定稿类步骤还没保存过、检索那一步已保存且超过 days 天没再保存时，
- * 返回检索那一步与它的保存时间，给「投稿前更新检索…」入口；检索那一步正在补（没处于已完成）时不提示。纯逻辑。
+ * 更新检索的入口（2026-11-07 科研流程补全 §2；2026-12-25 放宽）：检索那一步已保存、隔了 days 天没再保存时，返回它与保存时间。
+ * 定稿还没保存过的按 14 天提醒；一个课题会做好几个月、定稿后也会回来更新，所以精读、大纲、写作和已保存的定稿隔 60 天也给。
+ * 检索那一步正在补（没处于已完成）时不提示。纯逻辑。
  */
 export function searchRefreshHint(
   steps: readonly { name: string }[],
@@ -832,9 +836,9 @@ export function searchRefreshHint(
   savedAt: (name: string) => string | null,
   focusIndex: number,
   now: number,
-  days = 14,
 ): { step: string; savedAt: string; days: number } | null {
-  if (kinds[focusIndex] !== "final" || keys[focusIndex] === "done") return null;
+  if (!["notes", "outline", "writing", "final"].includes(kinds[focusIndex] ?? "")) return null;
+  const days = kinds[focusIndex] === "final" && keys[focusIndex] !== "done" ? 14 : 60;
   const i = kinds.findIndex((k, idx) => k === "search" && idx < focusIndex);
   if (i < 0 || keys[i] !== "done") return null;
   const saved = savedAt(steps[i].name);
@@ -848,8 +852,8 @@ export function searchRefreshDraft(savedAt: string): { topics: string; reason: s
   const d = new Date(savedAt);
   const day = Number.isNaN(d.getTime()) ? savedAt.slice(0, 10) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   return {
-    topics: `更新检索：${day} 以来新发表的文献（按 papers/screening.md 检索日志里的原检索式与纳入标准，只补这段时间的）`,
-    reason: "投稿前更新一次检索，避免漏掉最近发表的工作",
+    topics: `更新检索：${day} 以来新发表的文献（按 papers/screening.md 检索日志里的原检索式与纳入标准，只补这段时间的）\n带上雷达积累：我攒下的、清单里还没有的一起判`,
+    reason: "补上上次检索以后新发表的工作",
   };
 }
 
