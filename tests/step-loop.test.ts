@@ -611,5 +611,8 @@ test("定稿跟进：引用域稿跟着重出，别的步骤才排除", () => {
   const final = followupPrompt({ ...base, clause: ROUND_CLAUSE.final });
   assert.doesNotMatch(final, /不归本轮/);
   assert.match(final, /EndNote、Zotero 引用域稿也重出/);
+  // 初稿没吸收过定稿步的决定：整段搬会把人否掉的旧说法带回来（2026-12-25 走查实证）
+  assert.match(final, /也不整段搬/);
+  assert.match(final, /逐条回对定稿，对不上的改回来/);
   assert.match(followupPrompt({ ...base, clause: ROUND_CLAUSE.writing }), /endnote\.docx\/zotero\.docx 与文献库同步不归本轮/);
 });
