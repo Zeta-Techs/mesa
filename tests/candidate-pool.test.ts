@@ -3,7 +3,7 @@ import test from "node:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 
 // 检索候选池（lit-search/scripts/candidate_pool.py，2026-12-25 百篇压测）：几百条候选逐页存盘、分批判定、隔几个月只补新的。
 // 接口用假的：按 URL 里的 filter / page 给固定数据，绝不联网。
@@ -11,7 +11,7 @@ const python = process.platform === "win32" ? "python" : "python3";
 const scripts = resolve("src-tauri/resources/skills/lit-search/scripts");
 
 /** 起一段 Python：假接口有 total 篇，failOn 指定第几页回 503；argvs 依次执行 */
-function py(root: string, argvs: string[][], opts: { total?: number; failOn?: number; offset?: number; noSearch?: boolean } = {}) {
+function py(root: string, argvs: string[][], opts: { total?: number; failOn?: number; offset?: number; noSearch?: boolean; during?: string[] } = {}) {
   const code = [
     "import sys, json, io, os, urllib.error, urllib.parse",
     "sys.path.insert(0, sys.argv[1]); os.chdir(sys.argv[2])",
@@ -24,6 +24,8 @@ function py(root: string, argvs: string[][], opts: { total?: number; failOn?: nu
     "    def __exit__(self, *a): pass",
     "def fake(req, timeout=0):",
     "    q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(req.full_url).query)); urls.append(q); page = int(q.get('page', 1))",
+    // 这条命令等接口时，另一条命令跑完了
+    "    if o.get('during') and '.search:' in q.get('filter', ''): sys.argv = ['lit_records.py', *o.pop('during')]; L.main()",
     "    if 'crossref' in req.full_url: return R(json.dumps({'message': {'items': [{'DOI': '10.1000/P%d' % i} for i in (100, 7, 50)]}}).encode())",
     // 真接口：没有检索词还按相关度排，直接 400
     "    if 'relevance_score' in q.get('sort', '') and '.search:' not in q['filter']: raise urllib.error.HTTPError(req.full_url, 400, 'x', {}, io.BytesIO(b'Must include a search query'))",
@@ -174,6 +176,33 @@ test("主检索被暂停：从 Crossref 找起点，再按引文关系铺开；�
     assert.equal(pool(root).items.length, 7 + 117, "主检索补上的与起点去重");
     const log = py(root, [["search"]]).out;
     assert.match(log, /Crossref 题名（S2）/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("几条命令同时跑：等主检索的那条不会盖掉别人刚写的起点和判定；多个进程一起判，一条不丢", async () => {
+  const root = temp();
+  try {
+    py(root, [query], { noSearch: true, during: ["search", "--start", "cathode review"] });
+    assert.equal(pool(root).items.length, 3, "起点还在");
+    assert.match(py(root, [["search"]]).out, /没取成（接口暂停）/);
+    writeFileSync(join(root, "judge.json"), JSON.stringify({ include: [{ n: 1, reason: "对题" }], exclude: { 主题无关: "2" } }));
+    py(root, [query], { total: 60, during: ["screen", "--judge", "judge.json"] });
+    const p = pool(root);
+    assert.deepEqual(p.items.slice(0, 3).map((r: { decision?: string }) => r.decision), ["included", "excluded", undefined]);
+    assert.equal(p.items.length, 61, "新取到的也在（与起点重合两篇）");
+
+    const runs = Array.from({ length: 6 }, (_, k) => {
+      writeFileSync(join(root, `j${k}.json`), JSON.stringify({ include: [{ n: 10 + k, reason: "对题" }], exclude: { 主题无关: `${20 + k}` } }));
+      return new Promise<number | null>((done) =>
+        spawn(python, [join(scripts, "lit_records.py"), "screen", "--judge", `j${k}.json`], { cwd: root, stdio: "ignore" }).on("close", done));
+    });
+    assert.deepEqual(await Promise.all(runs), [0, 0, 0, 0, 0, 0]);
+    const all = pool(root).items as { n: number; decision?: string }[];
+    assert.equal(all.filter((r) => r.n >= 10 && r.n < 26 && r.decision).length, 12);
+    assert.equal(included(root).filter((r: { decision: string }) => r.decision === "included").length, 7);
+    assert.ok(!existsSync(join(root, "papers/.candidates.json.lock")));
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

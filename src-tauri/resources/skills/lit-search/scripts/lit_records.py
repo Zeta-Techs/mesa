@@ -346,7 +346,19 @@ def atomic_write(path, text, newline="\n"):
     tmp = path.with_name(path.name + ".tmp")
     with tmp.open("w", encoding="utf-8", newline=newline) as handle:
         handle.write(text)
-    os.replace(tmp, path)
+    replace_file(tmp, path)
+
+
+def replace_file(tmp, path):
+    """Windows 上刚写完的文件常被杀毒 / 索引占住几十毫秒，马上替换会报拒绝访问：等一下再换，5 秒还不行才报错。"""
+    until = time.monotonic() + 5
+    while True:
+        try:
+            return os.replace(tmp, path)
+        except PermissionError:
+            if time.monotonic() > until:
+                raise
+            time.sleep(0.05)
 
 
 def decision_of(rec):
