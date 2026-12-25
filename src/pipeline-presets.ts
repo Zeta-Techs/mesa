@@ -2004,6 +2004,7 @@ const BUILTIN_PIPELINE_TEMPLATES: PipelineTemplateDef[] = [
     description:
       "实证论文：文献检索与筛选 → 精读与研究空白 → 实验设计 → 执行 → 分析 → 论文大纲 → IMRaD 初稿 → 投稿准备。实验设计一步开工前选实验方式：计算实验（AI 写代码跑）或实验室实验（人做，AI 管协议、处理规则与数据）；问卷类需自改实验步",
     steps: RESEARCH_PAPER_STEPS,
+    fieldTested: true,
     projectRules: [
       "不要虚构实验、数据或结果。",
       "引用必须能追溯到项目中的来源。",
@@ -2023,6 +2024,7 @@ const BUILTIN_PIPELINE_TEMPLATES: PipelineTemplateDef[] = [
     description:
       "数据登记与质量检查 → 清洗整理 → 探索性分析 → 结论与建议报告",
     steps: DATA_PROCESSING_STEPS,
+    fieldTested: true,
     projectRules: [
       "不要改用户没让动的原始数据。",
       "清洗与分析结果写到产物目录，不覆盖原始文件。",
@@ -2040,6 +2042,7 @@ const BUILTIN_PIPELINE_TEMPLATES: PipelineTemplateDef[] = [
     description:
       "文献检索与筛选 → 精读笔记 → 开题报告与综述 → 研究方法 → 实验执行 → 结果分析与章节 → 全文初稿 → 格式与定稿",
     steps: THESIS_STEPS,
+    fieldTested: true,
     projectRules: [
       "优先使用项目里已有的材料，不要虚构文献或结果。",
       "引用必须能追溯到项目中的来源。",
@@ -2073,6 +2076,7 @@ const BUILTIN_PIPELINE_TEMPLATES: PipelineTemplateDef[] = [
     description:
       "把已有稿件排成 LaTeX：搭骨架 → 章节写作 → 编译排错 → 定稿导出 PDF。从头写新论文请用「科研论文」或「毕业论文」，把稿件载体选 LaTeX——那两套有文献、分析和数字追溯",
     steps: LATEX_PAPER_STEPS,
+    fieldTested: true,
     projectRules: [
       "以项目里已有成稿或笔记为准，不要另写一套内容。",
       "编译产物写到产物目录，不要覆盖源稿。",

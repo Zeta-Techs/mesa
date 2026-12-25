@@ -178,7 +178,9 @@ test("ExpertTeamsPage：0 项目显首次引导、展示内置专家团与右栏
       assert.match(cards[0].textContent ?? "", /检索→精读→大纲→初稿→定稿/);
       assert.ok(!(cards[0].textContent ?? "").includes("要你动手"), "人数与要你动手几件只在详情写一次");
       assert.match(cards[0].textContent ?? "", /已实测/);
-      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("未实测")), "卡片只标已实测的那一套");
+      assert.ok(cards.every((c) => !(c.textContent ?? "").includes("未实测")), "卡片只标走完过的");
+      const submissionCard = doc.querySelector('[data-team-card="builtin:submission-rebuttal"]');
+      assert.ok(submissionCard && !(submissionCard.textContent ?? "").includes("已实测"), "投稿与返修还没用真实审稿意见走完");
       assert.match(detailText, /5 步，每步一位负责人 · 要你动手 \d+ 件/);
       assert.ok(!/互不越界|专家团|这个团|我的团/.test(bodyText), "页面统一叫模板");
       assert.equal(detailText.split("不做什么").length - 1, 1, "「不做什么」只写一次");
