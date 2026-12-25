@@ -1479,6 +1479,9 @@ def cmd_check(args):
                 errors.append(f"{name} 不该有 {tag} 标签")
         if re.search(r"^[A-Z0-9]{2}  - 待补\s*$", text, flags=re.M):
             errors.append(f"{name} 里写了「待补」：查不到的标签不写")
+    pool = load_beside("candidate_pool")
+    if pool:
+        errors += pool.unfinished(sys.modules[__name__], path.with_name("candidates.json"), records, out_dir / "screening.md")
     for line in warnings:
         print(f"! {line}")
     for line in errors:

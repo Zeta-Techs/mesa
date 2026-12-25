@@ -68,7 +68,10 @@ test("取候选：中途 503 已取的都在，跑同一条命令从断点接着
     assert.match(a.out, /接着取/);
     assert.equal(pool(root).items.length, 200);
     assert.doesNotMatch(a.out, /候选池还是空的/);
-    assert.match(py(empty, [query], { failOn: 1 }).out, /候选池还是空的：别出空清单[\s\S]*--start/);
+    // 一条都没取到：自动从 Crossref 取起点，不等 AI 自己想起来
+    assert.match(py(empty, [query], { failOn: 1 }).out, /先从 Crossref 按题名取了起点/);
+    assert.equal(pool(empty).searches[1].query, "起点：cathode stability review");
+    assert.equal(pool(empty).items.length, 3);
     const b = py(root, [[...query, "--max", "400"]]);
     assert.deepEqual(b.urls.map((u) => u.page), ["2"], "第一页不重取");
     assert.equal(pool(root).items.length, 400);
@@ -203,6 +206,36 @@ test("几条命令同时跑：等主检索的那条不会盖掉别人刚写的�
     assert.equal(all.filter((r) => r.n >= 10 && r.n < 26 && r.decision).length, 12);
     assert.equal(included(root).filter((r: { decision: string }) => r.decision === "included").length, 7);
     assert.ok(!existsSync(join(root, "papers/.candidates.json.lock")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("收尾：没取完的检索式、没判的、没做的查漏、推给人太多的待确认、对不上的日志，check 都点名；写进覆盖缺口就放行", () => {
+  const root = temp();
+  const check = () => py(root, [["check", "--root", "."]]).out;
+  const note = (gaps: string, rows = "") => writeFileSync(join(root, "papers/screening.md"), `# 筛选\n\n## 检索日志\n\n| 日期 | 库 | 命中 | 取回 |\n|---|---|---|---|\n${rows}\n## 覆盖缺口\n\n${gaps}\n\n## 其他\n`);
+  try {
+    py(root, [query, ["search", "--query", "bubble", "--from", "2016-01-01"]], { failOn: 2 });
+    note("");
+    writeFileSync(join(root, "papers/included.json"), "[]");
+    const a = check();
+    assert.match(a, /主检索没取完：S1（命中 450 只取了 200）、S2/);
+    assert.match(a, /还有 200 条没判/);
+    assert.match(a, /日志和候选池对不上：S1 实际取回 200、新增 200/);
+    writeFileSync(join(root, "judge.json"), JSON.stringify({ include: [50, 100].map((n) => ({ n, reason: "综述" })), pending: Array.from({ length: 47 }, (_, k) => ({ n: k + 1, reason: "没摘要" })), exclude: { 主题无关: "48-49,51-99,101-200" } }));
+    assert.match(py(root, [["screen", "--judge", "judge.json"]]).out, /待确认已有 47 篇，人点不过来/);
+    assert.match(py(root, [["screen", "--pending"]]).out, /#47 Paper 47/);
+    const b = check();
+    assert.match(b, /收尾查漏没做：[^\n]*#50、#100/);
+    assert.match(b, /待确认 47 篇，人点不过来/);
+    note("S1、S2 只取到第一页。没做查漏。待确认 47 篇。", "| 12-25 | OpenAlex（S1） | 450 | 200 → 200 |\n| 12-25 | OpenAlex（S2） | 450 | 200 → 0 |\n");
+    const c = check();
+    assert.doesNotMatch(c, /没取完|没判|查漏没做|对不上/);
+    assert.match(c, /人点不过来/, "写一句缺口不能把活推给人");
+    writeFileSync(join(root, "judge.json"), JSON.stringify({ include: Array.from({ length: 5 }, (_, k) => ({ n: k + 1, reason: "待全文核：电流密度" })) }));
+    py(root, [["screen", "--judge", "judge.json"]]);
+    assert.doesNotMatch(check(), /人点不过来/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

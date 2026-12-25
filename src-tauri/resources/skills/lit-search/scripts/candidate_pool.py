@@ -32,6 +32,8 @@ PER_PAGE = 200
 OVERLAP_DAYS = 90
 # 种子的被引最多翻这么多页（每页 200 篇）
 MAX_CITING_PAGES = 25
+# 人在清单里逐篇点，超过这个数就点不过来
+MAX_PENDING = 45
 
 
 class Paused(Exception):
@@ -253,6 +255,8 @@ def query_filter(a) -> str:
 
 def pull_query(store, entry, limit) -> None:
     """按相关度一页页取进池子，每页存一次盘。"""
+    if entry.get("max", 0) < limit:
+        store.take(entry, [], max=limit)
     while entry["fetched"] < limit and not entry.get("done"):
         at = entry["fetched"]
         data = fetch({"filter": entry["filter"], "per-page": PER_PAGE, "page": at // PER_PAGE + 1, "select": SELECT, "sort": "relevance_score:desc"})
@@ -324,6 +328,19 @@ def count_citing(ids, extra) -> dict:
     return count
 
 
+def start_words(query: str) -> str:
+    """布尔检索式 → Crossref 用的主题词：每个概念块取前两个说法（太长就只取第一个），末尾带 review 好找综述。"""
+    blocks = [re.split(r"\bOR\b", b) for b in re.split(r"\bAND\b", re.split(r"\bNOT\b", query)[0])]
+    for take in (2, 1):
+        words = []
+        for w in re.sub(r'[()"*?~]', " ", " ".join(" ".join(b[:take]) for b in blocks)).split():
+            if w.casefold() not in {x.casefold() for x in words}:
+                words.append(w)
+        if len(words) <= 12:
+            break
+    return " ".join(words[:16] + ["review"])
+
+
 def pull_start(L, store, entry, words, from_date, extra) -> None:
     """主检索被暂停时的起点：Crossref 按题名找出 DOI，题录仍从 OpenAlex 取（按编号查不在暂停范围内）。"""
     params = {"query.bibliographic": words, "rows": 100, "select": "DOI",
@@ -371,7 +388,7 @@ def search(L, a) -> int:
         if a.start:
             entry = start("start", f"起点：{a.start}", f"start:{a.start}:{a.from_date}", db="Crossref 题名")
             if not entry.get("done"):
-                pull_start(L, store, entry, a.start, a.from_date, f",language:{a.lang}" if a.lang else "")
+                pull_start(L, store, entry, a.start, a.from_date, (f",language:{a.lang}" if a.lang else "") + ",type:" + a.types.replace(",", "|"))
         for kind, given in (("refs", a.refs_of), ("cited", a.cited_by)):
             if not given:
                 continue
@@ -386,12 +403,20 @@ def search(L, a) -> int:
                 count = count_refs(ids) if kind == "refs" else count_citing(ids, lang)
                 pull_shared(store, entry, count, shared, lang, a.max)
     except Paused as err:
+        print(f"! {err}")
+        if a.query and not store.read()["items"]:
+            words = start_words(a.query)
+            try:
+                entry = start("start", f"起点：{words}", f"start:{words}:{a.from_date}", db="Crossref 题名")
+                if not entry.get("done"):
+                    pull_start(L, store, entry, words, a.from_date, (f",language:{a.lang}" if a.lang else "") + ",type:" + a.types.replace(",", "|"))
+                print("! 主检索被暂停，先从 Crossref 按题名取了起点。接着：screen 分批判 → 选几篇综述跑 --refs-of / --cited-by 铺开（不受暂停影响）→ 隔几分钟重跑主检索补上")
+            except Paused as again:
+                print(f"! {again}")
         pool = store.read()
         report(pool, runs)
-        print(f"! {err}")
         if not pool["items"]:
-            print("! 候选池还是空的：别出空清单。现在能走的路是从综述起步：search --start \"主题词 review\" 找起点，选中几篇综述再 "
-                  "--refs-of / --cited-by 铺开（按编号查不受暂停影响）；主检索隔几分钟重跑补上")
+            print("! 候选池还是空的：别出空清单。隔几分钟再跑同一条命令；一直不行就写 .ccode/help-wanted.md 停下来问人")
         return 2
     report(store.read(), runs)
     return 0
@@ -503,6 +528,9 @@ def tally(pool) -> dict:
 
 def status(L, a, pool) -> None:
     t = tally(pool)
+    if t.get("pending", 0) > MAX_PENDING:
+        print(f"! 待确认已有 {t['pending']} 篇，人点不过来。只留要人拿主意的边界；缺摘要、缺数值条件的不算：对题的改成纳入（理由写「待全文核」），"
+              "不对题的改成排除。看清单用 screen --pending，改判照样用 --judge")
     print(f"候选池 {len(pool['items'])} 条：纳入 {t.get('included', 0)}、待确认 {t.get('pending', 0)}、排除 {t.get('excluded', 0)}、没判 {t.get('', 0)}。")
     if Path(a.json).is_file():
         now = [L.decision_of(r) for r in L.read_records(Path(a.json))]
@@ -514,6 +542,12 @@ def screen(L, a) -> int:
     if a.judge:
         return judge(L, a, store)
     pool = store.read()
+    if a.pending:
+        for r in pool["items"]:
+            if r.get("decision") == "pending":
+                print(f"#{r['n']} {r['title']} | {r.get('year') or '—'} | {r.get('venue') or '—'}\n  {r['reason']}")
+        status(L, a, pool)
+        return 0
     if not a.next:
         status(L, a, pool)
         return 0
@@ -534,6 +568,39 @@ def screen(L, a) -> int:
         print("  " + ((text[:a.chars] + ("…" if len(text) > a.chars else "")) if text else "（没有摘要）"))
     print(f"\n这批 {len(rows)} 条，后面还有 {len(undecided(pool)) - len(rows)} 条没判。判完用 screen --judge 写回，再取下一批。")
     return 0
+
+
+def unfinished(L, path: Path, records: list, screening: Path) -> list:
+    """检索步还差什么（check 调用）。补不了的在 screening.md「覆盖缺口」写明就放行。"""
+    if not path.is_file():
+        return []
+    pool, out = load(path), []
+    text = screening.read_text(encoding="utf-8-sig", errors="replace") if screening.is_file() else ""
+    hit = re.search(r"^(#+)[^\n]*覆盖缺口[^\n]*\n(.*?)(?=^#{1,2} |\Z)", text, flags=re.M | re.S)
+    gaps = hit.group(2) if hit else ""
+    noted = lambda word: re.search(rf"(?<![A-Za-z0-9]){word}(?!\d)", gaps)
+    way_out = "；补不了就在 screening.md「覆盖缺口」写明"
+    # 同一条检索式后来取成了的（换了日期、更新检索）不算
+    good = {s["query"] for s in pool["searches"] if s.get("done") or s["fetched"] >= s.get("max", 1)}
+    left = [s for s in pool["searches"] if s["kind"] == "query" and s["query"] not in good and not noted(s["id"])]
+    if left:
+        out.append("主检索没取完：" + "、".join(f"{s['id']}（{'一条没取成' if not s['fetched'] else '命中 %d 只取了 %d' % (s['hits'], s['fetched'])}）" for s in left)
+                   + "。隔几分钟跑同一条命令接着取" + way_out + "（带上编号）")
+    if undecided(pool):
+        out.append(f"候选池还有 {len(undecided(pool))} 条没判：screen --next 60 接着判")
+    reviews = sorted((r for r in pool["items"] if r.get("decision") == "included" and r.get("type") == "review"), key=lambda r: -(r.get("year") or 0))
+    if len(reviews) >= 2 and not any(s["kind"] == "refs" for s in pool["searches"]) and not noted("查漏"):
+        out.append("收尾查漏没做：search --refs-of <序号>（按编号查，主检索被暂停时也能跑）。已纳入的综述有 "
+                   + "、".join(f"#{r['n']}" for r in reviews[:8]) + way_out)
+    waiting = sum(L.decision_of(r) == "pending" and not r.get("manualDecision") for r in records)
+    if waiting > MAX_PENDING and not re.search(r"(采用|深度|选[了用]?)[^\n]{0,12}严格", text):  # 严格检索档不设上限
+        out.append(f"待确认 {waiting} 篇，人点不过来：screen --pending 看一遍，缺摘要、缺条件的按题名改判，只留标准没说清的边界，收到 40 篇左右")
+    rows = {m.group(1): line for line in text.splitlines() if line.lstrip().startswith("|") for m in [re.search(r"(?<![A-Za-z0-9])(S\d+)(?!\d)", line)] if m}
+    stale = [s for s in pool["searches"] if s["fetched"] and not re.search(rf"(?<!\d){s['new']}(?!\d)", rows.get(s["id"], ""))]
+    if stale:
+        out.append("screening.md 的检索日志和候选池对不上：" + "、".join(f"{s['id']} 实际取回 {s['fetched']}、新增 {s['new']}" for s in stale)
+                   + "。用 search 不带参数打印的表整张换掉")
+    return out
 
 
 def log(L, a) -> int:
@@ -579,6 +646,7 @@ def add_arguments(sub) -> None:
     sp = sub.add_parser("screen", help="检索步：分批看候选、写回判定（--next 60 → --judge）；不带参数看进度")
     sp.add_argument("--next", type=int, default=0, help="给下一批没判过的几条")
     sp.add_argument("--chars", type=int, default=600, help="摘要最多给多少字符")
+    sp.add_argument("--pending", action="store_true", help="列出待确认的和理由")
     sp.add_argument("--judge", default="", help="判定 JSON 文件（或 - 从 stdin）")
     pool_args(sp)
 
