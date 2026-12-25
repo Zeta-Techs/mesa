@@ -161,8 +161,6 @@ pub struct AttemptSpec {
     pub created_at_ms: i64,
     #[serde(default)]
     pub stop_grace_ms: Option<u64>,
-    #[serde(default)]
-    pub managed_scratch_globs: Vec<String>,
 }
 
 /// 前端展示用长作业摘要 DTO

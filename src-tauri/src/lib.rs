@@ -1621,9 +1621,6 @@ pub fn run() {
             host_jobs::host_job_update_block_reason,
             host_jobs::host_job_finish_update,
             host_jobs::host_job_check_writer_isolation,
-            host_jobs::host_job_plan_cleanup,
-            host_jobs::host_job_execute_cleanup,
-            host_jobs::host_job_diagnose_cli_drift,
             prepare_app_exit,
         ])
         .build(tauri::generate_context!())

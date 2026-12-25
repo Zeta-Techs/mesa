@@ -84,7 +84,6 @@ export default function RightPaneTasks({
   error,
   focusRequest = null,
   cwd = null,
-  focusedAgent = null,
   recoveryRun,
   onPrefillPrompt,
   onOpenSignoff,
@@ -105,7 +104,6 @@ export default function RightPaneTasks({
   error: string | null;
   focusRequest?: RightPaneTasksFocus | null;
   cwd?: string | null;
-  focusedAgent?: { agentId: string; shellEnabled: boolean } | null;
   recoveryRun?: { runId: string; agentId: string; profileId: string | null };
   onPrefillPrompt?: (text: string) => void;
   onOpenSignoff?: () => void;
@@ -326,7 +324,6 @@ export default function RightPaneTasks({
         {showHostJobsSection && researchProject && (
           <HostJobsPanel
             projectRoot={researchProject.path}
-            focusedAgent={focusedAgent}
             recoveryRun={recoveryRun}
             onPrefillPrompt={onPrefillPrompt}
             onOpenSignoff={onOpenSignoff}

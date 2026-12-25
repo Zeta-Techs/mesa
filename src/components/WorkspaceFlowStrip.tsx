@@ -13,7 +13,10 @@ import {
 } from "../workspace-flow";
 import { shouldRenderWorkspaceFlowBanner } from "../first-use-discovery";
 import {
+  HOST_JOBS_CHANGED_EVENT,
+  needsWriterIsolationReminder,
   summarizeHostJobContention,
+  WRITER_ISOLATION_REMINDER,
   type HostJobAttemptDto,
   type WriterIsolationAssessment,
 } from "../host-jobs";
@@ -28,7 +31,7 @@ interface WorkspaceFlowStripProps {
   cwd: string | null;
   turnCount: number;
   recoveryRun?: { runId: string; agentId: string; profileId: string | null };
-  /** 当前聚焦对话的 Agent 与是否能跑任意 Shell（只讨论 / 只读对话为 false）；隔离体检按它判档 */
+  /** 当前聚焦对话的 Agent 与是否能跑任意 Shell（只讨论 / 只读对话为 false）；隔离提示按它判档 */
   focusedAgent?: { agentId: string; shellEnabled: boolean } | null;
   onOpenSignoff: () => void;
   onOpenDesk: () => void;
@@ -39,7 +42,7 @@ interface WorkspaceFlowStripProps {
 /**
  * 运行页顶部工作空间导航与恢复提示条（M2a-2 / T03）：
  * - 编程与日常目标项目：保留原有折叠式「工作指引」、续聊建议、限流恢复票据及展开区的 `HostJobsPanel`；
- * - 科研项目（T03，A04）：常态完全收起不渲染，仅在存在限流恢复票据、长作业运行/异常或边算边写隔离需确认时展示一条单行提示，点击直达右栏「后台任务」。
+ * - 科研项目（T03，A04）：常态完全收起不渲染，仅在存在限流恢复票据、长作业运行/异常时展示一条单行提示（当前对话可能改到计算正在用的文件时一并写明），点击直达右栏「后台任务」。
  */
 export default function WorkspaceFlowStrip({
   cwd,
@@ -132,6 +135,12 @@ export default function WorkspaceFlowStrip({
     void loadHostJobs();
   }, [loadTickets, loadHostJobs]);
 
+  useEffect(() => {
+    const onChanged = () => void loadHostJobs();
+    window.addEventListener(HOST_JOBS_CHANGED_EVENT, onChanged);
+    return () => window.removeEventListener(HOST_JOBS_CHANGED_EVENT, onChanged);
+  }, [loadHostJobs]);
+
   const activeHostJobs = hostJobs.some(
     (job) => job.state === "launching" || job.state === "running" || job.state === "stopping",
   );
@@ -141,9 +150,11 @@ export default function WorkspaceFlowStrip({
     return () => window.clearInterval(timer);
   }, [activeHostJobs, loadHostJobs]);
 
+  // 按作业状态而不是条数重判：跑完后条数不变，提示也要跟着消失
+  const hostJobStates = hostJobs.map((job) => `${job.attemptId}:${job.state}`).join("|");
   useEffect(() => {
     let alive = true;
-    if (route?.workKind !== "research" || !projectRoot || !focusedAgent?.agentId) {
+    if (!hostJobStates || !projectRoot || !focusedAgent?.agentId) {
       setIsolation(null);
       return;
     }
@@ -168,7 +179,7 @@ export default function WorkspaceFlowStrip({
     return () => {
       alive = false;
     };
-  }, [route?.workKind, projectRoot, focusedAgent?.agentId, focusedAgent?.shellEnabled, hostJobs.length]);
+  }, [projectRoot, focusedAgent?.agentId, focusedAgent?.shellEnabled, hostJobStates]);
 
   const [ticketNow, setTicketNow] = useState(Date.now);
   useEffect(() => {
@@ -333,6 +344,11 @@ export default function WorkspaceFlowStrip({
               {hostJobContention}
             </button>
           )}
+          {needsWriterIsolationReminder(isolation) && (
+            <span className="truncate rounded-full bg-warn-text/15 px-2 py-0.5 text-micro text-warn-text">
+              {WRITER_ISOLATION_REMINDER}
+            </span>
+          )}
         </div>
         <div className="flex items-center gap-1.5">
           <button
@@ -492,7 +508,7 @@ export default function WorkspaceFlowStrip({
               </button>
             ))}
           </div>
-          <HostJobsPanel projectRoot={projectRoot} focusedAgent={focusedAgent} />
+          <HostJobsPanel projectRoot={projectRoot} />
           <div className="flex items-center justify-between text-micro text-l4">
             <span>{continuity.reason}</span>
             {recoveryRun && (

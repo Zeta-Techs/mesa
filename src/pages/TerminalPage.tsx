@@ -5175,7 +5175,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   {
                     label: "后台任务与长作业",
                     icon: TerminalIcon,
-                    title: "在右栏查看本机长作业、隔离体检、暂存清理与 CLI 路径诊断",
+                    title: "在右栏查看后台任务，启动或停止本机长作业",
                     onSelect: () => openRightModule("tasks"),
                   },
                 ]
@@ -6731,7 +6731,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
             loading={bgTasksLoading}
             error={bgTasksError}
             focusRequest={tasksFocus}
-            cwd={resolvedProjectRoot} focusedAgent={focusedWriterAgent} recoveryRun={focusedRecoveryRun}
+            cwd={resolvedProjectRoot} recoveryRun={focusedRecoveryRun}
             onPrefillPrompt={(text) => prefillToTab(focusedId, text)} onOpenSignoff={() => openRightModule("research")}
             onRefresh={() => void refreshBackgroundTasks({ showSpinner: true })}
             onOpenPreviewUrl={openPreviewUrl}

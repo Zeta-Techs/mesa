@@ -4,17 +4,12 @@ import { RefreshCw, X } from "lucide-react";
 import {
   canSendControlledStop,
   describeHostJobBadge,
-  describeIsolationTierBadge,
-  formatBytesCompact,
+  HOST_JOBS_CHANGED_EVENT,
   resolveLaunchDir,
   summarizeHostJobContention,
   tokenizeShellCommand,
-  type CleanupPlan,
-  type CleanupReceipt,
-  type CliDriftItem,
   type HostJobAttemptDto,
   type ProbeSnapshot,
-  type WriterIsolationAssessment,
 } from "../host-jobs";
 import {
   buildLazyReceiptCard,
@@ -25,8 +20,6 @@ import {
 
 export interface HostJobsPanelProps {
   projectRoot: string;
-  /** 当前聚焦对话的 Agent 与是否能跑任意 Shell（只讨论 / 只读对话为 false）；隔离体检按它判档 */
-  focusedAgent?: { agentId: string; shellEnabled: boolean } | null;
   /** 当前聚焦对话若触发额度限制，可一键预约 30 分钟后核实额度 */
   recoveryRun?: { runId: string; agentId: string; profileId: string | null };
   onPrefillPrompt?: (text: string) => void;
@@ -36,13 +29,12 @@ export interface HostJobsPanelProps {
 }
 
 /**
- * 本机长跑托管、隔离体检、暂存清理与 CLI 路径漂移自检面板（T03 自 WorkspaceFlowStrip 外抽）：
+ * 本机长跑托管面板（T03 自 WorkspaceFlowStrip 外抽）：
  * - 非科研项目继续在顶部工作指引展开区渲染；
  * - 科研项目迁入右栏「后台任务」模块渲染，并可选承载限流恢复票据与 30 分钟后额度核实操作。
  */
 export default function HostJobsPanel({
   projectRoot,
-  focusedAgent,
   recoveryRun,
   onPrefillPrompt,
   onOpenSignoff,
@@ -53,16 +45,11 @@ export default function HostJobsPanel({
   const [launchCmd, setLaunchCmd] = useState("");
   const [launchLabel, setLaunchLabel] = useState("");
   const [launchSubdir, setLaunchSubdir] = useState("");
-  const [isolation, setIsolation] = useState<WriterIsolationAssessment | null>(null);
-  const [cleanupPlan, setCleanupPlan] = useState<CleanupPlan | null>(null);
-  const [cliDrift, setCliDrift] = useState<CliDriftItem[] | null>(null);
   const [tickets, setTickets] = useState<RecoveryTicketItem[]>([]);
   const [lastReceipt, setLastReceipt] = useState<ReturnType<typeof buildLazyReceiptCard> | null>(null);
 
   useEffect(() => {
     setStatusNote(null);
-    setIsolation(null);
-    setCleanupPlan(null);
     setLastReceipt(null);
     setLaunchSubdir("");
   }, [projectRoot]);
@@ -117,10 +104,15 @@ export default function HostJobsPanel({
 
   const hostJobContention = useMemo(() => summarizeHostJobContention(hostJobs), [hostJobs]);
 
+  const refreshAfterChange = async () => {
+    window.dispatchEvent(new CustomEvent(HOST_JOBS_CHANGED_EVENT));
+    await loadHostJobs();
+  };
+
   const handleHostJobReconcile = async () => {
     try {
       await invoke<HostJobAttemptDto[]>("host_job_reconcile", { attemptId: null });
-      await loadHostJobs();
+      await refreshAfterChange();
       setStatusNote("已完成长作业零 Token 身份与资源锁对账");
     } catch (e) {
       setStatusNote(e instanceof Error ? e.message : String(e));
@@ -131,7 +123,7 @@ export default function HostJobsPanel({
     try {
       await invoke<HostJobAttemptDto>("host_job_stop", { attemptId });
       setStatusNote("已向独立监工发送受控停止信号，等待整棵进程树归零");
-      await loadHostJobs();
+      await refreshAfterChange();
     } catch (e) {
       setStatusNote(e instanceof Error ? e.message : String(e));
     }
@@ -151,74 +143,7 @@ export default function HostJobsPanel({
     try {
       await invoke<HostJobAttemptDto>("host_job_ack_manual_recheck", { attemptId });
       setStatusNote("重新核对通过：资源锁已释放且原负载已消失，已解除冻结");
-      await loadHostJobs();
-    } catch (e) {
-      setStatusNote(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const handleDiagnoseCliDrift = async () => {
-    try {
-      const items = await invoke<CliDriftItem[]>("host_job_diagnose_cli_drift");
-      const safeItems = Array.isArray(items) ? items : [];
-      setCliDrift(safeItems);
-      const warnCount = safeItems.filter((i) => i.status !== "ok").length;
-      setStatusNote(`CLI 路径漂移只读诊断完成：共查 ${safeItems.length} 项，提示 ${warnCount} 项`);
-    } catch (e) {
-      setStatusNote(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const handleCheckIsolation = async () => {
-    if (!projectRoot) return;
-    if (!focusedAgent?.agentId) {
-      setStatusNote("先在主对话里选中一段对话，再检查它的边算边写隔离");
-      return;
-    }
-    try {
-      const res = await invoke<WriterIsolationAssessment>("host_job_check_writer_isolation", {
-        req: {
-          projectRoot,
-          agentId: focusedAgent.agentId,
-          hasVerifiedOsSandbox: false,
-          sandboxExcludesActiveDirs: false,
-          shellEnabled: focusedAgent.shellEnabled,
-          humanOverride: false,
-          verifyCmd: null,
-          humanApprovedVerify: false,
-        },
-      });
-      setIsolation(res);
-      setStatusNote(res.warning);
-    } catch (e) {
-      setStatusNote(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const handlePlanCleanup = async (attemptId: string) => {
-    try {
-      const plan = await invoke<CleanupPlan>("host_job_plan_cleanup", { attemptId });
-      setCleanupPlan(plan);
-      setStatusNote(
-        `已生成精确清理清单（可释放 ${formatBytesCompact(plan.totalReclaimBytes)}，豁免 ${plan.protected.length} 项），零预先移动，等待你确认`,
-      );
-    } catch (e) {
-      setStatusNote(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const handleExecuteCleanup = async () => {
-    if (!cleanupPlan) return;
-    try {
-      const [receipt] = await invoke<[CleanupReceipt, unknown]>("host_job_execute_cleanup", {
-        plan: cleanupPlan,
-        confirmedDigest: cleanupPlan.planDigest,
-      });
-      setStatusNote(
-        `精确清理完成：已直删 ${receipt.deletedFiles.length} 个已登记暂存文件（释放 ${formatBytesCompact(receipt.reclaimedBytes)}），原收据未覆盖`,
-      );
-      setCleanupPlan(null);
-      await loadHostJobs();
+      await refreshAfterChange();
     } catch (e) {
       setStatusNote(e instanceof Error ? e.message : String(e));
     }
@@ -242,7 +167,7 @@ export default function HostJobsPanel({
       setLaunchLabel("");
       setLaunchSubdir("");
       setStatusNote("已通过独立监工拉起本机长作业（退出 Mesa 后将继续运行）");
-      await loadHostJobs();
+      await refreshAfterChange();
     } catch (e) {
       setStatusNote(e instanceof Error ? e.message : String(e));
     }
@@ -463,20 +388,6 @@ export default function HostJobsPanel({
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
-            onClick={() => void handleCheckIsolation()}
-            className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
-          >
-            边算边写隔离体检
-          </button>
-          <button
-            type="button"
-            onClick={() => void handleDiagnoseCliDrift()}
-            className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
-          >
-            CLI 路径自检
-          </button>
-          <button
-            type="button"
             onClick={() => void handleHostJobReconcile()}
             className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
           >
@@ -540,74 +451,10 @@ export default function HostJobsPanel({
                       我已手动处理，重新核对
                     </button>
                   )}
-                  {!job.freezesDestructive && !canSendControlledStop(job) && (
-                    <button
-                      type="button"
-                      onClick={() => void handlePlanCleanup(job.attemptId)}
-                      className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
-                    >
-                      清理暂存
-                    </button>
-                  )}
                 </div>
               </div>
             );
           })}
-        </div>
-      )}
-
-      {isolation && (
-        <div className="rounded border border-hairline/70 bg-rail/30 px-2 py-1 text-micro text-l2">
-          <span className="font-medium text-l1">
-            {describeIsolationTierBadge(isolation.tier).label}
-          </span>
-          <span className="ml-2">{isolation.warning}</span>
-        </div>
-      )}
-
-      {cleanupPlan && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-warn-text/35 bg-warn-text/5 px-2 py-1 text-micro">
-          <span className="text-l2">
-            暂存清理计划：待直删 {cleanupPlan.candidates.length} 项（
-            {formatBytesCompact(cleanupPlan.totalReclaimBytes)}），免疫/跳过 {cleanupPlan.protected.length} 项
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => void handleExecuteCleanup()}
-              className="rounded bg-cta px-2 py-0.5 text-cta-text"
-            >
-              确认精确清理
-            </button>
-            <button
-              type="button"
-              onClick={() => setCleanupPlan(null)}
-              className="rounded px-1.5 py-0.5 text-l3 hover:bg-hover"
-            >
-              取消
-            </button>
-          </div>
-        </div>
-      )}
-
-      {cliDrift && (
-        <div className="rounded border border-hairline/70 bg-rail/25 px-2 py-1 text-micro text-l2">
-          <div className="flex items-center justify-between">
-            <strong className="text-l1">CLI 路径漂移只读诊断</strong>
-            <button type="button" onClick={() => setCliDrift(null)} className="text-l4 hover:text-l1">
-              关闭
-            </button>
-          </div>
-          <div className="mt-0.5 flex flex-wrap gap-2">
-            {cliDrift.map((d) => (
-              <span
-                key={d.binary}
-                className={d.status === "ok" ? "text-l3" : "text-warn-text"}
-              >
-                {d.binary}: {d.status}
-              </span>
-            ))}
-          </div>
         </div>
       )}
 

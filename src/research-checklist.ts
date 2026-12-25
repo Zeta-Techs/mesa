@@ -6,7 +6,12 @@
  * - 读取或解析失败显式标为 `status: "error"`，严禁静默折叠成 `0` 或「暂无」；
  * - 同时提供科研主对话顶部异常单行提示纯判定 `deriveResearchTopAlert`（常态返回 null）。
  */
-import type { HostJobAttemptDto, WriterIsolationAssessment } from "./host-jobs.ts";
+import {
+  needsWriterIsolationReminder,
+  WRITER_ISOLATION_REMINDER,
+  type HostJobAttemptDto,
+  type WriterIsolationAssessment,
+} from "./host-jobs.ts";
 import { searchPdfProbes, searchProgress } from "./notes-progress.ts";
 import { samePath } from "./path-utils.ts";
 import {
@@ -545,13 +550,12 @@ export interface ResearchTopAlert {
 
 /**
  * 科研主对话顶部单行异常提示判定（常态一律返回 null，绝不展示常驻工作指引横幅）：
- * 仅在存在限流恢复票据、长作业运行中或需人工处理（争用/冻结/异常/待清理）、或隔离体检要求人确认时返回单行提示。
+ * 仅在存在限流恢复票据、长作业运行中或需人工处理（争用/冻结/异常）、或当前对话可能改到计算正在用的文件时返回单行提示。
  */
 export function deriveResearchTopAlert(input: {
   tickets: readonly RecoveryTicketItem[];
   hasQuotaLimitRun?: boolean;
   hostJobs: readonly HostJobAttemptDto[];
-  hasPendingCleanupPlan?: boolean;
   isolation?: WriterIsolationAssessment | null;
 }): ResearchTopAlert | null {
   if (input.tickets.length > 0) {
@@ -573,16 +577,7 @@ export function deriveResearchTopAlert(input: {
     };
   }
 
-  const iso = input.isolation;
-  const isolationNeedsConfirm = Boolean(
-    iso &&
-      (!iso.concurrentDispatchAllowed ||
-        !iso.verifyAllowed ||
-        Boolean(iso.verifyBlockReason) ||
-        iso.effectiveMode === "text_only_or_wait" ||
-        iso.effectiveMode === "per_command_human_confirm"),
-  );
-
+  const remindIsolation = needsWriterIsolationReminder(input.isolation);
   const running = input.hostJobs.filter(
     (j) => j.state === "launching" || j.state === "running" || j.state === "stopping",
   );
@@ -595,12 +590,11 @@ export function deriveResearchTopAlert(input: {
       j.state === "failed" ||
       j.state === "interrupted",
   );
-  if (running.length > 0 || attention.length > 0 || input.hasPendingCleanupPlan) {
+  if (running.length > 0 || attention.length > 0) {
     const parts: string[] = [];
     if (running.length > 0) parts.push(`长作业运行 ${running.length}`);
     if (attention.length > 0) parts.push(`需人工处理 ${attention.length}`);
-    if (input.hasPendingCleanupPlan) parts.push("暂存清理待确认");
-    if (isolationNeedsConfirm) parts.push("边算边写隔离需确认");
+    if (remindIsolation) parts.push(WRITER_ISOLATION_REMINDER);
     return {
       kind: "host_job",
       text: parts.join(" · "),
@@ -609,11 +603,11 @@ export function deriveResearchTopAlert(input: {
     };
   }
 
-  if (isolationNeedsConfirm && iso) {
+  if (remindIsolation) {
     return {
       kind: "isolation",
-      text: `边算边写隔离需确认：${iso.verifyBlockReason || iso.warning}`,
-      actionLabel: "查看隔离体检",
+      text: `有计算在跑：${WRITER_ISOLATION_REMINDER}`,
+      actionLabel: "查看后台任务",
       targetModule: "tasks",
     };
   }

@@ -1,8 +1,7 @@
-//! M4b 红队反例矩阵测试（R17 边算边写三级隔离 + R18 不可变代次、跨代复用与防误删）
+//! M4b 红队反例矩阵测试（R17 边算边写三级隔离 + R18 不可变代次与跨代复用）
 
 use super::artifacts::{
-    build_cleanup_plan, compute_file_sha256, ensure_artifacts_schema, execute_cleanup_plan,
-    register_managed_scratch, reuse_artifact_across_attempts,
+    compute_file_sha256, ensure_artifacts_schema, reuse_artifact_across_attempts,
     validate_checkpoint_for_reuse, CheckpointArtifactEntry, CheckpointReceipt,
 };
 use super::authoring::{
@@ -26,58 +25,6 @@ fn tmp_dir(tag: &str) -> PathBuf {
     ));
     fs::create_dir_all(&p).unwrap();
     p
-}
-
-#[test]
-fn cleanup_rejects_plan_for_different_attempt_directory() {
-    let dir = tmp_dir("cleanup-directory");
-    let conn = mem_db();
-    let mut plan = build_cleanup_plan(&conn, "att-1", &dir).unwrap();
-    plan.attempt_dir = dir.join("elsewhere").to_string_lossy().into_owned();
-    let err = execute_cleanup_plan(&conn, &dir.to_string_lossy(), &plan, &plan.plan_digest).unwrap_err();
-    assert!(err.contains("代次目录不一致"));
-    assert!(!dir.join("cleanup_receipt.json").exists());
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn cleanup_rejects_candidate_without_matching_registry_entry() {
-    let dir = tmp_dir("cleanup-registry");
-    let conn = mem_db();
-    fs::write(dir.join("scratch.txt"), "fixture").unwrap();
-    register_managed_scratch(&conn, "att-1", &dir, "scratch.txt", "scratch").unwrap();
-    let plan = build_cleanup_plan(&conn, "att-1", &dir).unwrap();
-    assert_eq!(plan.candidates.len(), 1);
-    conn.execute("UPDATE managed_scratch_registry SET attempt_id = 'att-2'", []).unwrap();
-    let err = execute_cleanup_plan(&conn, &dir.to_string_lossy(), &plan, &plan.plan_digest).unwrap_err();
-    assert!(err.contains("候选未登记"));
-    assert!(dir.join("scratch.txt").is_file());
-    fs::remove_dir_all(dir).unwrap();
-}
-
-#[test]
-fn cleanup_protects_receipt_and_frozen_script_path_aliases() {
-    let dir = tmp_dir("cleanup-protected");
-    let conn = mem_db();
-    fs::create_dir(dir.join("frozen-scripts")).unwrap();
-    for path in ["./checkpoint_receipt.json", "./frozen-scripts/run.py", "frozen-scripts//manifest.json"] {
-        let file = dir.join(path);
-        fs::write(&file, "immutable").unwrap();
-        let err = register_managed_scratch(&conn, "att-1", &dir, path, "scratch").unwrap_err();
-        assert!(err.contains("永久免疫"));
-        let key = crate::paths::canonical_path_key(&file.to_string_lossy());
-        conn.execute(
-            "INSERT INTO managed_scratch_registry VALUES (?1, 'att-1', ?1, ?2, 'scratch', 'fixture')",
-            rusqlite::params![path, key],
-        ).unwrap();
-    }
-    let plan = build_cleanup_plan(&conn, "att-1", &dir).unwrap();
-    assert!(plan.candidates.is_empty());
-    assert_eq!(plan.protected.len(), 3);
-    let (receipt, _) = execute_cleanup_plan(&conn, &dir.to_string_lossy(), &plan, &plan.plan_digest).unwrap();
-    assert!(receipt.deleted_files.is_empty());
-    assert_eq!(fs::read_to_string(dir.join("checkpoint_receipt.json")).unwrap(), "immutable");
-    fs::remove_dir_all(dir).unwrap();
 }
 
 fn mem_db() -> Connection {
@@ -191,6 +138,10 @@ fn r17_three_tier_isolation_blocks_ai_verify_honest_downgrade_frozen_scripts_and
     );
     assert!(blocked_overlap.is_err(), "二档代理写入必须拦住活跃计算目录重叠");
     assert!(proxy_write_candidate_file(&src_dir, "../escape.txt", b"x", &[]).is_err());
+    // 核心收据与冻结脚本换写法也不能覆盖
+    for path in ["./exit.json", "./checkpoint_receipt.json", "./frozen-scripts/run.py", "frozen-scripts//manifest.json"] {
+        assert!(proxy_write_candidate_file(&src_dir, path, b"overwrite", &[]).is_err(), "{path}");
+    }
     let ok_write = proxy_write_candidate_file(
         &src_dir,
         "scripts/postprocess.py",
@@ -227,14 +178,13 @@ fn r17_three_tier_isolation_blocks_ai_verify_honest_downgrade_frozen_scripts_and
 }
 
 #[test]
-fn r18_checkpoint_reuse_ref_blocks_cleanup_post_approval_swap_and_receipt_immutability() {
+fn r18_checkpoint_reuse_needs_receipt_and_budget_and_keeps_source_immutable() {
     let mut conn = mem_db();
     let dir = tmp_dir("r18");
     let attempts_base = dir.join("attempts");
     let att17 = create_exclusive_attempt_dir(&attempts_base, 17, "att-17").unwrap();
     let att18 = create_exclusive_attempt_dir(&attempts_base, 18, "att-18").unwrap();
 
-    // 准备真实计算目录副本里的 4 类文件：
     // (a) 裸 PASS 文件（绝不足以支撑复用）
     fs::write(att17.join("PASS"), "ok\n").unwrap();
     assert!(
@@ -284,31 +234,6 @@ fn r18_checkpoint_reuse_ref_blocks_cleanup_post_approval_swap_and_receipt_immuta
     write_json_atomic(&orig_receipt_path, &receipt).unwrap();
     let orig_receipt_bytes = fs::read(&orig_receipt_path).unwrap();
 
-    // (c) 正向登记的 ManagedScratch + 未登记的原始输入与未知文件 + 硬链接
-    let scratch_ok = att17.join("scratch_tmp.wfc");
-    let scratch_swapped = att17.join("scratch_swap.wfc");
-    let scratch_raced_ref = att17.join("charge.dat");
-    let raw_user_input = att17.join("POSCAR_original.vasp");
-    let unknown_file = att17.join("unknown_notes.txt");
-    let hardlink_orig = att17.join("hl_orig.dat");
-    let hardlink_dup = att17.join("hl_dup.dat");
-
-    fs::write(&scratch_ok, b"TEMPORARY_SCRATCH_BYTES_OK").unwrap();
-    fs::write(&scratch_swapped, b"BEFORE_APPROVAL_1111").unwrap();
-    fs::write(&raw_user_input, b"USER_RAW_INPUT_IMMUNE").unwrap();
-    fs::write(&unknown_file, b"UNKNOWN_FILE_IMMUNE").unwrap();
-    fs::write(&hardlink_orig, b"HARDLINK_CONTENT").unwrap();
-    fs::hard_link(&hardlink_orig, &hardlink_dup).unwrap();
-
-    // 硬链接登记与核心收据登记必须直接拒绝
-    assert!(register_managed_scratch(&conn, "att-17", &att17, "hl_dup.dat", "wfc").is_err());
-    assert!(register_managed_scratch(&conn, "att-17", &att17, "checkpoint_receipt.json", "meta").is_err());
-
-    // 正向登记 scratch_ok、scratch_swapped 以及 charge.dat（模拟企图清理被下游引用的产物）
-    register_managed_scratch(&conn, "att-17", &att17, "scratch_tmp.wfc", "wfc").unwrap();
-    register_managed_scratch(&conn, "att-17", &att17, "scratch_swap.wfc", "wfc").unwrap();
-    register_managed_scratch(&conn, "att-17", &att17, "charge.dat", "ckpt").unwrap();
-
     // 1. 原地可写检查点（wfc_inplace.dat）：无预算且非 CoW 卷绝不静默拷贝、绝不零拷贝引用
     #[cfg(windows)]
     {
@@ -343,14 +268,7 @@ fn r18_checkpoint_reuse_ref_blocks_cleanup_post_approval_swap_and_receipt_immuta
     assert!(!fs::metadata(&copied.consumer_path).unwrap().permissions().readonly(), "克隆/副本应可写");
     assert!(fs::metadata(&rw_ckpt).unwrap().permissions().readonly(), "源件绝不可恢复写权限");
 
-    // 2. 先生成 CleanupPlan（此时 charge.dat 尚未被 att-18 引用），随后并发插入 att-18 对 charge.dat 的引用，再偷换 scratch_swap.wfc！
-    let plan = build_cleanup_plan(&conn, "att-17", &att17).unwrap();
-    assert_eq!(plan.candidates.len(), 3);
-    // 零预先移动：文件全在原位
-    assert!(scratch_ok.exists() && scratch_swapped.exists() && scratch_raced_ref.exists());
-
-    // 模拟批准后到执行前的双竞态：
-    // (1) Attempt 18 并发引用了 Attempt 17 的 charge.dat
+    // 2. 常规只读检查点：只登记引用并记入关联表，原件与原收据都不动
     let ro_ref = reuse_artifact_across_attempts(
         &mut conn,
         "att-17",
@@ -363,30 +281,11 @@ fn r18_checkpoint_reuse_ref_blocks_cleanup_post_approval_swap_and_receipt_immuta
     )
     .unwrap();
     assert_eq!(ro_ref.reuse_mode, "readonly_ref");
-    // (2) scratch_swap.wfc 被替换成不同大小内容
-    fs::write(&scratch_swapped, b"REPLACED_AFTER_APPROVAL_LONGER_PAYLOAD").unwrap();
-
-    // 摘要错误拒绝执行
-    assert!(execute_cleanup_plan(&conn, &att17.to_string_lossy(), &plan, "wrong-digest").is_err());
-
-    // 正确摘要执行：仅 scratch_tmp.wfc 被精确直删；charge.dat（被引用）与 scratch_swap.wfc（已替换）被拦下保留；
-    // 未登记的 POSCAR_original.vasp 与 unknown_notes.txt 永久免疫；原 checkpoint_receipt.json 逐字节未动！
-    let (cleanup_rec, retained) =
-        execute_cleanup_plan(&conn, &att17.to_string_lossy(), &plan, &plan.plan_digest).unwrap();
-    assert_eq!(cleanup_rec.deleted_files, vec!["scratch_tmp.wfc".to_string()]);
-    assert!(!scratch_ok.exists());
-    assert!(scratch_raced_ref.exists(), "被 Attempt 18 引用的上游产物绝不可被删");
-    assert!(scratch_swapped.exists(), "批准后被替换的文件绝不可被删");
-    assert!(raw_user_input.exists(), "原始用户输入永久免疫");
-    assert!(unknown_file.exists(), "未登记未知文件永久免疫");
-    assert_eq!(
-        fs::read(&orig_receipt_path).unwrap(),
-        orig_receipt_bytes,
-        "原 checkpoint_receipt.json 永不可被覆盖"
-    );
-    assert!(cleanup_rec.original_receipt_annotation.contains("原件已清理"));
-    assert!(retained.retained_files.iter().any(|f| f == "POSCAR_original.vasp"));
-    assert!(retained.retained_files.iter().any(|f| f == "charge.dat"));
+    let refs: usize = conn.query_row("SELECT count(*) FROM attempt_artifact_refs WHERE id=?1",
+        [&ro_ref.ref_id], |row| row.get(0)).unwrap();
+    assert_eq!(refs, 1);
+    assert!(fs::metadata(&ro_ckpt).unwrap().permissions().readonly());
+    assert_eq!(fs::read(&orig_receipt_path).unwrap(), orig_receipt_bytes, "原 checkpoint_receipt.json 不可被覆盖");
 
     // 还原只读权限再删临时目录
     for f in [&ro_ckpt, &rw_ckpt] {
@@ -397,22 +296,4 @@ fn r18_checkpoint_reuse_ref_blocks_cleanup_post_approval_swap_and_receipt_immuta
         }
     }
     let _ = fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn late_scratch_is_registered_idempotently_and_receipts_stay_protected() {
-    let conn = mem_db();
-    let dir = tmp_dir("late-scratch");
-    fs::create_dir_all(dir.join("tmp")).unwrap();
-    fs::write(dir.join("tmp/work.tmp"), b"scratch").unwrap();
-    fs::write(dir.join("exit.json"), b"receipt").unwrap();
-    let patterns = vec!["tmp/**/*.tmp".into(), "exit.json".into()];
-    for _ in 0..2 {
-        super::artifacts::register_declared_scratch(&conn, "late-scratch", &dir, &patterns).unwrap();
-    }
-    let plan = build_cleanup_plan(&conn, "late-scratch", &dir).unwrap();
-    assert_eq!(plan.candidates.len(), 1);
-    assert_eq!(plan.candidates[0].rel_path, "tmp/work.tmp");
-    assert!(proxy_write_candidate_file(&dir, "./exit.json", b"overwrite", &[]).is_err());
-    let _ = fs::remove_dir_all(dir);
 }

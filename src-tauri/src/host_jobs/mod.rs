@@ -5,7 +5,6 @@
 
 pub(crate) mod artifacts;
 pub(crate) mod authoring;
-pub(crate) mod cli_drift;
 pub(crate) mod identity;
 pub(crate) mod probe;
 pub(crate) mod spec;
@@ -82,11 +81,7 @@ pub struct CreateHostJobReq {
     #[serde(default)]
     pub reuse_artifacts: Vec<ReuseArtifactReq>,
     #[serde(default)]
-    pub managed_scratch_files: Vec<String>,
-    #[serde(default)]
     pub candidate_files: BTreeMap<String, String>,
-    #[serde(default)]
-    pub managed_scratch_globs: Vec<String>,
 }
 
 /// 开机启动时执行一次零 Token 对账与闲置旧 shim 清理（绝不自动补跑、绝不误标存活长作业为 failed）。
@@ -341,8 +336,6 @@ fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, Strin
             spec_digest: spec_digest.clone(),
             created_at_ms: now_ms,
             stop_grace_ms: None,
-            managed_scratch_globs: req.managed_scratch_files.into_iter()
-                .chain(req.managed_scratch_globs).collect(),
         };
         write_json_atomic(&attempt_dir.join("spec.json"), &spec)?;
         reserve_attempt_in_db(&tx, &spec, req.hot_patch_from_attempt_id.as_deref())?;
@@ -746,57 +739,4 @@ pub async fn host_job_check_writer_isolation(
     })
     .await
     .map_err(|e| format!("检查边算边写隔离失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn host_job_plan_cleanup(attempt_id: String) -> Result<artifacts::CleanupPlan, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard = lock_launch_update()?;
-        let conn = artifacts::open_artifacts_db()?;
-        reconcile_open_local_attempts(&conn, None)?;
-        let att = load_attempt_by_id(&conn, &attempt_id)?.ok_or("找不到指定长作业代次")?;
-        if att.state.blocks_relaunch_or_update() {
-            return Err("该长作业仍在运行或状态待确认，冻结暂存清理".into());
-        }
-        let dir = Path::new(&att.attempt_dir);
-        match fs::read(dir.join("spec.json")) {
-            Ok(bytes) => {
-                let spec: AttemptSpec = serde_json::from_slice(&bytes).map_err(|e| format!("读取长作业规格失败：{e}"))?;
-                if spec.attempt_id != att.attempt_id || spec.nonce != att.nonce || spec.spec_digest != att.spec_digest {
-                    return Err("暂存登记的长作业规格不匹配".into());
-                }
-                artifacts::register_declared_scratch(&conn, &att.attempt_id, dir, &spec.managed_scratch_globs)?;
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("读取长作业规格失败：{e}")),
-        }
-        artifacts::build_cleanup_plan(&conn, &att.attempt_id, dir)
-    })
-    .await
-    .map_err(|e| format!("生成清理计划失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn host_job_execute_cleanup(
-    plan: artifacts::CleanupPlan,
-    confirmed_digest: String,
-) -> Result<(artifacts::CleanupReceipt, artifacts::RetainedManifest), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let _guard = lock_launch_update()?;
-        let conn = artifacts::open_artifacts_db()?;
-        let att = load_attempt_by_id(&conn, &plan.attempt_id)?.ok_or("找不到指定长作业代次")?;
-        if att.state.blocks_relaunch_or_update() {
-            return Err("该长作业仍在运行或状态待确认，禁止执行清理".into());
-        }
-        artifacts::execute_cleanup_plan(&conn, &att.attempt_dir, &plan, &confirmed_digest)
-    })
-    .await
-    .map_err(|e| format!("执行精确清理失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn host_job_diagnose_cli_drift() -> Result<Vec<cli_drift::CliDriftItem>, String> {
-    tauri::async_runtime::spawn_blocking(cli_drift::diagnose_cli_path_drift)
-        .await
-        .map_err(|e| format!("诊断 CLI 路径漂移失败: {e}"))
 }

@@ -208,7 +208,7 @@ export function summarizeHostJobContention(attempts: HostJobAttemptDto[]): strin
   return parts.join(" · ");
 }
 
-export type WriterIsolationTier =
+type WriterIsolationTier =
   | "verified_os_sandbox"
   | "mesa_proxy_write_only"
   | "unsandboxed_shell";
@@ -225,66 +225,12 @@ export interface WriterIsolationAssessment {
   activeAttemptDirs: string[];
 }
 
-export interface CleanupPlanItem {
-  relPath: string;
-  absPath: string;
-  category: string;
-  sizeBytes: number;
-  mtimeNanos: string;
-  fileIdentity: { volumeId: number; fileIndex: number; nlink: number };
-}
+/** 长作业有启动 / 停止 / 核对：顶部提示条据此马上重读，不等下一次切项目 */
+export const HOST_JOBS_CHANGED_EVENT = "mesa:host-jobs-changed";
 
-export interface CleanupProtectedItem {
-  relPath: string;
-  absPath: string;
-  reason: string;
-}
+/** 只提醒、不拦截：有计算在跑，而当前对话能执行命令又没有沙箱 */
+export const WRITER_ISOLATION_REMINDER = "当前对话的 AI 可能改到计算正在用的文件";
 
-export interface CleanupPlan {
-  attemptId: string;
-  attemptDir: string;
-  planDigest: string;
-  totalReclaimBytes: number;
-  candidates: CleanupPlanItem[];
-  protected: CleanupProtectedItem[];
-  createdAt: string;
-}
-
-export interface CleanupReceipt {
-  attemptId: string;
-  planDigest: string;
-  executedAt: string;
-  deletedFiles: string[];
-  skippedFiles: CleanupProtectedItem[];
-  reclaimedBytes: number;
-  originalReceiptAnnotation: string;
-}
-
-export function describeIsolationTierBadge(tier: WriterIsolationTier): {
-  label: string;
-  tone: "ok" | "warn" | "danger";
-} {
-  switch (tier) {
-    case "verified_os_sandbox":
-      return { label: "OS 沙箱硬隔离", tone: "ok" };
-    case "mesa_proxy_write_only":
-      return { label: "Mesa 代理安全写入", tone: "warn" };
-    case "unsandboxed_shell":
-      return { label: "无沙箱（降级保护）", tone: "danger" };
-  }
-}
-
-export function formatBytesCompact(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
-}
-
-export interface CliDriftItem {
-  binary: string;
-  status: string;
-  resolvedPath: string | null;
-  candidates: string[];
-  note: string;
+export function needsWriterIsolationReminder(iso: WriterIsolationAssessment | null | undefined): boolean {
+  return Boolean(iso && iso.activeComputeCount > 0 && !iso.concurrentDispatchAllowed);
 }

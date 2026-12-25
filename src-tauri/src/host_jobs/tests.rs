@@ -354,7 +354,6 @@ fn r15_startup_crash_windows_resource_overlap_and_lock_isolation() {
         spec_digest: compute_spec_digest(&[], "", "", &keys1, &ExecutionTarget::Local, &BTreeMap::new()),
         created_at_ms: 1000,
         stop_grace_ms: None,
-        managed_scratch_globs: Vec::new(),
     };
     fn reserve(conn: &mut Connection, spec: &AttemptSpec, old: Option<&str>) -> Result<(), String> {
         let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate).unwrap();
@@ -511,7 +510,6 @@ fn r16_live_supervisor_tree_stop_quit_summary_watchdog_zero_ai_and_shim_prune() 
         spec_digest: spec_digest.clone(),
         created_at_ms: chrono::Utc::now().timestamp_millis(),
         stop_grace_ms: Some(400),
-        managed_scratch_globs: Vec::new(),
     };
     write_json_atomic(&attempt_dir.join("spec.json"), &spec).unwrap();
 

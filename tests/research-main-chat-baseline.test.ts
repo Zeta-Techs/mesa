@@ -832,19 +832,103 @@ test("【T02 · A02】冷启动会话列表延迟时连续点项目名三次：�
   }
 });
 
-test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票据、运行中长作业、隔离需确认时出单行提示；长作业/限流/CLI 漂移在右栏「后台任务」全可达；非科研项目保持原样", async () => {
+/** 按后端口径回：有作业在跑且当前对话能执行命令，才判「可能改到计算正在用的文件」 */
+function isolationFor(jobs: Array<Record<string, unknown>>, args: Record<string, unknown>) {
+  const active = jobs.filter((j) => j.state === "running");
+  const blocked = active.length > 0 && (args.req as { shellEnabled: boolean }).shellEnabled;
+  return {
+    tier: "unsandboxed_shell", hardIsolated: false, activeComputeCount: active.length,
+    concurrentDispatchAllowed: !blocked, effectiveMode: blocked ? "text_only_or_wait" : "sandboxed_scoped",
+    verifyAllowed: true, verifyBlockReason: null, warning: "", activeAttemptDirs: active.map((j) => j.attemptDir),
+  };
+}
+
+test("计算在跑的提醒：右栏启动后顶部马上出现、停止后消失；只读对话不提醒；编程项目同样有", async () => {
+  const f1 = createF1ReviewFixture();
+  const codingProject = { ...f1.project, id: "p-coding", path: join(f1.baseDir, "code-repo"), name: "编译器工程", workMode: "coding" };
+  let hostJobs: Array<Record<string, unknown>> = [];
+  const stub = f1.createTauriInvokeStub({
+    onInvoke(cmd, args) {
+      if (cmd === "list_projects") return [f1.project, codingProject];
+      if (cmd === "recovery_ticket_list") return [];
+      if (cmd === "host_job_list") return structuredClone(hostJobs);
+      if (cmd === "host_job_check_writer_isolation") return isolationFor(hostJobs, args);
+      if (cmd === "host_job_create_attempt") {
+        const req = args.req as { label: string; projectRoot: string; workingDir: string };
+        hostJobs = [{
+          attemptId: "att-1", runId: "run-1", seq: 1, nonce: "n1", specDigest: "d1",
+          projectRoot: req.projectRoot, label: req.label, state: "running", targetKind: "local",
+          targetNodeId: null, attemptDir: req.workingDir, resourceKeys: [req.workingDir],
+          supervisorPid: 1, workloadPid: 2, exitCode: null, reason: "", lastProbeSummary: null,
+          freezesDestructive: false, createdAt: "2026-12-25T00:00:00Z", updatedAt: "2026-12-25T00:00:00Z",
+        }];
+        return hostJobs[0];
+      }
+      if (cmd === "host_job_stop") {
+        hostJobs = hostJobs.map((j) => ({ ...j, state: "succeeded" }));
+        return hostJobs[0];
+      }
+      return undefined;
+    },
+  });
+  const ui = mountUiHarness(stub.invoke);
+  const reminder = /当前对话的 AI 可能改到计算正在用的文件/;
+  const strip = (key: string, cwd: string, shellEnabled: boolean) =>
+    ui.createElement("div", { key, "data-testid": key },
+      ui.createElement(ui.WorkspaceFlowStrip, {
+        cwd, turnCount: 2, focusedAgent: { agentId: "claude-code", shellEnabled },
+        onOpenSignoff: () => {}, onOpenDesk: () => {}, onOpenTasks: () => {}, onPrefillPrompt: () => {},
+      }));
+  const textOf = (key: string) => ui.host.querySelector(`[data-testid='${key}']`)?.textContent ?? "";
+  const clickButton = (label: string) =>
+    ui.act(async () => [...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === label)!.click());
+  try {
+    await ui.act(async () => {
+      ui.root.render(ui.createElement("div", null,
+        strip("research", f1.projectRoot, true), strip("readonly", f1.projectRoot, false), strip("coding", codingProject.path, true),
+        ui.createElement(ui.RightPaneTasks, {
+          runs: [], ports: [], loading: false, error: null, cwd: f1.projectRoot,
+          onRefresh: () => {}, onOpenPreviewUrl: () => {},
+        })));
+    });
+    await ui.flush(4);
+    assert.equal(textOf("research"), "");
+    assert.doesNotMatch(textOf("coding"), reminder);
+
+    const cmdInput = [...ui.host.querySelectorAll("input")].find((i) => i.placeholder.includes("命令行"))!;
+    await ui.act(async () => {
+      Object.getOwnPropertyDescriptor(ui.w.HTMLInputElement.prototype, "value")!.set!.call(cmdInput, "python run_dft.py");
+      cmdInput.dispatchEvent(new ui.w.Event("input", { bubbles: true }));
+    });
+    await clickButton("启动托管");
+    await ui.flush(4);
+    assert.match(textOf("research"), /长作业运行 1/);
+    assert.match(textOf("research"), reminder);
+    assert.match(textOf("coding"), reminder);
+    assert.match(textOf("readonly"), /长作业运行 1/);
+    assert.doesNotMatch(textOf("readonly"), reminder);
+
+    await clickButton("停止");
+    await ui.flush(4);
+    assert.equal(textOf("research"), "", "跑完后作业条数不变，提示也要消失");
+    assert.doesNotMatch(textOf("coding"), reminder);
+  } finally {
+    await ui.cleanup();
+    f1.cleanup();
+  }
+});
+
+test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票据、运行中长作业、隔离需确认时出单行提示；长作业/限流在右栏「后台任务」全可达；非科研项目保持原样", async () => {
   const f1 = createF1ReviewFixture();
   const codingProject = { ...f1.project, id: "p-coding", path: join(f1.baseDir, "code-repo"), name: "编译器工程", workMode: "coding" };
   let tickets: Array<Record<string, unknown>> = [];
   let hostJobs: Array<Record<string, unknown>> = [];
-  let isolationRes: Record<string, unknown> | null = null;
   const stub = f1.createTauriInvokeStub({
     onInvoke(cmd, args) {
       if (cmd === "list_projects") return [f1.project, codingProject];
       if (cmd === "recovery_ticket_list") return structuredClone(tickets);
       if (cmd === "host_job_list") return structuredClone(hostJobs);
-      if (cmd === "host_job_check_writer_isolation") return isolationRes ? structuredClone(isolationRes) : null;
-      if (cmd === "host_job_diagnose_cli_drift") return [{ binary: "claude", status: "ok", expectedPath: null, currentPath: "/usr/bin/claude", detail: "" }];
+      if (cmd === "host_job_check_writer_isolation") return isolationFor(hostJobs, args);
       if (cmd === "host_job_create_attempt") {
         const req = args.req as { label: string; projectRoot: string; workingDir: string };
         const created = {
@@ -953,27 +1037,7 @@ test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票�
     await ui.act(async () => (ui.host.querySelector("button") as HTMLButtonElement).click());
     assert.equal(openedTasks, 2);
 
-    hostJobs = [];
-    isolationRes = {
-      tier: "unsandboxed_shell", hardIsolated: false, activeComputeCount: 1,
-      concurrentDispatchAllowed: false, effectiveMode: "text_only_or_wait",
-      verifyAllowed: true, verifyBlockReason: null, warning: "有 1 个受保护计算在跑",
-      activeAttemptDirs: [f1.projectRoot],
-    };
-    await ui.act(async () => {
-      ui.root.render(
-        ui.createElement(ui.WorkspaceFlowStrip, {
-          key: "iso-case", cwd: f1.projectRoot, turnCount: 4,
-          focusedAgent: { agentId: "claude-code", shellEnabled: true },
-          onOpenSignoff: () => {}, onOpenDesk: () => {},
-          onOpenTasks: () => { openedTasks += 1; }, onPrefillPrompt: () => {},
-        }),
-      );
-    });
-    await ui.flush(4);
-    assert.match(ui.host.textContent ?? "", /边算边写隔离需确认/);
-
-    // 3. 右栏「后台任务」在科研项目下承载长作业启动/停止、限流恢复票据、隔离体检与 CLI 漂移自检
+    // 3. 右栏「后台任务」在科研项目下承载长作业启动/停止与限流恢复票据
     tickets = [{
       ticketId: "tk-2", runId: "run-2", generation: 1, projectRoot: f1.projectRoot,
       agentId: "codex", resumeAtMs: 0, status: "pending", reason: "429",
@@ -984,7 +1048,6 @@ test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票�
         ui.createElement(ui.RightPaneTasks, {
           runs: [], ports: [], loading: false, error: null,
           cwd: f1.projectRoot,
-          focusedAgent: { agentId: "claude-code", shellEnabled: true },
           onPrefillPrompt: (t: string) => prefilled.push(t),
           onRefresh: () => {}, onOpenPreviewUrl: () => {},
         }),
@@ -998,15 +1061,8 @@ test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票�
     await ui.flush(2);
     assert.equal(prefilled.at(-1), "承接上一段被限流的检索进展继续核对");
 
-    // 隔离体检 + CLI 路径自检；SSH 节点入口已撤（2026-12-25）
-    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("边算边写隔离体检"))!).click());
-    await ui.flush(2);
-    assert.match(ui.host.textContent ?? "", /有 1 个受保护计算在跑/);
-
-    assert.doesNotMatch(ui.host.textContent ?? "", /SSH/);
-    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("CLI 路径自检"))!).click());
-    await ui.flush(2);
-    assert.match(ui.host.textContent ?? "", /claude: ok/);
+    // 隔离体检、暂存清理、CLI 路径自检与 SSH 节点入口已撤（2026-12-25）
+    assert.doesNotMatch(ui.host.textContent ?? "", /隔离体检|清理暂存|CLI 路径|SSH/);
 
     // 启动托管长作业并受控停止
     const cmdInput = [...ui.host.querySelectorAll("input")].find((i) => i.placeholder.includes("命令行"))!;
@@ -1022,6 +1078,7 @@ test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票�
     await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "停止")!).click());
     await ui.flush(3);
     assert.match(ui.host.textContent ?? "", /受控停止信号/);
+    assert.doesNotMatch(ui.host.textContent ?? "", /清理暂存/);
 
     // 4. 非科研项目（coding）保持原有顶部工作指引条，且顶栏不出现科研「清单」按钮；右栏「开始研究」承接科研引导动作
     await ui.act(async () => {

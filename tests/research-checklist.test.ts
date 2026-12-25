@@ -291,5 +291,5 @@ test("deriveResearchTopAlert：常态返回 null；仅限流票据、运行或�
     isolation: blockedIsolation,
   });
   assert.equal(isoAlert?.kind, "isolation");
-  assert.match(isoAlert?.text ?? "", /边算边写隔离需确认/);
+  assert.match(isoAlert?.text ?? "", /有计算在跑：当前对话的 AI 可能改到计算正在用的文件/);
 });

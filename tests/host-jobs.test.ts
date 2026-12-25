@@ -3,9 +3,7 @@ import assert from "node:assert/strict";
 import {
   canSendControlledStop,
   describeHostJobBadge,
-  describeIsolationTierBadge,
   tokenizeShellCommand,
-  formatBytesCompact,
   formatQuitDialogPlan,
   summarizeHostJobContention,
   resolveLaunchDir,
@@ -89,14 +87,6 @@ describe("host-jobs M4a helpers", () => {
     assert.equal(describeHostJobBadge("stop_unconfirmed").tone, "danger");
     assert.equal(summarizeHostJobContention([running, unknown, done]), "长作业运行 1 · 待人工核对 1");
     assert.equal(summarizeHostJobContention([done]), null);
-  });
-  it("describes M4b 3-tier honest isolation badges and formats cleanup bytes", () => {
-    assert.equal(describeIsolationTierBadge("verified_os_sandbox").tone, "ok");
-    assert.equal(describeIsolationTierBadge("mesa_proxy_write_only").tone, "warn");
-    assert.equal(describeIsolationTierBadge("unsandboxed_shell").tone, "danger");
-    assert.equal(formatBytesCompact(512), "512 B");
-    assert.equal(formatBytesCompact(2048), "2.0 KB");
-    assert.equal(formatBytesCompact(5 * 1024 * 1024), "5.0 MB");
   });
   it("tokenizes quoted Windows paths and arguments without running a shell", () => {
     assert.deepEqual(tokenizeShellCommand(String.raw`"C:\Program Files\Python\python.exe" 'my scripts/job.py' "" --name="two words"`),
