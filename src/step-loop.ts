@@ -188,6 +188,9 @@ export type DiffLine = { kind: "add" | "del" | "ctx" | "gap"; text: string };
 export interface FollowupScopeDto {
   behind: number;
   files: string[];
+  /** 上游这次改动的起止提交；没有要跟进的为空串 */
+  from?: string;
+  to?: string;
 }
 
 /** 补料单从表单文字拆出主题：一行一条，去掉行首的 -、*、序号（「3.2 失活机理」的节号不是序号，留着） */
@@ -483,6 +486,53 @@ function droppedClause(ids: string[]): string {
   );
 }
 
+/** 稿子的先后：本步的稿只认离它最近的一份上游 */
+const MANUSCRIPT_CHAIN = [
+  /^manuscript\/revised-r\d+\.md$/,
+  /^submission\/formatted\.md$/,
+  /^manuscript\/[\w-]+-final\.md$/,
+  /^manuscript\/(?:[\w-]+-)?draft\.md$/,
+];
+
+/** 稿子接稿子的步骤（初稿→定稿、定稿→投稿格式稿、上一版→返修稿）：上游稿改过时按句并进本步的稿 */
+export function manuscriptMergePair(
+  files: string[],
+  artifacts: string[],
+): { upstream: string; into: string } | null {
+  const into = artifacts.find((p) => MANUSCRIPT_CHAIN.slice(0, 3).some((re) => re.test(p)));
+  if (!into) return null;
+  for (const re of MANUSCRIPT_CHAIN) {
+    const upstream = files.find((p) => p !== into && re.test(p));
+    if (upstream) return { upstream, into };
+  }
+  return null;
+}
+
+/** 上游这次具体改了哪几句。没有这几行，AI 会拿整份上游稿和本步的稿比，把本步改掉的旧说法整段搬回来；
+ *  光写「别整段搬」或只给差异都拦不住（2026-12-25 同一起点三遍，每遍都丢约 20 句），所以稿子接稿子交给脚本按句并。 */
+function followupDiffLines(
+  files: string[],
+  range?: { from?: string; to?: string },
+  merge?: { upstream: string; into: string } | null,
+): string[] {
+  const sha = /^[0-9a-f]{7,64}$/;
+  if (!range?.from || !range.to || !sha.test(range.from) || !sha.test(range.to)) return [];
+  const [from, to] = [range.from.slice(0, 12), range.to.slice(0, 12)];
+  const lines: string[] = [];
+  if (merge) {
+    const cmd = '"$MESA_PYTHON" "$MESA_LIT_RECORDS" merge-upstream';
+    lines.push(
+      `先跑 \`${cmd} --from ${from} --to ${to} --upstream ${merge.upstream} --into ${merge.into}\`：它按句把上游改动并进 ${merge.into}，本步改过的句子留着；两边都改过的列在 .ccode/local/merge-upstream.md，逐处写进本步现在的说法里，别拿 ${merge.upstream} 的段落去换。` +
+        `稿子全部改完再跑 \`${cmd} --check\`，报出来的旧说法改到没有为止。`,
+    );
+  }
+  const paths = files.length > 0 && files.length <= FILE_CAP ? ` -- ${files.map((f) => `"${f}"`).join(" ")}` : "";
+  lines.push(
+    `上游这次具体改了哪几句，用 \`git diff --word-diff ${from} ${to}${paths}\` 看，只跟这份差异；上游文件和本步产物之间的其他不同是本步自己改过的，不动。`,
+  );
+  return lines;
+}
+
 /** 跟进轮的开场指令。notesIds 非 null = 精读步：只给这些篇写笔记；否则按改动文件说。 */
 export function followupPrompt(opts: {
   upstream: string;
@@ -490,6 +540,10 @@ export function followupPrompt(opts: {
   /** 精读步：检索后来排除、精读这边还留着的篇（notesDroppedIds） */
   droppedIds?: string[];
   files: string[];
+  /** 上游这次改动的起止提交（FollowupScopeDto）：有就让 AI 照差异改，不拿整份上游文件和本步产物比 */
+  range?: { from?: string; to?: string };
+  /** 上游稿与本步的稿（manuscriptMergePair）：有就按句并 */
+  merge?: { upstream: string; into: string } | null;
   /** 这一类步骤回头时的做法（step-kind.ts ROUND_CLAUSE）；按改动文件跟进时接在后面 */
   clause?: string;
   /** 精读步：补文献单上点名「精读已有的」（chainTurns），和新纳入的一起做 */
@@ -550,6 +604,7 @@ export function followupPrompt(opts: {
     head,
     "这些文件在本步上次保存之后改过：",
     ...shown,
+    ...followupDiffLines(opts.files, opts.range, opts.merge),
     "先读这些改动，只修改受它们影响的部分；本轮之前没做完的（还没问完的问、没写的节）照 TASK.md 接着做；用户确认过的内容不推翻。在本步主要产物末尾追加「## 本轮改了什么」一节，逐条写改了哪里、因为上游哪处变化；产物是要渲染成 PDF 或 Word 的稿件时，这一节写进 manuscript/section-status.md 或 changelog.md，不进正文。",
     ...(opts.clause ? [opts.clause] : []),
     KEEP_WORKING_CLAUSE,

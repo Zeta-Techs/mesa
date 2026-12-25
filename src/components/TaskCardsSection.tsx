@@ -47,6 +47,7 @@ import {
   groupCoverageDrafts,
   followupFiles,
   followupPrompt,
+  manuscriptMergePair,
   followupScale,
   followupConfirmText,
   catchUpConfirmText,
@@ -1537,6 +1538,7 @@ export default function TaskCardsSection({
       }
       let ws = found;
       let files: string[] = [];
+      let range: { from?: string; to?: string } | undefined;
       if (!notesIds) {
         // 按文件算增量要看工作副本：收起了的先问一句再恢复（链上自动跟进时人已同意过）
         if (
@@ -1551,6 +1553,7 @@ export default function TaskCardsSection({
         ws = await ensureActive(found, step.name);
         const scope = await invoke<FollowupScopeDto>("step_followup_scope", { workspaceId: ws.id });
         files = followupFiles(scope.files);
+        range = { from: scope.from, to: scope.to };
       }
       // AI 正在干活：先拦，别让人确认完才知道开不了（收起了的恢复后再查）。上一轮还没保存的，人点开时在确认框里
       // 选「接着做，一起评审」（2026-11-10 用户拍板）；补料链回到发起补料的那一步（如大纲停在 Q6 等补料）也允许直接接着做，其他中途未存步骤照旧停下
@@ -1600,7 +1603,9 @@ export default function TaskCardsSection({
         ws = await ensureActive(ws, step.name);
         await assertRoundable(ws, step.name);
       }
-      await maybeSyncStepBuiltinSkills(step, Boolean(auto));
+      const merge = manuscriptMergePair(files, step.expectedArtifacts ?? []);
+      // 按句并入的命令在文献脚本里，跟着 lit-notes 更新
+      await maybeSyncStepBuiltinSkills(merge ? { skills: [...step.skills, "lit-notes"] } : step, Boolean(auto));
       if ((await bringLatest(ws, step.name, confirmDialog, "跟进")) === null) return "stopped";
       const claimedManualIds: string[] = [];
       let launched = false;
@@ -1622,6 +1627,8 @@ export default function TaskCardsSection({
             notesIds,
             droppedIds,
             files,
+            range,
+            merge,
             reads,
             sections,
             catchUp: bundledCatchUp,

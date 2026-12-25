@@ -5,6 +5,7 @@ import {
   catchUpPrompt,
   followupFiles,
   followupPrompt,
+  manuscriptMergePair,
   followupScale,
   followupConfirmText,
   catchUpConfirmText,
@@ -18,6 +19,7 @@ import {
   roundCauseLabel,
 } from "../src/step-loop.ts";
 import { ROUND_CLAUSE } from "../src/step-kind.ts";
+import { PIPELINE_TEMPLATES } from "../src/pipeline-presets.ts";
 
 test("parseTopics：一行一条，去掉列表记号与空行", () => {
   assert.deepEqual(parseTopics("- §3.2 失活机理\n\n2. 原位表征\n* 动力学\n  "), ["§3.2 失活机理", "原位表征", "动力学"]);
@@ -614,5 +616,44 @@ test("定稿跟进：引用域稿跟着重出，别的步骤才排除", () => {
   // 初稿没吸收过定稿步的决定：整段搬会把人否掉的旧说法带回来（2026-12-25 走查实证）
   assert.match(final, /也不整段搬/);
   assert.match(final, /逐条回对定稿，对不上的改回来/);
+  // 给出上游差异的起止提交；拿不到或不是提交号就不写这一行
+  const ranged = followupPrompt({ ...base, range: { from: "a".repeat(40), to: "b".repeat(40) } });
+  assert.match(ranged, /git diff --word-diff a{12} b{12} -- "manuscript\/draft\.md"/);
+  assert.match(ranged, /其他不同是本步自己改过的，不动/);
+  assert.doesNotMatch(ranged, /merge-upstream/, "不是稿子接稿子就不提按句并");
+  const merge = manuscriptMergePair(["manuscript/section-status.md", "manuscript/draft.md"], ["manuscript/review-report.md", "manuscript/review-final.md"]);
+  assert.deepEqual(merge, { upstream: "manuscript/draft.md", into: "manuscript/review-final.md" });
+  const merged = followupPrompt({ ...base, range: { from: "a".repeat(40), to: "b".repeat(40) }, merge });
+  assert.match(merged, /merge-upstream --from a{12} --to b{12} --upstream manuscript\/draft\.md --into manuscript\/review-final\.md/);
+  assert.match(merged, /merge-upstream --check/);
+  assert.doesNotMatch(followupPrompt({ ...base, merge }), /merge-upstream/, "没有起止提交就没法按句并");
+  assert.doesNotMatch(final, /git diff/);
+  assert.doesNotMatch(followupPrompt({ ...base, range: { from: "", to: "" } }), /git diff/);
+  assert.doesNotMatch(followupPrompt({ ...base, range: { from: "x; rm", to: "b".repeat(40) } }), /git diff/);
   assert.match(followupPrompt({ ...base, clause: ROUND_CLAUSE.writing }), /endnote\.docx\/zotero\.docx 与文献库同步不归本轮/);
+});
+
+test("稿子接稿子的配对：六套模板里该配的都配上，检查报告和章节文件不误认", () => {
+  const pairs = PIPELINE_TEMPLATES.flatMap((t) =>
+    t.steps.flatMap((s, i) => {
+      const upstream = t.steps.slice(0, i).flatMap((p) => p.expectedArtifacts ?? []);
+      const pair = manuscriptMergePair(upstream, s.expectedArtifacts ?? []);
+      return pair ? [`${t.id}: ${pair.upstream} → ${pair.into}`] : [];
+    }),
+  );
+  assert.deepEqual(pairs, [
+    "review: manuscript/draft.md → manuscript/review-final.md",
+    "research-paper: manuscript/draft.md → manuscript/paper-final.md",
+    "thesis: manuscript/thesis-draft.md → manuscript/thesis-final.md",
+  ]);
+  assert.deepEqual(manuscriptMergePair(["manuscript/review-final.md"], ["submission/formatted.md"]), {
+    upstream: "manuscript/review-final.md",
+    into: "submission/formatted.md",
+  });
+  assert.deepEqual(
+    manuscriptMergePair(["manuscript/paper-final.md", "submission/formatted.md"], ["manuscript/revised-r1.md"]),
+    { upstream: "submission/formatted.md", into: "manuscript/revised-r1.md" },
+    "几份上游都变了，取离本步最近的一份",
+  );
+  assert.equal(manuscriptMergePair(["manuscript/draft.md"], ["final-check.md", "manuscript/section-status.md"]), null);
 });

@@ -1602,6 +1602,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   step-loop.ts               # 综述回路二期纯逻辑：补料轮 / 跟进轮开场指令（补料单原文写进指令；isSearch / 精读由调用方按技能槽判，引擎不认识检索）、
                              #   coverageReworkDrafts / groupCoverageDrafts：大纲覆盖检查薄节 → 补料单预填（补检→检索、补读→精读）
                              #   notesFollowupIds（纳入里没写完笔记的 id）、followupFiles（剔 .ccode 与积累台账）、轮次起因说法、可退回的上游、
+                             #   manuscriptMergePair / followupDiffLines：跟进时给出上游改动的起止提交，稿子接稿子的步骤交给 merge-upstream 按句并、
                              #   latestNote / withLatestNote 开场话尾附「新并进来的文件」、chainNext / chainWhere 补料链下一步谁跟进（2026-11-06 流程贯通）、reworkPath（步进器卡底部补料链那一行）/ reworkWaiting（发单步骤写「等补料」）、
                              #   catchUpProbes / catchUpPrompt：精读补读轮（索引里没全文的篇 → to_fetch_progress 对 papers/，2026-11-10）、
                              #   searchRefreshHint / searchRefreshDraft 定稿前更新检索的入口判定与补料单预填、commentsPrompt / commentReworkDrafts 意见回流（2026-11-07）（tests/step-loop.test.ts）
@@ -2460,6 +2461,9 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   不走 bridge.parse_bibtex（TeX 重音会整库报错），整句找、离线也做；联网查 DOI 指向与
                              #   Crossref updates 撤稿更正）/ quotes（manuscript/evidence.json 的原文摘录到 PDF 全文逐字找，归一口径镜像 src/pdf-search.ts）；
                              #   结果写 .ccode/checks/cite-*.jsonl 三档核验项，只证「原文有这段话」，支持与否永远交人；随包带 bridge.py
+  （技能脚本）lit-search/scripts/merge_upstream.py  # 稿子接稿子的按句三方合并（2026-12-25，lit_records.py merge-upstream 调用，随它一起落在 lit-search / lit-notes 旁边，
+                             #   换掉写作技能也能跑）：起点版上游稿、现在的上游稿、本步的稿拆句后走 git merge-file；本步改过的句子留着，两边都改的列进
+                             #   .ccode/local/merge-upstream.md 由 AI 逐处写；--check 逐句报「上游旧说法又回来了」，退出码 1
   （技能脚本）lit-search/scripts/lit_records.py  # 题录固定脚本：impact（经 $MESA_JOURNAL_TOOL 查 Mesa 期刊指标表写 impactFactor / casQuartile / casTop，
                                                  # 查不到写「表中无此刊」，不估）/ write 接着上一版编号的新篇在 to-fetch.md 开头记「某天新加：第 x–y 篇」
                                                  # （step-flow.ts parseToFetchItems 读成 addedOn，步骤卡标「新加」）/ enrich（Crossref 为准 + OpenAlex 关键词 + ISO 4，接口缓存在系统临时目录）/

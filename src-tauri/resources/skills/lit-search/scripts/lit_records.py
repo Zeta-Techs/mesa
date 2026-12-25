@@ -3402,6 +3402,17 @@ def cmd_outline_check(args):
     return 1 if errors else 0
 
 
+def load_merge_upstream():
+    """同目录的 merge_upstream.py；老技能库里可能还没有这份脚本，没有就不登记这条命令。"""
+    path = Path(__file__).resolve().with_name("merge_upstream.py")
+    if not path.is_file():
+        return None
+    spec = importlib.util.spec_from_file_location("mesa_merge_upstream", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def main():
     utf8_stdio()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3475,6 +3486,10 @@ def main():
     sp.add_argument("--bib", default="references.bib")
     sp.add_argument("--sections", default="manuscript/sections.json")
     sp.add_argument("--json-out", action="store_true", help="输出机器可读 JSON 摘要")
+    merge_upstream = load_merge_upstream()
+    if merge_upstream:
+        sp = sub.add_parser("merge-upstream", help="定稿步：初稿改过后按句并进定稿，定稿改过的句子留着，两边都改的列清单；--check 查旧说法有没有回来")
+        merge_upstream.add_arguments(sp)
     a = p.parse_args()
     if getattr(a, "cache", None):
         Net.cache = Path(a.cache)
@@ -3495,6 +3510,7 @@ def main():
             "table": cmd_table,
             "index-update": cmd_index_update,
             "outline-check": cmd_outline_check,
+            "merge-upstream": getattr(merge_upstream, "run", None),
         }[a.cmd](a)
     except (OSError, ValueError, json.JSONDecodeError) as err:
         print(f"✗ {err}", file=sys.stderr)

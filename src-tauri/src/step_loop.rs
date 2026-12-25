@@ -588,13 +588,17 @@ pub struct StepRoundDto {
     pub changes: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct FollowupScopeDto {
     /// 基准分支在本工作区之后新增的保存点数
     pub behind: u32,
     /// 这些保存点改过的文件（项目内相对路径）
     pub files: Vec<String>,
+    /// 分叉点与基准分支当前的提交号：提示词让 AI 按 `git diff from to` 看上游这次改了哪几句。
+    /// 并入后分叉点就变了，所以要在并入前取。没有要跟进的为空串。
+    pub from: String,
+    pub to: String,
 }
 
 /// 上游步骤带回项目、这一步还没有的文件：验收账本里上游步骤的保存（`goal_name` 首段 = 工作区名），
@@ -649,7 +653,7 @@ fn followup_scope_at(
         .parse::<u32>()
         .unwrap_or(0);
     if behind == 0 {
-        return Ok(FollowupScopeDto { behind, files: Vec::new() });
+        return Ok(FollowupScopeDto { behind, ..Default::default() });
     }
     // 三点：基准分支自分叉点以来的改动（不含本工作区自己的）
     let three = format!("HEAD...{base_branch}");
@@ -659,7 +663,9 @@ fn followup_scope_at(
         .filter(|l| !l.is_empty())
         .filter(|l| only.is_none_or(|set| set.contains(l)))
         .collect();
-    Ok(FollowupScopeDto { behind, files })
+    let from = crate::workspaces::run_git(worktree, &["merge-base", "HEAD", base_branch], t)?.trim().to_string();
+    let to = crate::workspaces::run_git(worktree, &["rev-parse", base_branch], t)?.trim().to_string();
+    Ok(FollowupScopeDto { behind, files, from, to })
 }
 
 #[tauri::command]
@@ -921,7 +927,7 @@ mod tests {
         let wt_holder = temp("wt");
         let wt = wt_holder.path().join("wt");
         git(repo, &["worktree", "add", "-q", "-b", "step", wt.to_str().unwrap()]);
-        assert_eq!(followup_scope_at(&wt, "main", None).unwrap(), FollowupScopeDto { behind: 0, files: vec![] });
+        assert_eq!(followup_scope_at(&wt, "main", None).unwrap(), FollowupScopeDto::default());
         fs::create_dir_all(repo.join("notes")).unwrap();
         fs::write(repo.join("notes/new.md"), "n\n").unwrap();
         fs::write(repo.join("outline.md"), "v2\n").unwrap();
@@ -930,6 +936,10 @@ mod tests {
         let scope = followup_scope_at(&wt, "main", None).unwrap();
         assert_eq!(scope.behind, 1);
         assert_eq!(scope.files, vec!["notes/new.md".to_string(), "outline.md".to_string()]);
+        // 并入以后两个提交号仍指着「上游这次改了什么」
+        git(&wt, &["merge", "-q", "--no-ff", "-m", "sync", "main"]);
+        let diff = git(&wt, &["diff", &scope.from, &scope.to, "--", "outline.md"]);
+        assert!(diff.contains("-v1") && diff.contains("+v2"), "{diff}");
     }
 
     #[cfg(unix)]
