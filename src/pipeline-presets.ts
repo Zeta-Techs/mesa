@@ -90,7 +90,7 @@ const CLAIM_ENTRIES =
 
 /** 人拍板后的问题与范围，供后续任务书引用。 */
 const APPROVED_QUESTION =
-  "主报告写「## 已批准问题与范围」：问题一句话、纳入范围、明确不纳入、批准状态（已批准或未批准）。人没拍板就写未批准，后文不当成已定。\n";
+  "主报告写「## 已批准问题与范围」：问题一句话、纳入范围、明确不纳入、批准状态（已批准或未批准）。「已定方向」里写明问题和范围的就是批准，照着记已批准、不再问；人没拍板就写未批准，后文不当成已定。\n";
 
 /** 假设、主指标、停止规则收成可引用条目。 */
 const APPROVED_DESIGN =
@@ -706,7 +706,7 @@ const RESEARCH_PAPER_STEPS: ProjectStepDto[] = [
       "1. " + NOTES_PDFS + "\n" +
       "2. " + NOTES_READ_ALL +
       "3. survey/literature.md 按主题归纳研究现状；survey/gap-analysis.md 列候选研究问题，每个写清现有工作差在哪、证据在哪篇哪一处。候选之间要有实质差别，没有合理备选就只留一个。只有摘要的文献，不支撑要看全文才能下的判断。\n" +
-      "4. 把候选、证据和你的建议写进 .ccode/help-wanted.md 问用户选哪个；没回复只保留候选、做可逆的准备，不替人定。" + APPROVED_QUESTION +
+      "4. 「已定方向」没定研究问题的，把候选、证据和你的建议写进 .ccode/help-wanted.md 问用户选哪个；没回复只保留候选、做可逆的准备，不替人定。" + APPROVED_QUESTION +
       "5. " + NOTES_HANDOFF +
       "6. " + NOTES_FIX_META + "\n" +
       "完成标准：notes/index.json 与 included.json 的 id 一一对应（待确认的、连摘要都没有的可以没有笔记）；有全文的都精读了、有摘要的都写了短记，没写完不停下来等人；每个候选问题都能指到具体文献；研究问题由人定下，候选和取舍理由查得到。\n" +
@@ -1228,7 +1228,7 @@ const THESIS_STEPS: ProjectStepDto[] = [
     workspaceName: "proposal",
     brief:
       "写出开题报告和综述章节。引用只用 references.bib 里已有的键。\n" +
-      "1. proposal/proposal.md 按 {skill:proposal-writer} 写：选题依据、研究内容、目标与创新点、技术路线、可行性与进度安排。研究问题和范围在这一步请用户定下来：带着候选和建议写进 .ccode/help-wanted.md 问一次。" + APPROVED_QUESTION +
+      "1. proposal/proposal.md 按 {skill:proposal-writer} 写：选题依据、研究内容、目标与创新点、技术路线、可行性与进度安排。研究问题和范围在这一步请用户定下来：「已定方向」没写明的，带着候选和建议写进 .ccode/help-wanted.md 问一次。" + APPROVED_QUESTION +
       "2. chapters/literature-review.md 按 {skill:review-framework} 搭框架再写。先读 notes/handoff.md「写作约束」：只有摘要或题录的不写成已确立，机制有分歧的并列写。\n" +
       "完成标准：proposal.md 五节齐全；综述章的引用键都能解析，并写明框架是怎么推出来的、怎么取舍的。\n" +
       QUESTION_GATE + QUALITY_STATUS,

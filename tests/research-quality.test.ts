@@ -207,6 +207,10 @@ test("大纲、结论条目和先报告后改稿落在对应步骤", () => {
   assert.match(md("thesis", "thesis-exp-analysis"), /## 结论条目/);
   assert.match(md("research-paper", "lit-survey-gap"), /已批准问题与范围/);
   assert.match(md("thesis", "proposal"), /已批准问题与范围/);
+  // 开工时已经写明的就是批准，不再回头问一遍（2026-12-25 毕业论文走查实证）
+  for (const [tpl, step] of [["research-paper", "lit-survey-gap"], ["thesis", "proposal"]]) {
+    assert.match(md(tpl, step), /「已定方向」里写明问题和范围的就是批准，照着记已批准、不再问/);
+  }
   assert.match(md("research-paper", "exp-design"), /已批准设计/);
   assert.match(md("research-paper", "exp-run"), /已批准范围/);
   for (const [id, workspace] of [["review", "polish"], ["research-paper", "research-paper-polish"], ["thesis", "thesis-final"], ["latex-paper", "latex-final"], ["submission-rebuttal", "journal-format"]]) {
