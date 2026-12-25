@@ -180,9 +180,16 @@ def tool_names(body):
     return sorted(set(out))
 
 
+def forced_tool(body):
+    """点名只许调某一个工具的请求：Grok 1.0.116 开聊先发一条强制 session_title 的起标题请求，带着用户同一句话、比主对话早几十毫秒"""
+    choice = body.get("tool_choice")
+    return isinstance(choice, dict) and choice.get("type") in ("function", "tool")
+
+
 def request_fingerprint(reqs):
     """主对话请求（带工具、带这次的提问）的形状；后台小请求（标题 / 话题判断）只记路径和有没有工具"""
-    main = [r for r in reqs if r["body"].get("tools") and "TRIGGER_TOOL" in json.dumps(r["body"], ensure_ascii=False)]
+    main = [r for r in reqs if r["body"].get("tools") and not forced_tool(r["body"])
+            and "TRIGGER_TOOL" in json.dumps(r["body"], ensure_ascii=False)]
     if not main:
         return {"main": None, "other": sorted({f'{r["path"]} tools={bool(r["body"].get("tools"))}' for r in reqs})}
     # 第一次发问那条（还没有工具结果）
@@ -541,6 +548,15 @@ NATIVE_EFFORT = {"claude-code", "codex", "qwen", "codebuddy", "opencode"}
 NATIVE_SMALL = {"claude-code", "grok", "opencode", "qwen", "codebuddy"}
 
 
+# 没有「请求批准」档的两家里，OpenCode 默认不问；Kimi 默认就问，照样要弹、要能在聊天里答
+NATIVE_NO_ASK = {"opencode", "opencode2"}
+
+
+def native_approval_ok(agent, ch):
+    """审批这一步对不对：该问的家必须弹审批且能在聊天里答，不问的家不该弹"""
+    return bool(ch.get("done")) and bool(not ch.get("approvalKind") if agent in NATIVE_NO_ASK else ch.get("approvalReplyable"))
+
+
 def native_phase(agent, gw, out, adir):
     """原生模式：聊天层经通道发起这一轮、在聊天里答审批、经通道停下，一个键都不往终端里敲（macOS / Windows 双平台）。
     e2e_channel 的 E2E_NATIVE 跑三趟（「请求批准」档发出 + 审批、发出 + 插话 + 停止、「完全访问」档不再问）。双客户端的家另核对终端里的 TUI
@@ -556,7 +572,7 @@ def native_phase(agent, gw, out, adir):
     if agent in NATIVE_STOP:
         steer = {"E2E_STEER_MS": "1000", "E2E_INTERRUPT_MS": "3500"} if agent in NATIVE_STEER else {"E2E_INTERRUPT_MS": "2500"}
         runs.append(("native-stop", {"E2E_PROMPT": "TRIGGER_LONG 讲长一点", **steer}))
-    # 没有「请求批准」档的家（OpenCode）两档分不出来，不跑
+    # 没有「请求批准」档的家（OpenCode、Kimi）两档分不出来，不跑
     if "ask" in (json.load(open(make_plans(gw, out), encoding="utf-8")).get(mesa(agent), {}).get("permission") or {}):
         runs.append(("native-full", {"E2E_TIER": "full", "E2E_PROMPT": DEFAULT_TOOL_PROMPT}))
     for name, extra in runs:
@@ -564,7 +580,6 @@ def native_phase(agent, gw, out, adir):
         if name == "native" and agent in NATIVE_SMALL:
             pick["E2E_SMALL"] = "e2e-default"
         plans = make_plans(gw, out, **pick)
-        has_ask = any(n == "native-full" for n, _ in runs)
         mark = gw.mark()
         keep = os.path.join(adir, name)
         env = dict(os.environ, MESA_E2E_REAL_CLI="1", E2E_PLANS=plans, E2E_AGENT=mesa(agent), E2E_CLEAN_HOME="1",
@@ -580,8 +595,7 @@ def native_phase(agent, gw, out, adir):
             checks["原生：经通道发出"] = code == 0 and "经通道发出" in text
             if agent in NATIVE_DUAL:
                 checks["原生：终端画出这一轮"] = "终端画出了通道发的这一轮：true" in text
-            # 「请求批准」档必须弹审批、且能在聊天里答（OpenCode 没有这一档，默认不问）
-            checks["原生：审批在聊天里答、这一轮走完"] = bool(ch.get("done")) and bool(ch.get("approvalReplyable") if has_ask else not ch.get("approvalKind"))
+            checks["原生：审批在聊天里答、这一轮走完"] = native_approval_ok(agent, ch)
             if agent in NATIVE_EFFORT:
                 checks["原生：启动时选的思考档随请求带出"] = any(_req_effort(r) == "low" for r in gw.since(mark))
             if agent in NATIVE_SMALL:

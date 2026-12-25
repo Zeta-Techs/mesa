@@ -86,5 +86,30 @@ class RadarTest(unittest.TestCase):
         self.assertFalse(gone({"cursor"}))
 
 
+class RequestTest(unittest.TestCase):
+    def test_forced_title_request_is_not_the_main_one(self):
+        def req(t, tool, **extra):
+            return {"t": t, "path": "/v1", "headers": {}, "body": {
+                "tools": [{"type": "function", "function": {"name": tool}}],
+                "messages": [{"role": "user", "content": "TRIGGER_TOOL 跑一下"}], **extra}}
+        title = req(1, "session_title", tool_choice={"type": "function", "function": {"name": "session_title"}})
+        fp = canary.request_fingerprint([title, req(2, "Bash", tool_choice="auto")])
+        self.assertEqual(fp["main"]["tools"], ["Bash"])
+        self.assertEqual(fp["other"], ["/v1 tools=True"])
+
+
+class NativeApprovalTest(unittest.TestCase):
+    def test_who_must_ask(self):
+        asked = {"done": True, "approvalKind": "execute", "approvalReplyable": True}
+        quiet = {"done": True, "approvalKind": None}
+        for agent in ("kimi", "claude-code"):
+            self.assertTrue(canary.native_approval_ok(agent, asked))
+            self.assertFalse(canary.native_approval_ok(agent, quiet))
+            self.assertFalse(canary.native_approval_ok(agent, {**asked, "approvalReplyable": False}))
+        self.assertTrue(canary.native_approval_ok("opencode", quiet))
+        self.assertFalse(canary.native_approval_ok("opencode", asked))
+        self.assertFalse(canary.native_approval_ok("opencode", {**quiet, "done": False}))
+
+
 if __name__ == "__main__":
     unittest.main()
