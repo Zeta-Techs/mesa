@@ -225,7 +225,7 @@ test("收尾：没取完的检索式、没判的、没做的查漏、推给人�
     assert.match(a, /日志和候选池对不上：S1 实际取回 200、新增 200/);
     writeFileSync(join(root, "judge.json"), JSON.stringify({ include: [50, 100].map((n) => ({ n, reason: "综述" })), pending: Array.from({ length: 47 }, (_, k) => ({ n: k + 1, reason: "没摘要" })), exclude: { 主题无关: "48-49,51-99,101-200" } }));
     assert.match(py(root, [["screen", "--judge", "judge.json"]]).out, /待确认已有 47 篇，人点不过来/);
-    assert.match(py(root, [["screen", "--pending"]]).out, /#47 Paper 47/);
+    assert.match(py(root, [["screen", "--list", "pending"]]).out, /#47 Paper 47/);
     const b = check();
     assert.match(b, /收尾查漏没做：[^\n]*#50、#100/);
     assert.match(b, /待确认 47 篇，人点不过来/);
@@ -236,6 +236,45 @@ test("收尾：没取完的检索式、没判的、没做的查漏、推给人�
     writeFileSync(join(root, "judge.json"), JSON.stringify({ include: Array.from({ length: 5 }, (_, k) => ({ n: k + 1, reason: "待全文核：电流密度" })) }));
     py(root, [["screen", "--judge", "judge.json"]]);
     assert.doesNotMatch(check(), /人点不过来/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("计划篇数：超三成才让收，收下来的留得住；候选够了命中不必取完；判定写成对象也认", () => {
+  const root = temp();
+  const check = () => py(root, [["check", "--root", "."]]).out;
+  const judge = (patch: object) => {
+    writeFileSync(join(root, "judge.json"), JSON.stringify(patch));
+    return py(root, [["screen", "--judge", "judge.json"]]).out;
+  };
+  try {
+    writeFileSync(join(root, "papers/included.json"), "[]");
+    const paused = py(root, [query], { failOn: 2 }).out;
+    assert.match(paused, /还没记计划纳入几篇/);
+    assert.match(paused, /跑同一条命令接着取/);
+    assert.match(check(), /没记计划纳入几篇/);
+    assert.match(py(root, [["search", "--query", "bubble", "--plan", "20"]], { failOn: 1 }).out, /S2｜bubble：没取成（接口暂停），不是没有命中/);
+    // 200 条候选已是计划 20 篇的 4 倍以上：S1 不必取完，一条没取成的 S2 仍要补
+    assert.match(check(), /主检索没取完：S2（一条没取成）。/);
+    const rejected = (patch: object) => {
+      writeFileSync(join(root, "judge.json"), JSON.stringify(patch));
+      return spawnSync(python, [join(scripts, "lit_records.py"), "screen", "--judge", "judge.json"], { cwd: root, encoding: "utf8", timeout: 30_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } }).stderr;
+    };
+    assert.match(rejected({ include: { 1: { reason: "对题" }, "#2": "对题", x: "?" } }), /include 里这一条看不懂/);
+    assert.match(rejected({ include: { 1: { reason: "对题" }, 2: "对题" }, pending: { 1: "犹豫", 2: "犹豫" } }), /#1、#2 写了两种判定/);
+    const include = Object.fromEntries(Array.from({ length: 27 }, (_, k) => [k + 1, "对题"]));
+    assert.match(judge({ include, exclude: { 主题无关: "28-200" } }), /纳入 27 篇，计划 20 篇/);
+    assert.match(check(), /纳入 27 篇，计划 20 篇[^\n]*相关但不优先/);
+    assert.match(py(root, [["screen", "--list", "included"]]).out, /#27 [^\n]*Paper 27/);
+    assert.doesNotMatch(judge({ exclude: { 相关但不优先: "26-27" } }), /计划 20 篇：/);
+    assert.doesNotMatch(check(), /计划 20 篇：/);
+    assert.match(py(root, [["screen", "--list", "excluded"]]).out, /#26 [^\n]*Paper 26[^\n]*\n\s+相关但不优先/);
+    // 人在清单里点的不算 AI 多收；人同意多收就改计划数
+    judge({ include });
+    assert.match(check(), /计划 20 篇：/);
+    py(root, [["screen", "--plan", "30"]]);
+    assert.doesNotMatch(check(), /计划 (20|30) 篇：/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
