@@ -7,6 +7,8 @@ papers/included.json 是唯一的题录来源。补字段（enrich）把 Crossre
 这几处拼法与 Mesa 界面「纳入」时追加 RIS 的那一份（src/screening-review.ts risBody）逐条一致。
 
 用法（Windows 上把 python3 换成 python）：
+  python3 lit_records.py search --query '<检索式>' --from 2016-01-01 [--max 600] | --update | --refs-of … | （不带参数打印检索日志）
+  python3 lit_records.py screen --next 60 | --judge judge.json | （不带参数看进度）
   python3 lit_records.py enrich --json papers/included.json
   python3 lit_records.py fetch  --json papers/included.json --root <项目根> [--allow-preprint]
   python3 lit_records.py write  --json papers/included.json --root <项目根>
@@ -3453,12 +3455,12 @@ def cmd_outline_check(args):
     return 1 if errors else 0
 
 
-def load_merge_upstream():
-    """同目录的 merge_upstream.py；老技能库里可能还没有这份脚本，没有就不登记这条命令。"""
-    path = Path(__file__).resolve().with_name("merge_upstream.py")
+def load_beside(name):
+    """同目录的另一份脚本；老技能库里可能还没有，没有就不登记它的命令。"""
+    path = Path(__file__).resolve().with_name(name + ".py")
     if not path.is_file():
         return None
-    spec = importlib.util.spec_from_file_location("mesa_merge_upstream", path)
+    spec = importlib.util.spec_from_file_location("mesa_" + name, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -3537,7 +3539,11 @@ def main():
     sp.add_argument("--bib", default="references.bib")
     sp.add_argument("--sections", default="manuscript/sections.json")
     sp.add_argument("--json-out", action="store_true", help="输出机器可读 JSON 摘要")
-    merge_upstream = load_merge_upstream()
+    this = sys.modules[__name__]
+    pool = load_beside("candidate_pool")
+    if pool:
+        pool.add_arguments(sub)
+    merge_upstream = load_beside("merge_upstream")
     if merge_upstream:
         sp = sub.add_parser("merge-upstream", help="定稿步：初稿改过后按句并进定稿，定稿改过的句子留着，两边都改的列清单；--check 查旧说法有没有回来")
         merge_upstream.add_arguments(sp)
@@ -3562,6 +3568,8 @@ def main():
             "index-update": cmd_index_update,
             "outline-check": cmd_outline_check,
             "merge-upstream": getattr(merge_upstream, "run", None),
+            "search": lambda args: pool.search(this, args),
+            "screen": lambda args: pool.screen(this, args),
         }[a.cmd](a)
     except (OSError, ValueError, json.JSONDecodeError) as err:
         print(f"✗ {err}", file=sys.stderr)

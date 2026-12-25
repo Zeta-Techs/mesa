@@ -469,9 +469,10 @@ const LIT_PENDING_BEFORE_FETCH =
   "只给已纳入的文献找全文，放进项目根 papers/；待确认的留在清单里由人逐篇点，不下全文、不进 to-fetch.md、也不写成人工请求。" +
   OA_VERSION_CLAUSE;
 
-/** 标准档发现阶段不做重复劳动（2026-10-09）。字段补全与两套 RIS 按 LIT_RECORDS_SCRIPT。 */
+/** 标准档发现阶段不做重复劳动（2026-10-09）；看多少跟着计划纳入数走，不写死条数（2026-12-25 百篇压测：前 200 条撑不起上百篇的综述）。
+ *  字段补全与两套 RIS 按 LIT_RECORDS_SCRIPT。 */
 const LIT_SEARCH_NO_WASTE =
-  "发现用 OpenAlex 一条主检索式（2–4 个概念块，块内 OR、块间 AND），配置了 Consensus / Undermind 就各跑一轮。按相关度从前往后筛，标准档看前 200 条左右、待确认不超过 40 篇；全局设定选了严格检索档才全部取回，并做引文扩展。某个库失败就记一句缺口，接着做。收尾拿最相关的 2–3 篇综述查一次漏：它们共同引用、清单里却没有的，补进来判。";
+  "发现用 OpenAlex：文献脚本 search 取、screen 分批判，一条主检索式（2–4 个概念块，块内 OR、块间 AND），计划纳入超 80 篇时按核心问题分支各补一条；配了 Consensus / Undermind 就各跑一轮。标准档看到计划纳入数的 4–5 倍、至少 200 条，最近一批几乎没有新纳入才停，待确认控制在 40 篇左右；严格检索档才全部取回并做引文扩展。某个库失败就记进缺口。收尾拿最相关的 2–3 篇综述查一次漏：它们共同引用、清单里没有的补判。";
 
 /** 积累进料口（2026-10-13 双台账拍板）：接在人工导入题录句后。工作区快照由开工时
  *  freeze_reading_list_intake 从项目根 papers/reading-list.md 冻结；积累账不回写不改删，
@@ -486,7 +487,7 @@ function litSearchBrief(opening: string, scope: string): string {
     `1. 先定题：screening.md 写「## 核心问题与边界」（${scope}）和纳入标准（年份、语言、来源级别、相关性）。「已定方向」写清的直接用；没写清的先在 OpenAlex 看命中数，再带着选项写进 .ccode/help-wanted.md 一次问用户：核心问题、标准、纳入规模；人答了再正式筛选。\n` +
     "2. " + LIT_INTAKE_CLAUSE + "\n" +
     "3. " + LIT_SEARCH_NO_WASTE + "\n" +
-    "4. 逐条判定写进 papers/included.json：id、title、doi、decision（included / pending）、kind（review / research / other）、reason。近十年同主题的综述尽量收，下一步靠它们找可写点。拿不准相关性的标 pending 留给人，不自行丢掉。\n" +
+    "4. 判一批写一批，papers/included.json 每篇有 id、title、doi、decision（included / pending）、kind（review / research / other）、reason。近十年同主题的综述尽量收，下一步靠它们找可写点。拿不准相关性的标 pending 留给人，不自行丢掉。\n" +
     "5. " + LIT_RECORDS_SCRIPT + LIT_PENDING_BEFORE_FETCH + PAYWALL_HANDOFF + "\n" +
     "完成标准：check 通过；别人照 screening.md 里的检索式、检索日期、命中数和没覆盖到的库，能重做一遍并得到同样的判定；验收摘要写明纳入几篇、其中几篇没有全文要人下载。\n"
   );

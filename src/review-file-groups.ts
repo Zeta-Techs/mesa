@@ -152,6 +152,7 @@ export function isStepProcessRecord(path: string): boolean {
   const base = fileName(p);
   if (
     base === "screening.md" ||
+    base === "candidates.json" ||
     base === "zotero-sync.md" ||
     base === "help-wanted.md" ||
     base === "section-status.md" ||

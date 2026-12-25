@@ -1,0 +1,467 @@
+"""检索候选池：取候选（search）与分批判定（screen）。由 lit_records.py 调用。
+
+大综述要从几百条候选里筛，还会隔几个月再补。原先 Agent 每次自己写取数脚本：接口中途 503 就全部重来，
+判过的只留在 screening.md 的长表里，下次检索又从头判一遍（2026-12-25 百篇压测）。这里把候选和判定落在
+papers/candidates.json：
+
+- search 每取一页就存盘，断了跑同一条命令接着取；--update 只取上次检索以后的；--refs-of / --cited-by 做引文扩展。
+- screen 每次给一批没判过的，判完一批写一批；纳入和待确认自动进 papers/included.json，排除的留题名和理由、不留摘要。
+- 去重同时对候选池和 included.json：判过的、人排除过的都不再出现。
+"""
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+POOL = "papers/candidates.json"
+API = "https://api.openalex.org/works?"
+SELECT = "id,doi,title,publication_year,publication_date,type,language,cited_by_count,primary_location,authorships,abstract_inverted_index,is_retracted"
+PER_PAGE = 200
+# 登记进库有延迟：更新检索往前多看这么多天，重复的由去重挡掉
+OVERLAP_DAYS = 90
+
+
+class Paused(Exception):
+    """接口暂时不让取；已取到的都存好了。"""
+
+
+def today() -> str:
+    return datetime.date.today().isoformat()
+
+
+def title_key(text) -> str:
+    return re.sub(r"\W+", "", str(text or "").casefold())
+
+
+# ---------- 池子读写 ----------
+
+def load(path: Path) -> dict:
+    if not path.is_file():
+        return {"searches": [], "items": []}
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+        raise ValueError(f"{path} 不是候选池文件")
+    data.setdefault("searches", [])
+    return data
+
+
+def save(L, path: Path, pool: dict) -> None:
+    """一条一行：几百条也好看差异。"""
+    dump = lambda v: json.dumps(v, ensure_ascii=False)
+    rows = ",\n".join(dump(r) for r in pool["items"])
+    searches = ",\n".join(dump(s) for s in pool["searches"])
+    L.atomic_write(path, '{"searches": [\n' + searches + '\n],\n"items": [\n' + rows + "\n]}\n")
+
+
+def known_keys(L, pool: dict, records: list) -> dict:
+    """DOI、题名 → 池里的条目（已在 included.json、池里没有的记 None）"""
+    keys = {}
+    for rec in records:
+        doi = L.record_doi(rec)
+        for k in (doi and "doi:" + doi.lower(), title_key(rec.get("title"))):
+            if k:
+                keys[k] = None
+    for row in pool["items"]:
+        for k in (row.get("doi") and "doi:" + row["doi"].lower(), title_key(row.get("title"))):
+            if k:
+                keys[k] = row
+    return keys
+
+
+def to_row(L, work: dict) -> dict | None:
+    title = L.B.clean(work.get("title") or "")
+    if not title:
+        return None
+    slots = {pos: word for word, at in (work.get("abstract_inverted_index") or {}).items() for pos in at}
+    source = (work.get("primary_location") or {}).get("source") or {}
+    names = [(a.get("author") or {}).get("display_name") or a.get("raw_author_name") or "" for a in work.get("authorships") or []]
+    row = {
+        "title": title,
+        "doi": L.bare_doi(work.get("doi") or "").lower(),
+        "openalex": (work.get("id") or "").rsplit("/", 1)[-1],
+        "year": work.get("publication_year"),
+        "venue": source.get("display_name") or "",
+        "author": (names[0] + (" 等" if len(names) > 1 else "")) if names else "",
+        "type": work.get("type") or "",
+        "cited": work.get("cited_by_count") or 0,
+        "abstract": L.tidy_abstract(" ".join(slots[i] for i in sorted(slots))) if slots else "",
+    }
+    if work.get("is_retracted"):
+        row["retracted"] = True
+    if L.is_preprint_location(work.get("primary_location") or {}):
+        row["preprint"] = True
+    return row
+
+
+def add(L, pool: dict, keys: dict, works: list, sid: str) -> int:
+    fresh = 0
+    for work in works:
+        row = to_row(L, work)
+        if row is None:
+            continue
+        ks = [k for k in (row["doi"] and "doi:" + row["doi"], title_key(row["title"])) if k]
+        hit = next((k for k in ks if k in keys), None)
+        if hit is not None:
+            old = keys[hit]
+            if old is not None and sid not in old["from"]:
+                old["from"].append(sid)
+            continue
+        row = {"n": len(pool["items"]) + 1, "from": [sid], **row}
+        pool["items"].append(row)
+        for k in ks:
+            keys[k] = row
+        fresh += 1
+    return fresh
+
+
+# ---------- 取 ----------
+
+def fetch(params: dict, max_wait: float = 65.0) -> dict:
+    """OpenAlex 一页。匿名检索常在高峰被暂停（503 / 429 带 Retry-After）：照它说的等，还不行就停，不硬撞。"""
+    key = os.environ.get("OPENALEX_API_KEY", "").strip()
+    url = API + urllib.parse.urlencode({**params, **({"api_key": key} if key else {})})
+    waited = 0.0
+    for i in range(4):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "MesaLitRecords/1.0", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=40) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as err:
+            body = err.read()[:400].decode("utf-8", "replace")
+            if err.code not in (429, 500, 502, 503, 504):
+                raise ValueError(f"OpenAlex 不认这条检索式（HTTP {err.code}）：{body[:200]}") from None
+            after = err.headers.get("Retry-After") or ""
+            pause = float(after) if after.isdigit() else 3.0 * (i + 1)
+            reason = f"HTTP {err.code}"
+            if pause > 1800:  # 高峰限流只让等几十秒；要等几小时的是当天免费额度用完了
+                raise Paused("今天的免费额度用完了：明天再跑，或请用户到 openalex.org 申请免费密钥、设成环境变量 OPENALEX_API_KEY") from None
+        except (OSError, ValueError) as err:
+            if isinstance(err, ValueError) and "OpenAlex" in str(err):
+                raise
+            pause, reason = 3.0 * (i + 1), type(err).__name__
+        if i == 3 or waited + pause > max_wait:
+            raise Paused(f"OpenAlex 暂时取不到（{reason}，高峰时会暂停匿名检索）：先判已取到的，过几分钟跑同一条命令接着取，不会重来。"
+                         "一直取不到就请用户申请免费密钥、设成环境变量 OPENALEX_API_KEY")
+        waited += pause
+        time.sleep(pause)
+    raise Paused("OpenAlex 暂时取不到")
+
+
+def next_id(pool: dict) -> str:
+    return f"S{len(pool['searches']) + 1}"
+
+
+def query_filter(a) -> str:
+    field = "default.search" if a.fulltext else "title_and_abstract.search"
+    # 逗号在 filter 里是分隔符
+    parts = [f"{field}:{a.query.replace(',', ' ')}"]
+    if a.from_date:
+        parts.append(f"from_publication_date:{a.from_date}")
+    if a.to_date:
+        parts.append(f"to_publication_date:{a.to_date}")
+    if a.lang:
+        parts.append(f"language:{a.lang}")
+    parts.append("type:" + a.types.replace(",", "|"))
+    return ",".join(parts)
+
+
+def pull_query(L, path, pool, keys, entry, limit) -> None:
+    """按相关度一页页取进池子，每页存一次盘。"""
+    while entry["fetched"] < limit and not entry.get("done"):
+        page = entry["fetched"] // PER_PAGE + 1
+        data = fetch({"filter": entry["filter"], "per-page": PER_PAGE, "page": page, "select": SELECT, "sort": "relevance_score:desc"})
+        works = data.get("results") or []
+        entry["hits"] = (data.get("meta") or {}).get("count", 0)
+        entry["new"] += add(L, pool, keys, works, entry["id"])
+        entry["fetched"] += len(works)
+        if len(works) < PER_PAGE or entry["fetched"] >= entry["hits"]:
+            entry["done"] = True
+        save(L, path, pool)
+
+
+def seeds(L, args, pool, records) -> list:
+    """种子：候选池序号、DOI 或 OpenAlex 号 → OpenAlex 号"""
+    out, dois = [], []
+    by_n = {str(r["n"]): r for r in pool["items"]}
+    for raw in re.split(r"[,，\s]+", " ".join(args)):
+        if not raw:
+            continue
+        row = by_n.get(raw.lstrip("#"))
+        if re.fullmatch(r"W\d+", raw):
+            out.append(raw)
+        elif row and row.get("openalex"):
+            out.append(row["openalex"])
+        elif L.bare_doi(raw):
+            dois.append(L.bare_doi(raw).lower())
+        else:
+            raise ValueError(f"认不出种子「{raw}」：写候选池序号、DOI 或 OpenAlex 号")
+    for i in range(0, len(dois), 50):
+        data = fetch({"filter": "doi:" + "|".join(dois[i:i + 50]), "per-page": 50, "select": "id"})
+        out += [w["id"].rsplit("/", 1)[-1] for w in data.get("results") or []]
+    if not out:
+        raise ValueError("种子在 OpenAlex 里一篇都没查到")
+    return out
+
+
+def pull_refs(L, pool, keys, entry, ids, min_shared, extra) -> None:
+    """种子共同引用的文献：至少被 min_shared 篇引用、池里还没有的。"""
+    count = {}
+    for i in range(0, len(ids), 50):
+        data = fetch({"filter": "openalex:" + "|".join(ids[i:i + 50]), "per-page": 50, "select": "id,referenced_works"})
+        for work in data.get("results") or []:
+            for ref in set(work.get("referenced_works") or []):
+                ref = ref.rsplit("/", 1)[-1]
+                count[ref] = count.get(ref, 0) + 1
+    have = {r.get("openalex") for r in pool["items"]}
+    want = [w for w, c in sorted(count.items(), key=lambda x: -x[1]) if c >= min_shared and w not in have]
+    entry["hits"] = len(want)
+    for i in range(0, len(want), 50):
+        data = fetch({"filter": "openalex:" + "|".join(want[i:i + 50]) + extra, "per-page": 50, "select": SELECT})
+        works = data.get("results") or []
+        entry["fetched"] += len(works)
+        entry["new"] += add(L, pool, keys, works, entry["id"])
+    entry["done"] = True
+
+
+def search(L, a) -> int:
+    path = Path(a.pool)
+    pool = load(path)
+    records = L.read_records(Path(a.json)) if Path(a.json).is_file() else []
+    keys = known_keys(L, pool, records)
+    if not (a.query or a.update or a.refs_of or a.cited_by):
+        return log(L, a)
+    runs = []
+
+    def start(kind, query, filt, **extra):
+        same = next((s for s in pool["searches"] if s["filter"] == filt and s["date"] == today()), None) or \
+            next((s for s in pool["searches"] if s["filter"] == filt and not s.get("done") and s["kind"] == kind), None)
+        if same is None:
+            same = {"id": next_id(pool), "date": today(), "db": "OpenAlex", "kind": kind, "query": query, "filter": filt,
+                    "hits": 0, "fetched": 0, "new": 0, **extra}
+            pool["searches"].append(same)
+        runs.append(same)
+        return same
+
+    try:
+        if a.query:
+            entry = start("query", a.query, query_filter(a))
+            pull_query(L, path, pool, keys, entry, a.max)
+        if a.update:
+            mains = {}
+            for s in pool["searches"]:
+                if s["kind"] == "query":
+                    mains[s["query"]] = s
+            if not mains:
+                raise ValueError("候选池里没有以前的检索式，先用 --query 检索一次")
+            for old in list(mains.values()):
+                since = (datetime.date.fromisoformat(a.since or old["date"]) - datetime.timedelta(days=0 if a.since else OVERLAP_DAYS)).isoformat()
+                base = ",".join(p for p in old["filter"].split(",") if not re.match(r"(from|to)_publication_date:", p))
+                entry = start("query", old["query"], f"{base},from_publication_date:{since}", since=since)
+                pull_query(L, path, pool, keys, entry, a.max)
+        for kind, given in (("refs", a.refs_of), ("cited", a.cited_by)):
+            if not given:
+                continue
+            ids = seeds(L, given, pool, records)
+            lang = f",language:{a.lang}" if a.lang else ""
+            label = " ".join(ids)
+            if kind == "refs":
+                entry = start(kind, f"共同引用（≥{a.min_shared} 篇）：{label}", f"refs:{label}:{a.min_shared}")
+                if not entry.get("done"):
+                    pull_refs(L, pool, keys, entry, ids, a.min_shared, lang)
+            else:
+                entry = start(kind, f"引用了：{label}", "cites:" + "|".join(ids) + lang)
+                pull_query(L, path, pool, keys, entry, a.max)
+    except Paused as err:
+        save(L, path, pool)
+        report(pool, runs)
+        print(f"! {err}")
+        return 2
+    save(L, path, pool)
+    report(pool, runs)
+    return 0
+
+
+def undecided(pool: dict) -> list:
+    return [r for r in pool["items"] if not r.get("decision")]
+
+
+def report(pool, runs) -> None:
+    for s in runs:
+        left = "" if s.get("done") else f"，还有 {s['hits'] - s['fetched']} 条没取（加大 --max 接着取）"
+        print(f"{s['id']}｜{s['query'][:80]}：命中 {s['hits']}，取了 {s['fetched']}，新增 {s['new']}{left}")
+    print(f"候选池 {len(pool['items'])} 条，还没判的 {len(undecided(pool))} 条。用 screen --next 60 一批批判。")
+
+
+# ---------- 判 ----------
+
+def numbers(value) -> list:
+    """[1, "4-9", "12,15"] → 序号"""
+    out = []
+    for part in value if isinstance(value, list) else [value]:
+        for piece in re.split(r"[,，、\s]+", str(part)):
+            m = re.fullmatch(r"#?(\d+)(?:-(\d+))?", piece)
+            if m:
+                out += range(int(m.group(1)), int(m.group(2) or m.group(1)) + 1)
+            elif piece:
+                raise ValueError(f"看不懂的序号：{piece}")
+    return out
+
+
+def judge(L, a, path, pool) -> int:
+    import sys
+    raw = sys.stdin.read() if a.judge == "-" else Path(a.judge).read_text(encoding="utf-8-sig")
+    patch = json.loads(raw)
+    if not isinstance(patch, dict) or not set(patch) <= {"include", "pending", "exclude"}:
+        raise ValueError('判定写成 {"include": [{"n": 3, "kind": "review", "reason": "…"}], "pending": [{"n": 5, "reason": "…"}], "exclude": {"主题无关": "1-2,7"}}')
+    by_n = {r["n"]: r for r in pool["items"]}
+    todo = []
+    for name, decision in (("include", "included"), ("pending", "pending")):
+        for x in patch.get(name) or []:
+            if not str(x.get("reason") or "").strip():
+                raise ValueError(f"#{x.get('n')} 没写理由")
+            todo.append((int(x["n"]), decision, x["reason"].strip(), x.get("kind")))
+    for reason, ns in (patch.get("exclude") or {}).items():
+        todo += [(n, "excluded", reason.strip(), None) for n in numbers(ns)]
+    seen = {}
+    for n, decision, *_ in todo:
+        if n not in by_n:
+            raise ValueError(f"候选池里没有 #{n}")
+        if seen.setdefault(n, decision) != decision:
+            raise ValueError(f"#{n} 写了两种判定")
+    records = L.read_records(Path(a.json)) if Path(a.json).is_file() else []
+    index = {}
+    for rec in records:
+        for k in (L.record_doi(rec).lower(), title_key(rec.get("title"))):
+            if k:
+                index[k] = rec
+    kept = []
+    for n, decision, reason, kind in todo:
+        row = by_n[n]
+        rec = index.get(row["doi"]) or index.get(title_key(row["title"]))
+        if rec is not None and rec.get("manualDecision"):
+            kept.append(n)  # 人在清单里定过的不动
+            continue
+        row.update(decision=decision, reason=reason, date=today())
+        if decision == "excluded":
+            row.pop("abstract", None)
+            if rec is not None:
+                rec.update(decision="excluded", reason=reason)
+            continue
+        kind = kind or ("review" if row.get("type") == "review" else "research")
+        if kind not in L.KINDS:
+            raise ValueError(f"#{n} 的 kind 只能是 {' / '.join(L.KINDS)}")
+        if rec is None:
+            rec = {"id": f"doi:{row['doi']}" if row["doi"] else f"openalex:{row['openalex']}", "title": row["title"]}
+            if row["doi"]:
+                rec["doi"] = row["doi"]
+            else:
+                rec["url"] = f"https://openalex.org/{row['openalex']}"
+            if row.get("abstract"):
+                rec["abstract"] = row["abstract"]
+            records.append(rec)
+            for k in (row["doi"], title_key(row["title"])):
+                if k:
+                    index[k] = rec
+        rec.update(decision=decision, reason=reason, kind=kind)
+        row.pop("abstract", None)
+    L.write_json(Path(a.json), records)
+    save(L, path, pool)
+    if kept:
+        print("人已经定过、没有改动：" + "、".join(f"#{n}" for n in kept))
+    status(L, a, pool)
+    return 0
+
+
+def tally(pool) -> dict:
+    out = {}
+    for r in pool["items"]:
+        out[r.get("decision") or ""] = out.get(r.get("decision") or "", 0) + 1
+    return out
+
+
+def status(L, a, pool) -> None:
+    t = tally(pool)
+    print(f"候选池 {len(pool['items'])} 条：纳入 {t.get('included', 0)}、待确认 {t.get('pending', 0)}、排除 {t.get('excluded', 0)}、没判 {t.get('', 0)}。")
+    if Path(a.json).is_file():
+        now = [L.decision_of(r) for r in L.read_records(Path(a.json))]
+        print(f"papers/included.json：纳入 {now.count('included')}、待确认 {now.count('pending')}（含人给的，以它为准）。")
+
+
+def screen(L, a) -> int:
+    path = Path(a.pool)
+    pool = load(path)
+    if a.judge:
+        return judge(L, a, path, pool)
+    if not a.next:
+        status(L, a, pool)
+        return 0
+    rows = undecided(pool)[:a.next]
+    # OpenAlex 缺四成摘要（Elsevier 等不给），只看题名判不准：这一批缺的先按 DOI 补一次
+    if L.fill_abstracts(rows)[0]:
+        save(L, path, pool)
+    for r in rows:
+        marks = [m for m, on in (("综述", r.get("type") == "review"), ("预印本", r.get("preprint")), ("已撤稿", r.get("retracted")),
+                                 (f"多次命中 {'、'.join(r['from'])}", len(r["from"]) > 1)) if on]
+        head = f"#{r['n']} {r['title']} | {r.get('author') or '—'} {r.get('year') or '—'} | {r.get('venue') or '—'} | 被引 {r.get('cited', 0)}"
+        print(head + ("" if not marks else " | " + "，".join(marks)))
+        text = r.get("abstract") or ""
+        print("  " + ((text[:a.chars] + ("…" if len(text) > a.chars else "")) if text else "（没有摘要）"))
+    print(f"\n这批 {len(rows)} 条，后面还有 {len(undecided(pool)) - len(rows)} 条没判。判完用 screen --judge 写回，再取下一批。")
+    return 0
+
+
+def log(L, a) -> int:
+    """检索日志与排除统计，数字都从池子里现数，贴进 screening.md。"""
+    pool = load(Path(a.pool))
+    if not pool["searches"]:
+        raise ValueError("候选池是空的：先用 search --query 检索")
+    print("| 检索日期 | 库 | 完整检索式与过滤条件 | 命中数 | 取回 → 去重后新增 | 筛后保留（纳入 + 待确认） |\n|---|---|---|---:|---:|---:|")
+    cell = lambda s: str(s).replace("|", "\\|")
+    for s in pool["searches"]:
+        mine = [r for r in pool["items"] if r["from"][0] == s["id"]]
+        kept = [sum(r.get("decision") == d for r in mine) for d in ("included", "pending")]
+        what = s["query"] if s["kind"] != "query" else f"`{s['filter']}`，按相关度"
+        print(f"| {s['date']} | {s['db']}（{s['id']}） | {cell(what)} | {s['hits']} | {s['fetched']} → {s['new']} | {kept[0]} + {kept[1]} |")
+    reasons = {}
+    for r in pool["items"]:
+        if r.get("decision") == "excluded":
+            reasons[r["reason"]] = reasons.get(r["reason"], 0) + 1
+    if reasons:
+        print("\n排除：" + "；".join(f"{k} {v}" for k, v in sorted(reasons.items(), key=lambda x: -x[1])) + "。逐条判定见 papers/candidates.json。")
+    if undecided(pool):
+        print(f"\n还有 {len(undecided(pool))} 条没判。")
+    return 0
+
+
+def add_arguments(sub) -> None:
+    sp = sub.add_parser("search", help="检索步：从 OpenAlex 取候选进 papers/candidates.json（逐页存盘、断了接着取、自动去重）；不带参数打印检索日志")
+    sp.add_argument("--query", default="", help='主检索式，如 \'("hydrogen evolution" OR HER) AND alkaline AND (stability OR degradation)\'')
+    sp.add_argument("--from", dest="from_date", default="", help="起始出版日期，如 2016-01-01")
+    sp.add_argument("--to", dest="to_date", default="")
+    sp.add_argument("--lang", default="en", help="语言，空串不限")
+    sp.add_argument("--types", default="article,review")
+    sp.add_argument("--fulltext", action="store_true", help="连全文一起匹配（默认只查题名和摘要，命中少很多、更准）")
+    sp.add_argument("--max", type=int, default=600, help="按相关度最多取多少条（默认 600）")
+    sp.add_argument("--update", action="store_true", help="用以前的检索式只取上次检索以后的")
+    sp.add_argument("--since", default="", help="配合 --update：从哪天起，默认上次检索日往前 90 天")
+    sp.add_argument("--refs-of", nargs="+", default=[], help="种子共同引用的文献（候选池序号、DOI 或 OpenAlex 号）")
+    sp.add_argument("--min-shared", type=int, default=2, help="至少被几篇种子引用")
+    sp.add_argument("--cited-by", nargs="+", default=[], help="引用了这些种子的文献")
+    pool_args(sp)
+    sp = sub.add_parser("screen", help="检索步：分批看候选、写回判定（--next 60 → --judge）；不带参数看进度")
+    sp.add_argument("--next", type=int, default=0, help="给下一批没判过的几条")
+    sp.add_argument("--chars", type=int, default=600, help="摘要最多给多少字符")
+    sp.add_argument("--judge", default="", help="判定 JSON 文件（或 - 从 stdin）")
+    pool_args(sp)
+
+
+def pool_args(sp) -> None:
+    sp.add_argument("--pool", default=POOL)
+    sp.add_argument("--json", default="papers/included.json")
