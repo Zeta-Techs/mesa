@@ -41,6 +41,20 @@ quarto render manuscript/<稿件>.md --to pdf --output-dir ../output
 
 稿件写法（标题不带序号、`@fig-N` 前不加 Figure、材料名 `\@`、上下标）不对会渲坏，规则见 review-writing 技能的 `references/markdown-rules.md`；图写成 `![说明](../figures/figN.png){#fig-N out-width="100%"}`，表题末尾写 `{#tbl-N}`。
 
+**目录用自动目录，不手写**（手写的没有页码）。目录就在题名后面的，YAML 写 `toc: true`；学位论文要排在摘要之后的，在那里放下面两段，PDF 和 Word 各认自己那段：
+
+````markdown
+# 目录 {.unnumbered .unlisted}
+
+```{=latex}
+\makeatletter\@starttoc{toc}\makeatother
+```
+
+```{=openxml}
+<w:p><w:r><w:fldChar w:fldCharType="begin" w:dirty="true"/></w:r><w:r><w:instrText xml:space="preserve">TOC \o "1-2" \h \z \u</w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r><w:r><w:t>在 Word 里按 F9 更新目录</w:t></w:r><w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>
+```
+````
+
 ## 3. 出错时
 
 环境和依赖问题直接修；内容问题（引用键、交叉引用、语法）改源稿，不在命令行加参数掩盖。

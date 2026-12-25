@@ -330,7 +330,7 @@ const RESULT_FIGURES =
   "关键对比出图进 figures/，按 {skill:figure-forge}：脚本能重跑，主交付 SVG 或 PNG（进 git），投稿用的 PDF 副本放 output/figures/，图题写明指标和实验条件。";
 
 const BAD_RESULTS =
-  "失败和离群的单独写一节，不删不美化。结果不如预期时，把实际情况、补实验的成本和停止规则写进 .ccode/help-wanted.md 问用户，不事后改主指标。";
+  "失败和离群的单独写一节，不删不美化；程序报错、重跑、修脚本只留在日志，改变了数据、样本或方法的才写进来。结果不如预期时，把实际情况、补实验的成本和停止规则写进 .ccode/help-wanted.md 问用户，不事后改主指标。";
 
 /** 实证稿与学位论文初稿：篇幅跟着证据走 */
 const LENGTH_BY_EVIDENCE =
@@ -1377,9 +1377,9 @@ const THESIS_STEPS: ProjectStepDto[] = [
     brief:
       "把各章草稿组装成全文初稿 manuscript/thesis-draft.md，写法按 {skill:research-writing}。先读 notes/handoff.md「写作约束」（有就读）。\n" +
       `写到什么程度：${DRAFT_EVIDENCE_DEFAULT}，人审初稿时再拍板，开工前不问。\n` +
-      "1. 结构按 manuscript/template/ 里的学校模板；没有模板就用通用学位论文结构、默认中文，并在 manuscript/README.md 写明依据。学校要求单独的讨论章就保留，不并进结论。\n" +
+      "1. 结构按 manuscript/template/ 里的学校模板；没有模板就用通用学位论文结构、默认中文，并在 manuscript/README.md 写明依据。学校要求单独的讨论章就保留，不并进结论。目录用自动目录，带页码（写法见 {skill:quarto-render}）。\n" +
       "2. " + DRAFT_ORDER + SECTION_STATUS +
-      "3. 补齐引言（背景、问题、贡献，对应开题）和结论与展望（对应结果章）；统一术语、符号和图表编号。" + LENGTH_BY_EVIDENCE + "\n" +
+      "3. 补齐引言（背景、问题、贡献，对应开题）和结论与展望（对应结果章）；统一术语、符号和图表编号，各章重复的缩写定义和口径交代只留第一处。" + LENGTH_BY_EVIDENCE + "\n" +
       "4. 数字以 chapters/results.md 为准，不一致的记进修订记录。来自 analysis/results.json 的数字按 {skill:research-writing}「数字追溯」登记进 manuscript/numbers.json 并跑 num_check。\n" +
       "5. 图只用 figures/ 里已有的（「图 3-1：…」）；缺的写明缺哪项分析并标 [待补实验]，不写「待绘制」。\n" +
       "6. manuscript/revision-notes.md 记下组装时的取舍和待确认的事。\n" +
