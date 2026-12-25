@@ -597,7 +597,7 @@ const REVIEW_STEPS: ProjectStepDto[] = [
       "按 outline.md 写出英文综述初稿 manuscript/draft.md，写法按 {skill:review-writing} 技能。先读 notes/handoff.md「写作约束」。\n" +
       `写到什么程度：${DRAFT_EVIDENCE_DEFAULT}，人审初稿时再拍板，开工前不问。\n` +
       "1. 还没校准过的，先写证据最足的一节当样章，请人在「稿件 → 试写校准与统稿」确认口径，再写其余各节。一级章标题保留大纲锚点（如 {#sec-s1}）。\n" +
-      "2. " + DRAFT_ORDER + SECTION_STATUS +
+      "2. " + DRAFT_ORDER + "笔记超过 30 篇的，每节动笔前用文献脚本 section-pack 取这一节的材料，不一次读完全部笔记。" + SECTION_STATUS +
       "3. 每段先给判断，再用证据撑：比较各家的条件，解释为什么不一致，说清楚能信到哪一步。没有更多证据就写短，不凑字数。引用只用 references.bib 里已有的 [@键]；只有摘要的写成「摘要报告了」或标 [待核实]；全文摘要只放撑得住的主张。严格检索档在 Methods 写检索策略，并写明这是叙述性综述。\n" +
       "4. 图表在写正文前做好，照大纲的用图计划：「拼」按 {skill:review-figures} 从论文 PDF 裁子图并生成 figures/sources.md；「自绘」按 {skill:schematic-forge}（三维结构用 {skill:blender-research}），正式投稿不放生图模型的像素；「重绘」按 {skill:figure-forge} 从 notes/extraction.md 出图。表格每格都有出处，查不到写「—」。做不成的，正文改成「见 [@键] Fig.n」，在 figures/README.md 写原因；README 里每张图嵌预览。不留「待绘制」。\n" +
       "5. " + DRAFT_RENDER + "\n" +

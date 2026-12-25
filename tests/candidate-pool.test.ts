@@ -143,3 +143,44 @@ test("查漏：取几篇综述共同引用、池里没有的；种子可写序�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("按节取材料：给这一节的笔记、抽取行、摘要与证据表行；一览点名读过全文却没用到的篇", () => {
+  const root = temp();
+  const run = (...args: string[]) =>
+    spawnSync(python, [join(scripts, "lit_records.py"), "section-pack", ...args], { cwd: root, encoding: "utf8", timeout: 30_000, env: { ...process.env, PYTHONIOENCODING: "utf-8" } });
+  try {
+    mkdirSync(join(root, "notes"));
+    const rec = (n: number, extra: object = {}) => ({ id: `doi:10.1000/p${n}`, doi: `10.1000/p${n}`, title: `Paper ${n}`, decision: "included", kind: "research", bibKey: `Li20${n}`, abstract: `Abstract ${n}`, ...extra });
+    writeFileSync(join(root, "papers/included.json"), JSON.stringify([rec(21), rec(22), rec(23), rec(24, { decision: "excluded" })]));
+    const full = (n: number) => ({ id: `doi:10.1000/p${n}`, bibKey: `Li20${n}`, reviewStatus: "reviewed", fulltextStatus: "fulltext", notePath: `notes/${n}.md` });
+    writeFileSync(join(root, "notes/index.json"), JSON.stringify([full(21), { id: "doi:10.1000/p22", bibKey: "Li2022", reviewStatus: "pending", skimmed: true, fulltextStatus: "abstract-only" }, full(23)]));
+    for (const n of [21, 23]) writeFileSync(join(root, `notes/${n}.md`), `# Paper ${n}\n`);
+    writeFileSync(join(root, "notes/skim.md"), "| 键 | 主要结论 |\n|---|---|\n| @Li2022 | 停机后衰减 |\n");
+    writeFileSync(join(root, "notes/extraction.md"), "| 样品 | 时长 | 来源 [@键] |\n|---|---|---|\n| Ni | 40 h | [@Li2021] |\n| Co | — | [@Li2021] |\n");
+    writeFileSync(join(root, "outline.md"), [
+      "# 大纲", "## 1. 引言", "- 判断：总起。[@Li2021]", "- 拟引用（可写）：[@Li2021]",
+      "## 2. 停机", "- 要回答：为什么？", "### 2.1 归因", "- 拟引用（可写）：[@Li2021]", "- 拟引用（线索）：[@Li2022] [@Li2024]",
+      "### 2.2 保护", "- 拟引用（可写）：[@Li2021]", "## 证据综合表", "| 来源 | 结果 |", "|---|---|", "| [@Li2021] C1 | 40 h 不衰减 |", "| [@Li2023] C2 | 别的节 |",
+    ].join("\n"));
+    const all = run();
+    assert.equal(all.status, 0, all.stderr);
+    assert.match(all.stdout, /\| 2\.1 归因 \| 3 \| 1 \| 2 \|/);
+    assert.doesNotMatch(all.stdout, /\| 2\. 停机 \|/, "只有小节挂引用的章不重复算");
+    assert.match(all.stdout, /没有一节用到（1 篇）[\s\S]*@Li2023/);
+    const one = run("--section", "2.1");
+    assert.equal(one.status, 0, one.stderr);
+    assert.match(one.stdout, /@Li2021｜研究｜全文精读｜notes\/21\.md/);
+    assert.match(one.stdout, /抽取：样品：Ni；时长：40 h/);
+    assert.match(one.stdout, /@Li2022｜研究｜只速读[\s\S]*速读：主要结论：停机后衰减[\s\S]*摘要：Abstract 22/);
+    assert.match(one.stdout, /@Li2024｜研究｜已排除，不引/);
+    assert.match(one.stdout, /40 h 不衰减/);
+    assert.doesNotMatch(one.stdout, /别的节|Li2023/);
+    assert.match(one.stdout, /动笔前读这些笔记：notes\/21\.md\s*$/);
+    assert.match(run("--section", "9").stderr, /大纲里没有「9」这一节/);
+    // 换了别家大纲技能、没有「拟引用」行：按引用照样列
+    writeFileSync(join(root, "outline.md"), "# Outline\n## 1 Intro\nSee [@Li2021].\n## 2 Protection\nSee [@Li2023; @Li2022].\n");
+    assert.match(run().stdout, /\| 2 Protection \| 2 \| 1 \| 1 \|/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

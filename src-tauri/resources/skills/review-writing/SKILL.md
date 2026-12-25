@@ -33,7 +33,8 @@ provides: [review-writing]
 ## 动笔前
 
 - 类型：独立综述（默认）、学位论文综述章，或引言里的小综述（1–3 页：确立领域 → 指出空白 → 占据位置）。
-- 读全 `notes/` 和 `references.bib`；笔记缺失就说明并停止。人排除的篇（`decision=excluded`）不引。
+- 笔记 30 篇以内的，读全 `notes/` 和 `references.bib`。更多的按节读，免得读到后面忘了前面的条件：通读 `outline.md`、`notes/handoff.md`、`notes/skim.md`，再跑 `"$MESA_PYTHON" "$MESA_LIT_RECORDS" section-pack` 看各节证据够不够、有没有读过全文却没一节用到的；**每写一节前**跑 `section-pack --section <节号>`，读完它点名的那几篇笔记再动笔。
+- 笔记缺失就说明并停止。人排除的篇（`decision=excluded`）不引。
 - 按「已定方向」的语气和批评尺度更新 `manuscript/style-sheet.md`，不用旧的反过来判初稿违规。库里有目标期刊的近期综述时，可以先看一两篇怎么破题、句子多长、怎么评价争议，记几行在 `manuscript/voice-profile.md`。
 
 ## 一、大纲
@@ -86,7 +87,7 @@ provides: [review-writing]
 
 1. 先审后改：逐条过 `references/polish-checklist.md`，写成审查报告，人定了再动稿子。
 2. 语言只改表达，不改观点；内容性错误标 `[待核实]`，**不自行改写事实**。
-3. **核心论断逐条回原文**：论断 → 原文位置 → 实际支持到哪一步 → 有没有反证。不符的补证据、缩小说法或撤回；次要背景按风险抽查，写明抽了多少。键能解析、语言通顺、文件叫 final，都不能证明可以投稿。
+3. **核心论断逐条回原文**：论断 → 原文位置 → 实际支持到哪一步 → 有没有反证。不符的补证据、缩小说法或撤回；次要背景按风险抽查，写明抽了多少。笔记多的照样用 `section-pack --section` 一节一节核。键能解析、语言通顺、文件叫 final，都不能证明可以投稿。
 4. 改完一段回头读前后两段：指代还对不对、同一研究有没有介绍两遍、时间先后和 `recently` 是否成立。
 5. 写 `manuscript/changelog.md`；跑 `scripts/ms_check.py manuscript/review-final.md --root <工作目录>`（Word 稿换成 docx 路径），拦下的改完再跑，要判断的交人定。
 6. 文末不手写文献表，引用样式用人在流程线上选的，没选就沿用稿子已有的。没用到的引文条目留着，不为了用上而硬塞。

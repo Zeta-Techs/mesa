@@ -2467,6 +2467,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
   （技能脚本）lit-search/scripts/candidate_pool.py  # 检索候选池（2026-12-25，lit_records.py search / screen 调用，随它落在 lit-search / lit-notes 旁边）：search 从 OpenAlex
                              #   逐页取进 papers/candidates.json（断了接着取、--update 只取上次以后的、--refs-of / --cited-by 引文扩展），与 included.json 一起去重；
                              #   screen 分批给候选、写回判定（纳入与待确认进 included.json，人定过的 manualDecision 不改），检索日志的数从池里现数
+  （技能脚本）lit-search/scripts/section_pack.py  # 按节取材料（2026-12-25，lit_records.py section-pack 调用，同上随包）：照大纲某一节的引用键给笔记路径、速读 / 抽取行、摘要、证据综合表行；
+                             #   不带 --section 给各节证据一览，点名读过全文却没有一节用到的篇。大纲没有「拟引用」行（换了技能）时按引用键算
   （技能脚本）lit-search/scripts/lit_records.py  # 题录固定脚本：impact（经 $MESA_JOURNAL_TOOL 查 Mesa 期刊指标表写 impactFactor / casQuartile / casTop，
                                                  # 查不到写「表中无此刊」，不估）/ write 接着上一版编号的新篇在 to-fetch.md 开头记「某天新加：第 x–y 篇」
                                                  # （step-flow.ts parseToFetchItems 读成 addedOn，步骤卡标「新加」）/ enrich（Crossref 为准 + OpenAlex 关键词 + ISO 4，接口缓存在系统临时目录）/

@@ -141,6 +141,11 @@ pub(super) static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
     ),
     (
         "lit-search",
+        "scripts/section_pack.py",
+        include_str!("../../resources/skills/lit-search/scripts/section_pack.py"),
+    ),
+    (
+        "lit-search",
         "scripts/candidate_pool.py",
         include_str!("../../resources/skills/lit-search/scripts/candidate_pool.py"),
     ),
@@ -163,6 +168,11 @@ pub(super) static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
         "lit-notes",
         "scripts/merge_upstream.py",
         include_str!("../../resources/skills/lit-search/scripts/merge_upstream.py"),
+    ),
+    (
+        "lit-notes",
+        "scripts/section_pack.py",
+        include_str!("../../resources/skills/lit-search/scripts/section_pack.py"),
     ),
     (
         "lit-notes",

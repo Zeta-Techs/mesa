@@ -8,6 +8,7 @@ papers/included.json 是唯一的题录来源。补字段（enrich）把 Crossre
 
 用法（Windows 上把 python3 换成 python）：
   python3 lit_records.py search --query '<检索式>' --from 2016-01-01 [--max 600] | --update | --refs-of … | （不带参数打印检索日志）
+  python3 lit_records.py section-pack [--section 3.2]    初稿步取这一节要用的笔记、抽取行、摘要；不带参数看一览
   python3 lit_records.py screen --next 60 | --judge judge.json | （不带参数看进度）
   python3 lit_records.py enrich --json papers/included.json
   python3 lit_records.py fetch  --json papers/included.json --root <项目根> [--allow-preprint]
@@ -3543,6 +3544,9 @@ def main():
     pool = load_beside("candidate_pool")
     if pool:
         pool.add_arguments(sub)
+    sections = load_beside("section_pack")
+    if sections:
+        sections.add_arguments(sub)
     merge_upstream = load_beside("merge_upstream")
     if merge_upstream:
         sp = sub.add_parser("merge-upstream", help="定稿步：初稿改过后按句并进定稿，定稿改过的句子留着，两边都改的列清单；--check 查旧说法有没有回来")
@@ -3570,6 +3574,7 @@ def main():
             "merge-upstream": getattr(merge_upstream, "run", None),
             "search": lambda args: pool.search(this, args),
             "screen": lambda args: pool.screen(this, args),
+            "section-pack": lambda args: sections.run(this, args),
         }[a.cmd](a)
     except (OSError, ValueError, json.JSONDecodeError) as err:
         print(f"✗ {err}", file=sys.stderr)
