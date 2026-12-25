@@ -5,11 +5,9 @@
 
 pub(crate) mod artifacts;
 pub(crate) mod authoring;
+pub(crate) mod cli_drift;
 pub(crate) mod identity;
 pub(crate) mod probe;
-#[cfg(test)]
-pub(crate) mod remote_agent;
-pub(crate) mod remote_ssh;
 pub(crate) mod spec;
 pub(crate) mod supervisor;
 
@@ -17,8 +15,6 @@ pub(crate) mod supervisor;
 mod tests;
 #[cfg(test)]
 mod tests_m4b;
-#[cfg(test)]
-mod tests_m4c;
 
 use serde::Deserialize;
 use std::collections::BTreeMap;
@@ -77,8 +73,6 @@ pub struct CreateHostJobReq {
     pub probe_specs: Vec<ProbeSpec>,
     #[serde(default)]
     pub run_id: Option<String>,
-    #[serde(default)]
-    pub target_node_id: Option<String>,
     #[serde(default)]
     pub freeze_scripts: Vec<String>,
     #[serde(default)]
@@ -191,9 +185,6 @@ fn create_attempt_sync(req: CreateHostJobReq) -> Result<HostJobAttemptDto, Strin
     let updating = lock_launch_update()?;
     if *updating {
         return Err("正在更新或卸载 Mesa，暂时无法启动长作业".into());
-    }
-    if req.target_node_id.as_deref().is_some_and(|id| !id.trim().is_empty()) {
-        return Err("SSH 远端托管执行尚未完成真机全链路闭环，当前已开放静态导入、10 秒只读体检与路径诊断".into());
     }
 
     if req.command.is_empty() || req.command[0].trim().is_empty() {
@@ -804,60 +795,8 @@ pub async fn host_job_execute_cleanup(
 }
 
 #[tauri::command]
-pub async fn ssh_node_import_preview(
-    config_path: Option<String>,
-) -> Result<remote_ssh::SshImportPreviewDto, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        remote_ssh::preview_default_ssh_config(config_path.as_deref())
-    })
-    .await
-    .map_err(|e| format!("静态解析 SSH 配置失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn ssh_node_save(
-    node: remote_ssh::SshNodeConfig,
-) -> Result<Vec<remote_ssh::SshNodeConfig>, String> {
-    tauri::async_runtime::spawn_blocking(move || remote_ssh::save_ssh_node(node))
-        .await
-        .map_err(|e| format!("保存 SSH 节点失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn ssh_node_list() -> Result<Vec<remote_ssh::SshNodeConfig>, String> {
-    tauri::async_runtime::spawn_blocking(remote_ssh::list_saved_ssh_nodes)
-        .await
-        .map_err(|e| format!("读取 SSH 节点列表失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn ssh_node_remove(node_id: String) -> Result<Vec<remote_ssh::SshNodeConfig>, String> {
-    tauri::async_runtime::spawn_blocking(move || remote_ssh::remove_ssh_node(&node_id))
-        .await
-        .map_err(|e| format!("移除 SSH 节点失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn ssh_node_preflight(
-    node_id: String,
-    required_bins: Vec<String>,
-    min_free_gb: Option<f64>,
-) -> Result<remote_ssh::SshPreflightReport, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let nodes = remote_ssh::list_saved_ssh_nodes()?;
-        let node = nodes
-            .into_iter()
-            .find(|n| n.node_id == node_id)
-            .ok_or_else(|| format!("找不到 SSH 节点：{node_id}"))?;
-        remote_ssh::run_ssh_preflight(&node, &required_bins, min_free_gb)
-    })
-    .await
-    .map_err(|e| format!("执行 SSH 10 秒只读体检失败: {e}"))?
-}
-
-#[tauri::command]
-pub async fn host_job_diagnose_cli_drift() -> Result<Vec<remote_ssh::CliDriftItem>, String> {
-    tauri::async_runtime::spawn_blocking(remote_ssh::diagnose_cli_path_drift)
+pub async fn host_job_diagnose_cli_drift() -> Result<Vec<cli_drift::CliDriftItem>, String> {
+    tauri::async_runtime::spawn_blocking(cli_drift::diagnose_cli_path_drift)
         .await
         .map_err(|e| format!("诊断 CLI 路径漂移失败: {e}"))
 }

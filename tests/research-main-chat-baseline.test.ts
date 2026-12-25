@@ -832,39 +832,18 @@ test("【T02 · A02】冷启动会话列表延迟时连续点项目名三次：�
   }
 });
 
-test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票据、运行中长作业、隔离需确认时出单行提示；长作业/限流/SSH/CLI 漂移在右栏「后台任务」全可达；非科研项目保持原样", async () => {
+test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票据、运行中长作业、隔离需确认时出单行提示；长作业/限流/CLI 漂移在右栏「后台任务」全可达；非科研项目保持原样", async () => {
   const f1 = createF1ReviewFixture();
   const codingProject = { ...f1.project, id: "p-coding", path: join(f1.baseDir, "code-repo"), name: "编译器工程", workMode: "coding" };
   let tickets: Array<Record<string, unknown>> = [];
   let hostJobs: Array<Record<string, unknown>> = [];
   let isolationRes: Record<string, unknown> | null = null;
-  let sshNodes: Array<Record<string, unknown>> = [];
-  const sampleSshNode = {
-    nodeId: "ssh-hpc-1",
-    alias: "hpc-login",
-    hostName: "hpc.example.edu",
-    port: 22,
-    user: "researcher",
-    identityFile: null,
-    proxyJump: null,
-    configSourcePath: "/Users/u/.ssh/config",
-    configDigest: "sha256:abc",
-  };
   const stub = f1.createTauriInvokeStub({
     onInvoke(cmd, args) {
       if (cmd === "list_projects") return [f1.project, codingProject];
       if (cmd === "recovery_ticket_list") return structuredClone(tickets);
       if (cmd === "host_job_list") return structuredClone(hostJobs);
       if (cmd === "host_job_check_writer_isolation") return isolationRes ? structuredClone(isolationRes) : null;
-      if (cmd === "ssh_node_list") return structuredClone(sshNodes);
-      if (cmd === "ssh_node_import_preview") return { nodes: [sampleSshNode], rejected: [] };
-      if (cmd === "ssh_node_save") {
-        sshNodes = [args.node as Record<string, unknown>];
-        return structuredClone(sshNodes);
-      }
-      if (cmd === "ssh_node_preflight") {
-        return { rawFacts: {}, nodeId: "ssh-hpc-1", overall: "pass", remoteOs: "linux", slurmDetected: false, slurmWarning: null, checkedAt: "2026-12-15T00:00:00Z", elapsedMs: 42, items: [{ key: "disk", status: "pass", detail: "余量充足" }] };
-      }
       if (cmd === "host_job_diagnose_cli_drift") return [{ binary: "claude", status: "ok", expectedPath: null, currentPath: "/usr/bin/claude", detail: "" }];
       if (cmd === "host_job_create_attempt") {
         const req = args.req as { label: string; projectRoot: string; workingDir: string };
@@ -994,7 +973,7 @@ test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票�
     await ui.flush(4);
     assert.match(ui.host.textContent ?? "", /边算边写隔离需确认/);
 
-    // 3. 右栏「后台任务」在科研项目下承载长作业启动/停止、限流恢复票据、隔离体检、SSH 导入预检与 CLI 漂移自检
+    // 3. 右栏「后台任务」在科研项目下承载长作业启动/停止、限流恢复票据、隔离体检与 CLI 漂移自检
     tickets = [{
       ticketId: "tk-2", runId: "run-2", generation: 1, projectRoot: f1.projectRoot,
       agentId: "codex", resumeAtMs: 0, status: "pending", reason: "429",
@@ -1019,19 +998,12 @@ test("【T03 · A04】科研主对话常态收起顶部工作指引；限流票�
     await ui.flush(2);
     assert.equal(prefilled.at(-1), "承接上一段被限流的检索进展继续核对");
 
-    // 隔离体检 + SSH 导入绑定与 10 秒体检 + CLI 路径自检
+    // 隔离体检 + CLI 路径自检；SSH 节点入口已撤（2026-12-25）
     await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("边算边写隔离体检"))!).click());
     await ui.flush(2);
     assert.match(ui.host.textContent ?? "", /有 1 个受保护计算在跑/);
 
-    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("导入 SSH 节点"))!).click());
-    await ui.flush(2);
-    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("绑定节点"))!).click());
-    await ui.flush(2);
-    await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("10秒体检"))!).click());
-    await ui.flush(2);
-    assert.match(ui.host.textContent ?? "", /余量充足/);
-
+    assert.doesNotMatch(ui.host.textContent ?? "", /SSH/);
     await ui.act(async () => ([...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("CLI 路径自检"))!).click());
     await ui.flush(2);
     assert.match(ui.host.textContent ?? "", /claude: ok/);

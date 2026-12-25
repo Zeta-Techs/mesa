@@ -1623,11 +1623,6 @@ pub fn run() {
             host_jobs::host_job_check_writer_isolation,
             host_jobs::host_job_plan_cleanup,
             host_jobs::host_job_execute_cleanup,
-            host_jobs::ssh_node_import_preview,
-            host_jobs::ssh_node_save,
-            host_jobs::ssh_node_list,
-            host_jobs::ssh_node_remove,
-            host_jobs::ssh_node_preflight,
             host_jobs::host_job_diagnose_cli_drift,
             prepare_app_exit,
         ])

@@ -4,7 +4,6 @@ import {
   canSendControlledStop,
   describeHostJobBadge,
   describeIsolationTierBadge,
-  describePreflightBadge,
   tokenizeShellCommand,
   formatBytesCompact,
   formatQuitDialogPlan,
@@ -98,11 +97,6 @@ describe("host-jobs M4a helpers", () => {
     assert.equal(formatBytesCompact(512), "512 B");
     assert.equal(formatBytesCompact(2048), "2.0 KB");
     assert.equal(formatBytesCompact(5 * 1024 * 1024), "5.0 MB");
-  });
-  it("describes M4c SSH preflight badges", () => {
-    assert.equal(describePreflightBadge("pass").tone, "ok");
-    assert.equal(describePreflightBadge("warn").tone, "warn");
-    assert.equal(describePreflightBadge("block").tone, "danger");
   });
   it("tokenizes quoted Windows paths and arguments without running a shell", () => {
     assert.deepEqual(tokenizeShellCommand(String.raw`"C:\Program Files\Python\python.exe" 'my scripts/job.py' "" --name="two words"`),

@@ -5,7 +5,6 @@ import {
   canSendControlledStop,
   describeHostJobBadge,
   describeIsolationTierBadge,
-  describePreflightBadge,
   formatBytesCompact,
   resolveLaunchDir,
   summarizeHostJobContention,
@@ -15,9 +14,6 @@ import {
   type CliDriftItem,
   type HostJobAttemptDto,
   type ProbeSnapshot,
-  type SshImportPreviewDto,
-  type SshNodeConfig,
-  type SshPreflightReport,
   type WriterIsolationAssessment,
 } from "../host-jobs";
 import {
@@ -40,7 +36,7 @@ export interface HostJobsPanelProps {
 }
 
 /**
- * 本机长跑托管、隔离体检、暂存清理、静态 SSH 节点体检与 CLI 路径漂移自检面板（T03 自 WorkspaceFlowStrip 外抽）：
+ * 本机长跑托管、隔离体检、暂存清理与 CLI 路径漂移自检面板（T03 自 WorkspaceFlowStrip 外抽）：
  * - 非科研项目继续在顶部工作指引展开区渲染；
  * - 科研项目迁入右栏「后台任务」模块渲染，并可选承载限流恢复票据与 30 分钟后额度核实操作。
  */
@@ -59,9 +55,6 @@ export default function HostJobsPanel({
   const [launchSubdir, setLaunchSubdir] = useState("");
   const [isolation, setIsolation] = useState<WriterIsolationAssessment | null>(null);
   const [cleanupPlan, setCleanupPlan] = useState<CleanupPlan | null>(null);
-  const [sshNodes, setSshNodes] = useState<SshNodeConfig[]>([]);
-  const [sshPreview, setSshPreview] = useState<SshImportPreviewDto | null>(null);
-  const [preflight, setPreflight] = useState<SshPreflightReport | null>(null);
   const [cliDrift, setCliDrift] = useState<CliDriftItem[] | null>(null);
   const [tickets, setTickets] = useState<RecoveryTicketItem[]>([]);
   const [lastReceipt, setLastReceipt] = useState<ReturnType<typeof buildLazyReceiptCard> | null>(null);
@@ -100,23 +93,10 @@ export default function HostJobsPanel({
     }
   }, [showRecoveryTickets, projectRoot]);
 
-  const loadSshNodes = useCallback(async () => {
-    try {
-      const list = await invoke<SshNodeConfig[]>("ssh_node_list");
-      setSshNodes(Array.isArray(list) ? list : []);
-    } catch {
-      setSshNodes([]);
-    }
-  }, []);
-
   useEffect(() => {
     void loadHostJobs();
     void loadTickets();
   }, [loadHostJobs, loadTickets]);
-
-  useEffect(() => {
-    void loadSshNodes();
-  }, [loadSshNodes]);
 
   const activeHostJobs = hostJobs.some(
     (job) => job.state === "launching" || job.state === "running" || job.state === "stopping",
@@ -172,57 +152,6 @@ export default function HostJobsPanel({
       await invoke<HostJobAttemptDto>("host_job_ack_manual_recheck", { attemptId });
       setStatusNote("重新核对通过：资源锁已释放且原负载已消失，已解除冻结");
       await loadHostJobs();
-    } catch (e) {
-      setStatusNote(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const handleImportSshPreview = async () => {
-    try {
-      const preview = await invoke<SshImportPreviewDto>("ssh_node_import_preview", {
-        configPath: null,
-      });
-      setSshPreview(preview);
-      setStatusNote(
-        `静态解析 ~/.ssh/config 完成：安全可用 ${preview.nodes.length} 个，已拦截高危/不规范 ${preview.rejected.length} 个`,
-      );
-    } catch (e) {
-      setStatusNote(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const handleSaveSshNode = async (node: SshNodeConfig) => {
-    try {
-      const next = await invoke<SshNodeConfig[]>("ssh_node_save", { node });
-      setSshNodes(Array.isArray(next) ? next : []);
-      setStatusNote(`已保存静态 SSH 节点「${node.alias}」（源配置摘要已锁定防篡改）`);
-    } catch (e) {
-      setStatusNote(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const handleRemoveSshNode = async (nodeId: string) => {
-    try {
-      const next = await invoke<SshNodeConfig[]>("ssh_node_remove", { nodeId });
-      setSshNodes(Array.isArray(next) ? next : []);
-      setStatusNote("已移除 SSH 节点");
-    } catch (e) {
-      setStatusNote(e instanceof Error ? e.message : String(e));
-    }
-  };
-
-  const handleSshPreflight = async (nodeId: string) => {
-    try {
-      const report = await invoke<SshPreflightReport>("ssh_node_preflight", {
-        nodeId,
-        requiredBins: [],
-        minFreeGb: null,
-      });
-      setPreflight(report);
-      const b = describePreflightBadge(report.overall);
-      setStatusNote(
-        `SSH 10 秒只读体检（${b.label} · ${report.elapsedMs}ms）${report.slurmWarning ? ` · ${report.slurmWarning}` : ""}`,
-      );
     } catch (e) {
       setStatusNote(e instanceof Error ? e.message : String(e));
     }
@@ -541,13 +470,6 @@ export default function HostJobsPanel({
           </button>
           <button
             type="button"
-            onClick={() => void handleImportSshPreview()}
-            className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
-          >
-            导入 SSH 节点
-          </button>
-          <button
-            type="button"
             onClick={() => void handleDiagnoseCliDrift()}
             className="rounded border border-hairline px-1.5 py-0.5 text-l3 hover:bg-hover hover:text-l1"
           >
@@ -665,78 +587,6 @@ export default function HostJobsPanel({
               取消
             </button>
           </div>
-        </div>
-      )}
-
-      <p className="text-micro text-l3">
-        当前支持静态导入、10 秒只读体检与 CLI 路径诊断。远端长作业托管将在 Linux 实机联调后开放。
-      </p>
-
-      {sshNodes.length > 0 && (
-        <div className="space-y-1 border-t border-hairline/50 pt-1.5 text-micro">
-          <div className="text-l3">已绑静态 SSH 节点（摘要防篡改 · 10 秒只读体检）</div>
-          {sshNodes.map((n) => (
-            <div
-              key={n.nodeId}
-              className="flex flex-wrap items-center justify-between gap-2 rounded border border-hairline/60 px-2 py-0.5"
-            >
-              <span className="text-l2">
-                <strong className="text-l1">{n.alias}</strong> ({n.user ? `${n.user}@` : ""}
-                {n.hostName}:{n.port})
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={() => void handleSshPreflight(n.nodeId)}
-                  className="rounded border border-hairline px-1.5 py-0.5 text-l2 hover:bg-hover"
-                >
-                  10秒体检
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleRemoveSshNode(n.nodeId)}
-                  className="rounded px-1.5 py-0.5 text-l4 hover:bg-hover hover:text-l1"
-                >
-                  移除
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {sshPreview && (
-        <div className="space-y-1 rounded border border-hairline/70 bg-rail/25 p-1.5 text-micro">
-          <div className="flex items-center justify-between">
-            <span className="font-medium text-l1">
-              静态解析预览（可用 {sshPreview.nodes.length} · 拦截 {sshPreview.rejected.length}）
-            </span>
-            <button type="button" onClick={() => setSshPreview(null)} className="text-l4 hover:text-l1">
-              关闭
-            </button>
-          </div>
-          {sshPreview.nodes.map((n) => (
-            <div key={n.nodeId} className="flex items-center justify-between gap-2">
-              <span className="text-l2">
-                {n.alias} → {n.hostName}:{n.port}
-              </span>
-              <button
-                type="button"
-                onClick={() => void handleSaveSshNode(n)}
-                className="rounded bg-cta px-1.5 py-0.5 text-cta-text"
-              >
-                绑定节点
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {preflight && (
-        <div className="rounded border border-hairline/70 bg-rail/25 px-2 py-1 text-micro text-l2">
-          <strong className="text-l1">{describePreflightBadge(preflight.overall).label}</strong>
-          {" · "}
-          {preflight.items.map((it) => it.detail).join("；")}
         </div>
       )}
 

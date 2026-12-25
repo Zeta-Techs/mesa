@@ -627,7 +627,6 @@ pub(crate) struct OutboundPolicyRules {
     pub allow_hosts: Vec<String>,
     pub allow_profile_ids: Vec<String>,
     pub allow_gateway_ids: Vec<String>,
-    pub allowed_ssh_nodes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -854,10 +853,10 @@ pub(crate) fn parse_outbound_policy_toml(text: &str) -> Result<OutboundPolicy, S
         || bool_flag(security, "confidential")
         || mode_restricted;
 
-    let allowed_ssh_nodes = outbound
-        .map(|tbl| read_toml_string_list(tbl, "allowed_ssh_nodes"))
-        .unwrap_or_default();
-    let has_allowlist = !allowed_ssh_nodes.is_empty()
+    // SSH 节点入口已撤（2026-12-25），但写过这张名单的项目仍按受限处理，不因撤功能变成不设限
+    let has_ssh_allowlist = outbound
+        .is_some_and(|tbl| !read_toml_string_list(tbl, "allowed_ssh_nodes").is_empty());
+    let has_allowlist = has_ssh_allowlist
         || !allow_providers.is_empty()
         || !allow_hosts.is_empty()
         || !allow_profile_ids.is_empty()
@@ -883,7 +882,6 @@ pub(crate) fn parse_outbound_policy_toml(text: &str) -> Result<OutboundPolicy, S
         allow_hosts,
         allow_profile_ids,
         allow_gateway_ids,
-        allowed_ssh_nodes,
     }))
 }
 
@@ -2805,10 +2803,45 @@ mod tests {
         // 非白名单官方 Claude 在显式白名单模式下也被拦截（除非显式 allow_same_provider = true）
         assert!(outbound_gate(&allow_lab, Some("vendor:anthropic"), &t, AsideMaterialScope::ParentTranscriptWorkspace, None).is_err());
 
+        // SSH 节点入口撤了，但只写过节点名单的项目仍按受限处理
+        let ssh_only = parse_outbound_policy_toml("[outbound]\nallowed_ssh_nodes = [\"hpc\"]\n").unwrap();
+        assert!(matches!(ssh_only, OutboundPolicy::Restricted(_)));
+        assert!(outbound_gate(&ssh_only, Some("vendor:anthropic"), &t, AsideMaterialScope::StandaloneText, None).is_err());
+
         // 未声明受限的普通项目全部放行
         let open = parse_outbound_policy_toml("name = \"demo\"\n").unwrap();
         assert_eq!(open, OutboundPolicy::Unrestricted);
         assert!(outbound_gate(&open, None, &ResolvedOutboundTarget::unknown(), AsideMaterialScope::ParentTranscriptText, None).is_ok());
+    }
+
+    #[test]
+    fn outbound_policy_uses_main_repository_in_linked_worktree() {
+        let dir = std::env::temp_dir().join(format!("mesa-r10-worktree-{}", uuid::Uuid::new_v4().simple()));
+        let (repo, worktree) = (dir.join("repo"), dir.join("worktree"));
+        std::fs::create_dir_all(repo.join(".ccode")).unwrap();
+        let git = crate::agents::resolve_binary("git").unwrap();
+        let run = |args: &[&str]| {
+            let out = crate::process::background_command(&git)
+                .current_dir(&repo)
+                .args(["-c", "user.name=Mesa Test", "-c", "user.email=test@mesa.local"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap().trim().to_owned()
+        };
+        run(&["init", "-q"]);
+        let tree = run(&["write-tree"]);
+        let head = run(&["commit-tree", &tree, "-m", "fixture"]);
+        run(&["worktree", "add", "--detach", "--no-checkout", &worktree.to_string_lossy(), &head]);
+        std::fs::write(repo.join(".ccode/project.toml"), "[outbound]\nallow_hosts = ['llm.lab.edu.cn']\n").unwrap();
+        // 隔离副本自己写成不设限，也不能放松主仓的限制
+        std::fs::create_dir_all(worktree.join(".ccode")).unwrap();
+        std::fs::write(worktree.join(".ccode/project.toml"), "name = 'demo'\n").unwrap();
+        let policy = load_outbound_policy(Some(&worktree));
+        assert!(matches!(policy, OutboundPolicy::Restricted(_)), "got: {policy:?}");
+        assert_eq!(policy, load_outbound_policy(Some(&repo)));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

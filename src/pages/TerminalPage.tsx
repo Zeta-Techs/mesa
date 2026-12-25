@@ -5175,7 +5175,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
                   {
                     label: "后台任务与长作业",
                     icon: TerminalIcon,
-                    title: "在右栏查看本机长作业、隔离体检、暂存清理、SSH 节点与 CLI 路径诊断",
+                    title: "在右栏查看本机长作业、隔离体检、暂存清理与 CLI 路径诊断",
                     onSelect: () => openRightModule("tasks"),
                   },
                 ]
