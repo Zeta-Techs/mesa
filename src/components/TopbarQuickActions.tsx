@@ -14,9 +14,11 @@ import {
   Settings,
   SlidersHorizontal,
   Smartphone,
+  SquareSlash,
   Sun,
   type LucideIcon,
 } from "lucide-react";
+import { IS_MAC } from "../hotkeys";
 import { useAppStore } from "../store";
 import { usePhoneDropStore } from "../phone-drop-store";
 import { usePromptStore } from "../prompt-store";
@@ -56,7 +58,7 @@ import {
 
 export function topbarQuickActionIcon(
   id: TopbarQuickActionId,
-  opts: { light: boolean; chromeHidden: boolean },
+  opts: { light: boolean; chromeHidden: boolean; isMac?: boolean },
 ): LucideIcon {
   switch (id) {
     case "phone":
@@ -64,7 +66,8 @@ export function topbarQuickActionIcon(
     case "assistant":
       return MessageCircleQuestion;
     case "palette":
-      return Command;
+      // ⌘ 只有 Mac 键盘上有，其他平台换成中性的命令符号
+      return (opts.isMac ?? IS_MAC) ? Command : SquareSlash;
     case "theme":
       return opts.light ? Moon : Sun;
     case "themes":

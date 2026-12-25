@@ -117,7 +117,7 @@ const uiBundle = await build({
     contents: `
       export { createElement, act } from 'react';
       export { createRoot } from 'react-dom/client';
-      export { default as TopbarQuickActions } from './src/components/TopbarQuickActions';
+      export { default as TopbarQuickActions, topbarQuickActionIcon } from './src/components/TopbarQuickActions';
       export { setTopbarQuickActions, resetTopbarQuickActions } from './src/topbar-quick-actions';
       export { useAppStore } from './src/store';
       export { subscribeToasts } from './src/toast';
@@ -156,6 +156,14 @@ function loadUiMod() {
   new Function("require", "module", "exports", uiBundle.outputFiles[0].text)(req, mod, mod.exports);
   return mod.exports;
 }
+
+test("命令面板图标：Mac 用 ⌘，其他平台不用 ⌘", () => {
+  const { topbarQuickActionIcon } = loadUiMod();
+  const icon = (isMac: boolean) =>
+    topbarQuickActionIcon("palette", { light: false, chromeHidden: false, isMac }).displayName;
+  assert.equal(icon(true), "Command");
+  assert.equal(icon(false), "SquareSlash");
+});
 
 test("TopbarQuickActions UI：「切换主题」弹层列出 14 套内置主题与我的配色，点击即时生效且不弹多余通知", async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
