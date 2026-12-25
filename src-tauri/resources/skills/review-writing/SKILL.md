@@ -76,7 +76,7 @@ provides: [review-writing]
 
 - 引用一律 `[@键]`，键必须在 `references.bib` 里，不新造。写法细则见 `references/markdown-rules.md`。
 - 图表按大纲的用图计划走 review-figures，做不成就引原图：写进用到它的那句论断（`as Fig. 7a of [@键] shows`），一处一次，不在段末堆一串，也不单列一句 `See Figs. 3–6 of …`。没有数据的图就改口，不留「待绘制」，不臆造图号，不把整页 PDF 当图。
-- 空白编号（Gap 1、G1）、任务编号和内部说法（`reviewed corpus`、`39 full-text reviewed studies`、`Pillar I/II`、`sandwich architecture`）不进正文和摘要，换成学科里的话。
+- 空白编号（Gap 1、G1）、任务编号和内部说法（`reviewed corpus`、`39 full-text reviewed studies`、`Pillar I/II`、`sandwich architecture`）不进正文和摘要，换成学科里的话。随稿提交的补充材料（检索式、筛选清单、提取表）同样：用稿件的语言重写，只留读者复核要用的，不照搬 papers/screening.md 这类项目记录。
 
 ### 交稿前自查
 
