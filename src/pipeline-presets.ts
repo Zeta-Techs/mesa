@@ -187,8 +187,8 @@ function verificationListClause(
   const checkItems = opts.checkItems ?? "「疑似编造/元数据存疑」";
   const source = opts.source ?? "[@键]";
   return (
-    `把 ${finalMd} 里每条 ${marker}、${checkFile} 里每条${checkItems}、核验脚本拦下的和仅摘要待确认的（.ccode/checks/），各写一行进 ${list}，一处不漏：` +
-    `\`- V001 | 位置：文件:行 | 原文摘要：…… | 来源：${source} | 建议：…… | 裁决：待裁决 | 依据：\`。` +
+    `把 ${finalMd} 里每条 ${marker}、${checkFile} 里每条${checkItems}、核验脚本拦下的和仅摘要待确认的（.ccode/checks/），列进 ${list}，一处不漏：` +
+    `\`- V001 | 位置：文件:行 | 原文摘要：…… | 来源：${source} | 建议：…… | 裁决：待裁决 | 依据：\`。同一来源、同一种改法的并成一条，位置全列上；仅摘要的文献每篇一条，不按句拆。` +
     "「建议」写你对过原文后的改法；「裁决」与「依据」留给人，不得代填；一条都没有就写「没有要裁决的条目」。"
   );
 }
@@ -313,7 +313,7 @@ const LIT_NOTES_INDEX_RECORDS =
 
 /** 复现入口的机器合同（research-report.ts 与 research_quality.rs 按这个声明识别），实验与 EDA 两处共用 */
 const REPRODUCE_CONTRACT =
-  "支持 --input/--output，前 40 行声明 # MESA_REPRODUCE: {\"interpreter\":\"python\",\"outputPlacement\":\"independent\",\"resultFile\":\"verification.json\"}；只读冻结的输入，和参考值比较后写 verification.json（ok 布尔值、checks 逐项 expected/actual/tolerance/passed、inputVersion），没验证过不得写 ok=true，失败非零退出。";
+  "支持 --input/--output，前 40 行声明 # MESA_REPRODUCE: {\"interpreter\":\"python\",\"outputPlacement\":\"independent\",\"resultFile\":\"verification.json\"}；只读冻结的输入，和参考值比较后写 verification.json（ok 布尔值、checks 逐项 expected/actual/tolerance/passed、inputVersion），没验证过不得写 ok=true，失败非零退出。TASK.md 每步都换，不列进要核对哈希的输入；批准依据抄进 manifest。";
 
 const RESOURCE_SUBSTITUTE =
   "拿不到的数据或设备，写明替代品、以及研究对象和结论范围会怎么变，人批准了才换；没批准就标阻塞。";

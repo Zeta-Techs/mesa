@@ -213,6 +213,14 @@ test("大纲、结论条目和先报告后改稿落在对应步骤", () => {
   }
   assert.match(md("research-paper", "exp-design"), /已批准设计/);
   assert.match(md("research-paper", "exp-run"), /已批准范围/);
+  // 批准写在这一步的任务书里，下一步就看不到了：开工先回写上游那一节（2026-12-25 走查实证）
+  assert.match(md("research-paper", "exp-run"), /开工先把上游那一节的批准状态改成已批准/);
+  // 任务书每步都换，复现脚本锁了它的哈希，下一步必报错
+  assert.match(md("research-paper", "exp-run"), /TASK\.md 每步都换，不列进要核对哈希的输入/);
+  // 三篇仅摘要文献曾被拆成 11 条同样的裁决
+  for (const [tpl, ws] of [["review", "polish"], ["research-paper", "research-paper-polish"], ["thesis", "thesis-final"], ["latex-paper", "latex-final"]]) {
+    assert.match(md(tpl, ws), /仅摘要的文献每篇一条，不按句拆/, ws);
+  }
   for (const [id, workspace] of [["review", "polish"], ["research-paper", "research-paper-polish"], ["thesis", "thesis-final"], ["latex-paper", "latex-final"], ["submission-rebuttal", "journal-format"]]) {
     assert.match(md(id, workspace), /第一轮只写审查报告，不改稿件/, workspace);
   }
