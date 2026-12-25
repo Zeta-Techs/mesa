@@ -454,6 +454,13 @@ test("lit-search 与返修步骤的核心产物契约完整且按轮次隔离", 
   }
 });
 
+test("返修步先问再改：科学改动决定后才改稿，问过的不在裁决清单里再问", () => {
+  const template = PIPELINE_TEMPLATES.find((t) => t.id === "submission-rebuttal")!;
+  const [step] = pipelineStepsForTemplate(template, "revision", 2);
+  assert.match(step.brief, /第一轮做到第 3 项就停，请人逐条决定；第二轮按决定改定回复信，再从第 4 项往下做/);
+  assert.match(step.brief, /审查报告里问过的，和上游 manuscript\/verification-decisions\.md 裁决过、这一轮没改的，不再列/);
+});
+
 test("只读审查技能的报告落点已进入步骤产物契约", () => {
   const variants = PIPELINE_TEMPLATES.flatMap((template) =>
     template.id === "submission-rebuttal"

@@ -1657,12 +1657,12 @@ function submissionRevisionSteps(round: number): ProjectStepDto[] {
         `逐条回复第 ${r} 轮审稿意见，并改出修订稿，全程按 {skill:rebuttal-crafter} 技能。\n` +
         `审稿意见在 reviews/round-${r}.md，没有就请人保存进来并停下，不得编造。上一版稿件是 ${previousLabel}，只在它上面改，每处修改都对应一条意见的编号；人收回改稿授权时，只写回复信和对照表。\n` +
         `1. 逐条拆分意见并编号（R1.1、R1.2…，编辑意见 E.1…），一条不漏。\n` +
-        `2. 会动数字、因果、样本或结论范围的改动，先写进 rebuttal/review-report-r${r}.md（「## 严重问题」「## 一般问题」「## 建议」，从 S001 编号，和意见编号分开，不预留「决定」「裁决」行）。人在流程线上逐条点接受、拒绝或修改之前，不写进修订稿。\n` +
+        `2. 会动数字、因果、样本或结论范围的改动，先写进 rebuttal/review-report-r${r}.md（「## 严重问题」「## 一般问题」「## 建议」，从 S001 编号，和意见编号分开，不预留「决定」「裁决」行）。人在流程线上逐条点接受、拒绝或修改之前，不写进修订稿。有这类条目的分两轮：第一轮做到第 3 项就停，请人逐条决定；第二轮按决定改定回复信，再从第 4 项往下做。没有就一路做完。\n` +
         `3. rebuttal/response-letter-r${r}.md 逐条回应：意见摘要 → 接受修改、部分接受并说明限制，或礼貌反驳并给依据 → 稿件改在哪。拿不准的标 [待确认]。\n` +
         `4. 写出 manuscript/revised-r${r}.md，修改处标意见编号；rebuttal/revisions-r${r}.md 列每条意见 → 改了什么 → 在哪，科学改动和措辞改动分开。\n` +
         `5. 要补实验或补数据的，只写能执行的计划并标 [待补实验]，不开空头支票。真要补，先回到设计→执行→分析→复算，用本轮独立的产物，再更新所有受影响的数字和主张；只有计划时维持阻塞，不写已完成。\n` +
         `6. 核对：按 {skill:bib-check} 查引用（核验脚本加 --manuscript manuscript/revised-r${r}.md），写 rebuttal/citation-check-r${r}.md；改过数字的按 {skill:stats-check} 跑 stat_check（--files manuscript/revised-r${r}.md），写 rebuttal/stats-check-r${r}.md，并按 {skill:research-writing}「数字追溯」登记进 manuscript/numbers.json 跑 num_check。\n` +
-        `7. ${verificationListClause(`response-letter-r${r}.md 与 revised-r${r}.md`, { marker: "[待确认]", checkFile: `rebuttal/citation-check-r${r}.md`, list: `rebuttal/verification-decisions-r${r}.md` })}\n` +
+        `7. ${verificationListClause(`response-letter-r${r}.md 与 revised-r${r}.md`, { marker: "[待确认]", checkFile: `rebuttal/citation-check-r${r}.md`, list: `rebuttal/verification-decisions-r${r}.md` })}审查报告里问过的，和上游 manuscript/verification-decisions.md 裁决过、这一轮没改的，不再列。\n` +
         `8. ${FINAL_RENDER}人在「更换引用样式」里换了形式就按新形式重渲；换期刊时读该刊作者须知，再对照 references.bib 里该刊最近 2–3 篇，两边不一致就停下来问。期刊要标改稿的按官方格式另做并登记，没做不写已交付。\n` +
         `9. submission/resubmission-checklist-r${r}.md：要上传的文件、回复信和修订稿的版本、逐项确认项、没定的事（[待确认]、[待补实验] 汇总在末尾），以及投稿后留档（系统回执、上传版本存在哪）。提交由人做，不能把「已生成」当作「已提交」。\n` +
         ENDNOTE_SYNC +
