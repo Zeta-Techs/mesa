@@ -53,11 +53,14 @@ const query = ["search", "--query", "cathode AND stability", "--from", "2016-01-
 
 test("取候选：中途 503 已取的都在，跑同一条命令从断点接着取；--max 加大也接着取", () => {
   const root = temp();
+  const empty = temp();
   try {
     const a = py(root, [query], { failOn: 2 });
     assert.match(a.out, /rc 2/);
     assert.match(a.out, /接着取/);
     assert.equal(pool(root).items.length, 200);
+    assert.doesNotMatch(a.out, /候选池还是空的/);
+    assert.match(py(empty, [query], { failOn: 1 }).out, /候选池还是空的：别往下筛/);
     const b = py(root, [[...query, "--max", "400"]]);
     assert.deepEqual(b.urls.map((u) => u.page), ["2"], "第一页不重取");
     assert.equal(pool(root).items.length, 400);
@@ -69,7 +72,7 @@ test("取候选：中途 503 已取的都在，跑同一条命令从断点接着
     assert.equal(p.searches.length, 1, "同一条检索式只记一行日志");
     assert.equal(p.items[0].abstract, "Stable cathode");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    for (const d of [root, empty]) rmSync(d, { recursive: true, force: true });
   }
 });
 
@@ -130,17 +133,22 @@ test("隔几个月更新：只取上次检索以后的，判过的不再出现�
 
 test("查漏：取几篇综述共同引用、池里没有的；种子可写序号或 DOI 认不出就报错", () => {
   const root = temp();
+  const other = temp();
   try {
     const a = py(root, [query, ["search", "--refs-of", "50", "100", "--min-shared", "2"]], { total: 100 });
     const p = pool(root);
     assert.equal(p.items.length, 101, "只有 W9001 被两篇都引");
     assert.equal(p.items[100].openalex, "W9001");
     assert.match(a.out, /共同引用/);
+    const byYear = (r: { urls: Record<string, string>[] }) => r.urls.find((u) => u.filter.startsWith("openalex:W9001"))!.filter;
+    assert.doesNotMatch(byYear(a), /from_publication_date/, "没给 --from 不限年份");
+    const b = py(other, [query, ["search", "--refs-of", "50", "100", "--from", "2016-01-01"]], { total: 100 });
+    assert.match(byYear(b), /from_publication_date:2016-01-01/);
     const bad = spawnSync(python, [join(scripts, "lit_records.py"), "search", "--refs-of", "某篇"], { cwd: root, encoding: "utf8", timeout: 30_000 });
     assert.match(bad.stderr, /认不出种子/);
     assert.ok(!existsSync(join(root, "papers/included.json")), "只取候选不碰清单");
   } finally {
-    rmSync(root, { recursive: true, force: true });
+    for (const d of [root, other]) rmSync(d, { recursive: true, force: true });
   }
 });
 

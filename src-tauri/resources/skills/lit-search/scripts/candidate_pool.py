@@ -269,10 +269,10 @@ def search(L, a) -> int:
             if not given:
                 continue
             ids = seeds(L, given, pool, records)
-            lang = f",language:{a.lang}" if a.lang else ""
+            lang = (f",language:{a.lang}" if a.lang else "") + (f",from_publication_date:{a.from_date}" if a.from_date else "")
             label = " ".join(ids)
             if kind == "refs":
-                entry = start(kind, f"共同引用（≥{a.min_shared} 篇）：{label}", f"refs:{label}:{a.min_shared}")
+                entry = start(kind, f"共同引用（≥{a.min_shared} 篇）：{label}", f"refs:{label}:{a.min_shared}{lang}")
                 if not entry.get("done"):
                     pull_refs(L, pool, keys, entry, ids, a.min_shared, lang)
             else:
@@ -282,6 +282,8 @@ def search(L, a) -> int:
         save(L, path, pool)
         report(pool, runs)
         print(f"! {err}")
+        if not pool["items"]:
+            print("! 候选池还是空的：别往下筛，也别出空清单。隔几分钟再跑，半小时还不行就停下来问人")
         return 2
     save(L, path, pool)
     report(pool, runs)
@@ -443,7 +445,7 @@ def log(L, a) -> int:
 def add_arguments(sub) -> None:
     sp = sub.add_parser("search", help="检索步：从 OpenAlex 取候选进 papers/candidates.json（逐页存盘、断了接着取、自动去重）；不带参数打印检索日志")
     sp.add_argument("--query", default="", help='主检索式，如 \'("hydrogen evolution" OR HER) AND alkaline AND (stability OR degradation)\'')
-    sp.add_argument("--from", dest="from_date", default="", help="起始出版日期，如 2016-01-01")
+    sp.add_argument("--from", dest="from_date", default="", help="起始出版日期，如 2016-01-01；引文扩展不给就不限年份（奠基工作多在早年）")
     sp.add_argument("--to", dest="to_date", default="")
     sp.add_argument("--lang", default="en", help="语言，空串不限")
     sp.add_argument("--types", default="article,review")
