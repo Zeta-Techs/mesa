@@ -265,7 +265,7 @@ def keyword_list(value):
 
 def tidy_abstract(text):
     """Crossref 的 JATS 摘要常带开头的「Abstract」小标题、结尾的图形摘要残字「image」。"""
-    text = B.clean(text)
+    text = B.plain_tex(B.clean(text))
     # ACS 的图形摘要残字在开头；JATS 的「Abstract」小标题剥掉标签后会和正文粘在一起（AbstractThe …）
     text = re.sub(r"^High Resolution Image Download MS PowerPoint Slide\s*", "", text)
     text = re.sub(r"^(?:Abstract|ABSTRACT|Summary|SUMMARY|Graphical [Aa]bstract)(?:\s*[:.]\s*|\s+|(?=[A-Z]))", "", text)
@@ -462,10 +462,48 @@ def enrich_one(rec, mesa):
     out["journalAbbreviation"] = journal_abbreviation(out["venue"] if out["venue"] != PLACEHOLDER else "", rec.get("journalAbbreviation"), mesa)
     if not doi:
         notes.append("没有 DOI，题录只按原记录整理")
-    missing = [k for k in FIELDS if not meaningful(out.get(k)) and k != "epubDate" and out.get(k) != NO_ISSUE]
-    if missing:
-        notes.append("待补：" + "、".join(missing))
     return out, notes
+
+
+S2_BATCH = "https://api.semanticscholar.org/graph/v1/paper/batch?fields=abstract"
+
+
+def fill_abstracts(records):
+    """Elsevier 等不把摘要交给 Crossref 和 OpenAlex，一百多篇里常有三分之一缺摘要，连「按摘要记」都做不到。
+    缺的一次问 Semantic Scholar（只按 DOI 取摘要，不当发现库）。问不到就留「待补」。返回 (补上的篇数, 没连上的篇数)。"""
+    lack = {record_doi(r).lower(): r for r in records if record_doi(r) and not meaningful(r.get("abstract"))}
+    found, ask, down = {}, [], 0
+    for doi in lack:
+        path = _cache_path("s2-abstract:" + doi)
+        if not Net.refresh and path.is_file() and time.time() - path.stat().st_mtime < TTL_SECONDS:
+            found[doi] = path.read_text(encoding="utf-8")
+        else:
+            ask.append(doi)
+    for start in range(0, 0 if Net.offline else len(ask), 400):
+        group = ask[start:start + 400]
+        req = urllib.request.Request(S2_BATCH, data=json.dumps({"ids": ["DOI:" + d for d in group]}).encode("utf-8"), headers={
+            "User-Agent": "MesaLitRecords/1.0", "Content-Type": "application/json"})
+        for wait in (3, 8, 0):
+            try:
+                with urllib.request.urlopen(req, timeout=40) as resp:
+                    rows = json.loads(resp.read().decode("utf-8"))
+                Net.calls += 1
+            except (OSError, ValueError):  # 429、断网：等一等再试，三次不成就算了
+                time.sleep(wait)
+                continue
+            Net.cache.mkdir(parents=True, exist_ok=True)
+            for doi, row in zip(group, rows):
+                found[doi] = as_text((row or {}).get("abstract"))
+                _cache_path("s2-abstract:" + doi).write_text(found[doi], encoding="utf-8")
+            break
+        else:
+            down += len(group)
+    filled = 0
+    for doi, text in found.items():
+        if meaningful(text):
+            lack[doi]["abstract"] = tidy_abstract(text)
+            filled += 1
+    return filled, down
 
 
 def cmd_enrich(args):
@@ -485,8 +523,16 @@ def cmd_enrich(args):
             results[futures[fut]] = fut.result()
     lines = []
     for i in targets:
+        records[i] = results[i][0]
+    filled, down = fill_abstracts([records[i] for i in targets])
+    if down:
+        lines.append(f"- {down} 篇的摘要还能去 Semantic Scholar 找，这次没连上：过几分钟重跑 enrich 会接着补（已补好的不重复联网）")
+    gaps = {}
+    for i in targets:
         rec, notes = results[i]
-        records[i] = rec
+        for k in FIELDS:
+            if not meaningful(rec.get(k)) and k != "epubDate" and rec.get(k) != NO_ISSUE:
+                gaps.setdefault(k, []).append(rec)
         if notes:
             lines.append(f"- {rec.get('id') or i + 1}｜{as_text(rec.get('title'))[:60]}：{'；'.join(notes)}")
     for i, rec in enumerate(records):
@@ -498,7 +544,7 @@ def cmd_enrich(args):
             lines.append(f"- 第 {i + 1} 条没有 id，已按 DOI/标题补成 {rec['id']}")
     write_json(path, records)
     abbr_missing = sorted({as_text(records[i].get("venue")) for i in targets if records[i].get("journalAbbreviation") == PLACEHOLDER and meaningful(records[i].get("venue"))})
-    print(f"补字段：纳入与待确认 {len(targets)} 条；联网 {Net.calls} 次，缓存命中 {Net.hits} 次。排除的不补。")
+    print(f"补字段：纳入与待确认 {len(targets)} 条；联网 {Net.calls} 次，缓存命中 {Net.hits} 次。排除的不补。" + (f"另从 Semantic Scholar 补到摘要 {filled} 篇。" if filled else ""))
     if abbr_missing:
         print("期刊缩写待补（JabRef 表与 Mesa 兜底表都没有，按期刊官网或 ISO 4 补进 journalAbbreviation，每个缩写词后加句点）：")
         for name in abbr_missing:
@@ -506,6 +552,11 @@ def cmd_enrich(args):
     if lines:
         print("逐条说明：")
         print("\n".join(lines))
+    for k, recs in gaps.items():
+        if k == "journalAbbreviation":
+            continue
+        why = "登记库都没有摘要，拿到全文前只能记题录" if k == "abstract" else "登记库里没有"
+        print(f"待补 {k}（{len(recs)} 篇，{why}）：" + "、".join(as_text(r.get("id")) for r in recs))
     return 0
 
 

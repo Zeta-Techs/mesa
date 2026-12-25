@@ -244,3 +244,49 @@ test("refs：年份对 Crossref 出刊年——写了卷期取出刊年，未出
   assert.equal(early[0], "passed");
   assert.deepEqual(noIssue, ["needs_human", "[@d] 已正式出刊（卷 20），引文库还没有卷期"]);
 });
+
+test("refs：一百多条引用按批问，单条引文读不懂不耽误其余的核验（2026-12-25 百篇压测）", () => {
+  const root = mkdtempSync(join(tmpdir(), "cite-batch-"));
+  try {
+    mkdirSync(join(root, "manuscript"), { recursive: true });
+    const n = 150;
+    const bib = Array.from({ length: n }, (_, i) =>
+      `@article{K${i},\n  title = {Paper number ${i} on cathodes},\n  author = {M{\\"u}ller, A},\n  year = {2024},\n  volume = {1},\n  doi = {10.1/p${i}},\n` +
+      `  abstract = {energy (\\$\\$\\Delta \\{G\\_\\{ * \\{\\rm\\{H\\}\\}\\}\\}\\$\\$)}\n}\n`);
+    bib.push("@article{Bad,\n  title = {On $\\mathcal{H}$},\n  doi = {10.1/bad}\n}\n");
+    writeFileSync(join(root, "references.bib"), bib.join("\n"));
+    writeFileSync(join(root, "manuscript/draft.md"), `Text ${Array.from({ length: n }, (_, i) => `[@K${i}]`).join(" ")} and [@Bad].\n`);
+    // 假的 Crossref：只认批量查询；K7 有撤稿通知；同时只放行一个请求
+    const code = [
+      "import sys, json, threading, urllib.parse, argparse",
+      "sys.path.insert(0, sys.argv[1])",
+      "import cite_check as c",
+      "real = c.load_bridge(); busy = threading.Lock(); calls = []",
+      "def fake(url, *a, **k):",
+      "    assert busy.acquire(blocking=False), '列表查询并发了'",
+      "    try:",
+      "        q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query)); calls.append(url)",
+      "        kind = q['filter'].split(':')[0]; dois = [x.split(':', 1)[1] for x in q['filter'].split(',')]",
+      "        if kind == 'doi': items = [{'DOI': d, 'title': ['Paper number %s on cathodes' % d[6:]], 'volume': '1', 'published-print': {'date-parts': [[2024]]}} for d in dois]",
+      "        else: items = [{'update-to': [{'DOI': '10.1/p7', 'type': 'retraction'}]}] if '10.1/p7' in dois else []",
+      "        return {'message': {'items': items, 'total-results': len(items)}}",
+      "    finally: busy.release()",
+      "real.http_json = fake; c.load_bridge = lambda: real",
+      "rc = c.cmd_refs(argparse.Namespace(root=sys.argv[2], bib='references.bib', manuscript=None, offline=False))",
+      "print(json.dumps({'calls': len(calls)}))",
+    ].join("\n");
+    const env: NodeJS.ProcessEnv = { ...process.env, PYTHONIOENCODING: "utf-8" };
+    delete env.MESA_LIT_OFFLINE;
+    const r = spawnSync(python, ["-c", code, resolve(script, ".."), root], { encoding: "utf8", timeout: 60_000, env });
+    const last = r.stdout.trim().split("\n").at(-1) ?? "";
+    assert.ok(last.startsWith("{"), r.stderr + r.stdout);
+    assert.ok(JSON.parse(last).calls <= 8, `150 条只该问几次，实际 ${last}`);
+    const list = items(root, "cite-refs.jsonl");
+    assert.equal(list.filter((i) => i.id.startsWith("DOI-") && i.status === "passed").length, n);
+    assert.equal(byId(list, "RET-K7")?.status, "blocked");
+    assert.equal(byId(list, "RET-K8")?.status, "passed");
+    assert.ok(list.some((i) => i.status === "needs_human" && /\[@Bad\] 的 title 字段/.test(i.title)), "读不懂的点名");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

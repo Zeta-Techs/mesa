@@ -15,6 +15,7 @@ status 只有 passed（机器能确定的事实）/ blocked（机器确定有问
 Windows 上把 python3 换成 python。
 """
 import argparse
+import concurrent.futures
 import datetime
 import difflib
 import importlib.util
@@ -180,7 +181,7 @@ BRACKET_GROUP = re.compile(r"\[([^\[\]]*@[^\[\]]*)\]")
 
 
 def bib_authors(text):
-    """{键: [作者原串]}。自己解析 author 字段（bridge.parse_bibtex 遇到 TeX 重音会整库报错），只为比姓。"""
+    """{键: [作者原串]}。自己解析 author 字段（bridge.parse_bibtex 遇到读不懂的写法会报错），只为比姓。"""
     out = {}
     for m in re.finditer(r"@(?!comment|string|preamble)[\w-]+\s*\{\s*([^,\s]+)\s*,", text, re.I):
         nxt = re.search(r"\n\s*@\w", text[m.end():])
@@ -357,7 +358,48 @@ def year_checks(key, record, msg, file, line, doi):
                  file, line, source=f"doi:{doi}")]
 
 
-def crossref_checks(B, key, record, where):
+BATCH = 70
+
+
+def crossref_batches(B, dois):
+    """一次问几十个 DOI：登记信息与撤稿 / 更正通知。一百多条引用逐个问要好几分钟，会撞上命令行的超时。
+    Crossref 匿名列表查询同一时刻只放行一个（并发的直接 429），所以排队发。
+    返回 (DOI → 登记, DOI → 通知类型)。登记不在表里的由 crossref_checks 单条再问；通知不在表里的算没查成。"""
+    import urllib.parse
+    dois = sorted({d.lower() for d in dois if d and "," not in d})
+    works, notices = {}, {}
+
+    def ask(kind, group, **extra):
+        query = {"filter": ",".join(f"{kind}:{d}" for d in group), "rows": 200, **extra}
+        try:
+            return B.http_json("https://api.crossref.org/works?" + urllib.parse.urlencode(query))["message"]
+        except (OSError, ValueError, KeyError):  # URLError、HTTPError、超时都是 OSError
+            return {}
+
+    def ask_notices(group):
+        got = ask("updates", group, select="DOI,update-to")
+        rows = got.get("items")
+        if rows is None:
+            return
+        if got.get("total-results", 0) > len(rows) and len(group) > 1:  # 一页装不下，拆开再问，不漏撤稿
+            ask_notices(group[:len(group) // 2])
+            ask_notices(group[len(group) // 2:])
+            return
+        notices.update((d, set()) for d in group)
+        for row in rows:
+            for upd in row.get("update-to") or []:
+                d = B.bare_doi(upd.get("DOI", "")).lower()
+                if d in notices:
+                    notices[d].add((upd.get("type") or "").lower())
+
+    for i in range(0, len(dois), BATCH):
+        group = dois[i:i + BATCH]
+        works.update(((m.get("DOI") or "").lower(), m) for m in ask("doi", group).get("items") or [])
+        ask_notices(group)
+    return works, notices
+
+
+def crossref_checks(B, key, record, where, works, notices):
     """一条引用的 DOI 与撤稿核验；连不上网返回 None（由调用方统一说一句没核）。"""
     import urllib.error
     import urllib.parse
@@ -368,7 +410,7 @@ def crossref_checks(B, key, record, where):
                      file, line, source=key, detail="书、学位论文、会议论文常见；请人核对出处")]
     out = []
     try:
-        msg = B.http_json("https://api.crossref.org/works/" + urllib.parse.quote(doi))["message"]
+        msg = works.get(doi.lower()) or B.http_json("https://api.crossref.org/works/" + urllib.parse.quote(doi))["message"]
     except urllib.error.HTTPError as err:
         if err.code == 404:
             return [item(f"DOI-{key}", "citation_doi", "needs_human", f"[@{key}] 的 DOI 在 Crossref 查不到",
@@ -390,17 +432,10 @@ def crossref_checks(B, key, record, where):
         out.append(item(f"DOI-{key}", "citation_doi", "passed", f"[@{key}] 的 DOI 存在且指向这篇",
                         file, line, source=f"doi:{doi}", detail=f"Crossref 题名：{got}"))
         out += year_checks(key, record, msg, file, line, doi)
-    try:
-        notices = B.http_json("https://api.crossref.org/works?rows=20&filter=updates:" + urllib.parse.quote(doi))
-        rows = notices["message"]["items"]
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError):
+    kinds = notices.get(doi.lower())
+    if kinds is None:
         return out + [item(f"RET-{key}", "citation_retraction", "needs_human",
                            f"[@{key}] 撤稿 / 更正状态没查成（联网失败）", file, line, source=f"doi:{doi}")]
-    kinds = set()
-    for row in rows:
-        for upd in row.get("update-to") or []:
-            if B.bare_doi(upd.get("DOI", "")).lower() == doi.lower():
-                kinds.add((upd.get("type") or "").lower())
     if kinds & RETRACT_TYPES:
         out.append(item(f"RET-{key}", "citation_retraction", "blocked", f"[@{key}] 已被撤稿",
                         file, line, source=f"doi:{doi}", detail="Crossref 登记了撤稿通知：" + "、".join(sorted(kinds))))
@@ -411,6 +446,23 @@ def crossref_checks(B, key, record, where):
         out.append(item(f"RET-{key}", "citation_retraction", "passed", f"[@{key}] 没有撤稿 / 更正登记",
                         file, line, source=f"doi:{doi}"))
     return out
+
+
+def parse_entries(B, text):
+    """整库解析；有读不懂的条目就逐条来，一条写坏了不耽误核其余的。返回 (键 → 记录, 读不懂的说明)。"""
+    try:
+        return {r["id"]: r for r in B.parse_bibtex(text)}, []
+    except ValueError:
+        pass
+    records, broken = {}, []
+    for entry in re.split(r"(?m)^(?=[ \t]*@[\w-]+\s*\{)", text):
+        if not entry.lstrip().startswith("@"):
+            continue
+        try:
+            records.update((r["id"], r) for r in B.parse_bibtex(entry))
+        except ValueError as err:
+            broken.append(str(err))
+    return records, broken
 
 
 def cmd_refs(args):
@@ -446,16 +498,19 @@ def cmd_refs(args):
     if first and not offline:
         try:
             B = load_bridge()
-            records = {r["id"]: r for r in B.parse_bibtex(text)}
-        except (FileNotFoundError, ValueError) as err:
+            records, broken = parse_entries(B, text)
+            for err in broken:
+                items.append(item(f"BIB-{len(items)}", "citation_doi", "needs_human", f"这条引文读不懂，DOI 与撤稿没核：{err}", args.bib))
+        except FileNotFoundError as err:
             records, B = None, None
             items.append(item("ONLINE", "citation_doi", "needs_human", f"DOI 与撤稿没核：{err}", args.bib))
         if records is not None:
             failed = 0
-            for key, where in first.items():
-                if key not in records:
-                    continue
-                got = crossref_checks(B, key, records[key], where)
+            todo = [(key, where) for key, where in first.items() if key in records]
+            works, notices = crossref_batches(B, [B.bare_doi(records[key].get("doi") or "") for key, _ in todo])
+            with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+                results = list(pool.map(lambda kw: crossref_checks(B, kw[0], records[kw[0]], kw[1], works, notices), todo))
+            for got in results:
                 if got is None:
                     failed += 1
                 else:

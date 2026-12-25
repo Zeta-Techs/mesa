@@ -2458,8 +2458,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   六方棒阵与壁锚定颗粒 / 荧光 XAS 几何 / 原点建模放置 / 透明材质自检）、asset_pack.py（Blender 侧素材包模板与示例）、
                              #   render_batch.py（逐件子进程 + 只羽化带地面阴影件 + manifest + 白底预览拼图）、icon_kit.py（SVG 线条图标与 lint）
   （技能脚本）bib-check/scripts/cite_check.py  # 引用核验固定脚本（2026-11-02，tests/cite-check.test.ts）：refs（引用键 / 重复键 / 句中点名作者对号——自解析 author 字段、
-                             #   不走 bridge.parse_bibtex（TeX 重音会整库报错），整句找、离线也做；联网查 DOI 指向与
-                             #   Crossref updates 撤稿更正）/ quotes（manuscript/evidence.json 的原文摘录到 PDF 全文逐字找，归一口径镜像 src/pdf-search.ts）；
+                             #   不走 bridge.parse_bibtex（读不懂的写法会报错），整句找、离线也做；联网按批查 DOI 指向与
+                             #   Crossref updates 撤稿更正（匿名列表查询只放行一个并发，排队发）；单条引文读不懂只影响它自己）/ quotes（manuscript/evidence.json 的原文摘录到 PDF 全文逐字找，归一口径镜像 src/pdf-search.ts）；
                              #   结果写 .ccode/checks/cite-*.jsonl 三档核验项，只证「原文有这段话」，支持与否永远交人；随包带 bridge.py
   （技能脚本）lit-search/scripts/merge_upstream.py  # 稿子接稿子的按句三方合并（2026-12-25，lit_records.py merge-upstream 调用，随它一起落在 lit-search / lit-notes 旁边，
                              #   换掉写作技能也能跑）：起点版上游稿、现在的上游稿、本步的稿拆句后走 git merge-file；本步改过的句子留着，两边都改的列进

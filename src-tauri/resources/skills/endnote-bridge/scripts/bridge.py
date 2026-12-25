@@ -9,6 +9,7 @@ import re
 import sys
 import tempfile
 import time
+import unicodedata
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -251,28 +252,71 @@ def attach_records(records, plan, html_notes, multiline_notes=False):
     return pdfs, notes
 
 
+_TEX_ACCENT = {'`': '\u0300', "'": '\u0301', '^': '\u0302', '~': '\u0303', '=': '\u0304', 'u': '\u0306', '.': '\u0307',
+               '"': '\u0308', 'r': '\u030a', 'H': '\u030b', 'v': '\u030c', 'd': '\u0323', 'c': '\u0327', 'k': '\u0328', 'b': '\u0331'}
+_TEX_LETTER = {'ss': 'ß', 'o': 'ø', 'O': 'Ø', 'l': 'ł', 'L': 'Ł', 'ae': 'æ', 'AE': 'Æ', 'oe': 'œ', 'OE': 'Œ', 'aa': 'å', 'AA': 'Å', 'i': 'i', 'j': 'j'}
+_TEX_SYMBOL = dict(
+    zip('alpha beta gamma delta epsilon varepsilon zeta eta theta iota kappa lambda mu nu xi pi rho sigma tau upsilon phi varphi chi psi omega '
+        'Gamma Delta Theta Lambda Xi Pi Sigma Phi Psi Omega'.split(), 'αβγδεεζηθικλμνξπρστυφφχψωΓΔΘΛΞΠΣΦΨΩ'),
+    times='×', cdot='·', pm='±', sim='~', approx='≈', le='≤', leq='≤', ge='≥', geq='≥', to='→', rightarrow='→',
+    circ='°', degree='°', infty='∞', ast='*', prime='′', ldots='…', dots='…', textmu='μ', textdegree='°')
+_TEX_FONT = r'\\(?:rm|bf|it|sf|tt|cal|mathrm|mathbf|mathit|mathsf|text|textrm|textbf|textit|textsubscript|textsuperscript|hbox|mbox|left|right|displaystyle|limits|ensuremath)(?![A-Za-z])\s*'
+
+
+def tex_accents(value):
+    r"""TeX 重音与特殊字母收成 Unicode：{\'e}、\"{o}、\v{c}、\o{}。Zotero 等导出的 .bib 里人名常这样写。"""
+    def accent(m):
+        return unicodedata.normalize('NFC', next(g for g in m.groups()[1:] if g) + _TEX_ACCENT[m.group(1)])
+    braced = r'\s*\{\s*\\?([A-Za-z])\s*\}'
+    value = re.sub(r"\\([`'^~=.])(?:" + braced + r'|\s*\\([ij])(?![A-Za-z])\s?|\s*([A-Za-z]))', accent, value)
+    # \"word 是引号转义：直接跟字母时，前面紧挨着字母（M\"uller）或后面不再是字母（{\"u}）才算变音
+    value = re.sub(r'\\(")(?:' + braced + r'|\\([ij])(?![A-Za-z])\s?|(?<=[A-Za-z]\\")([A-Za-z])|([A-Za-z])(?![A-Za-z]))', accent, value)
+    value = re.sub(r'\\([uvHcdbkr])(?:' + braced + r'|\s+\\?([A-Za-z]))', accent, value)
+    return re.sub(r'\\(ss|ae|AE|oe|OE|aa|AA|o|O|l|L)(?![A-Za-z])(?:\{\})?\s?', lambda m: _TEX_LETTER[m.group(1)], value)
+
+
+def plain_tex(value):
+    r"""摘要里混进来的 TeX 公式（Springer 常见 $$\\Delta {G_{ * {\\rm{H}}}}$$）收成普通字符：只整理，不报错。"""
+    if '\\' not in value and '$$' not in value:
+        return value
+    value = tex_accents(value)
+
+    def math(m):
+        body = re.sub(_TEX_FONT, '', m.group(1))
+        body = re.sub(r'\\([A-Za-z]+)', lambda x: _TEX_SYMBOL.get(x.group(1), x.group(1)), body)
+        return re.sub(r'\\.|[{}_\s]', '', body)
+    value = re.sub(r'\$\$(.+?)\$\$', math, value)
+    value = re.sub(r'(?<![\\$])\$([^$]*\\[^$]*)\$', math, value)
+    value = re.sub(_TEX_FONT, '', value)
+    value = re.sub(r'\\([A-Za-z]+)', lambda x: _TEX_SYMBOL.get(x.group(1), x.group(1)), value)
+    return re.sub(r'\\(.)', r'\1', value)
+
+
 def decode_bib_text(value):
     # Preserve escaped literals; strip only TeX grouping, reject macros requiring a real TeX parser.
+    value = tex_accents(value)
     out = []
     i = 0
     while i < len(value):
         char = value[i]
         if char == chr(92):
-            if i + 1 >= len(value):
-                raise ValueError('TeX macro/accent requires an explicit Unicode export before exchange')
-            nxt = value[i + 1]
-            if nxt in '&%_#{}$':
+            nxt = value[i + 1:i + 2]
+            if nxt and nxt in '&%_#{}$"':
                 out.append(nxt); i += 2; continue
-            # BibTeX 引号转义 \"word，不是 TeX 变音 \"o / \"{o}
-            if nxt == '"':
-                rest = value[i + 2:]
-                if rest.startswith('{') or (rest[:1].isalpha() and not rest[1:2].isalpha()):
-                    raise ValueError('TeX macro/accent requires an explicit Unicode export before exchange')
-                out.append('"'); i += 2; continue
-            raise ValueError('TeX macro/accent requires an explicit Unicode export before exchange')
+            raise ValueError('含有没法换算的 TeX 写法：' + value[i:i + 24])
         if char not in '{}': out.append(char)
         i += 1
     return ''.join(out)
+
+
+def decode_bib_field(key, name, value):
+    """题名、作者这些要原样进文献库的字段严格解码，读不懂就点名报错；摘要、关键词只供阅读，尽量收干净、不拦整库。"""
+    try:
+        return decode_bib_text(value)
+    except ValueError as err:
+        if name in ('abstract', 'keywords', 'note', 'annote'):
+            return plain_tex(re.sub(r'\\([&%_#{}$])', r'\1', value)).replace('{', '').replace('}', '')
+        raise ValueError(f'[@{key}] 的 {name} 字段{err}。把它改成普通字符再试') from None
 
 
 def bib_records(text):
@@ -343,7 +387,7 @@ def bib_records(text):
             record[name] = value.strip()
         record['authors'] = re.split(r'\s+and\s+', record.pop('author', '')) if record.get('author') else []
         record['journal'] = record.get('journal') or record.get('booktitle', '')
-        record['authors'] = [decode_bib_text(a) for a in record['authors']]
+        record['authors'] = [decode_bib_field(record['id'], 'author', a) for a in record['authors']]
         keywords = record.pop('keywords', '')
         if keywords:
             record['keywords'] = [part.strip() for part in re.split(r'\s*;\s*|\s+and\s+', keywords) if part.strip()]
@@ -358,7 +402,7 @@ def bib_records(text):
                 record[dest] = record.pop(src)
         for key, value in list(record.items()):
             if key not in ('authors', 'keywords', 'id', 'type') and isinstance(value, str):
-                record[key] = decode_bib_text(value)
+                record[key] = decode_bib_field(record['id'], key, value)
         records.append(record)
     return records
 
