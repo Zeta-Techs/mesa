@@ -1390,6 +1390,8 @@ def cmd_check(args):
             if (doi and PREPRINT_DOI_RE.match(doi)) or atype == "preprint":
                 warnings.append(f"{tag} 看起来是预印本（{doi or rec.get('articleType')}）：来源级别未允许预印本时请核对正式发表版或加 --allow-preprint")
     active = [r for r in records if decision_of(r) in ("included", "pending")]
+    if not active:
+        errors.append("清单里没有一篇纳入或待确认，不算完成：没取到就隔几分钟重跑检索，取到了却都不符合就写 .ccode/help-wanted.md 请人定要不要放宽标准")
     with_kind = sum(1 for r in active if as_text(r.get("kind")))
     if 0 < with_kind < len(active):
         warnings.append(f"纳入与待确认共 {len(active)} 篇，仅 {with_kind} 篇填了 kind（其余 {len(active) - with_kind} 篇漏填 review / research / other）")

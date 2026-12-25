@@ -2008,7 +2008,7 @@ Undermind 这类远程 MCP 要用你自己的账号授权（OAuth）。登录凭
 
 检索步的人工事项 **配置学术检索 MCP** 自动判定条件：Consensus 已添加且密钥非空，Undermind 已添加并登录。缺哪一步旁边会写一句，例如「Consensus 还没填密钥」「Undermind 未登录」。说明里注明 Consensus「本机已配置时可跳过」——这台机器的 MCP 页已存密钥就不用重做，Undermind 仍要先登录。
 
-不配这两家，标准档用 OpenAlex 一条检索式；计划纳入超过 80 篇时，按核心问题的分支各补一条。候选和逐条判定存在 `papers/candidates.json`，断了接着判，下次更新也不重判。OpenAlex 高峰时会暂停匿名检索，AI 会先判已取到的，过几分钟接着取；常遇到的话，可到 openalex.org 申请免费密钥，设成系统环境变量 `OPENALEX_API_KEY` 后重开 Mesa。Semantic Scholar 与 Crossref 标题检索不参与发现；Crossref 只按 DOI 补字段，Semantic Scholar 只补缺的摘要。配了只是各补一轮，不替代筛选标准。
+不配这两家，标准档用 OpenAlex 一条检索式；计划纳入超过 80 篇时，按核心问题的分支各补一条。候选和逐条判定存在 `papers/candidates.json`，断了接着判，下次更新也不重判。OpenAlex 高峰时会暂停匿名检索，AI 会先判已取到的，过几分钟接着取；一条都没取到就先从几篇综述沿引文关系铺开，恢复后再补跑主检索。常遇到的话，可到 openalex.org 申请免费密钥，设成系统环境变量 `OPENALEX_API_KEY` 后重开 Mesa。Semantic Scholar 不参与发现；Crossref 只按 DOI 补字段，或在主检索被暂停时帮着找起点综述，Semantic Scholar 只补缺的摘要。配了只是各补一轮，不替代筛选标准。
 
 ### 11.2 其他
 

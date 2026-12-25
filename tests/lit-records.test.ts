@@ -747,6 +747,13 @@ test("write 持久化 bibKey 并与 bib/angles-facts 对齐；摘要含单边花
     assert.equal(warnCheck.status, 0, warnCheck.stdout);
     assert.match(warnCheck.stdout, /看起来是预印本/);
     assert.match(warnCheck.stdout, /漏填 review \/ research \/ other/);
+
+    // 一篇都没有的清单不算完成（2026-12-25：检索被限流，空清单过了检查就交了）
+    writeFileSync(jsonPath, "[]");
+    assert.equal(run(["write", "--root", root], root).status, 0);
+    const none = run(["check", "--root", root], root);
+    assert.notEqual(none.status, 0);
+    assert.match(none.stdout, /没有一篇纳入或待确认，不算完成/);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -5,6 +5,7 @@
 papers/candidates.json：
 
 - search 每取一页就存盘，断了跑同一条命令接着取；--update 只取上次检索以后的；--refs-of / --cited-by 做引文扩展。
+  OpenAlex 高峰时只暂停检索、不停按编号查：--start 找几篇综述起步，再用引文扩展铺开。
 - screen 每次给一批没判过的，判完一批写一批；纳入和待确认自动进 papers/included.json，排除的留题名和理由、不留摘要。
 - 去重同时对候选池和 included.json：判过的、人排除过的都不再出现。
 """
@@ -26,6 +27,8 @@ SELECT = "id,doi,title,publication_year,publication_date,type,language,cited_by_
 PER_PAGE = 200
 # 登记进库有延迟：更新检索往前多看这么多天，重复的由去重挡掉
 OVERLAP_DAYS = 90
+# 种子的被引最多翻这么多页（每页 200 篇）
+MAX_CITING_PAGES = 25
 
 
 class Paused(Exception):
@@ -123,7 +126,7 @@ def add(L, pool: dict, keys: dict, works: list, sid: str) -> int:
 
 # ---------- 取 ----------
 
-def fetch(params: dict, max_wait: float = 65.0) -> dict:
+def fetch(params: dict, max_wait: float = 100.0) -> dict:
     """OpenAlex 一页。匿名检索常在高峰被暂停（503 / 429 带 Retry-After）：照它说的等，还不行就停，不硬撞。"""
     key = os.environ.get("OPENALEX_API_KEY", "").strip()
     url = API + urllib.parse.urlencode({**params, **({"api_key": key} if key else {})})
@@ -210,21 +213,60 @@ def seeds(L, args, pool, records) -> list:
     return out
 
 
-def pull_refs(L, pool, keys, entry, ids, min_shared, extra) -> None:
-    """种子共同引用的文献：至少被 min_shared 篇引用、池里还没有的。"""
+def pull_shared(L, pool, keys, entry, count, min_shared, extra, limit) -> None:
+    """按「和几篇种子有引用关系」从多到少取题录；池里已有的不取。"""
+    have = {r.get("openalex") for r in pool["items"]}
+    want = [w for w, c in sorted(count.items(), key=lambda x: -x[1]) if c >= min_shared and w not in have]
+    entry["hits"] = entry["fetched"] + len(want)
+    for i in range(0, min(len(want), limit), 50):
+        ids = want[i:min(i + 50, limit)]
+        data = fetch({"filter": "openalex:" + "|".join(ids) + extra, "per-page": 50, "select": SELECT})
+        works = sorted(data.get("results") or [], key=lambda w: ids.index(w["id"].rsplit("/", 1)[-1]))
+        entry["fetched"] += len(ids)
+        entry["new"] += add(L, pool, keys, works, entry["id"])
+    entry["done"] = len(want) <= limit
+
+
+def count_refs(ids) -> dict:
+    """种子的参考文献 → 被几篇种子引用"""
     count = {}
     for i in range(0, len(ids), 50):
         data = fetch({"filter": "openalex:" + "|".join(ids[i:i + 50]), "per-page": 50, "select": "id,referenced_works"})
         for work in data.get("results") or []:
-            for ref in set(work.get("referenced_works") or []):
-                ref = ref.rsplit("/", 1)[-1]
+            for ref in {r.rsplit("/", 1)[-1] for r in work.get("referenced_works") or []}:
                 count[ref] = count.get(ref, 0) + 1
-    have = {r.get("openalex") for r in pool["items"]}
-    want = [w for w, c in sorted(count.items(), key=lambda x: -x[1]) if c >= min_shared and w not in have]
-    entry["hits"] = len(want)
-    for i in range(0, len(want), 50):
-        data = fetch({"filter": "openalex:" + "|".join(want[i:i + 50]) + extra, "per-page": 50, "select": SELECT})
+    return count
+
+
+def count_citing(ids, extra) -> dict:
+    """引用了种子的文献 → 引了几篇种子。没有检索词，接口不让按相关度排，所以自己数。"""
+    count = {}
+    for page in range(1, MAX_CITING_PAGES + 1):
+        data = fetch({"filter": "cites:" + "|".join(ids[:50]) + extra, "per-page": PER_PAGE, "page": page,
+                      "select": "id,referenced_works", "sort": "publication_date:desc"})
         works = data.get("results") or []
+        for work in works:
+            refs = {r.rsplit("/", 1)[-1] for r in work.get("referenced_works") or []}
+            count[work["id"].rsplit("/", 1)[-1]] = max(1, len(refs & set(ids)))
+        if len(works) < PER_PAGE:
+            break
+    return count
+
+
+def pull_start(L, pool, keys, entry, words, from_date, extra) -> None:
+    """主检索被暂停时的起点：Crossref 按题名找出 DOI，题录仍从 OpenAlex 取（按编号查不在暂停范围内）。"""
+    params = {"query.bibliographic": words, "rows": 100, "select": "DOI",
+              "filter": "type:journal-article" + (f",from-pub-date:{from_date}" if from_date else "")}
+    try:
+        data = L.http_json("https://api.crossref.org/works?" + urllib.parse.urlencode(params), timeout=60, attempts=2)
+    except (OSError, ValueError) as err:
+        raise Paused(f"Crossref 也取不到（{type(err).__name__}）：过几分钟再试") from None
+    dois = [L.bare_doi(x.get("DOI") or "").lower() for x in (data.get("message") or {}).get("items") or []]
+    dois = [d for d in dois if d and not re.search(r"[,|]", d)]
+    entry["hits"], entry["fetched"], place = len(dois), 0, {d: i for i, d in enumerate(dois)}
+    for i in range(0, len(dois), 50):
+        data = fetch({"filter": "doi:" + "|".join(dois[i:i + 50]) + extra, "per-page": 50, "select": SELECT})
+        works = sorted(data.get("results") or [], key=lambda w: place.get(L.bare_doi(w.get("doi") or "").lower(), 999))
         entry["fetched"] += len(works)
         entry["new"] += add(L, pool, keys, works, entry["id"])
     entry["done"] = True
@@ -235,7 +277,7 @@ def search(L, a) -> int:
     pool = load(path)
     records = L.read_records(Path(a.json)) if Path(a.json).is_file() else []
     keys = known_keys(L, pool, records)
-    if not (a.query or a.update or a.refs_of or a.cited_by):
+    if not (a.query or a.update or a.start or a.refs_of or a.cited_by):
         return log(L, a)
     runs = []
 
@@ -265,25 +307,31 @@ def search(L, a) -> int:
                 base = ",".join(p for p in old["filter"].split(",") if not re.match(r"(from|to)_publication_date:", p))
                 entry = start("query", old["query"], f"{base},from_publication_date:{since}", since=since)
                 pull_query(L, path, pool, keys, entry, a.max)
+        if a.start:
+            entry = start("start", f"起点：{a.start}", f"start:{a.start}:{a.from_date}")
+            entry["db"] = "Crossref 题名"
+            if not entry.get("done"):
+                pull_start(L, pool, keys, entry, a.start, a.from_date, f",language:{a.lang}" if a.lang else "")
         for kind, given in (("refs", a.refs_of), ("cited", a.cited_by)):
             if not given:
                 continue
             ids = seeds(L, given, pool, records)
             lang = (f",language:{a.lang}" if a.lang else "") + (f",from_publication_date:{a.from_date}" if a.from_date else "")
             label = " ".join(ids)
-            if kind == "refs":
-                entry = start(kind, f"共同引用（≥{a.min_shared} 篇）：{label}", f"refs:{label}:{a.min_shared}{lang}")
-                if not entry.get("done"):
-                    pull_refs(L, pool, keys, entry, ids, a.min_shared, lang)
-            else:
-                entry = start(kind, f"引用了：{label}", "cites:" + "|".join(ids) + lang)
-                pull_query(L, path, pool, keys, entry, a.max)
+            shared = min(a.min_shared, len(ids))
+            if kind == "cited":
+                lang += ",type:" + a.types.replace(",", "|")
+            entry = start(kind, f"{'共同引用' if kind == 'refs' else '引用了种子'}（≥{shared} 篇）：{label}", f"{kind}:{label}:{shared}{lang}")
+            if not entry.get("done"):
+                count = count_refs(ids) if kind == "refs" else count_citing(ids, lang)
+                pull_shared(L, pool, keys, entry, count, shared, lang, a.max)
     except Paused as err:
         save(L, path, pool)
         report(pool, runs)
         print(f"! {err}")
         if not pool["items"]:
-            print("! 候选池还是空的：别往下筛，也别出空清单。隔几分钟再跑，半小时还不行就停下来问人")
+            print("! 候选池还是空的：别出空清单。现在能走的路是从综述起步：search --start \"主题词 review\" 找起点，选中几篇综述再 "
+                  "--refs-of / --cited-by 铺开（按编号查不受暂停影响）；主检索隔几分钟重跑补上")
         return 2
     save(L, path, pool)
     report(pool, runs)
@@ -453,8 +501,9 @@ def add_arguments(sub) -> None:
     sp.add_argument("--max", type=int, default=600, help="按相关度最多取多少条（默认 600）")
     sp.add_argument("--update", action="store_true", help="用以前的检索式只取上次检索以后的")
     sp.add_argument("--since", default="", help="配合 --update：从哪天起，默认上次检索日往前 90 天")
+    sp.add_argument("--start", default="", help="主检索被暂停时用：几个主题词（空格隔开，不写布尔式），从 Crossref 找约一百篇做起点")
     sp.add_argument("--refs-of", nargs="+", default=[], help="种子共同引用的文献（候选池序号、DOI 或 OpenAlex 号）")
-    sp.add_argument("--min-shared", type=int, default=2, help="至少被几篇种子引用")
+    sp.add_argument("--min-shared", type=int, default=2, help="至少和几篇种子有引用关系（默认 2；只给一篇种子时按 1）")
     sp.add_argument("--cited-by", nargs="+", default=[], help="引用了这些种子的文献")
     pool_args(sp)
     sp = sub.add_parser("screen", help="检索步：分批看候选、写回判定（--next 60 → --judge）；不带参数看进度")

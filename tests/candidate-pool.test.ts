@@ -11,7 +11,7 @@ const python = process.platform === "win32" ? "python" : "python3";
 const scripts = resolve("src-tauri/resources/skills/lit-search/scripts");
 
 /** 起一段 Python：假接口有 total 篇，failOn 指定第几页回 503；argvs 依次执行 */
-function py(root: string, argvs: string[][], opts: { total?: number; failOn?: number; offset?: number } = {}) {
+function py(root: string, argvs: string[][], opts: { total?: number; failOn?: number; offset?: number; noSearch?: boolean } = {}) {
   const code = [
     "import sys, json, io, os, urllib.error, urllib.parse",
     "sys.path.insert(0, sys.argv[1]); os.chdir(sys.argv[2])",
@@ -24,6 +24,12 @@ function py(root: string, argvs: string[][], opts: { total?: number; failOn?: nu
     "    def __exit__(self, *a): pass",
     "def fake(req, timeout=0):",
     "    q = dict(urllib.parse.parse_qsl(urllib.parse.urlparse(req.full_url).query)); urls.append(q); page = int(q.get('page', 1))",
+    "    if 'crossref' in req.full_url: return R(json.dumps({'message': {'items': [{'DOI': '10.1000/P%d' % i} for i in (100, 7, 50)]}}).encode())",
+    // 真接口：没有检索词还按相关度排，直接 400
+    "    if 'relevance_score' in q.get('sort', '') and '.search:' not in q['filter']: raise urllib.error.HTTPError(req.full_url, 400, 'x', {}, io.BytesIO(b'Must include a search query'))",
+    "    if o.get('noSearch') and '.search:' in q['filter']: raise urllib.error.HTTPError(req.full_url, 429, 'x', {'Retry-After': '60'}, io.BytesIO(b'Anonymous search is temporarily rate-limited'))",
+    "    if q['filter'].startswith('cites:'): return R(json.dumps({'meta': {'count': 3}, 'results': [{'id': 'https://openalex.org/W%d' % (9200 + k), 'referenced_works': ['https://openalex.org/W%d' % r for r in refs]} for k, refs in enumerate([[50], [50, 100, 1], [100, 2]])]}).encode())",
+    "    if q['filter'].startswith('doi:'): return R(json.dumps({'results': sorted((work(int(d.split('/p')[1])) for d in q['filter'].split(',')[0][4:].split('|')), key=lambda w: w['id'])}).encode())",
     "    if page in fail: raise urllib.error.HTTPError(req.full_url, 503, 'x', {'Retry-After': '60'}, io.BytesIO(b'search paused'))",
     "    if 'referenced_works' in q['select']: res = [{'id': 'W%s' % w, 'referenced_works': ['https://openalex.org/W9001', 'https://openalex.org/W%s' % (9100 + k)]} for k, w in enumerate(q['filter'].split('|'))]",
     "    elif q['filter'].startswith('openalex:'): res = [work(int(w.strip('W'))) for w in q['filter'].split(':')[1].split(',')[0].split('|')]",
@@ -60,7 +66,7 @@ test("取候选：中途 503 已取的都在，跑同一条命令从断点接着
     assert.match(a.out, /接着取/);
     assert.equal(pool(root).items.length, 200);
     assert.doesNotMatch(a.out, /候选池还是空的/);
-    assert.match(py(empty, [query], { failOn: 1 }).out, /候选池还是空的：别往下筛/);
+    assert.match(py(empty, [query], { failOn: 1 }).out, /候选池还是空的：别出空清单[\s\S]*--start/);
     const b = py(root, [[...query, "--max", "400"]]);
     assert.deepEqual(b.urls.map((u) => u.page), ["2"], "第一页不重取");
     assert.equal(pool(root).items.length, 400);
@@ -152,6 +158,27 @@ test("查漏：取几篇综述共同引用、池里没有的；种子可写序�
   }
 });
 
+test("主检索被暂停：从 Crossref 找起点，再按引文关系铺开；被引按引了几篇种子取，主检索恢复后并进同一个池子", () => {
+  const root = temp();
+  try {
+    const start = ["search", "--start", "cathode review", "--from", "2016-01-01"];
+    const spread = ["search", "--refs-of", "1", "3", "--cited-by", "1", "3", "--from", "2016-01-01"];
+    const a = py(root, [query, start, spread], { noSearch: true });
+    assert.match(a.out, /rc 2[\s\S]*rc 0[\s\S]*rc 0/);
+    const p = pool(root);
+    assert.deepEqual(p.items.map((r: { openalex: string }) => r.openalex), ["W100", "W7", "W50", "W9001", "W9201"], "起点按 Crossref 的顺序；只引一篇种子的不取");
+    assert.ok(a.urls.some((u) => /^cites:W100\|W50,language:en,from_publication_date:2016-01-01,type:article\|review$/.test(u.filter)));
+    // 只给一篇种子：引了它的都算
+    assert.match(py(root, [["search", "--cited-by", "3"]], { noSearch: true }).out, /≥1 篇[\s\S]*新增 2/);
+    py(root, [query], { total: 120 });
+    assert.equal(pool(root).items.length, 7 + 117, "主检索补上的与起点去重");
+    const log = py(root, [["search"]]).out;
+    assert.match(log, /Crossref 题名（S2）/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("按节取材料：给这一节的笔记、抽取行、摘要与证据表行；一览点名读过全文却没用到的篇", () => {
   const root = temp();
   const run = (...args: string[]) =>
@@ -168,7 +195,7 @@ test("按节取材料：给这一节的笔记、抽取行、摘要与证据表�
     writeFileSync(join(root, "outline.md"), [
       "# 大纲", "## 1. 引言", "- 判断：总起。[@Li2021]", "- 拟引用（可写）：[@Li2021]",
       "## 2. 停机", "- 要回答：为什么？", "### 2.1 归因", "- 拟引用（可写）：[@Li2021]", "- 拟引用（线索）：[@Li2022] [@Li2024]",
-      "### 2.2 保护", "- 拟引用（可写）：[@Li2021]", "## 证据综合表", "| 来源 | 结果 |", "|---|---|", "| [@Li2021] C1 | 40 h 不衰减 |", "| [@Li2023] C2 | 别的节 |",
+      "### 2.2 保护", "- 拟引用（可写）：[@Li2021]", "- 用图：无。", "- 表：表 1（保护对照）= 列：材料、条件；行：[@Li2021]", "## 证据综合表", "| 来源 | 结果 |", "|---|---|", "| [@Li2021] C1 | 40 h 不衰减 |", "| [@Li2023] C2 | 别的节 |",
     ].join("\n"));
     const all = run();
     assert.equal(all.status, 0, all.stderr);
@@ -184,6 +211,10 @@ test("按节取材料：给这一节的笔记、抽取行、摘要与证据表�
     assert.match(one.stdout, /40 h 不衰减/);
     assert.doesNotMatch(one.stdout, /别的节|Li2023/);
     assert.match(one.stdout, /动笔前读这些笔记：notes\/21\.md\s*$/);
+    assert.doesNotMatch(one.stdout, /大纲给这里定了图表/);
+    const due = run("--section", "2.2").stdout.split("大纲给这里定了图表")[1];
+    assert.match(due, /2\.2 保护｜表：表 1（保护对照）/);
+    assert.doesNotMatch(due, /用图/, "写「无」的不列");
     assert.match(run("--section", "9").stderr, /大纲里没有「9」这一节/);
     // 换了别家大纲技能、没有「拟引用」行：按引用照样列
     writeFileSync(join(root, "outline.md"), "# Outline\n## 1 Intro\nSee [@Li2021].\n## 2 Protection\nSee [@Li2023; @Li2022].\n");
