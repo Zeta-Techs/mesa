@@ -234,6 +234,24 @@ test("PDF 码位抽检脚本：干净的 PDF 退出 0，打不开的文件退出
     assert.equal(emptyToc.status, 1, emptyToc.stdout + emptyToc.stderr);
     assert.match(emptyToc.stdout, /第 1 页的目录是空的/);
     assert.doesNotMatch(emptyToc.stdout, /第 2 页的目录是空的/);
+    // 条目挤到下一页、手写没页码要分开说：只报「空」会让 AI 去删不相干的 toc: true（2026-12-25 毕业论文走查）
+    const tocCases = spawnSync(
+      python,
+      [
+        "-X",
+        "utf8",
+        "-c",
+        [
+          "import sys, json, importlib.util",
+          "spec = importlib.util.spec_from_file_location('c', sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)",
+          "auto = '第 1 章 绪论\\n7\\n研究背景 . . . . . 7\\n第 2 章 综述\\n8\\n结论\\n20'",
+          "print(json.dumps([m.toc_problem('目录\\n5', auto), m.toc_problem('目录\\n5', '第 1 章 绪论\\n正文第一段。\\n6'), m.toc_problem('目录\\n第 1 章 绪论\\n第 2 章 综述\\n参考文献\\n附录\\n5'), m.toc_problem('目录\\n' + auto + '\\n5'), m.toc_problem('第 1 章 绪论\\n目录')]))",
+        ].join("\n"),
+        checkScript,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.deepEqual(JSON.parse(tocCases.stdout), ["split", "empty", "bare", "", ""], tocCases.stderr);
     // 判定表本身：U+037E / U+FFFF / U+FFFD / 私有区都要点名，普通分号和字母不算
     const labels = spawnSync(
       python,

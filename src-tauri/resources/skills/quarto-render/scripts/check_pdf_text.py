@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""PDF 文本层码位、页脚碰撞与空目录抽检（只读）：渲染成功不等于文本层和版面可信。
+"""PDF 文本层码位、页脚碰撞与目录抽检（只读）：渲染成功不等于文本层和版面可信。
 
 查三类问题：
 1. 码位漂移：U+037E（分号被映射成希腊问号，复制/检索/查重即坏）、U+FFFD / U+FFFF（缺字）、私有区字符。
 2. 页脚碰撞（可用 --skip-layout 关闭）：图注或正文底边侵入底部页码区或紧贴物理底边（常见于超高拼图把图注顶撞页码）。
-3. 空目录：有「目录」标题的那一页没有任何条目（YAML 的 toc: true 和正文里的 \\@starttoc 同时写了，条目跑到封面上）。
+3. 目录：标题下面没有条目、条目被挤到下一页，或手写的目录没有页码。
 
 退出码 0 = 干净，1 = 有问题（逐项给页码、计数和前后文），2 = 缺 PyMuPDF 或打不开。
 依赖 PyMuPDF（Mesa 诊断页「一键补齐」会装），不依赖 pdftotext（Windows 上通常没有）。
@@ -28,11 +28,27 @@ _CAPTION_START_RE = re.compile(r"^(?:Figure|Fig\.|Table|Scheme|图|表)\s*S?\d+"
 _TOC_HEAD_RE = re.compile(r"^(?:目\s*录|(?:Table of )?Contents)$", re.I)
 
 
-def is_empty_toc(text: str) -> bool:
-    """这一页只有目录标题和页码，没有条目。"""
+_NUMBERED_RE = re.compile(r"(?:^|\s|\.)(?:\d{1,4}|[ivxlc]{1,6})$")
+
+TOC_PROBLEMS = {
+    "split": "目录标题单独占了一页，条目在下一页：去掉标题和 \\@starttoc 之间的 \\clearpage",
+    "empty": "目录是空的：YAML 的 toc: true 和正文里的 \\@starttoc 只能留一个，两个都写时条目会印到封面上",
+    "bare": "目录没有页码：换成自动目录（写法见 quarto-render 技能「目录用自动目录」一段），不手写章名",
+}
+
+
+def toc_problem(text: str, next_text: str = "") -> str:
+    """目录页有什么毛病：TOC_PROBLEMS 的键，没有就是空串。"""
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     rest = [line for line in lines if not _PAGE_NUM_RE.match(line)]
-    return len(rest) == 1 and bool(_TOC_HEAD_RE.match(rest[0]))
+    if not rest or not _TOC_HEAD_RE.match(rest[0]):
+        return ""
+    if len(rest) == 1:
+        following = [line.strip() for line in next_text.splitlines() if line.strip()]
+        numbered = sum(1 for line in following if _NUMBERED_RE.search(line))
+        return "split" if numbered >= 3 else "empty"
+    # 页脚自己的页码占一个，所以要多于一个才算条目带页码
+    return "bare" if len(rest) >= 4 and sum(1 for line in lines if _NUMBERED_RE.search(line)) <= 1 else ""
 
 
 def label(cp: int) -> str | None:
@@ -116,21 +132,23 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     found: dict[int, list[tuple[int, str]]] = {}
     footer_hits: list[tuple[int, str]] = []
-    empty_toc: list[int] = []
+    toc_hits: list[tuple[int, str]] = []
+    texts = [page.get_text() for page in doc]
     for number, page in enumerate(doc, start=1):
-        text = page.get_text()
+        text = texts[number - 1]
         for index, char in enumerate(text):
             cp = ord(char)
             if label(cp) is None:
                 continue
             context = text[max(0, index - 20) : index + 10].replace("\n", " ")
             found.setdefault(cp, []).append((number, context))
-        if is_empty_toc(text):
-            empty_toc.append(number)
+        problem = toc_problem(text, texts[number] if number < len(texts) else "")
+        if problem:
+            toc_hits.append((number, problem))
         if not args.skip_layout:
             footer_hits.extend(check_page_footer_collision(page, number))
 
-    if not found and not footer_hits and not empty_toc:
+    if not found and not footer_hits and not toc_hits:
         tail = "、无页脚碰撞" if not args.skip_layout else ""
         print(f"文本层干净：{len(doc)} 页，无 U+037E / 缺字 / 私有区字符{tail}")
         return 0
@@ -138,8 +156,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{label(cp)}：{len(hits)} 处")
         for number, context in hits[: args.samples]:
             print(f"  第 {number} 页：…{context}…")
-    for number in empty_toc:
-        print(f"第 {number} 页的目录是空的：YAML 的 toc: true 和正文里的 \\@starttoc 只能留一个，两个都写时条目会印到封面上")
+    for number, problem in toc_hits:
+        print(f"第 {number} 页的{TOC_PROBLEMS[problem]}")
     if footer_hits:
         print(f"页脚/底边碰撞：{len(footer_hits)} 处（高图图注撞页码时请在 Markdown 设较小 width=\"XX%\" 或拆图重渲）")
         for number, detail in footer_hits[: max(args.samples, 6)]:
