@@ -532,7 +532,7 @@ export default function ConversationView({
     const when = align === "left" ? shortWhen(ts, nowMs) : "";
     const checkpoint =
       align === "right" && onRewindTurn && checkpoints?.length
-        ? checkpointForUserTurn(checkpoints, userTurnIndex, text, hasOlder)
+        ? checkpointForUserTurn(checkpoints, userTurnIndex, text, hasOlder, m.timestamp)
         : null;
     // 只放图标（2026-10-31 用户：去掉文字），说明在悬停提示和 aria-label 里
     const btn =

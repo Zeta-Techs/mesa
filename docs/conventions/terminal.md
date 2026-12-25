@@ -380,6 +380,10 @@
   （每会话上限 30 个，绝不碰 CLI 会话目录与项目内 `.git/index` / `HEAD` / `stash`）：`cwd` 恰为 Git 根时用私有临时 `GIT_INDEX_FILE` +
   `git write-tree` / `checkout-index -f --stdin -z`，非 Git 目录或父仓库子目录走 SHA-256 文件快照（≤ 5 MB/文件、≤ 500 文件 / 50 MB、拒符号链接与穿越）；
   用户气泡悬停 **回退到此步** 先经 `checkpoint_preview` 展示全部恢复/找回/删除清单，生成中禁回退，确认后执行 `checkpoint_restore` 并可选带回原提问。
+  **终端里直接打字发送也拍（2026-12-25）**：原先只有聊天输入框发的才留快照，终端里发的那几轮没得退。`terminal-submit.ts` 按写进 PTY 的字节
+  跟一行「有没有打过字」，见到这家的提交键且没有菜单挂着就算发出一句，`use-turn-checkpoints.ts` 当场拍一份（`captureMode = "terminal_typed"`，不挡按键）。
+  认不出原文，对回提问靠时间：快照早于会话文件里那句不超过 5 秒、晚不超过 2.5 秒，取最近的（`typedCheckpointAt`）。
+  终端 `⋯` 的 **回退到某一步…**（`TerminalRewind.tsx`）先选提问，再进同一个 `CheckpointRewindDialog`；只恢复文件。
   ②**乐观消息放回位置**（`placePendingUsers`，chat-handoff.ts）：排队中的接末尾；其余插在「发送那一刻还没有的第一条回复」前
   （`pendingAssistantKeysRef`）。原口径插在整页第一条回复前，长对话里刚发的那句会跳到页顶。
   **认「已落盘」不逐字比（2026-10-21）**：`userTextRecorded` 包含即算，再去空白与 BMP 外字符宽松比（Windows 上 Codex 吞 emoji，
@@ -578,7 +582,7 @@
   **重启只回到上次那段**：恢复占位仍按存档建出来，挂载后除活跃那个外逐个 `pty_id_for_run` 查进程，不在的（应用重启过）收掉、drop 回放；
   网页重载（开发热更新）时进程还活着的照旧 adopt。
 - **聊天层模型/思考档与拖入（v3.168）**：头部模型菜单与状态栏同一套 `modelSwitch`/`effort`（直切写 PTY 命令；picker 写命令，选择器认不出时出「终端在等你」卡，2026-10-27 起不再窥视）。拖入文件进聊天输入框（一行一个路径），盖住终端的坐标不再写 PTY。Kimi 的 CSI-u Enter / Ctrl+V 序列集中在 `terminal-input.ts`（`KIMI_CSI_U_ENTER` / `KIMI_CSI_U_CTRL_V`）。
-- **表层默认（2026-10-22 起由设置决定，`tab-surface.ts`；2026-10-17 起聊天为默认，此前 09-02–10-17 为终端；2026-11-30 新对话同步跟工作界面预设）**：设置「外观 → 工作界面」（`openSurface`，缺省与未知值 = chat）。pendingTerminal 落标签时经 `launchSurface` 定层：纯 shell / 预填命令（登录、更新、run 脚本）恒终端；入口写死 `surface` 的照写——只许没有对话可看的纯终端类入口（MCP 登录、自定义运行时、「去终端看看」）；**新对话**（随手聊、项目行 ＋ 新对话、连接页新对话）不再写死 `surface: "chat"`，一律跟设置「工作界面」走；列表点开未运行的历史对话（`resumeLazy`）无论预设为何都先在聊天层展示可读历史记录（终端预设下记 `resumeToTerminal` 且 `nativeMode = false`），发出第一句真正拉起 CLI 进程时自动切到终端面；**切回已开着的标签不动它当前的层**（人切过的算数）；用户在设置页主动切换「工作界面」时，尚未启动且无会话的空白普通对话标签（`shouldSyncBlankTabSurface`）自动同步到新预设，正在运行或已有会话的标签绝不翻面。凡进入 Agent 对话的入口（新对话、问 AI、开始、跟 AI 商量一下、聊想法、继续、对话页接着聊、接力、精读）**禁止再写死 surface**。恢复占位标签在聊天层由空态「这个标签上次的对话」给接着聊 / 看离开时的画面，直接发送会先按原会话恢复、等 1.2s 再写入（恢复启动忽略首条注入，不能带 prompt 启动）。纯 shell/脚本标签（官方账号登录、CLI 自更新、run 脚本——shellOnly/prefillCommand）创建时仍显式置终端面，守住「默认值再变也不回到 chat 盖住登录输出」的口径；agent 启动被会话前确认卡住（信任此目录/登录菜单，attention 门控要求 sessionFile 存在、管不到这段）时，聊天空态 8 秒无会话文件即显示「终端里可能有待处理的确认」+「打开终端处理」出口（8s 延迟防正常启动误闪现）。
+- **表层默认（2026-10-22 起由设置决定，`tab-surface.ts`；2026-10-17 起聊天为默认，此前 09-02–10-17 为终端；2026-11-30 新对话同步跟工作界面预设）**：设置「外观 → 工作界面」（`openSurface`，缺省与未知值 = chat）。pendingTerminal 落标签时经 `launchSurface` 定层：纯 shell / 预填命令（登录、更新、run 脚本）恒终端；入口写死 `surface` 的照写——只许没有对话可看的纯终端类入口（MCP 登录、自定义运行时、「去终端看看」）；**新对话**（随手聊、项目行 ＋ 新对话、连接页新对话）不再写死 `surface: "chat"`，一律跟设置「工作界面」走；列表点开未运行的历史对话（`resumeLazy`）无论预设为何都先在聊天层展示可读历史记录（终端预设下记 `resumeToTerminal` 且 `nativeMode = false`），发出第一句真正拉起 CLI 进程时自动切到终端面；终端预设下打开「旧对话直接进终端」（`openHistoryInTerminal`，默认关，2026-12-25）则点开就接回终端；分叉跟工作界面走（`forkSurface`，2026-12-25 前写死进聊天）；**切回已开着的标签不动它当前的层**（人切过的算数）；用户在设置页主动切换「工作界面」时，尚未启动且无会话的空白普通对话标签（`shouldSyncBlankTabSurface`）自动同步到新预设，正在运行或已有会话的标签绝不翻面。凡进入 Agent 对话的入口（新对话、问 AI、开始、跟 AI 商量一下、聊想法、继续、对话页接着聊、接力、精读）**禁止再写死 surface**。恢复占位标签在聊天层由空态「这个标签上次的对话」给接着聊 / 看离开时的画面，直接发送会先按原会话恢复、等 1.2s 再写入（恢复启动忽略首条注入，不能带 prompt 启动）。纯 shell/脚本标签（官方账号登录、CLI 自更新、run 脚本——shellOnly/prefillCommand）创建时仍显式置终端面，守住「默认值再变也不回到 chat 盖住登录输出」的口径；agent 启动被会话前确认卡住（信任此目录/登录菜单，attention 门控要求 sessionFile 存在、管不到这段）时，聊天空态 8 秒无会话文件即显示「终端里可能有待处理的确认」+「打开终端处理」出口（8s 延迟防正常启动误闪现）。
 - **聊天资源入口（v3.126，v3.130 修订）**：聊天 composer 与 TerminalView 复用当前 Agent 的技能/MCP 清单。点技能或 MCP 只把提示插入聊天输入框，不自动调用发送链路；用户补充后按 Enter 才写入当前 PTY（未启动时沿用自动启动/首条 prompt 语义），MCP 菜单可跳转 MCP 管理页；不复制终端专属 TUI 菜单解析器。
 - **聊天发送链路（v3.125）**：Enter 发送、Shift+Enter 换行（2026-12-24 起可在设置里改成 ⌘/Ctrl+Enter 发送，「立即发送」始终比发送键多一个修饰键，判断只走 `send-key.ts`）；运行中的 Agent 直接写当前 PTY，已结束会话自动 resume，未启动标签自动启动并把首条消息作为启动 prompt。Kimi 等不支持启动注入的 CLI（2026-10-20 改）不再切到终端、不复制、不报错：先不带指令启动、启动栏照常收起，等输入框就绪（`waitAgentInputReady`）后把首条消息当普通消息写进 PTY，与之后每句同一条路（「重启为可写」的分叉摘要同理）；开步、终端启动栏「启动」、接力 / 提炼接力弹层等其它带首条指令的入口同样自动写入（2026-11-10 用户：开步换成 Kimi 只给「已复制，请粘贴」），弹层不再停一步让人复制；只有写入失败才复制并报「首条指令没能自动发出」，外部终端续作仍复制指令手动发；终端专属确认、登录和选择器统一提示「需要终端操作」，不复制脆弱菜单解析器。
 - **聊天输入法 Enter（v3.168）**：组词未上屏时的回车只确认候选，不发送。WKWebView 上确认候选的 Enter 在 compositionend 之后、`isComposing` 已是 false，只看 `isComposing` 会误发——组词锁 + keyCode 229 + compositionend 后再留一帧（`ime-guard.ts`）。
@@ -700,9 +704,14 @@
   （unix 上 app-server 在自己的进程组，Mesa 被强行结束时不跟着走：旁路目录记「进程号 启动时间」，下次启动清理主人已不在的目录时
   两者都对上才结束它，2026-11-10 实测挂了 11 个、最早 6 天；Windows 靠任务组）；开了全局开关的
   Gemini / Kimi / Grok = 同一份状态日志按标签号过滤；**没有别的旁路、CLI 支持程序状态的家 = OSC 7501（2026-10-22，`program_status.rs`，
-  旁路 kind `program-status`）**：Grok ≥1.0.60、Kimi ≥2.4.0（2026-11-04；两家都是没开全局 hooks 时）、Claude Code ≥2.1.295（hooks 起不来时）；**Windows 不接**
-  （2026-10-25：ConPTY 两个方向都吞 OSC，同下文「OSC 底色握手」那条——本机 Grok 1.0.67 经 ConPTY 的输出里只剩 OSC 0 / 12，探询与报告都过不来，
-  接了只是一条永远空着的旁路；Windows 上 Grok 退回读屏，聊天层说明见 `chat-fidelity.ts` 的 Windows 表）。PTY 读线程只对这类标签答
+  旁路 kind `program-status`）**：Grok ≥1.0.60、Kimi ≥2.4.0（2026-11-04；两家都是没开全局 hooks 时）、Claude Code ≥2.1.295（hooks 起不来时）。
+  **Windows（2026-12-25 改，此前写的「Windows 不接」作废）**：报告出得来，过不来的只有终端的应答（裸 OSC 被 ConPTY 输入侧剥掉）。
+  Antigravity CLI 改收 win32 按键记录（`pty_encode::query_reply_pieces`，4 条一写、写与写之间 2ms）；Kimi 不认按键记录，启动时带它自己的开关
+  `PI_PROGRAM_STATUS=1`（`program_status_env`）免问；Grok 在 Windows 上既不问也不报，读窗口标题。
+  **窗口标题（`title_status.rs`，同一个 kind）**：Gemini（各平台）、Grok（Windows）把状态写在 `OSC 0` 标题里，写法见 matrix §14.1「窗口标题里的状态」。
+  Grok 失焦时标题每半秒亮灭一次，灭的那半秒长得和「在干活」一样：「等你处理」之后见到「在干活」要 1.2 秒内没再亮才算数（`BLINK_GRACE`）。
+  标题能被用户关掉、Windows 的应答也可能没送到，所以第一次报告到之前这条旁路不出快照（`Tracker.awaiting_status`），标签照旧按读屏来；Windows 上因此也不查 CLI 版本（`agy --version` 忙时 3–7 秒，会拖住启动）。
+  PTY 读线程只对这类标签答
   `OSC 7501 ; ?`（`term_query::QueryScanner::new(true)`，排在 DA1 应答之前——Claude 拿 DA1 当探询哨兵；答了 Claude 不再往窗口标题写转圈符号，
   所以有别的旁路的标签不答），读到的根记录交 `chat_channel::program_status_report`：working 开一轮（同一轮里只更新现状一句 `statusLine`）、
   blocked 只在一轮进行中当审批（启动时的信任目录 / 登录由读屏认，**不为它们开一轮**，守住「启动不转圈」）、done / idle 收、error 按失败收。
@@ -1444,6 +1453,8 @@
      `ESC [ Vk;Sc;Uc;Kd;Cs;Rc _` 逐字符编码成 key-down 记录，ConPTY 会在输入侧还原成原始字节。
      **条与条之间必须留间隔**（`WIN32_INPUT_RECORD_GAP` = 2ms）——一次性灌进去时输入解析器会丢同步，
      把中间某条记录原样漏成可见文本（无间隔实测：`\x1b]11;rgb:fdfd/fdf` + 字面记录 + `/fefe\x1b\\`）。
+  **先看宣告再编码（2026-12-25）**：老的 ConPTY 不认这种记录，会把它当普通字符打进输入框。`pty_encode::InputModes.win32_input`
+  只在输出流里见过 `ESC[?9001h` 后为真；底色回报、emoji、Codex 多行的 Shift+Enter、OSC 7501 应答都先看它，没宣告就照原样写字节（底色则不推）。
   所以 Windows 下不等查询、attach 后主动推一次：`pty_report_terminal_colors`（pty.rs）起后台线程
   逐条投递，每条单独取放 `entries` 锁（`PtyEntry.writer` 只受整表锁保护，攥满全程会卡住其它标签的按键）。
   网关判定 `shouldReportTerminalColors`（terminal-input.ts）：**仅 Windows + 仅浅色主题 +
@@ -1476,3 +1487,6 @@
 
 - **聊天层标签条不放 ⋯ 与 ✦（2026-10-21 用户拍板）**：⋯「对话操作」与聊天态 ✦「插入技能 / MCP」都与输入框重复（`/` 面板 Mesa 组、＋ 菜单），标签条只留名称、进度、关闭。终端层的 ✦ 保留（那里没有输入框 ＋）；启动行的「更多终端操作」⋯ 不动。
 - **统一右侧工作栏与对话顶栏三键（2026-12-01 用户拍板方案 D；2026-12-02 顶栏全模式统一三键并补齐工作概览子 Agent 与对话后台任务）**：右侧只留单一伴生工作栏，不再与 `asideSlot` 形成右侧双栏；对话顶栏零焦虑红点，全模式统一只放 **工作概览** 浮层（`RightPaneOverview`）+ **右栏开关** + **三段式 `⋯` 菜单**（「关掉这段对话」保持中性字色不染红）。工作概览与右侧 **后台任务** 面板（`RightPaneTasks`）经 `extractSessionWorkItems`（`src/right-pane.ts`）从当前对话消息与实时 `liveTools` 统一汇总 **子 Agent**（各家 `Agent` / `Task` / `invoke_subagent` / `spawn_agent` / `swarm add`）与 **对话内后台命令**（`run_in_background` / `IsDaemon` / `Monitor` / 异步转后台命令），并与本机监听端口和无头后台 Run 合并展示；无数据时在概览中完全隐藏，有数据时按节各露最多 3 条 + **查看全部**，点击直达右栏对应筛选并展开输出详情。右栏顶栏（`RightPaneTabBar`）按需动态开合 **文件 / 改动 / 终端 / 本地预览 / 侧边对话 / 后台任务** 六大模块（`+` 两组浮层带实况数字，右缘「铺满 / 收起」恒定 `shrink-0`），全关回 **空态启动页**（`RightPaneLauncher`），底条仅在有运行中的子 Agent、后台命令、后台 Run 或本地监听端口且未看「后台任务」时出现。辅助终端（`RightPaneTerminal`）以单一保活实例经 `createPortal` 在右栏与主对话底抽屉间无损停靠切换，禁止卸载重起 PTY；本地预览（`RightPanePreview`）严守本地端口（`portwatch`）与本地 HTML（`HtmlPreview`）边界，不做重型外网浏览器。快捷键统一为 `⌘;/Ctrl+;`（侧边对话）、`⌃\`/Ctrl+\``（辅助终端）、`⇧⌘G/Ctrl+Shift+G`（改动）、`⇧⌘E/Ctrl+Shift+E`（文件）、`⇧⌘B/Ctrl+Shift+B`（本地预览），避让 `mod+j` / `mod+shift+f` / `mod+e`。纯状态逻辑在 `src/right-pane.ts`（`tests/right-pane.test.ts`、`tests/right-pane-ui.test.ts`）。
+  **没有旁路时后台任务的结局（2026-12-25）**：放到后台的命令与子 Agent，工具调用当场就返回，不能当成「已完成」。Claude Code 的结局另记在会话文件里
+  （`<task-notification>`，后端 `sessions/claude.rs` 的 `ClaudeTasks` 收进 `BlockDto.taskStatus`）；其余几家的会话文件里没有结局，
+  `WorkItem.unknown = true`，界面写「状态未知」，不画对勾。有旁路报来的真实状态时一律以旁路为准。

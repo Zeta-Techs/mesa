@@ -129,6 +129,7 @@ pub fn parse_codebuddy(lines: &[String]) -> Vec<ChatMessageDto> {
                         tool_name: get_str(&v, "name").map(String::from),
                         is_error: false,
                         call_id: get_str(&v, "callId").map(String::from),
+                        task_status: None,
                     }],
                     timestamp: ts,
                     usage: None,
@@ -153,6 +154,7 @@ pub fn parse_codebuddy(lines: &[String]) -> Vec<ChatMessageDto> {
                         tool_name: None,
                         is_error: matches!(get_str(&v, "status"), Some("error" | "failed")),
                         call_id: get_str(&v, "callId").map(String::from),
+                        task_status: None,
                     }],
                     ts,
                 );

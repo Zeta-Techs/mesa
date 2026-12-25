@@ -169,6 +169,45 @@ def plan_step(tools, raw):
     return exit_name, json.dumps(args, ensure_ascii=False)
 
 
+# TRIGGER_SUBAGENT：回一个「派子 Agent」工具调用，子任务的话里带 SUBTASK——看子 Agent 的请求带哪个模型（连接「模型分工」）。
+# 各家的工具名与参数照请求里的 schema 填；E2E_SUBAGENT_TYPE 指定派哪一种（默认用通用的那种）
+SUBAGENT_TOOLS = ("Agent", "Task", "spawn_agent", "spawn_subagent", "task", "agent")
+SUBAGENT_PROMPT = "SUBTASK say ok"
+
+
+def subagent_call(body, raw):
+    """该派子 Agent 时返回 (工具名, 参数 JSON, schema, 命名空间)；子 Agent 自己的请求、已经派过的回 None"""
+    if b"TRIGGER_SUBAGENT" not in raw or SUBAGENT_PROMPT.encode() in raw:
+        return None
+    found = {n: (s, None) for n, s in tool_list(body)}
+    # Codex 把派子 Agent 的工具收在 namespace 里（multi_agent_v1），调用时要带上命名空间
+    for t in body.get("tools") or []:
+        if isinstance(t, dict) and t.get("type") == "namespace":
+            for f in t.get("tools") or []:
+                found.setdefault(f.get("name", ""), (f.get("parameters") or {}, t.get("name")))
+    name = next((n for n in SUBAGENT_TOOLS if n in found), None)
+    if not name:
+        return None
+    schema, namespace = found[name]
+    props = schema.get("properties") or {}
+    args = {}
+    for key, spec in props.items():
+        if key in ("prompt", "message", "task"):
+            args[key] = SUBAGENT_PROMPT
+        elif key in ("description", "task_name", "name", "title"):
+            args[key] = "e2e"
+        elif key in ("subagent_type", "agent_type"):
+            kinds = spec.get("enum") or []
+            want = os.environ.get("E2E_SUBAGENT_TYPE")
+            # OpenCode 的 task 不列枚举，通用的那种叫 general；其余家叫 general-purpose
+            general = next((k for k in kinds if k.startswith("general")), "general" if name == "task" else "general-purpose")
+            if want or key in (schema.get("required") or []):
+                args[key] = want or general
+    for key in schema.get("required") or []:
+        args.setdefault(key, {"array": [], "boolean": False, "integer": 0, "number": 0}.get((props.get(key) or {}).get("type"), "e2e"))
+    return name, json.dumps(args, ensure_ascii=False), schema, namespace
+
+
 def log(**kw):
     LOG.write(json.dumps(kw, ensure_ascii=False) + "\n")
 
@@ -225,6 +264,8 @@ class H(BaseHTTPRequestHandler):
         # 猜下一句的请求带着整段对话历史（里面有触发词），要先认
         if b"SUGGESTION MODE" in raw:
             mode = "suggest"
+        elif tools and (sub_call := subagent_call(body, raw)):
+            mode = "subagent"
         # 后一幕的触发词在前：第二幕的请求历史里还带着第一幕的 TRIGGER_SLOW
         elif tools and b"TRIGGER_PLAN" in raw:
             plan_call = plan_step(tools, raw)
@@ -257,6 +298,10 @@ class H(BaseHTTPRequestHandler):
         if mode == "plan":
             log(note="emit-plan", tool=plan_call[0], args=plan_call[1][:300])
             shell, call_args = (plan_call[0], None), plan_call[1]
+        if mode == "subagent":
+            log(note="emit-subagent", tool=sub_call[0], args=sub_call[1][:300],
+                schema=json.dumps(sub_call[2], ensure_ascii=False)[:3000])
+            shell, call_args = (sub_call[0], None), sub_call[1]
         delay = 0.6 if mode == "slow" else LONG_DELAY if mode == "long" else 0
         parts = pieces(lines, LONG_CHUNK if mode == "long" else 0)
         # TRIGGER_THINK：回答 / 调工具前先出一段思考（Responses 推理摘要、Anthropic thinking 块、Chat 的 reasoning_content、Gemini thought）；
@@ -272,17 +317,6 @@ class H(BaseHTTPRequestHandler):
                                         "stop_reason": "end_turn", "stop_sequence": None, "usage": {"input_tokens": 5, "output_tokens": 1}})
             self._sse_start()
             self._ev({"type": "message_start", "message": {"id": "m", "type": "message", "role": "assistant", "model": model, "content": [], "stop_reason": None, "stop_sequence": None, "usage": {"input_tokens": 5, "output_tokens": 1}}}, "message_start")
-            msgs = json.dumps(body.get("messages", []), ensure_ascii=False)
-            tools = [t.get("name") for t in body.get("tools", []) if isinstance(t, dict)]
-            if "TRIGGER_SUBAGENT" in msgs and "tool_result" not in msgs and ("Agent" in tools or "Task" in tools):
-                name = "Agent" if "Agent" in tools else "Task"
-                log(note="emit-subagent", tool=name)
-                self._ev({"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_e2e", "name": name, "input": {}}}, "content_block_start")
-                self._ev({"type": "content_block_delta", "index": 0, "delta": {"type": "input_json_delta", "partial_json": json.dumps({"description": "e2e", "prompt": "SUBTASK say ok", "subagent_type": "general-purpose"})}}, "content_block_delta")
-                self._ev({"type": "content_block_stop", "index": 0}, "content_block_stop")
-                self._ev({"type": "message_delta", "delta": {"stop_reason": "tool_use", "stop_sequence": None}, "usage": {"output_tokens": 1}}, "message_delta")
-                self._ev({"type": "message_stop"}, "message_stop")
-                return
             bi = 0
             if think:
                 self._ev({"type": "content_block_start", "index": 0, "content_block": {"type": "thinking", "thinking": ""}}, "content_block_start")
@@ -376,6 +410,8 @@ class H(BaseHTTPRequestHandler):
                 out.append(rs); oi = 1
             if shell:
                 item = {"id": "fc_1", "type": "function_call", "status": "completed", "call_id": "call_probe", "name": shell[0], "arguments": call_args}
+                if mode == "subagent" and sub_call[3]:
+                    item["namespace"] = sub_call[3]
                 self._ev({"type": "response.output_item.added", "output_index": oi, "item": {**item, "status": "in_progress", "arguments": ""}}, "response.output_item.added")
                 self._ev({"type": "response.function_call_arguments.delta", "item_id": "fc_1", "output_index": oi, "delta": call_args}, "response.function_call_arguments.delta")
                 self._ev({"type": "response.function_call_arguments.done", "item_id": "fc_1", "output_index": oi, "arguments": call_args}, "response.function_call_arguments.done")

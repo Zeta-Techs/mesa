@@ -10,9 +10,10 @@ cd src-tauri && E2E_BASE=http://127.0.0.1:18950 E2E_OUT=/tmp/e2e-plans.json \
   cargo test --lib e2e_dump_launch_plans -- --ignored
 cd .. && python3 -I scripts/e2e-model-routing/drive.py /tmp/e2e-plans.json /tmp/e2e-gw.log
 # 只跑几家：在末尾加 agent id，如 claude-code codex
-# Claude 子 agent 也要核对：E2E_PROMPT="TRIGGER_SUBAGENT please"（假网关回一个 Agent 工具调用）
+# 子 Agent 也要核对：E2E_PROMPT="TRIGGER_SUBAGENT please"（假网关回一个派子 Agent 的工具调用，三种协议都认）
 # 生成计划时可加：E2E_EFFORT=high（看各家思考档在线上的形态，假网关日志 params 字段）、
 #                 E2E_SMALL=e2e-default（看「模型分工」的后台小模型是否用于标题 / 摘要）
+#                 E2E_SUBAGENT=e2e-default（看「模型分工」的子 Agent 模型，配上面的 TRIGGER_SUBAGENT）
 ```
 
 通过标准：每家的请求都带 `e2e-picked`（绑定名单第二个、即「这次选的」模型），路径符合该家协议
@@ -222,6 +223,10 @@ Codex 远程 TUI 恢复会话时拒收权限参数（Permission overrides are no
 修之前不通的两处：官方账号的 Claude（内联 `--settings` 经 claude.cmd 包装被 cmd 拆坏，起不来）、带换行 / 引号 / `%` 的首条消息
 （经 cmd 包装被截断 / 展开）——改为 shim 直启后 `E2E_DROP_SETTINGS=1 E2E_ARG_PROMPT=1` 通过。`E2E_DELETE_SETTINGS=1` 通过：
 网关覆盖文件 60 秒后被清理不影响已启动的 Claude 继续触发 hooks。
+
+2026-12-25 Windows 11 结论（Gemini 0.74.1、Grok 1.0.116、Kimi 2.11.0、Antigravity CLI 1.6.4，Mesa 的 `e2e_channel`，旁路 `program-status`）：
+Gemini、Grok 读窗口标题，Kimi 带 `PI_PROGRAM_STATUS=1`，Antigravity 收按键记录编码的应答，都报全一轮（running → awaiting_approval → running → completed）。
+本机给这几家开过「精确注意力标记」时，测试会按真实设置改走 hooks：加 `MESA_SANDBOX_HOME=<空目录>` 跑。
 
 ## 老对话续聊核对（2026-11-03）
 

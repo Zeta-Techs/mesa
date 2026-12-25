@@ -11,6 +11,7 @@ mod external_os;
 mod external_terminal;
 mod gateway_compat;
 mod official_auth;
+mod side_models;
 pub(crate) use agy_models::*;
 #[allow(unused_imports)]
 pub(crate) use external_os::*;
@@ -19,6 +20,7 @@ pub use external_terminal::codex_client_config_providers;
 use external_terminal::*;
 pub use official_auth::OfficialAccountStatusDto;
 pub(crate) use official_auth::*;
+pub(crate) use side_models::*;
 
 #[derive(Debug, Clone, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "command")]
@@ -1273,14 +1275,7 @@ pub(crate) fn claude_model_env(profile: &Profile, model: Option<&str>, user_keys
     let slot_fill = if profile.models.is_empty() { None } else { fill };
     // 连接里「模型分工」指定的后台小模型 / 子 Agent 模型（RoleModels）：指定了就用，没指定跟主模型
     let subagent = profile.role_models.subagent.as_deref();
-    let display = |m: &str| {
-        profile
-            .role_models
-            .display_names
-            .get(m)
-            .cloned()
-            .unwrap_or_else(|| format!("{} · {m}", profile.name))
-    };
+    let display = |m: &str| profile.model_label(m);
     let mut haiku = None;
     for (slot, m) in claude_slot_models(profile, slot_fill) {
         let Some(m) = m else { continue };
@@ -2279,14 +2274,13 @@ fn launch_plan_inner(
                         }
                         // 中转不支持 ChatGPT 订阅档和官方 hosted 网页搜索；-c 只盖本进程
                         plan.args.extend(codex_relay_compat_args());
-                        plan.args.extend(codex_login_method_args(codex_user_config_for_launch().as_ref()));
+                        let disk = codex_user_config_for_launch();
+                        plan.args.extend(codex_login_method_args(disk.as_ref()));
+                        plan.args.extend(codex_relay_model_args(disk.as_ref(), model, codex_subagent(profile)));
                     }
                     if let Some(model) = model {
                         plan.args.push("-m".into());
                         plan.args.push(model.into());
-                        if profile.base_url.is_some() {
-                            plan.args.extend(codex_relay_model_args(codex_user_config_for_launch().as_ref(), model));
-                        }
                         // Override stale user-level Codex context limits for this session.
                         // The catalog and auto-compact threshold must follow the selected
                         // model, not whichever model was last used globally.
@@ -2361,11 +2355,8 @@ fn launch_plan_inner(
                     if let Some(m) = model {
                         config["model"] = serde_json::json!(format!("{pid}/{m}"));
                     }
-                    // 连接「模型分工」的后台小模型 → small_model（会话标题这类小任务）；没指定时不写，
-                    // opencode 对自定义 provider 回落到主模型（假网关实测标题请求带主模型，2026-10-17）
-                    if let Some(small) = profile.role_models.small.as_deref() {
-                        config["small_model"] = serde_json::json!(format!("{pid}/{small}"));
-                    }
+                    // 连接「模型分工」：后台小模型 → small_model，子 Agent → agent.general / explore
+                    opencode_side_models(&mut config, &opencode_disk_side_models(profile), &pid, profile, model);
                     // 请求策略（config schema 实证：model options 含 temperature/topP/
                     // maxOutputTokens/reasoningEffort；provider options 支持 headers）。
                     // 在这里合并而不进 opencode_provider_json：该函数与全局写入共用，
@@ -2446,10 +2437,7 @@ fn launch_plan_inner(
                         // 选择器 label 优先 displayName——用 profile 名避免显示成内部名。
                         // capabilities 的判定见下方 provider_type != "kimi" 分支的实证注释。kimi 官方
                         // 协议通道缺省 [`image_in`,`thinking`] 已合理，不注入以免覆盖丢 image_in。
-                        plan.env.push((
-                            "KIMI_MODEL_DISPLAY_NAME".into(),
-                            format!("{} · {model}", profile.name),
-                        ));
+                        plan.env.push(("KIMI_MODEL_DISPLAY_NAME".into(), profile.model_label(model)));
                         // env 通道与 config.toml 不同：未设时 kimi 用
                         // `parsePositiveInt(raw) ?? DEFAULT_MAX_CONTEXT_SIZE` 兜底，
                         // **不报错**（config.toml 缺了才硬抛 "must define a positive
@@ -3969,7 +3957,7 @@ pub(crate) fn opencode_provider_json(
         }
     }
     for m in all {
-        let mut entry = serde_json::json!({ "name": format!("{} · {m}", profile.name) });
+        let mut entry = serde_json::json!({ "name": profile.model_label(m) });
         // limit 整块可省，但一出现 context 与 output 都必填（1.18 / 1.19 实测缺 output 报 Configuration is invalid）。
         // 不写时 OpenCode 自己发 32000 输出上限、不按窗口提前压缩；写了也只认到 32000 封顶（1.19.5 假网关实测）。
         // 所以只在确知窗口时写，输出不知道就写 32000（等于 OpenCode 自己的默认）——原先未知写 128K / 8192，
@@ -5119,6 +5107,11 @@ fn codex_cli_version() -> Option<(u32, u32, u32)> {
     CODEX_VERSION_FOR_TEST.with(|c| c.get())
 }
 
+#[cfg(test)]
+pub(crate) fn set_test_codex_version(v: Option<(u32, u32, u32)>) {
+    CODEX_VERSION_FOR_TEST.with(|c| c.set(v));
+}
+
 pub fn binary_for(agent_id: &str) -> Option<&'static str> {
     agent_spec(agent_id).map(|s| s.binary)
 }
@@ -5237,34 +5230,6 @@ fn codex_login_method_args(cfg: Option<&toml::Value>) -> Vec<String> {
         Some(m) if m != "api" => vec!["-c".into(), r#"forced_login_method="api""#.into()],
         _ => Vec::new(),
     }
-}
-
-/// Codex 里另外点名模型的几处（`/review`、子 agent、记忆整理）：磁盘上常是官方模型名，走中转时照发就报模型不存在
-/// （0.164 二进制里都有这几个键；cc-switch 把它们算作连接键）。全局写入与启动同一张表
-pub(crate) const CODEX_SIDE_MODEL_KEYS: &[&[&str]] = &[
-    &["review_model"],
-    &["agents", "default_subagent_model"],
-    &["memories", "extract_model"],
-    &["memories", "consolidation_model"],
-];
-
-/// 中转启动：磁盘设过上面几处的，本进程改成这次的模型（-c 只盖本进程；没设的不加，让 Codex 自己继承主模型）
-fn codex_relay_model_args(cfg: Option<&toml::Value>, model: &str) -> Vec<String> {
-    let Some(cfg) = cfg else {
-        return Vec::new();
-    };
-    let mut out = Vec::new();
-    for path in CODEX_SIDE_MODEL_KEYS {
-        let mut cur = Some(cfg);
-        for seg in *path {
-            cur = cur.and_then(|v| v.get(*seg));
-        }
-        if cur.and_then(|v| v.as_str()).is_some_and(|m| m != model) {
-            out.push("-c".into());
-            out.push(format!(r#"{}="{}""#, path.join("."), model.replace('"', "")));
-        }
-    }
-    out
 }
 
 /// 测试里换掉「用户的 Codex 配置」（真跑测试要用本机真实配置时用）

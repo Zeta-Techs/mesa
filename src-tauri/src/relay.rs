@@ -789,7 +789,7 @@ mod tests {
     fn msg(role: &str, text: &str) -> ChatMessageDto {
         ChatMessageDto {
             role: role.into(),
-            blocks: vec![BlockDto { kind: "text".into(), text: text.into(), tool_name: None, is_error: false, call_id: None }],
+            blocks: vec![BlockDto { kind: "text".into(), text: text.into(), tool_name: None, is_error: false, call_id: None, task_status: None }],
             timestamp: None,
             usage: None,
             id: None,

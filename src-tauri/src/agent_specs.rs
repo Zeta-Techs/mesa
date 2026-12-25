@@ -1223,6 +1223,8 @@ pub struct AgentCapabilitiesDto {
     pub support_tier: u8,
     /// 分级的人话说明（界面悬停用）
     pub tier_note: &'static str,
+    /// 连接弹层「<Agent> 怎么用这些模型」一块画什么
+    pub connection_form: crate::connection_form::ConnectionForm,
 }
 
 /// 一等支持的 Agent（AGENTS.md「CLI 支持分级」）：跨厂商复核、分轮无头续跑等新功能先在这四家做全。
@@ -1623,6 +1625,7 @@ pub(crate) fn agent_capabilities_sync() -> Vec<AgentCapabilitiesDto> {
             runtime_kinds: vec!["local_cli", "headless"],
             support_tier: support_tier(s.id),
             tier_note: tier_note(s.id),
+            connection_form: crate::connection_form::connection_form(s.id),
         })
         .collect()
 }

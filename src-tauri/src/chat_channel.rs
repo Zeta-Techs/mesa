@@ -53,6 +53,7 @@ pub(crate) mod session_options;
 mod steer;
 mod native_commands;
 pub use dto::*;
+use crate::title_status::StatusSource;
 use extras::ExtrasPatch;
 pub(crate) use codex_events::*;
 pub(crate) use opencode_events::*;
@@ -228,6 +229,8 @@ pub(crate) struct Tracker {
     /// 上一个工具的 PostToolUse 可能比「等批准」后到。打开后：审批不拿已经结束的上一个工具充数，
     /// 随后到的工具补上审批内容，与审批对不上的工具结束不撤卡。只在这种模式下生效，其余家照旧。
     async_hooks: bool,
+    /// 程序状态旁路还没等到第一次报告：标题可能被用户关了、Windows 上的应答也可能没送到，先不出声，标签照旧按读屏来
+    awaiting_status: bool,
     /// 已经结束的工具 id（async_hooks 时用；每轮清空）
     ended: std::collections::HashSet<String>,
     /// 审批卡内容来自哪个工具（名字 + 参数；async_hooks 时按它对账）
@@ -2249,14 +2252,14 @@ impl Prepared {
         }
     }
 
-    /// 这个标签用程序状态（OSC 7501）当旁路（或 agy 的 hooks 旁路靠 OSC 7501 补 Blocked 审批）：
-    /// PTY 读线程要答探询、把报告交给 `program_status_report`
-    pub(crate) fn program_status(&self) -> bool {
-        self.kind == "program-status"
-            || (self.kind == "hooks"
-                && !cfg!(windows)
-                && self.agent == "agy"
-                && version_at_least("agy", (1, 5, 8)))
+    /// 这个标签用程序状态当旁路（或 agy 的 hooks 旁路靠它补 Blocked 审批）时，状态从哪里读：
+    /// PTY 读线程据此答探询、读报告，交给 `program_status_report`
+    pub(crate) fn program_status(&self) -> Option<StatusSource> {
+        match self.kind {
+            "program-status" => status_source(&self.agent),
+            "hooks" if self.agent == "agy" => status_source("agy"),
+            _ => None,
+        }
     }
 
     /// 进程没起来：收掉旁路进程与目录
@@ -2286,6 +2289,31 @@ pub(crate) fn set_headless_on_exit(prepared: &mut Prepared, cb: Arc<dyn Fn() + S
 pub(crate) fn opencode_session_id(pty_id: &str) -> Option<String> {
     let ch = registry().lock().ok()?.get(pty_id)?.clone();
     ch.tracker.lock().ok().and_then(|t| t.snap.session_id.clone())
+}
+
+/// 没有别的旁路时从哪里读状态：先看 OSC 7501，再看窗口标题
+fn status_source(agent: &str) -> Option<StatusSource> {
+    if reports_osc_status(agent, cfg!(windows), |min| version_at_least(agent, min)) {
+        return Some(StatusSource::Osc7501);
+    }
+    crate::title_status::supported(agent).map(StatusSource::Title)
+}
+
+/// 这家在这个平台上能不能用 OSC 7501。Windows 上报告出得来，只是终端的裸应答会被 ConPTY 吞掉：Antigravity CLI 改收
+/// 按键记录（pty_encode::query_reply_pieces），Kimi 用环境变量免问（program_status_env）；Grok 在 Windows 上既不问也不报
+/// （2026-12-25 本机实测 agy 1.6.4 / Kimi 2.11.0 / Grok 1.0.116，WezTerm 与系统自带两套 ConPTY 结果一致）。
+/// Windows 上不查版本：第一次报告之前这条旁路不出声（`awaiting_status`），老版本等于没接；而查一次要起一个进程，
+/// `agy --version` 忙时 3–7 秒，会拖住启动、还会超时被当成不支持
+fn reports_osc_status(agent: &str, windows: bool, at_least: impl Fn((u32, u32, u32)) -> bool) -> bool {
+    if windows {
+        return matches!(agent, "agy" | "kimi");
+    }
+    PROGRAM_STATUS_MIN.iter().any(|(a, min)| *a == agent && at_least(*min))
+}
+
+/// 让 CLI 不等终端应答就开始报状态。Kimi 在 Windows 上收不到应答（按键记录它也不认），它自己留了这个开关
+fn program_status_env(agent: &str, windows: bool) -> Option<(String, String)> {
+    (windows && agent == "kimi").then(|| ("PI_PROGRAM_STATUS".into(), "1".into()))
 }
 
 fn version_at_least(agent: &str, min: (u32, u32, u32)) -> bool {
@@ -2671,38 +2699,33 @@ pub(crate) fn prepare(
     server_env: &[(String, String)],
     env_remove: &[String],
 ) -> (Vec<(String, String)>, Option<Prepared>) {
-    let (env, prepared) = prepare_structured(agent, tab_id, cwd, binary, args, server_env, env_remove);
+    let (mut env, prepared) = prepare_structured(agent, tab_id, cwd, binary, args, server_env, env_remove);
     if prepared.is_some() {
         return (env, prepared);
     }
-    // 没有别的旁路：CLI 支持程序状态（OSC 7501）就用它——不写任何配置，PTY 读线程答探询、读报告。
-    // Windows 不用：ConPTY 两个方向都吞 OSC（terminal.md「OSC 底色握手被 ConPTY 双向封死」），Grok 的探询到不了 Mesa、
-    // 报告也出不来（2026-10-25 本机 Grok 1.0.67 实测输出里只有 OSC 0 / 12），开了只会让聊天层等一条永远不来的旁路
+    // 没有别的旁路：CLI 自己往终端里写状态（OSC 7501 或窗口标题）就用它——不写任何配置，PTY 读线程读
     let tab = tab_id.map(sanitize_tab).filter(|t| !t.is_empty());
-    let supported = !cfg!(windows)
-        && PROGRAM_STATUS_MIN
-            .iter()
-            .any(|(a, min)| *a == agent && version_at_least(agent, *min));
-    match tab {
-        Some(tab) if supported => (
-            env,
-            Some(Prepared {
-                agent: agent.to_string(),
-                tab_id: tab,
-                kind: "program-status",
-                dir: None,
-                hooks_log: None,
-                qwen_events: None,
-                replier: None,
-                codex: None,
-                opencode: None,
-                sidecar: None,
-                acp: None,
-                session: None,
-            }),
-        ),
-        _ => (env, None),
+    let Some((tab, source)) = tab.zip(status_source(agent)) else {
+        return (env, None);
+    };
+    if source == StatusSource::Osc7501 {
+        env.extend(program_status_env(agent, cfg!(windows)));
     }
+    let prepared = Prepared {
+        agent: agent.to_string(),
+        tab_id: tab,
+        kind: "program-status",
+        dir: None,
+        hooks_log: None,
+        qwen_events: None,
+        replier: None,
+        codex: None,
+        opencode: None,
+        sidecar: None,
+        acp: None,
+        session: None,
+    };
+    (env, Some(prepared))
 }
 
 fn prepare_structured(
@@ -3115,6 +3138,7 @@ pub(crate) fn start(app: &AppHandle, pty_id: &str, prepared: Prepared) {
 }
 
 pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
+    let status = prepared.program_status();
     let Prepared {
         agent,
         tab_id,
@@ -3163,6 +3187,7 @@ pub(crate) fn start_with_sink(pty_id: &str, prepared: Prepared, sink: Sink) {
         tracker: Mutex::new({
             let mut t = Tracker::new(&tab_id, &agent, kind);
             t.async_hooks = kind == "hooks" && crate::hooks::launch_hooks_async(&agent);
+            t.awaiting_status = kind == "program-status" && (cfg!(windows) || matches!(status, Some(StatusSource::Title(_))));
             t.snap.can_send = can_send;
             t.snap.session_id = session;
             t
@@ -3263,7 +3288,7 @@ fn spawn_flusher(sink: Sink, ch: Arc<Channel>) {
     std::thread::spawn(move || {
         let flush_once = || {
             // 锁内只做内存克隆，把正则/敏感词脱敏放到锁外执行，避免推送快照时阻塞流式事件入队
-            let raw = ch.tracker.lock().ok().map(|t| t.snap.clone());
+            let raw = ch.tracker.lock().ok().and_then(|t| (!t.awaiting_status).then(|| t.snap.clone()));
             if let Some(raw) = raw {
                 sink(&ch.ui_tab(), Some(outbound_owned(raw)));
             }
@@ -3328,8 +3353,8 @@ pub(crate) fn adopt_for_tab(pty_id: &str, tab_id: &str) -> Option<ChannelSnapsho
         *t = tab;
     }
     ch.dirty.store(true, Ordering::Release);
-    let snap = outbound(&ch.tracker.lock().ok()?.snap);
-    Some(snap)
+    let t = ch.tracker.lock().ok()?;
+    (!t.awaiting_status).then(|| outbound(&t.snap))
 }
 
 fn feed(ch: &Channel, events: Vec<ChannelEvent>) {
@@ -3850,12 +3875,16 @@ pub(crate) fn program_status_report(pty_id: &str, report: &crate::program_status
         // 旁路还没登记（进程刚起、启动时的那一报）：启动时的状态不开回合，丢了无妨
         return;
     };
-    let events = match ch.tracker.lock() {
-        Ok(t) if t.snap.kind == "program-status" => map_program_status(report, is_open(&t.snap.turn)),
-        Ok(t) if t.snap.kind == "hooks" && t.snap.agent == "agy" => {
-            map_agy_hooks_program_status(report, &t.snap.turn)
+    let events = {
+        let Ok(mut t) = ch.tracker.lock() else { return };
+        if std::mem::take(&mut t.awaiting_status) {
+            ch.dirty.store(true, Ordering::Release);
         }
-        _ => return,
+        match (t.snap.kind, t.snap.agent.as_str()) {
+            ("program-status", _) => map_program_status(report, is_open(&t.snap.turn)),
+            ("hooks", "agy") => map_agy_hooks_program_status(report, &t.snap.turn),
+            _ => return,
+        }
     };
     feed(&ch, events);
 }
@@ -3967,8 +3996,8 @@ fn channel_for_tab(tab_id: &str) -> Option<Arc<Channel>> {
 #[tauri::command]
 pub fn chat_channel_snapshot(tab_id: String) -> Option<ChannelSnapshot> {
     let ch = channel_for_tab(&tab_id)?;
-    let snap = outbound(&ch.tracker.lock().ok()?.snap);
-    Some(snap)
+    let t = ch.tracker.lock().ok()?;
+    (!t.awaiting_status).then(|| outbound(&t.snap))
 }
 
 /// hooks 家（Claude Code / Kimi / agy）或 agy 的 program-status 旁路在会话文件里已经收尾、旁路却还开着时收掉它：

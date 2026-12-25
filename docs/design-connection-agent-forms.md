@@ -1,7 +1,19 @@
 # 设计稿：连接编辑弹层按 Agent 分区
 
 > **2026-10-30 用户拍板：§6 五项都按推荐做。** 第一批已落地：Claude Code 映射表（`ClaudeModelMapping`）、生效预览（`EffectPreview`，九家都有）、
-> 发版前复核官方文档（architecture §12 发布前检查项）。第二批待做：其余八家「怎么用这些模型」块与 `agent_specs.rs` 的表单规格 + 规格↔写盘互锁测试。
+> 发版前复核官方文档（architecture §12 发布前检查项）。
+>
+> **2026-12-24 第二批已落地**：十家都按后端规格画（`src-tauri/src/connection_form.rs`，经 `agent_capabilities` 的 `connectionForm` 下发，
+> 前端 `AgentModelUsage`），规格与启动注入 / 设为全局写盘互锁（`global_config/form_contract_tests.rs`）。§3 的表是当时的设想，与落地不一样的地方：
+>
+> - 现在是十家（多了 Antigravity CLI）。规格没塞进 `agent_specs.rs`，单独一个文件。
+> - **思考档、温度、上下文不进这一块**：它们属于网关里的模型，在网关库改，一处改完各家都生效。§3 写的 Qwen「只设为全局生效」、
+>   CodeBuddy「不支持思考档」也已过时：Qwen 启动时也注入，CodeBuddy 五档都支持。
+> - 接口协议（Qwen、Kimi）与 Grok 的 API 后端留在「高级设置」原位，选项由规格给。
+> - 多出 Codex、OpenCode 的子 Agent 模型；OpenCode、Kimi、Gemini、Grok 的显示名（§6 第 3 项）。
+> - Gemini「设成 API Key」按钮没搬进来：设为全局时本来就会改，聊天卡上也有。
+> - **Grok、Kimi 的子 Agent 模型不给入口**：两家都只认全局配置文件，写进去以后在 Mesa 里用别的连接启动，子任务也会发到这条连接的网关，
+>   启动参数盖不掉（matrix §18 实测）。等它们有会话级通道再加。
 
 
 > 2026-10-30。起因：用户贴 cc-switch 的 Claude Code「模型映射」表（模型角色 / 显示名称 / 实际请求模型 / 声明支持 1M + 一键设置、获取模型列表），

@@ -1,5 +1,9 @@
 use crate::agents;
 use crate::profiles::{self, ProfileStore};
+use crate::pty_encode::{
+    chat_paste_body, pty_input_pieces, query_reply_pieces, shift_enter_pieces, win32_input_records, wrap_bracketed_paste,
+    InputModes, ModeScanner, WIN32_INPUT_RECORD_GAP,
+};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use std::collections::HashMap;
 use std::io::Read;
@@ -25,7 +29,6 @@ const PENDING_CAP: usize = 256 * 1024;
 /// 会话正文与聊天层始终有完整记录，截的只是隐藏标签的终端画面缓冲。
 const TRUNC_MARK: &str = "[…后台期间输出过多，较早画面未保留；完整内容见会话记录]\n";
 /// 子进程开启 bracketed paste 模式（DECSET 2004）时输出的序列
-const BRACKETED_PASTE_ON: &[u8] = b"\x1b[?2004h";
 
 /// 实际打开的 PTY 与子进程句柄；无头 Codex / OpenCode 按需挂 TUI 模式在挂载前为 None
 struct LivePty {
@@ -54,7 +57,7 @@ struct PtyEntry {
     flow: Arc<FlowGate>,
     /// 子进程是否开过 bracketed paste（输出里出现过 ESC[?2004h，粘性置位）；
     /// pty_write 据此决定是否给多行输入手工包裹粘贴序列
-    bracketed_paste: Arc<AtomicBool>,
+    input_modes: Arc<InputModes>,
     /// 启动用途：归档工作区时只阻止仍在运行的 agent / run 脚本，普通 shell 可自动切回主仓库。
     purpose: PtyPurpose,
     /// 启动目录用于工作区生命周期保护；不用实时 cwd，避免 agent 子命令短暂切目录造成漏判。
@@ -508,126 +511,6 @@ fn wait_output_delivered(grace: Duration, delivered: impl Fn() -> Option<bool>) 
     }
 }
 
-/// 在子进程输出中扫描 bracketed paste 开启序列（ESC[?2004h）。
-/// tail 保存上一块末尾的 N-1 字节，防止序列恰好跨读取块被漏检。
-/// 返回 true 表示本块（含跨界）出现了开启序列。
-fn scan_bracketed_paste_on(tail: &mut Vec<u8>, chunk: &[u8]) -> bool {
-    let mut hay = std::mem::take(tail);
-    hay.extend_from_slice(chunk);
-    let found = hay
-        .windows(BRACKETED_PASTE_ON.len())
-        .any(|w| w == BRACKETED_PASTE_ON);
-    if !found {
-        let keep = BRACKETED_PASTE_ON.len() - 1;
-        let start = hay.len().saturating_sub(keep);
-        *tail = hay[start..].to_vec();
-    }
-    found
-}
-
-/// 多行输入在子进程已开 bracketed paste 时包裹为一次粘贴（ESC[200~ … ESC[201~），
-/// 避免多行被目标程序逐行提交；单行输入或未开粘贴模式时原样返回——
-/// 未开 2004 的程序会把控制序列原样显示出来，绝不能包裹
-fn wrap_bracketed_paste(data: &str, paste_mode_on: bool) -> std::borrow::Cow<'_, str> {
-    if paste_mode_on && data.contains('\n') {
-        format!("\x1b[200~{data}\x1b[201~").into()
-    } else {
-        data.into()
-    }
-}
-
-/// 聊天发送的正文：照 bracketed paste 规则包好；`cr_newlines` = 包里的换行改写成 CR。
-/// Windows（ConPTY）上 Grok 收到粘贴包里的 LF 会把换行丢掉（两行连成一行），CR 才算换行；
-/// 其余几家 CR 会被当成提交或把字写错位（2026-10-20 八家逐个实测），所以只按调用方点名改，没包的不动
-fn chat_paste_body(text: &str, paste_mode_on: bool, cr_newlines: bool) -> String {
-    let body = wrap_bracketed_paste(text, paste_mode_on);
-    if cr_newlines && body.starts_with("\x1b[200~") {
-        body.replace("\r\n", "\r").replace('\n', "\r")
-    } else {
-        body.into_owned()
-    }
-}
-
-/// 把文本编码成 win32-input-mode 按键记录（`ESC [ Vk;Sc;Uc;Kd;Cs;Rc _`），每字符一条 key-down。
-///
-/// Windows/ConPTY 会把写进 PTY 输入的**成形 OSC 序列整段剥掉**（ST / BEL 收尾都一样），
-/// 子进程收到空；同一时刻写纯文本却能原样送达。ConPTY 启动时发的 `ESC[?9001h` 宣告了
-/// win32-input-mode，按这个格式编码后 ConPTY 会在输入侧还原成原始字节交给子进程——
-/// 这是把 OSC 底色回报送进 agent 的唯一通道（2026-08-29 本机 portable-pty 实测）。
-///
-/// 逐条投递、条与条之间必须留间隔：一次性灌进去时 ConPTY 的输入解析器会丢同步，
-/// 把中间某条记录原样漏成可见文本（投递间隔见 `WIN32_INPUT_RECORD_GAP`）。
-/// 按 UTF-16 码元出记录：BMP 以外的字（emoji）出高、低两条代理记录。
-fn win32_input_records(text: &str) -> Vec<String> {
-    text.encode_utf16()
-        .map(|unit| format!("\x1b[0;0;{unit};1;0;1_"))
-        .collect()
-}
-
-/// Windows 上写进 PTY 的输入：BMP 以外的字（emoji 等）改送只按下的 win32 按键记录，其余字节原样，按段依次写。
-///
-/// ConPTY 把 UTF-8 里的 emoji 拆成「高位按下、高位抬起、低位按下、低位抬起」四条按键事件；Codex 用的 crossterm
-/// 把抬起也当代理对的一半去拼（windows/parse.rs handle_surrogate），高配高、低配低都拼不成字，整个 emoji 丢掉
-/// （2026-10-21 用户实测：Codex 会话里「"引号" 😀」落成「"引号" 」；探针复现：同一版 crossterm 收 `a😀b` 只剩 `ab`，
-/// 改送只按下的两条记录后收到完整的 U+1F600）。忽略抬起的读法（Node / .NET / prompt_toolkit）收到的不变；
-/// 开了 VT 输入的程序在粘贴包里照样收到原字，粘贴包首尾也不变（同日探针实测）。
-fn conpty_input_pieces(bytes: &str) -> Vec<Vec<u8>> {
-    let mut pieces = Vec::new();
-    let mut text = String::new();
-    for ch in bytes.chars() {
-        if (ch as u32) <= 0xFFFF {
-            text.push(ch);
-            continue;
-        }
-        if !text.is_empty() {
-            pieces.push(std::mem::take(&mut text).into_bytes());
-        }
-        let mut buf = [0u8; 4];
-        pieces.extend(win32_input_records(ch.encode_utf8(&mut buf)).into_iter().map(String::into_bytes));
-    }
-    if !text.is_empty() || pieces.is_empty() {
-        pieces.push(text.into_bytes());
-    }
-    pieces
-}
-
-/// 写进 PTY 的分段：只有 Windows 需要改送 emoji（见 conpty_input_pieces），别的平台整块写
-fn pty_input_pieces(bytes: &str) -> Vec<Vec<u8>> {
-    if cfg!(windows) {
-        conpty_input_pieces(bytes)
-    } else {
-        vec![bytes.as_bytes().to_vec()]
-    }
-}
-
-/// win32 按键记录之间的投递间隔——低于此值 ConPTY 输入解析器会丢同步漏出字面记录
-const WIN32_INPUT_RECORD_GAP: std::time::Duration = std::time::Duration::from_millis(2);
-
-/// Shift+Enter 的 win32 按键记录（VK_RETURN、扫描码 28、字符 CR、按下、SHIFT_PRESSED）
-const SHIFT_ENTER_RECORD: &str = "\x1b[13;28;13;1;16;1_";
-
-/// Windows 上发给 Codex 的多行正文：每个换行改送一条 Shift+Enter 按键记录（Codex 的换行键），其余同 conpty_input_pieces。
-///
-/// Codex（crossterm）在 Windows 上读的是按键事件，ConPTY 把粘贴包里的 LF 转成它认不出的键，换行整个丢掉、几行连成一行；
-/// 改写 CR 则每行各自发出去（2026-10-21 ConPTY 探针，Codex 0.163：LF → 「多行第二行第三行」、CR → 拆成三条消息、
-/// Shift+Enter / Ctrl+J 记录 → 三行原样；docs 里 10-20「Codex 保留 LF」的结论已不成立）
-fn shift_enter_pieces(body: &str) -> Vec<Vec<u8>> {
-    let mut pieces = Vec::new();
-    for (i, line) in body.split('\n').enumerate() {
-        if i > 0 {
-            pieces.push(SHIFT_ENTER_RECORD.as_bytes().to_vec());
-        }
-        let line = line.strip_suffix('\r').unwrap_or(line);
-        if !line.is_empty() {
-            pieces.extend(conpty_input_pieces(line));
-        }
-    }
-    if pieces.is_empty() {
-        pieces.push(Vec::new());
-    }
-    pieces
-}
-
 /// 向指定 PTY 的独立队列写字节；只在查找 writer 句柄时持全局表锁。
 /// PTY 已消失（标签被秒关）或无头模式尚未挂载 TUI 时返回 Err，由调用方决定是否静默。
 fn write_pty_bytes(manager: &PtyManager, pty_id: &str, bytes: &[u8]) -> Result<(), String> {
@@ -776,8 +659,8 @@ fn start_pty_io_threads(
     visible: Arc<AtomicBool>,
     sink: Arc<Mutex<OutputSink>>,
     flow: Arc<FlowGate>,
-    bracketed_paste: Arc<AtomicBool>,
-    program_status: bool,
+    input_modes: Arc<InputModes>,
+    program_status: Option<crate::title_status::StatusSource>,
     native_runtime: bool,
 ) {
     let exit_sink = sink.clone();
@@ -808,13 +691,12 @@ fn start_pty_io_threads(
     let id = pty_id;
     std::thread::spawn(move || {
         let mut reader = reader;
-        // bracketed paste 检测的跨块尾部（序列可能恰好被 8KB 读取边界切开）
-        let mut scan_tail: Vec<u8> = Vec::new();
+        let mut mode_scan = ModeScanner::default();
         // 终端能力查询在这里当场答，不等前端（标签在后台时输出进 backlog，前端答就晚了，见 term_query.rs）；
         // 纯协议原生模式（native_runtime = true）在聊天层不创建 xterm，Windows ConPTY 带 INHERIT_CURSOR
         // 会发 ESC[6n 等宿主回 ESC[1;1R，此处一并就地应答防子进程与 OpenConsole 卡死
-        let mut queries = crate::term_query::QueryScanner::with_headless_dsr(program_status, native_runtime);
-        let mut reports = program_status.then(crate::program_status::ReportScanner::default);
+        let mut queries = crate::term_query::QueryScanner::with_headless_dsr(program_status == Some(crate::title_status::StatusSource::Osc7501), native_runtime);
+        let mut reports = program_status.map(crate::title_status::StatusScanner::new);
         loop {
             // 前端没跟上就先停读（流控，见 FlowGate）
             flow.wait_ready(FLOW_STALL);
@@ -822,15 +704,10 @@ fn start_pty_io_threads(
             match reader.read(&mut buf) {
                 Ok(0) => break,
                 Ok(n) => {
-                    // 粘性检测：一旦见过 ESC[?2004h 就记住，pty_write 据此包裹多行粘贴
-                    if !bracketed_paste.load(Ordering::Relaxed)
-                        && scan_bracketed_paste_on(&mut scan_tail, &buf[..n])
-                    {
-                        bracketed_paste.store(true, Ordering::Relaxed);
-                    }
+                    mode_scan.feed(&input_modes, &buf[..n], cfg!(windows));
                     for reply in queries.feed(&buf[..n]) {
                         // 只入队不等回执：读线程不能被一个不读 stdin 的子进程卡住
-                        let _ = query_input.enqueue(&reply, None);
+                        let _ = query_input.enqueue_pieces(query_reply_pieces(&reply, input_modes.win32_input()), None);
                     }
                     if let Some(scanner) = reports.as_mut() {
                         for report in scanner.feed(&buf[..n]) {
@@ -904,8 +781,8 @@ fn spawn_tracked(
     run_id: Option<String>,
     size: PtySize,
     cwd_file: Option<std::path::PathBuf>,
-    // 这个标签用程序状态（OSC 7501，program_status.rs）当聊天层旁路：答探询、读报告
-    program_status: bool,
+    // 这个标签用程序状态（OSC 7501 或窗口标题，title_status.rs）当旁路：答探询、读报告
+    program_status: Option<crate::title_status::StatusSource>,
     // 纯协议原生运行时（PTY 里是 stdio-bridge）：原子置位 native_runtime 并开启 64 KB 环形运行日志
     native_runtime: bool,
 ) -> Result<String, String> {
@@ -946,7 +823,7 @@ fn spawn_tracked(
         channel: None,
     }));
     let flow = Arc::new(FlowGate::default());
-    let bracketed_paste = Arc::new(AtomicBool::new(false));
+    let input_modes = Arc::new(InputModes::default());
     LIVE_MANAGER.get_or_init(|| manager.clone());
     let input = crate::pty_input::PtyInput::new(writer);
     let query_input = input.clone();
@@ -963,7 +840,7 @@ fn spawn_tracked(
             visible: visible.clone(),
             sink: sink.clone(),
             flow: flow.clone(),
-            bracketed_paste: bracketed_paste.clone(),
+            input_modes: input_modes.clone(),
             purpose,
             initial_cwd: cwd.to_string(),
             run_id: run_id.clone(),
@@ -983,7 +860,7 @@ fn spawn_tracked(
         visible,
         sink,
         flow,
-        bracketed_paste,
+        input_modes,
         program_status,
         native_runtime,
     );
@@ -1471,7 +1348,7 @@ fn pty_spawn_sync(
         let visible = Arc::new(AtomicBool::new(false));
         let sink = Arc::new(Mutex::new(OutputSink::default()));
         let flow = Arc::new(FlowGate::default());
-        let bracketed_paste = Arc::new(AtomicBool::new(false));
+        let input_modes = Arc::new(InputModes::default());
         manager.inner().entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(
             pty_id.clone(),
             PtyEntry {
@@ -1481,7 +1358,7 @@ fn pty_spawn_sync(
                 visible,
                 sink,
                 flow,
-                bracketed_paste,
+                input_modes,
                 purpose: PtyPurpose::Agent,
                 initial_cwd: expand_tilde(&cwd),
                 run_id: opened_id.clone(),
@@ -1593,7 +1470,7 @@ fn pty_spawn_sync(
             opened_id.clone(),
             pty_size_from(cols, rows),
             None,
-            channel.as_ref().is_some_and(|c| c.program_status()),
+            channel.as_ref().and_then(|c| c.program_status()),
             native_runtime,
         ) {
             Ok(pty_id) => pty_id,
@@ -1754,7 +1631,7 @@ fn shell_spawn_sync(
         run_id.clone(),
         pty_size_from(cols, rows),
         cwd_file,
-        false,
+        None,
         false,
     ) {
         Ok(id) => {
@@ -1850,7 +1727,7 @@ fn pty_spawn_custom_sync(
         Some(run_id.clone()),
         pty_size_from(cols, rows),
         None,
-        false,
+        None,
         false,
     ) {
         Ok(id) => id,
@@ -1942,7 +1819,7 @@ fn attach_lazy_tui_sync(
     if crate::process::shutting_down() {
         return Err("应用正在退出，拒绝启动终端".into());
     }
-    let (cfg, run_id, visible, sink, flow, bracketed_paste) = {
+    let (cfg, run_id, visible, sink, flow, input_modes) = {
         let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = entries.get(pty_id).ok_or("终端不存在或已退出")?;
         if entry.live.is_some() {
@@ -1958,7 +1835,7 @@ fn attach_lazy_tui_sync(
             entry.visible.clone(),
             entry.sink.clone(),
             entry.flow.clone(),
-            entry.bracketed_paste.clone(),
+            entry.input_modes.clone(),
         )
     };
     let (binary, cwd, tui_args, env, env_remove, armed_codex_takeover, label) = match cfg {
@@ -2064,8 +1941,8 @@ fn attach_lazy_tui_sync(
         visible,
         sink,
         flow,
-        bracketed_paste,
-        false,
+        input_modes,
+        None,
         false,
     );
     Ok(true)
@@ -2351,17 +2228,17 @@ pub async fn pty_write(
     pty_id: String,
     data: String,
 ) -> Result<(), String> {
-    let (writer, paste_on) = {
+    let (writer, modes) = {
         let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
         let live = entry.live.as_ref().ok_or("终端尚未连接或已退出")?;
         (
             live.writer.clone(),
-            entry.bracketed_paste.load(Ordering::Relaxed),
+            entry.input_modes.clone(),
         )
     };
     // 先按 IPC 到达次序入队，再后台等待；不能让线程池调度把按键顺序打乱。
-    let receipt = writer.enqueue_pieces(pty_input_pieces(&wrap_bracketed_paste(&data, paste_on)), None)?;
+    let receipt = writer.enqueue_pieces(pty_input_pieces(&wrap_bracketed_paste(&data, modes.paste_on()), modes.win32_input()), None)?;
     tauri::async_runtime::spawn_blocking(move || receipt.wait())
         .await
         .map_err(|e| e.to_string())?
@@ -2403,6 +2280,21 @@ pub async fn pty_cd(
         .map_err(|e| e.to_string())?
 }
 
+/// ConPTY 一起来就宣告认不认按键记录；等这么久还没有就当不认（老的 ConPTY），底色不推
+const WIN32_INPUT_GRACE: Duration = Duration::from_millis(1500);
+
+fn wait_win32_input(manager: &PtyManager, pty_id: &str, grace: Duration) -> bool {
+    let deadline = Instant::now() + grace;
+    loop {
+        let modes = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner).get(pty_id).map(|e| e.input_modes.clone());
+        match modes {
+            Some(m) if m.win32_input() => return true,
+            Some(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            _ => return false,
+        }
+    }
+}
+
 /// Windows 专用：把终端前景/底色（OSC 10/11 回报载荷）主动推给 agent。
 ///
 /// agent TUI 启动时会用 OSC 11 查询终端底色来选浅/深配色，但 ConPTY **两个方向都不通**：
@@ -2422,6 +2314,9 @@ pub fn pty_report_terminal_colors(
         entries: manager.entries.clone(),
     };
     std::thread::spawn(move || {
+        if !wait_win32_input(&manager, &pty_id, WIN32_INPUT_GRACE) {
+            return;
+        }
         for report in reports {
             for record in win32_input_records(&report) {
                 // 标签被秒关 / agent 已退出：静默收手，这只是配色兜底，失败不该打扰用户
@@ -2453,22 +2348,22 @@ pub async fn pty_write_submit(
         Some("shift-enter") => (false, true),
         Some(_) => return Err("无效的粘贴换行".into()),
     };
-    let (writer, paste_on) = {
+    let (writer, modes) = {
         let entries = manager.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         let entry = entries.get(&pty_id).ok_or("终端不存在或已退出")?;
         let live = entry.live.as_ref().ok_or("终端尚未连接或已退出")?;
         (
             live.writer.clone(),
-            entry.bracketed_paste.load(Ordering::Relaxed),
+            entry.input_modes.clone(),
         )
     };
-    let body = chat_paste_body(&text, paste_on, cr_newlines);
+    let body = chat_paste_body(&text, modes.paste_on(), cr_newlines);
     // 粘贴包后的回车多等一会儿：Qwen 在 Windows 上吞掉粘贴后 500ms 内的回车（pty_input PASTE_SUBMIT_GAP）
     let pasted = body.starts_with("\x1b[200~");
-    let pieces = if shift_enter && cfg!(windows) {
+    let pieces = if shift_enter && modes.win32_input() {
         shift_enter_pieces(&body)
     } else {
-        pty_input_pieces(&body)
+        pty_input_pieces(&body, modes.win32_input())
     };
     let receipt = writer.enqueue_submit(pieces, submit.as_bytes(), pasted)?;
     tauri::async_runtime::spawn_blocking(move || receipt.wait())
@@ -3849,43 +3744,6 @@ mod tests {
         handle.join().is_ok()
     }
 
-    // ===== bracketed paste 手工包裹 =====
-
-    #[test]
-    fn bracketed_paste_scan_detects_across_chunk_boundary() {
-        let mut tail = Vec::new();
-        // 普通输出不命中
-        assert!(!scan_bracketed_paste_on(&mut tail, b"hello \x1b[1mworld"));
-        // 序列跨两块切开也应命中
-        assert!(!scan_bracketed_paste_on(&mut tail, b"prompt \x1b[?20"));
-        assert!(scan_bracketed_paste_on(&mut tail, b"04h rest"));
-    }
-
-    #[test]
-    fn chat_paste_body_cr_only_when_named_and_wrapped() {
-        // 点名 CR：只改粘贴包里的换行（含 CRLF），包标记不动
-        assert_eq!(
-            chat_paste_body("一\n二\r\n三", true, true),
-            "\x1b[200~一\r二\r三\x1b[201~"
-        );
-        // 没点名：与原规则一致
-        assert_eq!(chat_paste_body("一\n二", true, false), "\x1b[200~一\n二\x1b[201~");
-        // 子进程没开粘贴模式（不包）：换行原样，不能改成 CR——那就成了逐行提交
-        assert_eq!(chat_paste_body("一\n二", false, true), "一\n二");
-        assert_eq!(chat_paste_body("单行", true, true), "单行");
-    }
-
-    #[test]
-    fn wrap_bracketed_paste_only_multiline_and_only_when_on() {
-        // 已开 2004 + 多行 → 包裹
-        let wrapped = wrap_bracketed_paste("line1\nline2", true);
-        assert_eq!(wrapped, "\x1b[200~line1\nline2\x1b[201~");
-        // 未开 2004 → 原样直写（否则控制序列会被原样显示）
-        assert_eq!(wrap_bracketed_paste("line1\nline2", false), "line1\nline2");
-        // 单行 → 行为不变，即使已开 2004 也不包裹
-        assert_eq!(wrap_bracketed_paste("one-liner", true), "one-liner");
-    }
-
     // ===== 登录 shell 选取（平台方言） =====
 
     #[test]
@@ -4099,91 +3957,6 @@ mod tests {
         }
     }
 
-    // ===== win32-input-mode 底色回报（Windows/ConPTY 绕行通道） =====
-
-    #[test]
-    fn win32_input_records_encode_one_key_down_per_char() {
-        let recs = win32_input_records("ab");
-        // 每字符一条 key-down 记录：Vk/Sc 留 0，Uc 用码点，Kd=1，Cs=0，Rc=1
-        assert_eq!(recs, vec!["\x1b[0;0;97;1;0;1_", "\x1b[0;0;98;1;0;1_"]);
-    }
-
-    #[test]
-    fn shift_enter_pieces_replace_newlines_with_key_records() {
-        let text: Vec<String> = shift_enter_pieces("\x1b[200~第一行\r\n第二行\n😀\x1b[201~")
-            .into_iter()
-            .map(|p| String::from_utf8(p).unwrap())
-            .collect();
-        assert_eq!(
-            text,
-            vec![
-                "\x1b[200~第一行",
-                SHIFT_ENTER_RECORD,
-                "第二行",
-                SHIFT_ENTER_RECORD,
-                "\x1b[0;0;55357;1;0;1_",
-                "\x1b[0;0;56832;1;0;1_",
-                "\x1b[201~",
-            ]
-        );
-        assert_eq!(shift_enter_pieces("单行"), vec!["单行".as_bytes().to_vec()]);
-    }
-
-    #[test]
-    fn conpty_input_sends_emoji_as_key_down_surrogate_records() {
-        // 😀 = U+1F600 = D83D DE00：拆成两条只按下的记录，前后文字（含粘贴包首尾）原样
-        let pieces = conpty_input_pieces("\x1b[200~\"引号\" 😀\n第四行\x1b[201~");
-        let text: Vec<String> = pieces
-            .iter()
-            .map(|p| String::from_utf8(p.clone()).unwrap())
-            .collect();
-        assert_eq!(
-            text,
-            vec![
-                "\x1b[200~\"引号\" ",
-                "\x1b[0;0;55357;1;0;1_",
-                "\x1b[0;0;56832;1;0;1_",
-                "\n第四行\x1b[201~",
-            ]
-        );
-        // 连着两个 emoji 中间没有空文字段；没有 emoji 时整块一段（空输入也留一段）
-        assert_eq!(conpty_input_pieces("😀😀").len(), 4);
-        assert_eq!(conpty_input_pieces("中文 abc"), vec!["中文 abc".as_bytes().to_vec()]);
-        assert_eq!(conpty_input_pieces(""), vec![Vec::<u8>::new()]);
-    }
-
-    #[test]
-    fn win32_input_records_carry_esc_and_osc_payload_intact() {
-        // ESC(27) 是关键：裸 OSC 会被 ConPTY 剥掉，编码成记录后才能送进子进程
-        let report = "\x1b]11;rgb:fdfd/fdfd/fefe\x1b\\";
-        let recs = win32_input_records(report);
-        assert_eq!(recs.len(), report.chars().count());
-        assert_eq!(recs[0], "\x1b[0;0;27;1;0;1_");
-        assert_eq!(recs[1], "\x1b[0;0;93;1;0;1_"); // ']'
-        assert_eq!(recs[recs.len() - 1], "\x1b[0;0;92;1;0;1_"); // ST 的 '\'
-                                                                // 把码点解回去应当还原成原文——ConPTY 输入侧做的就是这一步
-        let decoded: String = recs
-            .iter()
-            .map(|r| {
-                let uc: u32 = r
-                    .trim_start_matches("\x1b[0;0;")
-                    .split(';')
-                    .next()
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                char::from_u32(uc).unwrap()
-            })
-            .collect();
-        assert_eq!(decoded, report);
-    }
-
-    #[test]
-    fn win32_input_record_gap_is_nonzero() {
-        // 间隔为 0 时 ConPTY 输入解析器会丢同步、把记录原样漏成可见文本（实测）
-        assert!(WIN32_INPUT_RECORD_GAP > std::time::Duration::ZERO);
-    }
-
     // ===== 输出批处理调优（16ms 帧 / 256KB cap） =====
     #[test]
     fn coalescer_tuning_constants() {
@@ -4242,7 +4015,7 @@ mod tests {
                 visible: Arc::new(AtomicBool::new(false)),
                 sink: Arc::new(Mutex::new(OutputSink::default())),
                 flow: Arc::new(FlowGate::default()),
-                bracketed_paste: Arc::new(AtomicBool::new(false)),
+                input_modes: Arc::default(),
                 purpose: PtyPurpose::Agent,
                 initial_cwd: "/proj".into(),
                 run_id: Some("run-lazy".into()),

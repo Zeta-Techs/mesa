@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { readFileSync } from "node:fs";
-import { claudeAliasMap, claudeCustomOption, normalizeRoleModels, rolesFor } from "../src/role-models.ts";
+import { claudeAliasMap, claudeCustomOption, normalizeRoleModels } from "../src/role-models.ts";
 
 test("Claude 别名槽与 agents.rs claude_slot_models 同口径（共读 tests/fixtures/claude-slots.json）", () => {
   const fixture = JSON.parse(readFileSync(new URL("./fixtures/claude-slots.json", import.meta.url), "utf8"));
@@ -14,14 +14,6 @@ test("Claude 别名槽与 agents.rs claude_slot_models 同口径（共读 tests/
     assert.deepEqual(got, c.expect, c.name);
     assert.equal(claudeCustomOption(c.models, c.roles, c.fill), c.custom, c.name);
   }
-});
-
-test("能分开指定模型的五家才有模型分工，Claude 与 CodeBuddy 才有子 Agent", () => {
-  assert.deepEqual(rolesFor("claude-code").map((r) => r.key), ["small", "subagent"]);
-  assert.deepEqual(rolesFor("grok").map((r) => r.key), ["small"]);
-  assert.deepEqual(rolesFor("qwen").map((r) => r.key), ["small"]);
-  assert.deepEqual(rolesFor("codebuddy").map((r) => r.key), ["small", "subagent"]);
-  assert.deepEqual(rolesFor("codex"), []);
 });
 
 test("保存前归一：不在名单里的分工作废，空串当没设", () => {

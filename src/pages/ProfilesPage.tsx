@@ -87,8 +87,9 @@ import { channelLabel } from "../combo-field";
 import { canOneClickInstall } from "../dep-check";
 import { DepInstallLog, useDepInstall } from "../dep-install";
 import { MODEL_SWITCH } from "../model-switch";
-import { explicitClaudeRoles, normalizeRoleModels, rolesFor } from "../role-models";
-import { ClaudeModelMapping } from "../components/ClaudeModelMapping";
+import { explicitClaudeRoles } from "../role-models";
+import { knownConnectionForm, reachNote, rememberConnectionForms, roleModelsForSave } from "../agent-model-usage";
+import { AgentModelUsage } from "../components/AgentModelUsage";
 import { gatewayHealth, gatewayMissingSlot, probeHint, saveBlocker } from "../connection-form";
 import { EffectPreview } from "../components/EffectPreview";
 import { groupModelsByVendor, vendorOf } from "../model-vendors";
@@ -516,6 +517,7 @@ export function ProfileModal({
   const [saving, setSaving] = useState(false);
   const [capabilities, setCapabilities] = useState<ModelCapabilityDto[]>([]);
   const [agentCapabilities, setAgentCapabilities] = useState<AgentCapabilitiesDto | null>(null);
+  const connectionForm = knownConnectionForm(form.agent);
   const formId = useId();
   // 添加连接的顺序（2026-10-23 弹层审查）：Agent → 账号类型 → 网关（新建 / 已有）→ 模型 → 名称。
   // 账号类型在上：官方账号不用网关，「新建 / 已有网关」只在 API 下出现，也只在 API 下生效
@@ -593,6 +595,7 @@ export function ProfileModal({
     let cancelled = false;
     void invoke<AgentCapabilitiesDto[]>("agent_capabilities")
       .then((items) => {
+        rememberConnectionForms(items);
         if (!cancelled) setAgentCapabilities(items.find((item) => item.agent === form.agent) ?? null);
       })
       .catch(() => {
@@ -914,22 +917,19 @@ export function ProfileModal({
       accountType: form.accountType,
       noAuth: form.accountType === "api" && form.noAuth,
       protocol: AGENT_PROTOCOLS[form.agent] ? form.protocol : null,
-      // grok 专用：API 后端（仅设为全局写入消费），其余 Agent 不携带
-      apiBackend: form.agent === "grok" ? form.apiBackend : null,
+      // API 后端：规格里没有这一项的 Agent 不携带
+      apiBackend: connectionForm && !connectionForm.apiBackend ? null : form.apiBackend,
       // 官方账号：认证交给 CLI 登录，不落端点/密钥
       baseUrl: form.accountType === "official" ? "" : form.baseUrl.trim(),
       // 槽位化编辑允许空串/重复中间态，保存时归一：去空白、去空、去重（保序）
       models: [...new Set(form.models.map((m) => m.trim()).filter(Boolean))],
-      // 模型分工：只留名单里还在的；不支持分工的 Agent 存空（后端也只在支持的家消费）
-      // Claude 存显式映射（旧绑定在这里按名单顺序算一遍写进去，指向不变）
-      roleModels: rolesFor(form.agent).length
-        ? normalizeRoleModels(
-            form.agent === "claude-code" && form.accountType === "api"
-              ? explicitClaudeRoles(form.models, form.roleModels)
-              : form.roleModels,
-            form.models.map((m) => m.trim()),
-          )
-        : {},
+      // 模型分工：只留名单里还在的、这家规格里有的
+      roleModels: roleModelsForSave(
+        connectionForm,
+        form.roleModels,
+        form.models.map((m) => m.trim()),
+        form.accountType === "api",
+      ),
       extraEnv: parseEnvLines(form.extraEnvText),
       runtimeOverrides: normalizeRuntimeOverrides({
         binaryPath: form.binaryPath,
@@ -2236,66 +2236,20 @@ export function ProfileModal({
             })()}
           </div>
         </div>
-        {/* 模型分工（2026-10-17）：哪些小任务 / 子 Agent 用哪个模型，原先由 Mesa 暗中补齐，现在摆出来可改。
-            名单里有模型才出现（2026-10-23：空名单时只能选「跟主模型」，整块是噪声）；下拉用 MenuSelect，
-            与弹层里其余下拉同一套长相（原生 select 是系统样式、字号也对不上） */}
-        {form.accountType === "api" && form.agent === "claude-code" && (() => {
-          const listed = [...new Set(form.models.map((m) => m.trim()).filter(Boolean))];
-          if (listed.length === 0) return null;
-          return (
-            <ClaudeModelMapping
-              models={listed}
-              roles={form.roleModels}
-              connName={form.name.trim()}
-              gatewayId={catalogGatewayId}
-              onRolesChange={(roleModels) => setForm({ ...form, roleModels })}
-              onSetDefault={(m) => {
-                // 先把映射转成显式，再挪顺序：挪名单不能顺带改掉别名指向
-                const roleModels = explicitClaudeRoles(form.models, form.roleModels);
-                const rest = form.models.filter((x) => x.trim() !== m);
-                setForm({ ...form, roleModels, models: [m, ...rest] });
-              }}
-            />
-          );
-        })()}
-        {form.accountType === "api" && form.agent !== "claude-code" && rolesFor(form.agent).length > 0 && (() => {
-          const listed = [...new Set(form.models.map((m) => m.trim()).filter(Boolean))];
-          if (listed.length === 0) return null;
-          // 没在启动时选模型时，主模型 = 名单第一个
-          const mainLabel = `跟主模型（${listed[0]}）`;
-          return (
-            <div className="mb-4">
-              <span className="mb-1.5 block text-xs text-l3">模型分工</span>
-              <div className="rounded-lg border border-hairline ccode-well">
-                <div className="space-y-2.5 px-3.5 py-3">
-                  {rolesFor(form.agent).map((r) => (
-                    <div key={r.key} className="grid grid-cols-[6.5rem_1fr] items-start gap-x-3">
-                      <span className="pt-1.5 text-xs text-l2">{r.label}</span>
-                      {/* text-sm 定住下拉字号：按钮 font: inherit，不给就随外层变大（与 Agent 下拉对齐） */}
-                      <span className="min-w-0 text-sm">
-                        <MenuSelect
-                          aria-label={r.label}
-                          value={form.roleModels[r.key] ?? ""}
-                          options={[
-                            { value: "", label: mainLabel },
-                            ...listed.map((m) => ({ value: m, label: m })),
-                          ]}
-                          onChange={(v) =>
-                            setForm({
-                              ...form,
-                              roleModels: { ...form.roleModels, [r.key]: v || null },
-                            })
-                          }
-                        />
-                        <span className="mt-0.5 block text-micro leading-4 text-l3">{r.hint}</span>
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          );
-        })()}
+        {/* 这家怎么用名单里的模型：后台小模型、子 Agent、别名、显示名……有哪几项由后端规格给 */}
+        {form.accountType === "api" && connectionForm && (
+          <AgentModelUsage
+            key={form.agent}
+            agentLabel={AGENTS.find((a) => a.id === form.agent)?.label ?? form.agent}
+            form={connectionForm}
+            models={form.models}
+            roles={form.roleModels}
+            connName={form.name.trim()}
+            gatewayId={catalogGatewayId}
+            onRolesChange={(roleModels) => setForm({ ...form, roleModels })}
+            onModelsChange={(models, roleModels) => setForm({ ...form, models, roleModels })}
+          />
+        )}
         {/* 同时绑到：换 Agent 不必重走一遍「添加连接 → 选网关 → 挑模型」——
             同一份网关和模型名单一次建多条绑定；协议按各家默认推导，保存后可单独调整 */}
         {/* 同时绑到（2026-10-31 简化）：只列协议兼容的几家，做成点选小胶囊；说明与不兼容的原因收进悬停 */}
@@ -2454,21 +2408,21 @@ export function ProfileModal({
               </label>
               )
             )}
-            {form.agent === "grok" && form.accountType === "api" && (
+            {connectionForm?.apiBackend && form.accountType === "api" && (
               <label className="mb-3 block text-sm">
                 <span className="mb-1 block text-xs text-l3">API 后端</span>
                 <MenuSelect
                   aria-label="API 后端"
                   value={form.apiBackend ?? ""}
                   options={[
-                    { value: "", label: "默认（chat_completions）" },
-                    { value: "responses", label: "responses" },
-                    { value: "messages", label: "messages" },
+                    { value: "", label: connectionForm.apiBackend.defaultLabel },
+                    ...connectionForm.apiBackend.options.map((b) => ({ value: b, label: b })),
                   ]}
                   onChange={(v) => setForm({ ...form, apiBackend: v || null })}
                 />
                 <span className="mt-1 block text-micro text-l3">
-                  这家中转用哪种接口和 Grok 对话。一般不用改；中转说明里写了要用 responses 或 messages 才选。只在「设为全局默认」后生效（在 Mesa 里启动带不上），中转自己的模型目录写明了接口时以目录为准。
+                  {connectionForm.apiBackend.hint}
+                  {reachNote(connectionForm.apiBackend.reach)}
                 </span>
               </label>
             )}

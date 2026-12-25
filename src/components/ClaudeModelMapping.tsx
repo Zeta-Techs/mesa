@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Checkbox, FoldMark, MenuSelect, fieldClass } from "./PageFrame";
+import { Checkbox, FoldMark, MenuSelect } from "./PageFrame";
+import { ModelDisplayNames } from "./ModelDisplayNames";
 import { Info } from "lucide-react";
 import type { ModelCapabilityDto, ModelCapsOverrideDto, RoleModels } from "../types";
 import { claudeCustomOption, explicitClaudeRoles } from "../role-models";
@@ -38,8 +39,6 @@ export function ClaudeModelMapping({
   // 能力读回来之前不知道该不该给 1M 勾选：先占位不画，免得先出现再消失
   const [capsLoaded, setCapsLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // 显示名很少改：收在表下一行，点开再逐个填（2026-10-31：四列在窄弹层里全被截断）
-  const [namesOpen, setNamesOpen] = useState(false);
   // 别的角色多数时候全跟默认：收成一行，点开才是整张表（2026-11-07，原先六行下拉对第一次用的人太重）。
   // 有角色指向和默认不同的模型时打开就展开，免得藏住现有设置（旧绑定按名单顺序算出的「= 默认」不算）
   const [rolesOpen, setRolesOpen] = useState(() => {
@@ -213,40 +212,13 @@ export function ClaudeModelMapping({
         </button>
         {/* /model 菜单里的显示名：只列会出现在菜单里的模型（子 Agent 不进菜单） */}
         <div className="mt-2 border-t border-hairline pt-2">
-          <button
-            type="button"
-            className="flex items-center gap-1.5 text-l3 hover:text-l1"
-            onClick={() => setNamesOpen((v) => !v)}
-          >
-            <FoldMark open={namesOpen} />
-            <span className="text-xs">改 /model 里的显示名</span>
-            {!namesOpen && Object.keys(names).length > 0 && (
-              <span className="text-micro text-l3">已改 {Object.keys(names).length} 个</span>
-            )}
-          </button>
-          {namesOpen && (
-            <div className="mt-2 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-3 gap-y-1.5 text-xs">
-              {[...new Set(rows.filter((r) => r.showsInPicker).map((r) => r.value || main).concat(extra ? [extra] : []))].map((m) => (
-                <div key={m} className="contents">
-                  <span className="truncate font-mono text-l2" title={m}>
-                    {m}
-                  </span>
-                  <input
-                    className={`${fieldClass} h-8 text-xs`}
-                    aria-label={`${m} 在 /model 里的显示名`}
-                    placeholder={`${connName || "连接名"} · ${m}`}
-                    value={names[m] ?? ""}
-                    onChange={(e) => {
-                      const next = { ...names };
-                      if (e.target.value.trim()) next[m] = e.target.value;
-                      else delete next[m];
-                      set({ displayNames: next });
-                    }}
-                  />
-                </div>
-              ))}
-            </div>
-          )}
+          <ModelDisplayNames
+            title="改 /model 里的显示名"
+            models={[...new Set(rows.filter((r) => r.showsInPicker).map((r) => r.value || main).concat(extra ? [extra] : []))]}
+            names={names}
+            connName={connName}
+            onChange={(displayNames) => set({ displayNames })}
+          />
         </div>
         <ExtraOptionNote model={extra} />
         {error && <p className="mt-2 text-micro text-err-text">{error}</p>}

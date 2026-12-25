@@ -357,6 +357,7 @@ pub(super) fn opencode_part_blocks(data: &Value) -> Vec<BlockDto> {
                         tool_name: None,
                         is_error: false,
                         call_id: None,
+                        task_status: None,
                     });
                 }
             }
@@ -370,6 +371,7 @@ pub(super) fn opencode_part_blocks(data: &Value) -> Vec<BlockDto> {
                 tool_name: get_str(data, "tool").map(String::from),
                 is_error: false,
                 call_id: None,
+                task_status: None,
             });
             // 完成给 output、失败给 error；进行中的调用只有 tool_use
             let result = state
@@ -390,6 +392,7 @@ pub(super) fn opencode_part_blocks(data: &Value) -> Vec<BlockDto> {
                     tool_name: None,
                     is_error: false,
                     call_id: None,
+                    task_status: None,
                 });
             }
         }

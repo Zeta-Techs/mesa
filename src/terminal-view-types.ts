@@ -97,6 +97,8 @@ export interface FocusTabActions {
   restartWritable: () => Promise<ChatSendResult>;
   /** 往当前 PTY 直接写字节（聊天层审批 y/n/Esc、生成中暂停 Esc；无存活 PTY 时静默丢弃） */
   writePty: (data: string) => void;
+  /** 父级自己往输入行里写了字（引用、带入选段）：接着按回车算发出一句话，要先留快照 */
+  noteTyped: (data: string) => void;
   /** 往 PTY 写一条 TUI 命令并提交（模型/思考档直切；picker 由调用方再窥视终端） */
   writeCommand: (cmd: string) => void;
   /** 用户刚提交一轮（聊天发送 / 注入并回车）：允许随后的 PTY 输出点亮「生成中」 */

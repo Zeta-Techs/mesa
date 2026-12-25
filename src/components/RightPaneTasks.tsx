@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   CheckCircle2,
+  CircleDashed,
   ChevronDown,
   ChevronRight,
   Loader2,
@@ -41,7 +42,10 @@ export interface RightPaneTasksFocus {
   seq: number;
 }
 
-function WorkStatusGlyph({ status }: { status: SessionWorkStatus }) {
+function WorkStatusGlyph({ status, unknown }: { status: SessionWorkStatus; unknown?: boolean }) {
+  if (unknown) {
+    return <CircleDashed size={13} strokeWidth={1.8} className="shrink-0 text-l4" aria-hidden="true" />;
+  }
   if (status === "running") {
     return <Loader2 size={13} strokeWidth={2} className="shrink-0 animate-spin text-cta-pill-text" aria-hidden="true" />;
   }
@@ -57,7 +61,11 @@ function WorkStatusGlyph({ status }: { status: SessionWorkStatus }) {
 /** 子 Agent 的过程单独存着、能按那次调用找到的家（后端 sessions/subagent.rs 同一份名单） */
 const SUBAGENT_RECORD_AGENTS = new Set(["claude-code", "codex", "opencode", "grok"]);
 
-function statusBadgeText(status: SessionWorkStatus): string {
+/** 放到后台之后这家没报过结局时的说明 */
+const UNKNOWN_HINT = "已放到后台。这家 CLI 没有把它的状态告诉 Mesa，跑没跑完请到终端里看";
+
+function statusBadgeText({ status, unknown }: { status: SessionWorkStatus; unknown?: boolean }): string {
+  if (unknown) return "状态未知";
   if (status === "running") return "运行中";
   if (status === "failed") return "失败";
   if (status === "cancelled") return "已停止";
@@ -360,14 +368,14 @@ export default function RightPaneTasks({
                           hasExpandable ? "cursor-pointer" : "cursor-default"
                         }`}
                       >
-                        <WorkStatusGlyph status={item.status} />
+                        <WorkStatusGlyph status={item.status} unknown={item.unknown} />
                         <div className="min-w-0 flex-1">
                           <div className="truncate text-xs text-l1" title={item.title}>
                             {item.title}
                           </div>
-                          {(item.detail || item.childStepCount > 0 || item.status !== "completed") && (
+                          {(item.detail || item.childStepCount > 0 || item.status !== "completed" || item.unknown) && (
                             <div className="flex items-center gap-1.5 truncate text-micro text-l4">
-                              <span>{statusBadgeText(item.status)}</span>
+                              <span title={item.unknown ? UNKNOWN_HINT : undefined}>{statusBadgeText(item)}</span>
                               {item.detail && <span>· {item.detail}</span>}
                               {item.childStepCount > 0 && (
                                 <span className="tabular-nums">· {item.childStepCount} 步</span>
@@ -456,8 +464,9 @@ export default function RightPaneTasks({
                                     ? "text-err-text"
                                     : undefined
                               }
+                              title={task.unknown ? UNKNOWN_HINT : undefined}
                             >
-                              {statusBadgeText(task.status)}
+                              {statusBadgeText(task)}
                             </span>
                             {task.detail && <span className="truncate font-mono">· {task.detail}</span>}
                           </div>

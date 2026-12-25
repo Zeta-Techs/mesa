@@ -900,7 +900,8 @@ fn restore_with_options_in_base(
 fn normalize_capture_mode(raw: Option<&str>) -> String {
     match raw.map(str::trim) {
         Some("session_segment") => "session_segment".to_string(),
-        Some("after_send") => "after_send".into(),
+        // 在终端里按回车发出的：不知道原话，前端按时间对到会话记录里那句
+        Some("terminal_typed") => "terminal_typed".into(),
         _ => "native_pre_send".to_string(),
     }
 }
@@ -992,7 +993,7 @@ where
                             kind,
                             created_at_ms: now_ms(),
                             file_count,
-                            snapshot_before_send: mode_bg != "after_send",
+                            snapshot_before_send: true,
                             capture_mode: mode_bg,
                             discarded_late: false,
                         };

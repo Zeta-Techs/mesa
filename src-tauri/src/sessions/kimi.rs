@@ -71,6 +71,7 @@ pub(super) fn kimi_content_blocks(c: &Value) -> Vec<BlockDto> {
                                 tool_name: None,
                                 is_error: false,
                                 call_id: None,
+                                task_status: None,
                             });
                         }
                     }
@@ -111,6 +112,7 @@ pub(super) fn kimi_tool_call_blocks(m: &Value) -> Vec<BlockDto> {
                 tool_name: f.and_then(|f| get_str(f, "name")).map(String::from),
                 is_error: false,
                 call_id: get_str(c, "id").map(String::from),
+                task_status: None,
             }
         })
         .collect()
@@ -288,6 +290,7 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
                                         tool_name: None,
                                         is_error: false,
                                         call_id: None,
+                                        task_status: None,
                                     });
                                 }
                             }
@@ -309,6 +312,7 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
                             tool_name: get_str(e, "name").map(String::from),
                             is_error: false,
                             call_id: None,
+                            task_status: None,
                         });
                     }
                     Some("tool.result") => {
@@ -327,6 +331,7 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
                             tool_name: None,
                             is_error: false,
                             call_id: None,
+                            task_status: None,
                         };
                         match cur {
                             Some(i) => msgs[i].blocks.push(block),
@@ -400,6 +405,7 @@ pub(super) fn parse_kimi(lines: &[String]) -> Vec<ChatMessageDto> {
                                 tool_name: None,
                                 is_error: false,
                                 call_id: None,
+                                task_status: None,
                             }],
                             ts,
                         );
@@ -655,6 +661,7 @@ pub(super) fn parse_kimi_legacy(lines: &[String]) -> Vec<ChatMessageDto> {
                         tool_name: None,
                         is_error: false,
                         call_id: None,
+                        task_status: None,
                     }],
                     None,
                 );

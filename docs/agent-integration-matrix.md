@@ -131,6 +131,7 @@
 | 会话格式 | wire.jsonl：版本化 record（`metadata` / `turn.prompt`（用户输入）/ `context.append_message`（assistant/tool）/ `usage.record`（token）），协议 v1.0→v1.4 有迁移 | context.jsonl：`{role, content, tool_calls, tool_call_id}`；`_` 开头的 role 是内部记录（跳过）；content 可能是字符串或 parts 数组；tool_calls.arguments 是 JSON 字符串 |
 | 坑 | 密钥在 config.toml 里是明文；旧版 1.47+ 会催用户升级新版；模型选择器按 `[models.*]` 别名列出（注入模式的 KIMI_MODEL_* 合成通道是单模型设计，多模型需走全局写入）。**合成模型只当新会话的默认**：它注册成别名 `__kimi_env_model__`，`-S <id>` 续聊仍按会话里存的模型别名走（2.3.3 实证：换连接后续聊照打旧连接的 key）；Ccode 注入合成通道时一并传 `-m __kimi_env_model__`，新开与续聊都按当前连接走，点名后该会话再续聊也沿用（旧版 Python CLI 无此别名，不传）。运行中切换（0.36.1 pty 探针实证）：`/model <别名>` 与 `/effort <档>` 带参直切（/model 吃的是别名不是模型 id；档位随模型，K3 等布尔模型只有 on/off）；**kitty 键盘协议坑**：TUI 启动 push flags（`\x1b[>7u`）后只认 CSI-u 的 Enter（`\x1b[13u`），普通 `\r` 不提交——xterm.js 不支持该协议，Ccode 在 xterm 键盘层与写入链路两处改写（注册表 `submit_csi_u`） | 正在被新版替代，安装新版会迁移其数据（不改旧数据） |
 | 官方额度渠道（2026-12-01，2.8.0 本机核对） | 只有界面里的斜杠命令 `/usage`（「session tokens + context window + plan quotas」）；ACP 内置的 `/usage` 只报会话 token；没有非交互的额度子命令。CLI 自己调 `https://api.kimi.com/coding/v1/usages` 与 `/me`（`KIMI_CODE_BASE_URL` 可改）——那是它的内部接口，Mesa 不拿令牌去调。余量卡对 Kimi Code 官方登录只写「暂不提供」；用 API 密钥接入的 Kimi For Coding 套餐网关照常查 |
+| 发版复核（2026-12-25，Windows） | 核到 2.11.0（读 2.10.1–2.11.0 更新日志 + Windows 本机金丝雀）。无会坏：`WaitFor` 工具下线，等待改由 `TaskOutput` 做，Mesa 没用过它；`kimi acp` 新支持的回合中插话已接（§14.0）。Windows 金丝雀起比程序状态 |
 | 发版复核（2026-12-04，macOS） | 核到 2.9.0（2.9.0 起有公开更新日志，GitHub Releases `@moonshot-ai/kimi-code@2.9.0`）。**会坏已修**：启动信任问句由「Trust this folder?」改成「Trust this project?」（选项仍是 `❯ Trust and continue / Exit`），`src/trust-prompt.ts` 原先认不出，聊天层不出信任卡、第一句的回车被拿去选「Trust and continue」。**默认全屏**（#5750）：`KIMI_CODE_TUI_FULL_SCREEN=1/0` 盖过 `~/.kimi-code/tui.toml` 的 `tui_mode`（源码 resolveTuiMode：环境变量优先），首次启动在对话区提示可在 `/settings → TUI mode` 改回 Regular；全屏与普通模式下 Mesa 实时预览、审批菜单都实测读得出，Mesa 不改用户的模式选择（代价：全屏时 Mesa 终端里没有回滚）。另：默认不再开 `WaitFor` 工具（#5333）；会话新增 `tools.settled` 记录、`turn.ended` 多 `continuation` / `modelSteps` / `replyModel`（Mesa 不读）；启动后会从云端拉公告（`client_banner`）画进对话区；OSC 7577 续聊协议（终端设 `OSC7577_TOKEN` 才报，#5571）Mesa 暂未接 |
 | 发版复核（2026-11-23，v0.2.3） | 核到 2.7.2（无公开更新日志）。金丝雀检查全过、指纹不变，基线已自动前移。无会坏 |
 | 发版复核（2026-11-18，v0.2.1 / v0.2.2） | 核到 2.6.3（无公开更新日志，读本机二进制）。Mesa 用到的 17 个 `KIMI_*` 变量都在，金丝雀 2.6.3 通过。2.6.1 起的回合结束与思考回显变化当日已适配（CHANGELOG 未发布段）。无会坏 |
@@ -215,7 +216,7 @@
 | 只读边界 | `--mode plan` 仅靠系统提示词约束，进程层面没有只读沙箱保证（实测 1.5.8 仍暴露写文件工具声明）；聊天「先出方案」可用，**研讨「能看项目」与项目助手只读查看（`inspect_readonly_args`）不纳入 `agy`**；研讨「只看材料」与项目助手只看记录走临时空目录 `ai_prompt_impl_full`（`-p <prompt> --output-format stream-json`，按 `conversation_id` 标 `internal`；未显式指定连接的后台起名/翻译自动回落仍跳过 `agy`） |
 | 技能 / MCP / Hooks | **全部在 `~/.gemini/config/` 下**（与 Gemini CLI 的 `~/.gemini/skills/`、`~/.gemini/settings.json` 隔离）：技能 `~/.gemini/config/skills/<name>/SKILL.md`（切勿写 `~/.gemini/skills/`，否则两家同时加载）；MCP `~/.gemini/config/mcp_config.json`（`mcpServers`，容忍首次生成的 0 字节空文件；stdio `command/args/env/cwd`，远程字段叫 **`serverUrl` + `headers`**，拒写 SSE）；Hooks `~/.gemini/config/hooks.json` 命名组 `mesa-attention`（`UserPromptSubmit` / `Stop` / `PreToolUse`，工具名 PascalCase 如 `Bash`、`WriteFile`） |
 | 安装 / 更新 | macOS `curl -fsSL https://antigravity.google/cli/install.sh \| sh`，Windows PowerShell `irm https://antigravity.google/cli/install.ps1 \| iex`；暂无 `agy update` 子命令，重跑安装脚本覆盖升级 |
-| 坑 | 后台小模型请求（如 `gemini-3.1-flash-lite-preview`）同样走 `GOOGLE_GEMINI_BASE_URL`（假网关实测无云端泄漏），中转网关若无该小模型只影响后台摘要不影响主对话；聊天内 `/model` 在 API 连接下需写 `/model mesa/<模型>`（Mesa `runtimeModelSwitch` 自动补前缀）；`mcp_config.json` 首次常为 0 字节空文件，JSONC 解析前须把空串视为空对象 `{}` |
+| 坑 | 后台小模型请求（如 `gemini-3.1-flash-lite`，1.6.4 起不带 `-preview`）同样走 `GOOGLE_GEMINI_BASE_URL`（假网关实测无云端泄漏），中转网关若无该小模型只影响后台摘要不影响主对话；聊天内 `/model` 在 API 连接下需写 `/model mesa/<模型>`（Mesa `runtimeModelSwitch` 自动补前缀）；`mcp_config.json` 首次常为 0 字节空文件，JSONC 解析前须把空串视为空对象 `{}` |
 | 官方额度渠道 | 1.5.22+ 优先 `agy usage --output-format json`（独立子命令，0 token、不建会话；2026-12-04 macOS 1.5.24 已登录真机核对：顶层 `status:"SUCCESS"`、`num_turns:0`、`usage` 全 0，`command.data.groups[]` 为「Gemini Models」与「Claude and GPT models」两组，桶字段 `id` / `name` / `window`（`5h` / `weekly`）/ `remaining_fraction` / `reset_time`（ISO 8601 UTC），桶 id `gemini-5h` / `gemini-weekly` / `3p-5h` / `3p-weekly`，与 `parse_agy_usage` 一致；另带一份制表符文字的 `response`，不读，遇未知子命令非 JSON 失败自动回落旧版 `agy --print /usage --output-format json`；未登录时仍可能弹浏览器 OAuth，查询前先核对凭据在不在）。1.5.20+ 无多账号参数或环境变量，登录写死钥匙串 `gemini` / `antigravity` 一项。Mesa 不读这项内容、不刷新 Google 令牌、不调 `daily-cloudcode-pa` 内部接口（旧版托管快照多号 2026-12-01 撤下） |
 | 发版复核（2026-12-03） | 核到 1.5.23（Windows 本机金丝雀检查全过；1.5.22 新增 `agy usage` 子命令与 `agy usage --output-format json`）。`official_quota.rs` 现按版本门控对 1.5.22+ 直调 `agy usage --output-format json`（旧版与非 JSON 失败自动回落 `--print /usage`），`parse_agy_usage` 同步兼容 `command.data.groups` / `data.groups` / 顶层 `groups` |
 | 发版复核（2026-11-23，v0.2.3） | 核到 1.5.15（无公开更新日志）。1.5.14 的读屏与收尾变化已在本版适配（CHANGELOG）；1.5.15 金丝雀（macOS）指纹不变，基线已自动前移。无会坏 |
@@ -705,7 +706,10 @@ Zed 是唯一核实过的跨 agent 路线：可从已配置的 ACP agent 导入�
 | codebuddy 2.191.5 | 声明 `clientCapabilities._meta["codebuddy.ai"].terminalOutput` 后发 `terminal_update {terminalId, command}`，结束带 `exitStatus`；是不是后台看工具结果里的 `Status: Running in background`（V） | `_codebuddy.ai/session/cancelBackgroundTask {sessionId, terminalId}`（V） | 没有 |
 | qwen 0.31.0 | 不通知，问 `qwen/status/session/tasks {sessionId}`（V） | `qwen/control/session/task/cancel {sessionId, taskId, taskKind}`（V） | `qwen/notify/session/retry-status {active, attempt, maxRetries, delayMs, statusCode}`（V） |
 | codex 0.180.0 | 不通知，问 `thread/backgroundTerminals/list {threadId}`，只列在跑的 | `thread/backgroundTerminals/terminate {threadId, processId}` | 压缩是 `contextCompaction` 条目的开始与结束，不带数字 |
-| kimi、opencode、agy、gemini | 没有接口，右栏按工具参数与结果推断 | — | — |
+| kimi、opencode、agy、gemini | 没有接口，右栏按工具参数与结果推断；放到后台的写「状态未知」 | — | — |
+
+终端模式与兼容模式下没有上表的接口，只能读会话文件（2026-12-25 查本机真实记录）：Claude Code 把结局写成 `<task-notification>`
+（带 `<tool-use-id>`、`<status>completed\|failed\|stopped\|killed`）；Grok、Kimi、Qwen、CodeBuddy 的会话文件里没有找到结局。
 
 **子 Agent 的审批与步骤（2026-12-24，本机假网关实录，`chat_channel/child.rs`）**：
 
@@ -773,7 +777,7 @@ Codex 的 `webSearch` / `imageView` / `imageGeneration` 条目与会话文件里
 | opencode 1.19.3 | TUI 自带服务 `--port <n>`，`OPENCODE_SERVER_PASSWORD` 开 Basic 鉴权（用户名 opencode；无口令 401）（V） | SSE `session.created`（只给 id）（V） | `session.status` busy / idle、`session.idle`（V） | `permission.asked{id, permission, patterns, metadata.command, tool.callID}`（V） | `message.part.delta`（V） | `POST /permission/<id>/reply {"reply":"once"\|"always"\|"reject"}`（V） |
 | opencode 2.2.5（2026-11-04） | 主命令不认 `--port`，`--standalone` 的口令随机拿不到：Mesa 自起 `opencode serve --stdio --port 0`（环境同 PTY，口令 `OPENCODE_PASSWORD`；stdout 首行 `{"url"}` 即就绪；stdin 管道是租约，断了服务自己退出——2.x `services/standalone.ts` 同法），TUI 改 `--server <url>`、同一口令走环境变量；无口令 401（V） | SSE `/api/event` 帧 `{id, type, data}`；`session.created{sessionID, agent, model}`，子会话带 parentID；接着聊旧对话没有 created，从第一条会话事件认（V） | `session.execution.started` / `succeeded` / `failed{error}` / `interrupted`；`session.retry.scheduled`（V） | `permission.asked{id, sessionID, action, resources, save, source.id}`——不带命令，卡片从先到的 `session.tool.called{id, input}` 补；question 工具是 `form.created`（只提示）（V） | `session.text.delta` / `session.reasoning.delta`（V） | `POST /api/session/<sid>/permission/<rid>/reply {"decision":"once"\|"always"\|"reject"}` → 204；停止 `POST /api/session/<sid>/interrupt`（V） |
 | codex 0.163.0 | 私有 `codex app-server --listen ws://127.0.0.1:<n> --ws-auth capability-token --ws-token-sha256 <hex>`（带 Mesa 的 `-c` 注入）+ TUI `--remote ws://… --remote-auth-token-env <变量>`；Mesa 作为第二个客户端（V） | `thread/started` 带 `thread.path`（rollout 路径）；恢复的会话不广播，靠 `thread/loaded/list`（V） | `turn/started` / `turn/completed`；未订阅前也广播 `thread/status/changed` active / idle（V） | 服务端请求 `item/commandExecution/requestApproval` / `item/fileChange/requestApproval`；`serverRequest/resolved` 撤卡（V） | `item/agentMessage/delta`（V） | JSON-RPC 响应 `{"decision":"accept"\|"acceptForSession"\|"decline"}`（V） |
-| gemini 0.64.0 | **无**：系统设置 / 系统默认设置路径（`GEMINI_CLI_SYSTEM_SETTINGS_PATH` / `_DEFAULTS_PATH`）注入的 hooks 被丢——文件必须属 root（`isFileAndDirectorySecureSync`）（V） | — | — | — | — | — |
+| gemini 0.64.0 | 没有事件通道，回合与等确认读窗口标题（2026-12-25，见下「窗口标题里的状态」）。hooks 注不进去：系统设置 / 系统默认设置路径（`GEMINI_CLI_SYSTEM_SETTINGS_PATH` / `_DEFAULTS_PATH`）注入的 hooks 被丢——文件必须属 root（`isFileAndDirectorySecureSync`）（V） | — | — | — | — | — |
 | kimi 2.2.0 → 2.4.1 | 2.2 **无**：没有指定配置文件的参数或环境变量（二进制环境变量清单核实）（V）。**2.4.0 起程序状态 OSC 7501**（2026-11-04 本机 2.4.1）：启动探询 `OSC 7501;?`（在 DA1 之后、OSC 11 之间），答了即报；不写配置（V：假网关 e2e_channel 走完一轮，金丝雀 macOS 基线已接受） | 无（照旧认领） | 启动报 `blocked:kind=permission`（msg `Workspace trust required`，信任目录，不开回合）→ `idle`；发话后 `working`（msg 先是 `Kimi Code`，再是这句话原文）/ `done`（msg 同句）→ `clear`（V） | `blocked:kind=permission`，msg `Approval required`（不带工具说明）（V） | — | 终端菜单回车（Kimi 开 kitty 后用 CSI-u 回车） |
 | grok 1.0.67 | **程序状态 OSC 7501**（2026-10-22）：终端答 `OSC 7501 ; ?` 后 Grok 把状态写进输出流（`program_status = auto`）；不写任何配置（V：本机抓到 + 假网关 e2e_channel 走完一轮）。原先 `GROK_CONFIG` 覆盖层按白名单只收 models / features / toolset / shell_environment_policy，hooks 被丢（I） | 无（照旧认领） | `working`（msg = 它自己的进度一句：`Waiting for response…`、`Connection failed \| Retrying (1/15)`、工具说明）/ `done`（msg `Turn complete in 3.3s.`）后再报 `clear`（V） | `blocked:kind=permission`，msg 是工具说明（「写一个探针文件」）；启动信任菜单也报 blocked（msg `Trust this folder?`）（V） | 无 | 只能终端菜单 |
 | agy 1.5.8 | **程序状态 OSC 7501**（2026-11-14 本机 1.5.8 实测）：启动探询 `OSC 7501;?`，答了即报，不写配置；开了精确注意力开关时同时消费 `~/.gemini/config/hooks.json` 的 `mesa-attention`（V：假网关 + 金丝雀 macOS 基线已接受） | 无（照旧认领，或 hooks 带 `session_id`） | `working` / `done` → `idle`（V） | `blocked:kind=permission`，msg 带 `Approve Bash: <命令>` 时直接拆出 `execute` + `Bash` 与命令预览（即使未开全局 hooks）（V） | 读屏 `LAYOUTS.agy`（两格缩进无前缀正文，V） | 只能终端菜单 |
@@ -784,8 +788,17 @@ CLI 往输出流写 `ESC ] 7501 ; state=<idle|working|done|blocked|error>[:kind=
 本机实测：Claude Code 2.1.306 启动探测一次写出 XTVERSION、Kitty `?u`、`OSC 7501;?`、DA1，答了报 `state=idle:app=claude-code`；**环境里有
 `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` 就不问**（从 Claude Code 会话里起的进程会继承）。Grok 1.0.67 见上表。Codex 0.163 不问也报 idle / working（启动时
 idle → working → idle 一次，不是在回答问题）。Kimi 2.4.0 起也问（2026-11-04，见上表）。Gemini / OpenCode / Qwen / CodeBuddy / Cursor 未见（Orca 表 2026-10-17 同）。Mesa 只在这家没有别的旁路时用它。
-**Windows 用不了**（2026-10-25 本机 ConPTY 探针，Grok 1.0.67）：经 ConPTY 出来的输出里只有 `OSC 0`（标题）、`OSC 12`（光标色）和 DA1，
-`OSC 7501;?` 被吞掉（macOS 上它排在 DA1 前面）；Mesa 写回去的 OSC 也会被输入侧剥掉（terminal.md「OSC 底色握手被 ConPTY 双向封死」）。所以 Windows 不接这条旁路。
+**Windows（2026-12-25 本机实测，取代 2026-10-25「Windows 用不了」；WezTerm 与系统自带两套 ConPTY 结果一致，Windows 11 26200）**：报告能从
+ConPTY 出来，过不来的是终端写回去的裸应答。Antigravity CLI 1.6.4 收按键记录编码的应答即开始报（`idle` / `working` / `blocked:kind=permission` / `done` 全有）；
+Kimi 2.11.0 按键记录也收不到，带 `PI_PROGRAM_STATUS=1` 启动就不等应答直接报；Grok 1.0.116 在 Windows 上既不问也不报，只有标题。
+
+**窗口标题里的状态（2026-12-25 本机实录，`title_status.rs`）**：
+
+| CLI（实测版本） | 空闲 | 在干活 | 等你处理 | 说明 |
+|---|---|---|---|---|
+| gemini 0.74.1 | `◇  Ready (目录)` | `✦  Working… (目录)`；命令跑着没输出是 `⏲` | `✋  Action Required (目录)` | 用户设置 `ui.dynamicWindowTitle`（默认开）能关 |
+| grok 1.0.116（Windows） | `grok`、`会话名 - grok` | `\ - 在做的事… - 会话名 - grok`，开头 `- \ \| /` 轮流转 | `! Action required - …` | 终端失焦后「! Action required」每亮半秒灭半秒，灭时与在干活一样 |
+| kimi、agy | — | — | — | 标题只写会话名（agy 等确认时带 `⚑ 1 needs you`），不用 |
 
 **「现在在做什么」（2026-10-21，聊天层生成中那一行，`chat-status.ts`）**：正在跑的工具五家都有（Claude / CodeBuddy PreToolUse·PostToolUse、Qwen 的 tool_use·tool_result、OpenCode tool part 的 status、Codex `item/started`·`item/completed` 的 commandExecution / fileChange / mcpToolCall）；思考摘要只有三家：Codex `item/reasoning/summaryTextDelta`（每段前 `summaryPartAdded`；没摘要的模型只有 `item/reasoning/textDelta` 原始推理，拿来兜底）、Qwen `content_block_delta` 的 `thinking_delta`、OpenCode reasoning part 的 `message.part.delta`（V：假网关 TRIGGER_THINK，四家 e2e_channel 逐家核对，Codex 0.163.0 / Qwen 0.25.2 / OpenCode 1.19.3）。Claude hooks 不带思考，聊天层用会话文件里刚落盘的思考块兜底。
 
@@ -908,3 +921,15 @@ Agent 闲着时到的后台通知（后台命令 / 子 Agent 跑完、2.1.310 �
 | CodeBuddy | 20 分钟（文档） | `CODEBUDDY_FIRST_TOKEN_TIMEOUT_MS` / `CODEBUDDY_STREAM_TIMEOUT_MS`，Mesa 不写 |
 | Grok Build | 10 分钟（文档） | `[model.<id>]` 的 `inference_idle_timeout_secs`，启动覆盖层注不进，Mesa 不写 |
 | Kimi Code | 没有公开说明 | 二进制里有 `KIMI_CODE_LLM_HEADERS_TIMEOUT_MS`，文档没写，不接 |
+
+## 18. 子 Agent 与后台任务用哪个模型（2026-12-24，假网关实测；实现 = `src-tauri/src/connection_form.rs`、`src-tauri/src/agents/side_models.rs`）
+
+假网关让主模型派一个子任务（`scripts/e2e-model-routing/gateway.py`，消息里带 `TRIGGER_SUBAGENT`），看子任务的请求带哪个模型、发到哪。Claude Code、Qwen、CodeBuddy 见各自小节。
+
+| CLI | 键 | 启动时带 | 写全局 | 别的连接写在全局里的值会不会影响 Mesa 会话 |
+|---|---|---|---|---|
+| Codex 0.180.0 | `agents.default_subagent_model` | `-c` 生效 | config.toml 生效 | 会；`-c` 传这次的模型能盖掉，传空串报错。模型必须在模型目录里，否则派子任务时报 `Unknown model … for spawn_agent` |
+| OpenCode 1.19.6 | `small_model`；`agent.general.model`、`agent.explore.model` | `OPENCODE_CONFIG_CONTENT` 生效 | opencode.json 生效 | 会：标题、子任务发到那条连接的网关；内联写这次的模型能盖掉。2.x 没有实测 |
+| Grok Build 1.0.116 | `[subagents.models]` | 不生效：`GROK_CONFIG` 覆盖层不认，`--agents` 改 general-purpose 也无效 | config.toml 生效 | 会，盖不掉。Mesa 不写 |
+| Kimi Code 2.11.0 | `[secondary_model.models."<别名>"]` | 不生效 | config.toml 生效 | 会，`KIMI_MODEL_*` 启动的会话也受影响，盖不掉。Mesa 不写 |
+| Gemini CLI | 没有设置键，内置别名（classifier、summarizer 等）固定用 flash-lite 类型号 | — | — | — |

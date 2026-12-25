@@ -15,6 +15,28 @@ export function openSurfaceDefault(setting: string | null | undefined): SurfaceM
   return setting === "terminal" ? "terminal" : "chat";
 }
 
+/** 列表里点开的旧对话要不要直接接进终端：工作界面是终端、又打开了「旧对话直接进终端」才是；其余先看记录 */
+export function historyGoesToTerminal(
+  settings: { openSurface?: string; openHistoryInTerminal?: boolean } | null | undefined,
+): boolean {
+  return openSurfaceDefault(settings?.openSurface) === "terminal" && settings?.openHistoryInTerminal === true;
+}
+
+/**
+ * 分叉出的新对话落在哪一层、用哪种方式分叉：跟设置「工作界面」。
+ * 设为终端但这家的命令行不能分叉、只有聊天协议能分叉时留在聊天里——整段带过去比界面一致要紧。
+ */
+export function forkSurface(input: {
+  setting: string | null | undefined;
+  /** 只分到某一句为止：两种方式都不行，走交接摘要 */
+  partial: boolean;
+  cliFork: boolean;
+  protocolFork: boolean;
+}): SurfaceMode {
+  if (openSurfaceDefault(input.setting) === "chat") return "chat";
+  return !input.partial && !input.cliFork && input.protocolFork ? "chat" : "terminal";
+}
+
 /**
  * 用户在设置页切换「工作界面」时，这个标签是否应该同步切到新预设：
  * 仅限尚未启动、没有会话记录的空白普通对话标签；正在运行、聊过天、等待恢复历史或纯终端/自定义运行时的标签绝不翻面。

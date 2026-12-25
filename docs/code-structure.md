@@ -301,6 +301,7 @@ git-diff-views.ts            # 改动面板多文件连续通读与提交记录�
                              #   挂在已完成并修改过文件的助手回答下方，默认折叠成「本轮改动 · N 个文件 +X −Y」，展开支持逐文件 diff、跳转预览/改动面板以及对任意差异行写行内批注并一键带入输入框
   components/CheckpointRewindDialog.tsx # 聊天回合工作区检查点回退确认弹窗与状态控制器（useCheckpointRewind，2026-11-30 / R03；2026-12-24 起可勾「对话一起退回」，tests/conversation-rewind-ui.test.ts）：
                              #   展示带磁盘文件指纹的 checkpoint_preview 差异文件清单（支持按文件勾选恢复子集）、绑定预览凭据提交回退并在外部编辑导致预览过期时拦截提示「重新预览最新差异」、展示回退前可恢复备份回执与部分失败明细，并可选同时把原提问放回输入框修改
+  components/TerminalRewind.tsx # 终端 ⋯「回退到某一步…」（2026-12-25，tests/terminal-rewind-ui.test.ts）：列出有快照的提问，选一句进 CheckpointRewindDialog，只恢复文件
   components/ImageModelMark.tsx # 聊天出图模式里出图模型的标识：vendorForModel 认得出画 VendorIcon，认不出 / 没选画 Lucide Palette（不用图片图标，
                              #   放「+」旁像附件）；胶囊、「+」菜单「画图」、消息上方「出图 · 模型」三处共用；尺寸只收 12/13/14（Tailwind 类名写死）
   components/ImageModelPicker.tsx # 出图模型选择浮层：搜索 → 最近用过 → 推荐（各家最新）→ 按家族折叠；下方放不下翻到上方；
@@ -568,7 +569,11 @@ components/ErrorBoundary.tsx  # 顶层错误边界（App 根部包一层）：�
                              # 官方账号连接按 Agent 认厂商（vendorForOfficialAgent）；
                              # 单色图标集合（currentColor 的要 mask 渲染）；tests/vendor-icon.test.ts
   components/VendorIcon.tsx  # 厂商小图标：单色用 mask 按文字色画、彩色用 img、认不出给首字占位；素材 assets/vendor-icons/（署名见 THIRD-PARTY）
-  components/ClaudeModelMapping.tsx # 连接弹层 Claude Code「怎么用这些模型」映射表（角色 → 模型、/model 显示名、1M 就地写能力声明）
+  agent-model-usage.ts       # 连接弹层「怎么用这些模型」的规格类型（后端 connection_form.rs 下发）、取过的规格缓存、保存前按规格过滤 roleModelsForSave
+                             #   （tests/agent-model-usage.test.ts 共读 tests/fixtures/connection-forms.json，连组件一起测）
+  components/AgentModelUsage.tsx # 连接弹层「〈Agent〉怎么用这些模型」：按规格画角色下拉、显示名、说明；有别名槽时交给 ClaudeModelMapping，这里不按 Agent 写分支
+  components/ModelDisplayNames.tsx # 改模型在 CLI 选择器里的显示名（收成一行，点开逐个填），AgentModelUsage 与 ClaudeModelMapping 共用
+  components/ClaudeModelMapping.tsx # 连接弹层 Claude Code「怎么用这些模型」映射表（角色 → 模型、1M 就地写能力声明）
   components/EffectPreview.tsx # 连接弹层底部「实际生效的设置」：preview_effect 逐项对照表（启动 vs 设为全局，按已保存的连接算）+ 原始参数折叠行
   components/GatewayLibrary.tsx # 连接页网关库：五槽/密钥/获取模型/按槽体检/逐模型策略三态；
                              # 思考档勾多档，开场默认单选（reasoning-effort.ts）
@@ -1091,7 +1096,9 @@ agent-colors.ts            # agent 识别色唯一在用色相表 AGENT_BRAND（
   inline-review.ts           # 文件改动与方案行内批注纯逻辑（2026-11-30，tests/turn-diff.test.ts）：
                              # Markdown 方案按标题/段落拆分与多条批注结构化格式化回传
   turn-checkpoints.ts        # 聊天回合工作区检查点纯逻辑与 DTO 类型（2026-11-30，tests/turn-checkpoints.test.ts）：
-                             # 会话键推导、用户回合序号映射、分页兜底匹配、清单去重合并与回退动作/摘要文案
+                             # 会话键推导、用户回合序号映射、分页兜底匹配、清单去重合并与回退动作/摘要文案；typedCheckpointAt 按时间把终端里发的快照对回提问
+  use-turn-checkpoints.ts    # 一个标签的回合快照 Hook（2026-12-25 自 TerminalView 抽出）：聊天发送、启动首句与终端里直接发送三处拍摄、读清单
+  terminal-submit.ts         # 从写进 PTY 的字节认「在终端里发出了一句」（2026-12-25，tests/terminal-submit.test.ts）：跟一行有没有字、括号粘贴、各家提交键、菜单挂着不算
   chat-cite.ts               # 聊天回复里的 [@key] 引用段（与 citation.rs extract_cite_keys 同口径）、胶囊字样 citeLabel、带五档证据深度与待核对原因的 citeTipText、cite_lookup 30 秒缓存
   evidence-provenance.ts     # 来源证据五档深度分级（仅题录 / 仅摘要 / 全文 / 已定位段落 / 人工已核实）、查看位置返回栈（EvidenceJumpReturnStack，影响卡查看来源后返回原位置用，V27A）、同名 PDF / 换版 / 页码越界缺页 / 仅摘要支撑具体数值的「待核对」判定及新材料零自动改写已交付稿件守卫（R27 / V27B；tests/chat-cite.test.ts）
   chat-inline-refs.ts        # 回复上屏后的就地加工：文件路径 → .md-file-link（existing_files 核实、15 秒缓存）、引用键 → .md-cite-item
@@ -1151,7 +1158,7 @@ terminal-cwd.ts            # 目录读取错误统一人话（FileTree / Termina
   tab-drag.ts                # 标签条拖拽排序纯逻辑（侧栏项目树、连接页分组共用）：位移钳制 + 目标槽位判定（>= 中线守末槽边界）+ 高矮不一的块的让位 / 吸附
                              # （tabDragShift / tabDragSettleDx，侧栏项目树展开对话后用；tests/tab-drag.test.ts）
   tab-surface.ts             # 打开对话先显示聊天还是终端（2026-10-22，2026-11-30 新对话同步跟设置，tests/tab-surface.test.ts）：设置 openSurface 默认值 +
-                             # pendingTerminal 落标签定层（shell 恒终端 / 写死照写 / 复用不动 / 新开跟设置）+ shouldSyncBlankTabSurface（切换设置同步空白未启动标签）；进对话的入口（含新对话）禁写死 surface
+                             # pendingTerminal 落标签定层（shell 恒终端 / 写死照写 / 复用不动 / 新开跟设置）+ shouldSyncBlankTabSurface（切换设置同步空白未启动标签）+ forkSurface（分叉跟设置）+ historyGoesToTerminal（旧对话直接进终端）；进对话的入口（含新对话）禁写死 surface
   terminal-palettes.ts       # 终端调色板共享表（设置页与终端同源）：四套深色 + 四套配对浅色 twin，
 terminal-font.ts           # 终端字体族单一出处（设置页下拉与 xterm 建链共用，禁页面各自拼字体串）：TERMINAL_FONT_CHOICES（加字体＝加一条；ui-monospace 是 macOS 拿系统等宽 SF Mono 的唯一写法、SF Mono 需自装并如实标注）；terminalFontStack＝已选族名排最前＋共享回退链（读 App.css --font-mono 与全局等宽同一出处，MONO_FALLBACK_STACK 字面量仅供无 DOM/读空兜底，测试比对防漂移），去重不去末位 monospace；2026-09-21 实测：回退链里 ui-monospace 必须排在 Menlo 之前否则永远落 Menlo，默认 JetBrains Mono 对齐 Ghostty 自带（tests/terminal-font.test.ts）
                              # ANSI 16 色 + 光标 + 选区全在表内；resolvePaletteId 按主题亮暗自动换 twin；
@@ -1173,11 +1180,10 @@ model-caps-override.ts     # 网关库模型行「能力声明」编辑表单纯
    回放抓屏的原始输出（CAP_RAW=1）、逐块读屏接预览，数重复 / 漏行；resume-drive.py 用 e2e_dump_resume_plans 按内嵌终端的恢复口径给本机真实老对话出计划、拉起真 CLI 接着问一句（能分叉的先分叉，Codex 用副本，不写原对话）；见其 README）
   （scripts/cli-canary/：CLI 金丝雀——canary.py 串起假网关 E2E_DUMP、chat_channel 的 e2e_channel（E2E_CLEAN_HOME / E2E_KEEP 留会话原件与
    解析结果）、chat-capture 抓屏，抽指纹与 baseline/<平台>/<agent>.json 比，报告附两版之间更新日志的相关条目；
-   .github/workflows/cli-canary.yml 每天在 macOS / Windows 跑；2026-10-22 起九家、2026-11-14 加入 agy（十家）：有旁路的八家跑旁路端到端（Kimi 2026-11-04、agy 2026-11-14 加入），
-   Gemini 只抓屏，Cursor 连不上假网关，只核对参数与 ACP 握手（cursor_phase，2026-12-24）；判红只看 Mesa 用得着的变化（matters，单测 test_canary.py）；基线 version 随包进应用（src/cli-verified.ts）；2026-10-30 加「全局配置」层：global_phase 用
+   .github/workflows/cli-canary.yml 每天在 macOS / Windows 跑；2026-10-22 起九家、2026-11-14 加入 agy（十家）：有旁路的家跑旁路端到端（Kimi 2026-11-04、agy 2026-11-14 加入；
+   Windows 上 Grok / Kimi / agy / Gemini 2026-12-25 加入，会话文件由 newest_home_transcript 从临时 HOME 取），Gemini 在 macOS 只抓屏，Cursor 连不上假网关，只核对参数与 ACP 握手（cursor_phase，2026-12-24）；判红只看 Mesa 用得着的变化（matters，单测 test_canary.py）；基线 version 随包进应用（src/cli-verified.ts）；2026-10-30 加「全局配置」层：global_phase 用
    global_config 的 e2e_write_global_config 把真写计划写进临时 HOME、不经 Mesa 起 CLI，核对模型与密钥；2026-11-04 加「上游通道雷达」：
    upstream_phase 看伪终端探询 / --help / 更新日志里的结构化通道线索，与 upstream.json 的结论比，新线索不算红、upstream_issue.py 开 / 追加 issue（2026-11-25 起由工作流的 upstream-radar 任务在两平台跑完后按顺序发）；
-   2026-11-25 Windows 上不接旁路的 Grok / Kimi / agy 抓屏留临时 HOME（CAP_KEEP），chat_channel 的 e2e_parse_kept_home 取会话交解析器核对；
    2026-11-26 加原生层：native_phase 用 e2e_channel 的 E2E_NATIVE 跑发出 + 审批、发出 + 停止两趟（Codex、Qwen、OpenCode、Kimi、Claude Code；Qwen 无停止），只进检查；见其 README）
   （scripts/native-probe/：聊天层原生模式第 0 步探针（2026-11-26，docs/archive/design/design-chat-native-mode.md）——prepare.py 起假网关并按 e2e_dump_launch_plans
    出计划；claude_probe.py 驱动 claude -p 双向 stream-json（can_use_tool 审批 / 提问表单 / 计划模式 / 斜杠命令 / 续接）；acp_probe.py 是通用 ACP 客户端
@@ -1249,7 +1255,7 @@ file-preview.ts            # 预览保存快照纯逻辑（FilePreviewEditor 用
   config-file-editor.ts      # 「编辑配置文件」弹层的纯逻辑：ConfigFileDto、formatJsonText（只格式化严格 JSON）、fileHint、dirtyTags（tests/config-file-editor.test.ts）
   connection-form.ts         # 添加连接 / 网关库共用的表单纯逻辑：probeHint（失败下一步）、gatewayMissingSlot（网关缺不缺这家 Agent 的协议地址）、saveBlocker（保存前缺什么）、
                              #   gatewayHealth（网关库行状态）、modelHasPolicy、manualModelError（手填模型校验）
-  role-models.ts             # 连接的「模型分工」（后台小模型 / 子 Agent）与 Claude 别名映射：claudeAliasMap / claudeCustomOption 与 agents.rs claude_slot_models /
+  role-models.ts             # 连接的「模型分工」归一与 Claude 别名映射（哪家有哪几项由后端规格定，见 agent-model-usage.ts）：claudeAliasMap / claudeCustomOption 与 agents.rs claude_slot_models /
                              #   claude_custom_option 双端镜像（共读 tests/fixtures/claude-slots.json）；explicitClaudeRoles 把旧绑定按名单顺序转成显式映射
   help-links.ts              # 仓库与使用手册外链（REPO_URL / userGuideUrl）；仓库转 org 时与 updater endpoint、README 同步改
   popover-side.ts            # 聊天输入框小弹层往哪边开（pickPopoverSide：下面放得下就往下，贴底时往上）
@@ -1674,6 +1680,7 @@ src-tauri/src/
   agents/external_terminal.rs # 外部终端一次性 0600 启动包装、会话标题与接回命令行（Unix sh / Windows PowerShell）、Codex 客户端 provider 列表及 `mesa_helper launch` 命令格式化（2026-12-08 自 agents.rs 拆出）
   agents/external_os.rs      # 外部终端跨平台进程拉起与转义（macOS Ghostty / iTerm / Terminal.app AppleScript、Windows cmd/PowerShell 包装、Linux 终端模拟器回退及提炼接力命令行，2026-12-08 自 agents.rs 拆出）
   agents/codebuddy_models.rs # CodeBuddy 的模型条目：设为全局（models.json）与开对话（环境变量）共用；思考能力何时声明、模型分工的两个环境变量都在这里（2026-12-24）
+  agents/side_models.rs      # Codex、OpenCode 的旁路模型：子 Agent 模型的启动参数与全局写法，磁盘上别的连接留下的小模型 / 子 Agent 模型在启动时怎么盖掉（2026-12-24）
   agents/gateway_compat.rs   # 网关兼容选项 → 各家的键：Claude / Qwen / OpenCode 的请求超时与 Claude 两个开关，启动注入与「设为全局」共用（2026-12-24）
   agents/official_auth.rs    # 官方账号只读登录态探测（auth 文件与套餐识别）与 CLI 本地配置文件残留密钥冲突备份清理（2026-12-08 自 agents.rs 拆出）
   agy_readonly.rs            # Antigravity CLI 官方账号物理只读核查通道（未修改 `agy acp` default 模式 + 宿主 fail-closed 硬拒所有写/执行审批 + 多模态图与流式推送，供 ai::ai_inspect_readonly 调度）
@@ -1818,6 +1825,7 @@ src-tauri/src/
                              #   Mesa 旧明文块顺带改写），重建 Mesa 专用全局模型目录 codex-global.json（当前默认 + 老对话的模型，
                              #   官方模型照抄 models_cache.json）；check 体检 / layer 供设为全局与「补齐」；helper 拷到 <配置根>/bin/；
                              #   启动只刷目录文件、不碰 config.toml。红线：auth 与 env_key / bearer 不能并存（agents 启动见到 auth 不注 env_key）
+  global_config/display_names.rs # Gemini、Kimi「设为全局」时把用户改过的模型显示名写进它们自己的模型定义（2026-12-24）
   global_config.rs           # 「设为全局默认」：agent 级事务批次写入（备份/回滚/恢复）；Codex 一律写共用渠道 custom；
                              # 目标目录一律 cli_dir（= agent_specs::agent_config_root_with，认 CODEX_HOME 等搬迁变量；测试态不读环境）；
                              # 官方账号走 plan_official_writes（各家撤 API 键交回登录，整份比对 disk_equals_plans）；写成功即记
@@ -1894,6 +1902,8 @@ src-tauri/src/
                              #   login_shell_argv；run 脚本不走这里（script_shell_argv）。Windows 跟随 cd：attach_cwd_tracking 给
                              #   PowerShell 包 prompt、给 Git Bash 设 PROMPT_COMMAND，把当前目录写进 <config>/ccode/pty-cwd/<uuid>.txt，
                              #   process_cwd 先读它、没有再读进程 PEB（cmd）；文件随标签退出删、启动清残留；pty_cd 按标签的 shell 方言写 cd
+  pty_encode.rs              # 写进 PTY 的字节怎么编码（2026-12-25 自 pty.rs 抽出）：bracketed paste 包裹、win32 按键记录、OSC 7501 应答分组、
+                             #   InputModes / ModeScanner 从输出流认 ?2004h 与 ConPTY 的 ?9001h 宣告（没宣告不用按键记录）；
                              # conpty_input_pieces = Windows 输入里的 emoji 改送只按下的 win32 记录（Codex 的 crossterm 拼不了
                              #   ConPTY 的按下+抬起代理对，会整个丢字；2026-10-21，见 conventions/terminal.md）
   term_query.rs              # 终端能力查询（DA1 / XTVERSION / Kitty / modifyOtherKeys / XTGETTCAP）在 PTY 读线程当场应答，
@@ -1901,6 +1911,8 @@ src-tauri/src/
                              #   OSC 7501 探询只后端答、只对 program-status 旁路的标签答（QueryScanner::new(true)）
   program_status.rs          # OSC 7501 程序状态（2026-10-22）：探询应答串、报告解析（只认根记录，msg base64 限长去控制字符）、
                              #   跨块扫描 ReportScanner；pty.rs 读线程用，映射成旁路事件在 chat_channel::map_program_status
+  title_status.rs            # 从窗口标题读状态（2026-12-25）：Gemini 各平台、Grok 在 Windows；TitleScanner 跨块找 OSC 0 / 2、滤掉 Grok 失焦闪烁；
+                             #   StatusSource / StatusScanner = PTY 读线程读 OSC 7501 还是标题，产出同一种 program_status::Report
   pty_input.rs               # 每个终端独立的有界输入队列：一个不读 stdin 的 CLI 不得占住 PTY 全局锁；
                              #   一个请求可分段写（段间 2ms，回执等待随段数加长）
   context_breakdown.rs       # 上下文分类明细（2026-10-20；2026-12-08 加文件指纹内存缓存）：用标签同一套启动参数在后台跑 CLI 自带的 /context（Claude Code `-p --resume --no-session-persistence`，
@@ -2788,6 +2800,8 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   红线：不给前端原值、不加「显示密钥」；可编辑清单 = global_config::editable_config_files（不含 Codex auth.json）
   effect_preview.rs          # 「实际生效的设置」对照表（preview_effect）：拿连接自己的地址 / 模型 / 密钥 / 窗口 / 请求参数去启动计划与设为全局后的文件里找落点，
                              #   不按家写映射；值出站前脱敏，密钥只给尾号与取法
+  connection_form.rs         # 连接表单规格：每家「怎么用这些模型」有哪几项（后台小模型 / 子 Agent / 别名槽 / 显示名 / API 后端）、说明文案、在哪条路上生效；
+                             #   随 agent_capabilities 下发。与注入 / 写盘互锁在 global_config/form_contract_tests.rs，前端共读夹具 tests/fixtures/connection-forms.json
   connection_snippet.rs      # 编辑连接弹层「配置」视图：connection_snippet_render / _parse，把一条连接按这家 CLI 格式（JSON / TOML）渲染成片段、解析回连接字段。
                              #   十家映射一张表（原生键 + mesa 小节），只收连接的键、多余的报错指去「编辑配置文件」；纯函数，不读写文件、不碰密钥原值
   config_dump.rs             # 生效配置自省（只读，不建/不改任何用户配置文件）：

@@ -140,6 +140,10 @@ pub struct BlockDto {
     pub is_error: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub call_id: Option<String>,
+    /// 工具结果是「已放到后台」时，记录里写着的结局：running（还没有结束的记录）/ completed / failed / stopped。
+    /// 会话记录不写这个的家没有
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_status: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -182,6 +186,7 @@ pub fn text_block(text: String) -> BlockDto {
         tool_name: None,
         is_error: false,
         call_id: None,
+        task_status: None,
     }
 }
 
@@ -194,6 +199,7 @@ pub fn thinking_block(text: &str) -> Option<BlockDto> {
         tool_name: None,
         is_error: false,
         call_id: None,
+        task_status: None,
     })
 }
 

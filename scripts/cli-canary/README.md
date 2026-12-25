@@ -87,12 +87,12 @@ npm run canary
 再换装 `@opencode/cli` 只跑 `opencode2`（macOS、Windows 都跑；Windows 的 2.x 基线 2026-11-06 在 Windows 本机建好，随包进 `cli_verified.rs` 的 `BUNDLED_EXTRA`）。
 本机装着 2.x 时只能跑 `opencode2`，要跑 `opencode` 得先换回 1.x。Mesa 认核对版本时 OpenCode 2.x 比 `opencode2` 那份（`chat-fidelity.ts baselineKey`）。
 
-各家跑哪几层不一样：有结构化旁路的六家（Claude Code、CodeBuddy、Qwen、OpenCode、Codex、Grok）跑旁路端到端，
-请求、旁路、会话、画面四层都比；Gemini、Kimi 不开全局 hooks、Cursor 没有旁路，只抓屏，请求形状取抓屏那一趟。
-Grok 的程序状态不带会话 id，「旁路认出会话」这项不查，会话文件从临时 HOME 里扫出来。**Windows 上 Grok、Kimi、Antigravity 只抓屏**：
-程序状态（OSC 7501）过不了 ConPTY，Mesa 在 Windows 不接这条旁路。会话层照样比（2026-11-25 起）：抓屏时把临时 HOME 留下（`CAP_KEEP`），
-`e2e_parse_kept_home` 在里面按 Mesa 的会话根目录取这家最新的会话本体、交给 Mesa 解析器读，检查「抓屏留下会话文件」「解析器读到用户这句」「解析器读到工具调用」（抓屏停在审批菜单就收，Grok、agy 的会话只写到工具调用，工具结果与回复看指纹里的 `parsed.blockKinds`）。Windows 上 Mesa 的会话扫描不认临时 HOME（`dirs::home_dir` 不看 HOME / USERPROFILE），
-旁路没报会话文件时（Qwen、OpenCode）改在临时 HOME 里按会话 id 找，不会读到本机自己的对话。
+各家跑哪几层不一样：有旁路的家跑旁路端到端，请求、旁路、会话、画面四层都比；Cursor 连不上假网关，只核对参数与握手。
+Grok、Kimi、Antigravity 的旁路是程序状态（OSC 7501），Gemini 的是窗口标题，都不带会话 id：「旁路认出会话」这项不查，会话文件从临时 HOME 里取最新的一份。
+Windows 上这四家 2026-12-25 起也跑旁路端到端（此前只抓屏，状态报没报没人看着；Grok 在 Windows 上读的也是窗口标题）。**Gemini 在 macOS 上仍只抓屏**：
+那边的旁路基线还没录，在 Mac 上去掉 `canary.py PROGRAM_STATUS` 的平台条件、跑一次 `npm run canary -- --accept --agents gemini` 即可。
+Windows 上 Mesa 的会话扫描不认临时 HOME（`dirs::home_dir` 不看 HOME / USERPROFILE），所以直接在临时 HOME 里找会话文件：旁路报了会话 id 的（Qwen、OpenCode）按 id，
+没报的取最新，不会读到本机自己的对话。本机给这几家开过「精确注意力标记」也不影响：跑的时候 Mesa 看的是一个空目录。
 
 不用真实密钥，请求只到本机假网关。临时 HOME **不拷本机配置**：用户自己的 MCP、插件、hooks 会改工具清单，那样各台机器和 CI 就没法比。
 所以这里测的是「装好什么都不配的 CLI + Mesa 的注入」，「用户全局配置会不会盖过 Mesa」仍由 e2e-model-routing 的脚本核对。
@@ -127,7 +127,7 @@ Grok 的程序状态不带会话 id，「旁路认出会话」这项不查，会
    CI 每天跑的就是 `--accept-unchanged`：全绿而只是版本前进时，工作流自己把 `baseline/` 提交回 main（有 `contents: write`，
    只动 `baseline/`）——所以本地推送前先 `git pull`。
 4. 有新画面时顺手存进抓屏语料库：`scripts/screen-corpus/add-from-capture.ts <out>/<agent>/screen.json`（见 `tests/fixtures/screens/README.md`）。
-3. 基线按平台分开存（`win32` / `darwin`）：两边的画面和跑的层本来就不同，比如 Windows 上 Grok 不跑旁路端到端。
+3. 基线按平台分开存（`win32` / `darwin`）：两边的画面和跑的层本来就不同，比如 Gemini 只在 Windows 上跑旁路端到端。
    跟系统语言走的界面要钉成英文再记基线（Qwen 已由 `QWEN_CODE_LANG=en` 钉住），否则中文机器和 CI 记出来的菜单对不上。
 
 CI：`.github/workflows/cli-canary.yml` 每天北京时间 9:17 在 macOS / Windows 各跑一次，也可以手动触发。

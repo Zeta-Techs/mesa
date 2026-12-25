@@ -244,6 +244,7 @@ pub(super) fn claude_command_block(text: &str) -> Option<Option<BlockDto>> {
             tool_name: None,
             is_error: false,
             call_id: None,
+            task_status: None,
         }))
     };
     if t.starts_with("<command-name>") || t.starts_with("<command-message>") {
@@ -518,10 +519,108 @@ fn flush_pending_claude_images(
     }
 }
 
+/// 后台命令、子 Agent、Monitor 的结局。工具结果在放到后台那一刻就回来了，真正跑完另记一条 `<task-notification>`：
+/// 立刻记成 `queue-operation`，交给模型时再记成 `attachment` 或 user 行；主动停掉的只有 TaskStop 那次调用（2.1.357 实录）
+#[derive(Default)]
+struct ClaudeTasks {
+    /// 工具调用 id → 状态
+    status: HashMap<String, &'static str>,
+    /// 任务号 → 工具调用 id
+    calls: HashMap<String, String>,
+}
+
+impl ClaudeTasks {
+    fn note(&mut self, v: &Value) {
+        let kind_is = |o: Option<&Value>, kind: &str| o.and_then(|o| get_str(o, "kind")) == Some(kind);
+        let content = v.pointer("/message/content");
+        match get_str(v, "type") {
+            Some("queue-operation") if get_str(v, "operation") == Some("enqueue") => {
+                self.ended(get_str(v, "content"));
+            }
+            Some("attachment") => {
+                let a = v.get("attachment").unwrap_or(&Value::Null);
+                if get_str(a, "commandMode") == Some("task-notification") {
+                    self.ended(get_str(a, "prompt"));
+                }
+            }
+            Some("user") if kind_is(v.get("origin"), "task-notification") => self.ended(content.and_then(Value::as_str)),
+            Some("user") => {
+                for b in content.and_then(Value::as_array).into_iter().flatten() {
+                    let (Some("tool_result"), Some(call)) = (get_str(b, "type"), get_str(b, "tool_use_id")) else {
+                        continue;
+                    };
+                    if let Some(task) = claude_background_task(&claude_tool_result_text(b)) {
+                        self.calls.insert(task, call.into());
+                        self.status.entry(call.into()).or_insert("running");
+                    }
+                }
+            }
+            Some("assistant") => {
+                for b in content.and_then(Value::as_array).into_iter().flatten() {
+                    if !matches!(get_str(b, "name"), Some("TaskStop" | "KillShell" | "KillBash")) {
+                        continue;
+                    }
+                    let task = ["task_id", "shell_id", "bash_id"].iter().find_map(|k| b.get("input").and_then(|i| get_str(i, k)));
+                    // 已经跑完的再停也还是跑完
+                    if let Some(s) = task.and_then(|t| self.calls.get(t)).and_then(|call| self.status.get_mut(call)) {
+                        if *s == "running" {
+                            *s = "stopped";
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn ended(&mut self, note: Option<&str>) {
+        let Some(note) = note.filter(|n| n.trim_start().starts_with("<task-notification>")) else { return };
+        let tag = |name: &str| {
+            let (_, rest) = note.split_once(&format!("<{name}>"))?;
+            rest.split_once('<').map(|(value, _)| value.trim())
+        };
+        // Monitor 途中报的事件不带 status，不是结束
+        let status = match tag("status") {
+            Some("completed") => "completed",
+            Some("failed") => "failed",
+            Some("stopped" | "killed") => "stopped",
+            _ => return,
+        };
+        let call = tag("tool-use-id").map(String::from).or_else(|| self.calls.get(tag("task-id")?).cloned());
+        if let Some(call) = call {
+            self.status.insert(call, status);
+        }
+    }
+
+    fn apply(&self, msgs: &mut [ChatMessageDto]) {
+        for b in msgs.iter_mut().flat_map(|m| m.blocks.iter_mut()).filter(|b| b.kind == "tool_result") {
+            b.task_status = b.call_id.as_ref().and_then(|id| self.status.get(id)).map(|s| (*s).into());
+        }
+    }
+}
+
+/// 「已放到后台」的工具结果里的任务号；不是就返回 None
+fn claude_background_task(text: &str) -> Option<String> {
+    let head: String = text.chars().take(400).collect();
+    let marks: &[&str] = if head.starts_with("Command ") {
+        &["in background with ID: ", "moved to the background (ID: ", "backgrounded by user with ID: "]
+    } else if head.starts_with("Monitor started") {
+        &["(task "]
+    } else if head.starts_with("Async agent launched") {
+        &["agentId: "]
+    } else {
+        &[]
+    };
+    let (_, rest) = marks.iter().find_map(|m| head.split_once(m))?;
+    let id: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect();
+    (!id.is_empty()).then_some(id)
+}
+
 pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
     let mut msgs = Vec::new();
     // 最近一条带图片附件的用户消息：等紧随其后的 `[Image: source:]` 来源行；若无则落盘内嵌 base64
     let mut awaiting_sources: Option<PendingClaudeImages> = None;
+    let mut tasks = ClaudeTasks::default();
     for line in lines {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue; // 末行截断等坏行直接跳过
@@ -529,6 +628,7 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
         if v.get("isSidechain").and_then(|x| x.as_bool()) == Some(true) {
             continue; // 子 agent 支线消息不进主对话
         }
+        tasks.note(&v);
         if v.get("isMeta").and_then(|x| x.as_bool()) == Some(true) {
             if let Some(sources) = claude_image_sources(&v) {
                 let same_prompt = awaiting_sources.as_ref().is_some_and(|p| {
@@ -614,6 +714,7 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
                                     tool_name: None,
                                     is_error: b.get("is_error").and_then(Value::as_bool) == Some(true),
                                     call_id: get_str(b, "tool_use_id").map(String::from),
+                                    task_status: None,
                                 }),
                                 _ => {}
                             }
@@ -700,6 +801,7 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
                                         tool_name: None,
                                         is_error: false,
                                         call_id: None,
+                                        task_status: None,
                                     });
                                 }
                             }
@@ -709,6 +811,7 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
                                 tool_name: get_str(b, "name").map(String::from),
                                 is_error: false,
                                 call_id: get_str(b, "id").map(String::from),
+                                task_status: None,
                             }),
                             _ => {}
                         }
@@ -731,5 +834,6 @@ pub(super) fn parse_claude(lines: &[String]) -> Vec<ChatMessageDto> {
         }
     }
     flush_pending_claude_images(&mut msgs, awaiting_sources.take());
+    tasks.apply(&mut msgs);
     msgs
 }

@@ -4,7 +4,6 @@ import { useAppStore } from "../store";
 import { AGENTS } from "../types";
 import { chatFidelity, fidelityBadge, nativeFidelityNote, nativeRuntime, tierLabel } from "../chat-fidelity";
 import { useCliNewer, useVerifiedVersion } from "../cli-verified";
-import { IS_WINDOWS } from "../hotkeys";
 import { rowActionClass } from "./PageFrame";
 
 /**
@@ -13,7 +12,7 @@ import { rowActionClass } from "./PageFrame";
  * 说明当前这一家能做到哪一步、哪些事需要改用终端模式打开，并提供兜底切换入口。
  */
 export function useChatBeta(agentId: string | null, nativeOn = false) {
-  const fidelity = chatFidelity(agentId, IS_WINDOWS);
+  const fidelity = chatFidelity(agentId);
   const newer = useCliNewer(agentId);
   const badge = fidelityBadge(fidelity, newer, nativeOn);
   const runtime = nativeRuntime(agentId);
@@ -64,7 +63,7 @@ export function ChatBetaNotes({
   onSwitchToTerminalMode?: () => void;
 }) {
   const installed = useAppStore((s) => s.agents.find((a) => a.id === agentId)?.version ?? null);
-  const fidelity = chatFidelity(agentId, IS_WINDOWS);
+  const fidelity = chatFidelity(agentId);
   const label = AGENTS.find((a) => a.id === agentId)?.label ?? "这家 Agent";
   const verified = useVerifiedVersion(agentId);
   const newer = useCliNewer(agentId);
