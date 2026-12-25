@@ -471,8 +471,44 @@ def strip_frontmatter(text: str) -> str:
     return front_matter(text)[1]
 
 
+def strip_comments(body: str) -> str:
+    """去掉 HTML 注释，与 Pandoc 渲染口径一致；代码块和行内代码里的原样留着。
+
+    返修稿用 <!-- R1.2 --> 标意见编号，不去掉会原样印进交出去的 Word。独占一行的连换行一起去，
+    免得把前后同一段拆开。没闭合的不猜，留着让人看见。
+    """
+    comment = r"<!--(?:(?!-->).)*-->"
+    inline_code = r"(`+)(?!`)(?:(?!\n[ \t]*\n).)*?(?<!`)\1(?!`)"
+    pattern = re.compile(rf"{inline_code}|^[ \t]*{comment}[ \t]*\n|{comment}", re.S | re.M)
+    out: list[str] = []
+    prose: list[str] = []
+    fence = None
+
+    def flush() -> None:
+        if prose:
+            joined = "".join(prose)
+            out.append(pattern.sub(lambda m: m.group(0) if m.group(1) else "", joined))
+            prose.clear()
+
+    for line in body.splitlines(keepends=True):
+        mark = FENCE_RE.match(line)
+        if fence:
+            out.append(line)
+            if mark and line.strip().startswith(fence):
+                fence = None
+        elif mark and "<!--" not in "".join(prose).rpartition("-->")[2]:
+            flush()
+            fence = mark.group(1)[0] * 3
+            out.append(line)
+        else:
+            prose.append(line)
+    flush()
+    return "".join(out)
+
+
 def split_blocks(text: str) -> list[tuple[str, str]]:
     fields, body = front_matter(text)
+    body = strip_comments(body)
     lines = body.splitlines()
     blocks: list[tuple[str, str]] = []
     buf: list[str] = []

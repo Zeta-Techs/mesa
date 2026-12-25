@@ -1230,6 +1230,61 @@ test("两份域稿复用已有 References 标题与 ::: {#refs} 槽位，不出�
   }
 });
 
+test("两份域稿不把 HTML 注释印进 Word：返修稿的意见编号只留在源稿（2026-12-25 走查实证）", () => {
+  const root = mkdtempSync(join(tmpdir(), "mesa-comment-"));
+  const zoteroDocx = resolve("src-tauri/resources/skills/zotero-sync/scripts/zotero_docx.py");
+  try {
+    const bib = join(root, "references.bib");
+    writeFileSync(
+      bib,
+      "@article{Doe2025,\n title={Boride catalysts}, author={Doe, Jane}, year={2025}, journal={J. Catal.}, doi={10.1000/boride}\n}\n",
+    );
+    const md = join(root, "revised-r1.md");
+    writeFileSync(
+      md,
+      [
+        "<!-- E.1a: title -->",
+        "## Introduction",
+        "",
+        "<!-- R1.2 -->",
+        "Borides catalyze HER [@Doe2025].",
+        "",
+        "<!-- R1.3 --> Kept sentence one. <!-- R1.4 -->",
+        "",
+        "Kept sentence two, cited nowhere else.",
+        "<!-- a note spanning",
+        "two lines with [@Ghost2020] -->",
+        "",
+        "Literal `<!-- shown -->` stays.",
+        "",
+        "```html",
+        "<!-- in code -->",
+        "```",
+        "",
+        "| Metal | Value |",
+        "| --- | --- |",
+        "| Ni | 1 |",
+        "<!-- R2.1 -->",
+        ": Values {#tbl-v}",
+      ].join("\n") + "\n",
+    );
+    for (const [label, script] of [["endnote", citeDocx], ["zotero", zoteroDocx]] as const) {
+      const out = join(root, `${label}.docx`);
+      const ran = run(script, ["--input", md, "--bib", bib, "--output", out, "--report", join(root, `${label}.md`)]);
+      assert.equal(ran.status, 0, `${label} 注释里的键不算引用：${ran.stderr}`);
+      const text = zipXml(out).stdout.replace(/<[^>]+>/g, "");
+      assert.doesNotMatch(text, /E\.1a|R1\.[234]|R2\.1|Ghost2020|spanning/, `${label} 不得印出意见编号`);
+      assert.match(text, /Kept sentence one\./);
+      assert.match(text, /Kept sentence two, cited nowhere else\./);
+      assert.match(text, /&lt;!-- shown --&gt;/, "行内代码原样保留");
+      assert.match(text, /&lt;!-- in code --&gt;/, "代码块原样保留");
+      assert.match(text, /Values/, "注释夹在表和表题之间不丢表题");
+    }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test("Zotero 多课题共用个人库：同 DOI 跨分类重复按最新课题分类唯一消歧，同分类内重复仍不猜（2026-11-23 实证）", () => {
   const root = mkdtempSync(join(tmpdir(), "mesa-zo-col-"));
   const zoteroDocx = resolve("src-tauri/resources/skills/zotero-sync/scripts/zotero_docx.py");
