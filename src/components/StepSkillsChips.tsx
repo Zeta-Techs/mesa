@@ -1,4 +1,7 @@
 import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { invalidateSkillProvides } from "../skill-slots";
+import { quietActionClass } from "./PageFrame";
 import { skillChainWarnings, skillOutputConflicts, unresolvedSkillRefs } from "../skill-conflicts";
 import type { SkillDto } from "../types";
 import Select from "./Select";
@@ -12,6 +15,7 @@ import Select from "./Select";
  * 「· MCP」后缀——看着像技能名的一部分。最终形态＝chips 行下独立提示行，与产物冲突 ⚠ 行
  * 同一范式、点名技能、纯文本不导航；配置入口留给步骤面板的人工事项预设按钮（带预填）与 MCP 页）。
  * 给了 skillLib 时检测挂载技能的产物路径冲突（outputs 相交），chips 下方逐行 ⚠ 提示（v3.79）。
+ * 内置技能被移除、简报还要用它时，可点一下让已挂的自己的技能顶替（set_skill_slot，不改技能文件）。
  * 给了 requiredSkills/onRequiredChange 时，编辑器可在技能 chip 上切换必需/可选；未提供时保持只读兼容。
  */
 export default function StepSkillsChips({
@@ -28,6 +32,7 @@ export default function StepSkillsChips({
   stepOutputs,
   stageOutputs,
   brief,
+  onSlotsChange,
   hint,
   bare = false,
 }: {
@@ -57,6 +62,8 @@ export default function StepSkillsChips({
   stageOutputs?: Record<string, string[]>;
   /** 步骤简报：{skill:锚名} 占位校验用（点名了没挂载的技能位 → 提醒，不拦截） */
   brief?: string;
+  /** 顶替关系变了：调用方重读技能库（给了才出「由 X 顶替」） */
+  onSlotsChange?: () => void;
   /** 标题旁小字；false = 不写（开工弹层用 tooltip 承担） */
   hint?: string | false;
   /** 不画「技能」标题行与外边距：开工弹层把标签放在左侧标签列，与读入/产出/执行同列对齐 */
@@ -64,6 +71,7 @@ export default function StepSkillsChips({
 }) {
   // 只读模式下点击 chip 展开描述（按技能名记忆展开态）
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [slotError, setSlotError] = useState<string | null>(null);
   const editable = !!onChange;
   const canEditRequired = editable && !!onRequiredChange;
   const required = new Set(requiredSkills ?? skills);
@@ -85,6 +93,18 @@ export default function StepSkillsChips({
     entry.inferred ||= w.inferred;
     extraOutputs.set(w.skill, entry);
   }
+  const mounted = (skillLib ?? []).filter((s) => skills.includes(s.name));
+  const ownSkills = onSlotsChange ? mounted.filter((s) => s.source !== "builtin") : [];
+  const setSlot = async (name: string, slot: string, on: boolean) => {
+    setSlotError(null);
+    try {
+      await invoke("set_skill_slot", { name, slot, on });
+      invalidateSkillProvides();
+      onSlotsChange?.();
+    } catch (error) {
+      setSlotError(String(error));
+    }
+  };
   if (skills.length === 0 && !editable) return null;
   return (
     <div className={bare ? "min-w-0" : "mb-3 shrink-0"}>
@@ -225,12 +245,23 @@ export default function StepSkillsChips({
           {inferred ? "（接口为正文推断，供参考）" : ""}
         </p>
       ))}
-      {unresolvedRefs.length > 0 && (
-        <p className="mt-1 text-micro text-warn-text">
-          ! 简报点名的技能位（{unresolvedRefs.join("、")}）在本步骤没有挂载占据者——
-          正文指令会保留占位原样；挂载对应技能或声明 provides 即顶位
+      {unresolvedRefs.map((slot) => (
+        <p key={`slot|${slot}`} className="mt-1 flex flex-wrap items-center gap-x-2 text-micro text-warn-text">
+          <span>! 这一步要用 {slot}，还没挂</span>
+          {ownSkills.map((s) => (
+            <button key={s.name} type="button" className={quietActionClass} onClick={() => void setSlot(s.name, slot, true)}>
+              由 {s.name} 顶替
+            </button>
+          ))}
         </p>
-      )}
+      ))}
+      {ownSkills.flatMap((s) => (s.pickedSlots ?? []).map((slot) => (
+        <p key={`picked|${s.name}|${slot}`} className="mt-1 flex items-center gap-x-2 text-micro text-l4">
+          <span>{s.name} 顶替 {slot}</span>
+          <button type="button" className={quietActionClass} onClick={() => void setSlot(s.name, slot, false)}>取消</button>
+        </p>
+      )))}
+      {slotError && <p className="mt-1 text-micro text-warn-text">没改成：{slotError}</p>}
     </div>
   );
 }

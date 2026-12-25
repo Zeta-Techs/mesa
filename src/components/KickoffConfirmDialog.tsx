@@ -687,6 +687,11 @@ export default function KickoffConfirmDialog({
   }, [projectPath]);
 
   // 默认拼装（与实际落盘同一 renderTaskMd，单一出处）：extras/技能元数据就绪即拼。
+  // 弹层打开时的快照可能落后于弹层内刚挂、刚点了顶替的技能：有 skillLib 时现算
+  const providesNow = useMemo(
+    () => (skillLib ? Object.fromEntries(skillLib.map((s) => [s.name, s.provides ?? []])) : extras?.providesByName),
+    [skillLib, extras?.providesByName],
+  );
   // 编辑区 dirty（人改过）时 assemble 事件被状态机忽略，不覆盖用户内容
   const assembled = useMemo(() => {
     if (!extras) return null;
@@ -696,10 +701,7 @@ export default function KickoffConfirmDialog({
       projectPath,
       extras.artifacts,
       skillMeta ?? extras.skillMeta,
-      // 弹层打开时的快照可能落后于弹层内刚挂的技能：有 skillLib 时现算
-      skillLib
-        ? Object.fromEntries(skillLib.map((s) => [s.name, s.provides ?? []]))
-        : extras.providesByName,
+      providesNow,
       extras.decisions,
       IS_WINDOWS,
       extras.ledger,
@@ -707,7 +709,7 @@ export default function KickoffConfirmDialog({
       extras.profile,
       extras.upstreamDecisions,
     );
-  }, [extras, stepNow, cfgLocal, skillMeta, projectPath]);
+  }, [extras, stepNow, cfgLocal, skillMeta, providesNow, projectPath]);
 
   // 编辑区初始化：有可执行正文时文件全文优先于模板拼装——讨论的直接产物，所见即所得。
   // 空文件 / 只点了决策项 / 评审沉淀新建的小节都不算正文：顶掉拼装会把简报、产物、
@@ -1331,15 +1333,16 @@ export default function KickoffConfirmDialog({
             stepOutputs={researchToolArtifacts(stepNow.brief)}
             stageOutputs={researchToolStageOutputs(
               stepNow,
-              skillLib ? Object.fromEntries(skillLib.map((s) => [s.name, s.provides ?? []])) : extras?.providesByName,
+              providesNow,
             )}
             brief={stepNow.brief}
+            onSlotsChange={() => void invoke<SkillDto[]>("list_skills").then(setSkillLib).catch(() => {})}
             onChange={(next) => void onSkillsChange(next)}
           />
           {/* 技能预检跟随弹层当前选的 agentId（不依赖 launch——无连接时也展示，
               切换 Agent 后重查；key 含 agentId 使组件重挂刷新检查结果） */}
           {stepNow.skills.length > 0 && <ResearchToolPreflight key={`${stepNow.name}:${stepNow.skills.join(",")}:${agentId}`} projectRoot={projectPath} stepName={stepNow.name} skills={stepNow.skills} agent={agentId} onBlocked={setToolsBlocked} onPending={setPendingSkills} />}
-          <FigureVisionNotice skills={stepNow.skills} model={model} gatewayId={selected?.gatewayId ?? null} />
+          <FigureVisionNotice skills={stepNow.skills} provides={providesNow} model={model} gatewayId={selected?.gatewayId ?? null} />
           {skillError && (
             <InlineNotice tone="err" className="mt-1">{skillError}</InlineNotice>
           )}

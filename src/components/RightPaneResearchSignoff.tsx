@@ -56,6 +56,7 @@ import PendingConfirmModal, { loadPendingConfirmTarget } from "./PendingConfirmM
 import { ChecklistInProgressSection } from "./InlineTaskBlock";
 import RightPaneTaskDraftSection from "./RightPaneTaskDraftSection";
 import { errorText } from "../mesa-errors";
+import { loadSkillProvides, stepFillsAnySlot } from "../skill-slots.ts";
 import { ResearchMaterialsImportModal } from "./ZoteroImportPanel";
 import type { GitCommitResultDto, ProjectConfigReadDto, WorkspaceDiffDto, WorkspaceDto, WorkspaceHealthDto, WorkspaceDeliverableReviewDto, WorkspaceMergeResultDto } from "../types";
 
@@ -646,7 +647,7 @@ export default function RightPaneResearchSignoff({
       let mergeErr: unknown = null;
       try {
         const draftStep = projectCfgRead?.config.steps.find((step) => step.workspaceName === wsName);
-        if (draftStep?.skills?.includes("review-writing") && lock.dataWsPath &&
+        if (draftStep && stepFillsAnySlot(draftStep.skills, ["review-writing"], await loadSkillProvides().catch(() => undefined)) && lock.dataWsPath &&
           draftStep.expectedArtifacts?.some((path) => path.replace(/\\/g, "/").replace(/^\.\//, "") === "manuscript/draft.md")) {
           const diff = reviewed.copiesDraft ? null : await invoke<WorkspaceDiffDto>("workspace_diff", { worktreePath: lock.dataWsPath });
           if (reviewed.copiesDraft || diff?.files.some((file) => file.path === "manuscript/draft.md")) {

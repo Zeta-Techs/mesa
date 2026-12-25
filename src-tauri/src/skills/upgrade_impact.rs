@@ -1160,6 +1160,7 @@ mod tests {
                 outputs: Vec::new(),
                 inputs: Vec::new(),
                 provides: Vec::new(),
+                picked_slots: Vec::new(),
                 derived_from: None,
                 interface_inferred: false,
                 content_digest: None,

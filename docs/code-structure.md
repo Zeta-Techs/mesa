@@ -1584,6 +1584,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   research-tools.ts          # 科研工具注入 withResearchTools；researchToolStageOutputs 给开工提醒的分阶段文件（与挂载同一份表）；定稿步同时挂 output/endnote.docx 与 output/zotero.docx（LaTeX 不挂）；
                              #   示意图默认「图纸」（illustration=schematic）：实验设计 / 方法步挂 schematic-forge（只挂技能、不设必需）；
                              #   实验方式 experiment=lab（2026-11-07）：问在设计步，设计与执行两步追加实验室合同节、执行步加协议 / 处理规则产物与两项人工事项
+  skill-contracts.ts         # 用户用自己的技能顶替内置技能后，任务书补的一节「换了技能后仍照着写的格式」：界面与下一步按字面读的表头、小节、字段，和要跑的内置检查脚本；内置照旧时不出现（tests/skill-contracts.test.ts 与内置技能逐字核对）
   skill-slots.ts             # 技能位单一出处：{skill:锚名} 占位解析（provides 优先、名字兜底）、行为键判定、provides 映射 hook；锚名闭集见 pipeline.md（tests/skill-slots.test.ts）
                              # 域稿不再挂成定稿步人工事项（入口在完结文件，2026-10-24）；老档案的域稿行不挂文献库同步按钮；来源只认 lit_source
   review-decisions.ts        # 审查报告 R/S 与待核实 V 的拆条、接受/拒绝/修改写回、点完后的继续提示
@@ -2038,6 +2039,7 @@ scan_persist.rs            # 扫描缓存落盘层（2026-10-16，app.db scan_me
                              #   skills/project_binding.rs = 项目级工具与职责版本锁定台账（.ccode/local/tool-bindings.json + .ccode/local/pinned-skills/<名>/）
                              #   与按修改项增量合并 mutate_project_tool_bindings（重读最新配置，不重叠项无损并发合并，同项冲突拒写返回最新快照）（R19）；
                              #   研究步骤开工校验固定技能并复制到工作区 .ccode/local/step-skill-snapshots/，由 TASK.md 引用。项目可核对两版摘要后切回已登记的上一版；
+                             #   skills/slots.rs = 点选让自己的技能顶替内置技能位（set_skill_slot，记在 skills.json 的 pickedSlots，不改 SKILL.md）、开 Agent 时注入的技能路径（MESA_LIT_RECORDS / MESA_SKILLS）
                              #   skills/upgrade_impact.rs = 工具升级/删除前跨项目步骤、定时计划、任务包与活动运行影响预检 preview_tool_upgrade_or_delete_impact
                              #   及按勾选项目选择性升级/删除前一键解绑 apply_selective_tool_upgrade_or_unbind（未选项目保留原版本与冻结快照，活动运行标待重载，明示全局 CLI 单版本边界）（R19）；
                              #   apps 表是创建时快照，

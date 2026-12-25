@@ -78,7 +78,7 @@ const MANUSCRIPT_FINALS = [
 
 /** 初稿正文字体：有合理默认、换了只要重渲一次，不停下来问（2026-12-25 改，原先渲染前问一次）。 */
 const DRAFT_TYPEFACE =
-  "正文字体默认英文 Times New Roman、中文宋体，「已定方向」或项目规则写了别的就用那个，不停下来问；报告里写一句用了什么，想换说一声，重渲即可。第一次渲染前先跑 {skill:quarto-render} 技能的 scripts/manuscript_font.py（写好 YAML，生成 manuscript/typeface.md 与 Word 模板 manuscript/reference.docx）。本机缺指定字体时停下说明，不私自换。";
+  "正文字体默认英文 Times New Roman、中文宋体，「已定方向」或项目规则写了别的就用那个，不停下来问；报告里写一句用了什么，想换说一声，重渲即可。第一次渲染前先跑内置 quarto-render 技能的 scripts/manuscript_font.py（写好 YAML，生成 manuscript/typeface.md 与 Word 模板 manuscript/reference.docx）。本机缺指定字体时停下说明，不私自换。";
 
 /** 科研质量门复用文字，不增加编排层；报告状态不替代人的验收。 */
 const QUALITY_STATUS =
@@ -121,7 +121,7 @@ const STYLE_AT_FINAL =
 
 /** 人在 EndNote 里改过的 Word，由 Agent 读回，确认后才改源稿。 */
 const ENDNOTE_SYNC =
-  "人在 EndNote 里改过 output/endnote.docx 或 manuscript/source.docx 之后，运行 {skill:endnote-bridge} 的 scripts/sync_docx.py，只写 papers/endnote-sync-report.md。人逐条写接受或拒绝；接受的删除才从源稿去掉对应 [@键]，接受的新文献才追加进 references.bib。\n";
+  "人在 EndNote 里改过 output/endnote.docx 或 manuscript/source.docx 之后，运行内置 endnote-bridge 技能的 scripts/sync_docx.py，只写 papers/endnote-sync-report.md。人逐条写接受或拒绝；接受的删除才从源稿去掉对应 [@键]，接受的新文献才追加进 references.bib。\n";
 
 function styleChoiceTask(): HumanTaskDto {
   return {
@@ -233,9 +233,9 @@ const LIT_NOTES_FANOUT: StepFanOutDto = {
   label: "title",
   per: 8,
   max: 4,
-  own: "notes/<序号>-<短标题>.md（序号照上面给的写；已有同篇笔记的按 lit-notes 技能的配对办法在原文件上续写）；要填抽取表的写本路的 notes/extraction-<本路号>.md（表头同 notes/extraction.md）。不跑 lit_records.py write、不改 papers/ 下的清单（归检索那一步）",
+  own: "notes/<序号>-<短标题>.md（序号照上面给的写；已有同篇笔记的按本步精读技能的办法在原文件上续写）；要填抽取表的写本路的 notes/extraction-<本路号>.md（表头同 notes/extraction.md）。不跑 lit_records.py write、不改 papers/ 下的清单（归检索那一步）",
   merge:
-    "按 lit-notes 技能收尾：用技能目录 scripts/lit_records.py bib 写 references.bib（papers/ 下的清单归检索，不跑 write、不改）；按各路写好的笔记把 notes/index.json 与 papers/included.json 全部 id 对齐" +
+    "按本步的精读技能收尾：用文献脚本 lit_records.py bib 写 references.bib（papers/ 下的清单归检索，不跑 write、不改）；按各路写好的笔记把 notes/index.json 与 papers/included.json 全部 id 对齐" +
     "（id、bibKey、fulltextStatus、reviewStatus、notePath）；写 notes/handoff.md 与本步验收摘要。有各路 notes/extraction-<路号>.md 的合进 notes/extraction.md（一张表，来源列统一写成 [@键]：各路有的写成 @键 少了方括号），合完删掉各路的。",
 };
 
@@ -244,7 +244,7 @@ const LIT_NOTES_FANOUT: StepFanOutDto = {
 const REVIEW_NOTES_FANOUT: StepFanOutDto = {
   ...LIT_NOTES_FANOUT,
   own:
-    "综述写 notes/<序号>-<短标题>.md（按 lit-notes 技能「综述卡」，序号照上面给的写；已有同篇笔记的按技能的配对办法在原文件上续写）；" +
+    "综述写 notes/<序号>-<短标题>.md（写成综述卡，序号照上面给的写；已有同篇笔记的按技能的配对办法在原文件上续写）；" +
     "研究论文不写单篇笔记，只在 notes/skim-<本路号>.md 写速读行（表头照技能「速读表」，键列用 papers/included.json 的 @bibKey、没有时用 @姓+年，有全文的顺带扫图注填「代表图/表」）；要填抽取表的写本路的 notes/extraction-<本路号>.md。不跑 lit_records.py write、不改 papers/ 下的清单（归检索那一步）",
   merge:
     LIT_NOTES_FANOUT.merge +
@@ -299,7 +299,7 @@ function litNotesWrite(order: string): string {
     "写法按 {skill:lit-notes} 技能，叙述用中文、术语留英文，不粘贴英文原文。" +
     `${order}；没读完的只在 notes/index.json 记 pending，不建占位文件，也不分批停下来等人。` +
     "已有笔记在原文件上续写，人写的内容和「标注」「译段」「我的想法」原样留着；notes/excerpts.md 的选段并进对应笔记。" +
-    "references.bib 用 {skill:lit-notes} 技能的 scripts/lit_records.py bib 从 included.json 生成，已有条目只补空字段。人排除的（excluded）不写。" +
+    "references.bib 用文献脚本 lit_records.py bib 从 included.json 生成，已有条目只补空字段。人排除的（excluded）不写。" +
     "缺全文的先试开放获取：" + OA_VERSION_CLAUSE + "\n" +
     EXTRACTION_CLAUSE
   );
@@ -458,7 +458,7 @@ const RESULTS_JSON_CLAUSE =
 /** 题录、开放获取、清单与两份 RIS 用技能自带的固定脚本（2026-10-22 实证：Agent 自己写一套脚本修格式，整条链重跑 26 次）。
  *  字段口径、两份 RIS 的标签分工写在 lit-search 技能与脚本里，这里只说用哪一套、改哪里、什么算做完 */
 const LIT_RECORDS_SCRIPT =
-  "题录、开放获取和清单都用 {skill:lit-search} 技能的 scripts/lit_records.py：判定写进 papers/included.json 后依次 enrich → fetch → write → check，不另写脚本，也不手写 included.md、to-fetch.md 和两份 RIS。登记库里没有的字段留「待补」。check 不过不算完成。";
+  "题录、开放获取和清单都用文献脚本 lit_records.py：判定写进 papers/included.json 后依次 enrich → fetch → write → check，不另写脚本，也不手写 included.md、to-fetch.md 和两份 RIS。登记库里没有的字段留「待补」。check 不过不算完成。";
 
 /** 检索步：付费墙全文由人下（2026-11-09 代下队列整个撤掉）——AI 不自己去出版商网站或学校通道 */
 const PAYWALL_HANDOFF =

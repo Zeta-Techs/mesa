@@ -12,7 +12,8 @@ import {
   pythonHints,
 } from "./project-context.ts";
 import { stripOptionalTitlePrefix } from "./step-flow.ts";
-import { resolveSkillRefs, type SkillProvides } from "./skill-slots.ts";
+import { stepFillsAnySlot, resolveSkillRefs, type SkillProvides } from "./skill-slots.ts";
+import { followSwappedSkills, swappedSkillLines } from "./skill-contracts.ts";
 import type {
   ArtifactEntryDto,
   ProjectConfigDto,
@@ -63,7 +64,7 @@ function stepResources(step: ProjectStepDto, cfg: ProjectConfigDto) {
 /** TASK.md 拼装单一出处：弹层预览与开工落盘共用。纯函数，不碰文件系统。
  *  isWindows 显式传参（纯逻辑模块不读平台）：只影响「本步骤脚本」给哪种写法 */
 /** 带写作红线的技能：写稿、出大纲、出图拼板、渲染、开题、返修 */
-const WRITING_SKILLS = new Set([
+const WRITING_SKILLS = [
   "review-writing",
   "research-writing",
   "review-framework",
@@ -72,7 +73,7 @@ const WRITING_SKILLS = new Set([
   "proposal-writer",
   "nsfc-grant-writer",
   "rebuttal-crafter",
-]);
+];
 
 /** 验收条件写给模型看：machine: 是 Mesa 自动核对的写法，换成一句人话；预期产物已列过的文件不再重复 */
 function readableCriteria(criteria: readonly string[], artifacts: readonly string[]): string[] {
@@ -152,7 +153,7 @@ export function renderTaskMd(
     "## 这一步做什么",
     // {skill:锚名} 占位在此解析成实际挂载的技能名：换技能后正文指令跟随，
     // 不再与本步骤技能段打架；空缺锚保留原样（开工弹层的校验会提醒）
-    resolveSkillRefs(step.brief.trim(), step.skills, providesByName).text ||
+    followSwappedSkills(resolveSkillRefs(step.brief.trim(), step.skills, providesByName).text, step, cfg.steps ?? [], providesByName) ||
       "（在 .ccode/project.toml 的 steps.brief 中补充本步骤任务简报）",
     "",
   );
@@ -324,7 +325,7 @@ export function renderTaskMd(
   // 论文常超过 10 页、必须按页读，同样会撞上。PyMuPDF 是 Mesa 依赖检查里的一项
   // 2026-10-23 HER 大纲步：输入写「17 篇原文 PDF（路径见项目资源）」、项目资源挂着 PDF，也要读
   const readsPdf =
-    step.skills.some((s) => s === "lit-notes" || s === "review-figures") ||
+    stepFillsAnySlot(step.skills, ["lit-notes", "review-figures"], providesByName) ||
     [...(step.inputs ?? []), ...(step.optionalInputs ?? [])].some((p) => /pdf/i.test(p)) ||
     stepResources(step, cfg).some((r) => r.path.toLowerCase().endsWith(".pdf"));
   // 跑 Python 用 MESA_PYTHON（各平台，project-context.ts pythonHints）；Windows 另有两条：
@@ -338,7 +339,7 @@ export function renderTaskMd(
         : "- 读 PDF 报 `pdftoppm is not installed` 时用 PyMuPDF：`page.get_text()` 抽字；看图先 `page.get_pixmap(dpi=150).save(\"artifacts/p5.png\")` 存成图片再读，不要只凭图注写图里的内容。",
     );
   }
-  if (step.skills.some((s) => s === "lit-search" || s === "lit-notes" || s === "review-framework")) {
+  if (step.brief.includes("lit_records.py") || stepFillsAnySlot(step.skills, ["lit-search", "lit-notes", "review-framework"], providesByName)) {
     lines.push(
       isWindows
         ? "- 文献脚本：用 `& $env:MESA_PYTHON $env:MESA_LIT_RECORDS <子命令>`（Git Bash 写 `\"$MESA_PYTHON\" \"$MESA_LIT_RECORDS\"`；空时用技能目录 `scripts/lit_records.py`）。"
@@ -392,7 +393,8 @@ export function renderTaskMd(
     const required = new Set(step.requiredSkills ?? step.skills);
     lines.push("", "## 本步骤技能");
     for (const name of step.skills) {
-      const prefix = required.has(name) ? "必需" : "可选";
+      // 顶替必需技能的那一个同样必需
+      const prefix = required.has(name) || providesByName?.[name]?.some((slot) => required.has(slot)) ? "必需" : "可选";
       if (!skillMeta) {
         lines.push(`- ${prefix}：${name}`);
       } else if (name in skillMeta) {
@@ -406,12 +408,14 @@ export function renderTaskMd(
       "必需的没装先说明；可选的没装照常做，但不得假装用过。路径和口径与技能不一致时，一律以本文件为准。",
     );
     // 写作红线只给写稿 / 出大纲 / 渲染的步骤（2026-11-05：检索、精读步每次都带着这一句，读了只会困惑）
-    if (step.skills.some((name) => WRITING_SKILLS.has(name))) {
+    if (stepFillsAnySlot(step.skills, WRITING_SKILLS, providesByName)) {
       lines.push(
         "写作红线：不凑字数，大纲里的「目标篇幅」不是必须凑到的词数；禁止把「待绘制」当图；内部编号和审计用语不准进稿件；摘要不准出现 [待核实]；只有摘要的来源必须在句中降级；PDF 首页必须可读。",
       );
     }
   }
+  const swapped = swappedSkillLines(step, cfg.steps ?? [], providesByName, isWindows);
+  if (swapped.length > 0) lines.push("", ...swapped);
   const resources = stepResources(step, cfg);
   if (resources.length > 0) {
     lines.push("", "## 项目资源（只读引用，勿复制到本工作区）");

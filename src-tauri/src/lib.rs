@@ -1311,6 +1311,7 @@ pub fn run() {
             skills::list_skills,
             skills::set_skill_category,
             skills::set_skill_tags,
+            skills::slots::set_skill_slot,
             skills::apply_skill,
             skills::delete_skill,
             skills::import_skills_from_dir,

@@ -105,6 +105,25 @@ fn frontmatter_provides_parsed_and_listed() {
 }
 
 #[test]
+fn a_picked_slot_is_kept_outside_the_skill_file() {
+    let fx = Fx::new();
+    fx.add_lib_skill("my-notes", "我自己的精读做法");
+    let md = fx.store.skill_dir("my-notes").join("SKILL.md");
+    let before = fs::read(&md).unwrap();
+    let provides = || {
+        let listed = list_skills_impl(&fx.store, &HashMap::new());
+        listed.into_iter().find(|s| s.name == "my-notes").unwrap().provides
+    };
+    slots::set_slot_at(&fx.store, "my-notes", "lit-notes", true).unwrap();
+    slots::set_slot_at(&fx.store, "my-notes", "lit-notes", true).unwrap();
+    assert_eq!(provides(), ["lit-notes"]);
+    assert_eq!(fs::read(&md).unwrap(), before, "不改用户的技能文件");
+    assert!(slots::set_slot_at(&fx.store, "my-notes", "no-such-slot", true).is_err());
+    slots::set_slot_at(&fx.store, "my-notes", "lit-notes", false).unwrap();
+    assert!(provides().is_empty());
+}
+
+#[test]
 fn named_skill_snapshot_requires_matching_runtime_copy() {
     let fx = Fx::new();
     fx.add_lib_skill("science", "科学检查");

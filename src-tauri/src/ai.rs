@@ -3943,9 +3943,7 @@ pub(crate) fn build_headless_command_granted(
     if let Some((key, value)) = crate::dep_check::agent_python_env() {
         cmd.env(key, value);
     }
-    if let Some(script) = crate::skills::lit_records_script_path() {
-        cmd.env(crate::skills::LIT_RECORDS_ENV, &script);
-    }
+    cmd.envs(crate::skills::slots::agent_env());
     let (lock_id, lock_args) = lock_headless_session(&profile.agent);
     let mut grant_plan = None;
     let headless = if write {

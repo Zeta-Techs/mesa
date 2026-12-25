@@ -696,6 +696,7 @@ export default function PipelineEditor({
             skillLib={skillLib}
             chainSupply={chainSupply}
             expectedArtifacts={expectedArtifacts}
+            onSlotsChange={() => void invoke<SkillDto[]>("list_skills").then(setSkillLib).catch(() => {})}
             onChange={(next) =>
               patch(i, {
                 skills: next,

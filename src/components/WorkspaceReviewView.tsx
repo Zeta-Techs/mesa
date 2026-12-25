@@ -169,7 +169,7 @@ import { loadOutlineCheck, loadStepMesaChecks } from "../research-report-load";
 import { supersededWritingIds } from "../draft-check";
 import { isReviewSubmissionStep, stepKind, type StepKind } from "../step-kind";
 import { sealWritingDraftGate } from "../writing-draft-gate";
-import { useSkillProvides } from "../skill-slots";
+import { stepFillsAnySlot, useSkillProvides } from "../skill-slots";
 import {
   crossReviewPrompt,
   crossReviewReuseKey,
@@ -361,8 +361,8 @@ function LiveWorkspaceReviewView({
   }, [activeContext]);
   const skillProvides = useSkillProvides();
   const currentStepKind = activeContext ? stepKind(activeContext.step, skillProvides) : null;
-  const writingDraftReview = currentStepKind === "writing" && Boolean(activeContext?.step.skills?.includes("review-writing") &&
-    activeContext.step.expectedArtifacts?.some((path) => path.replace(/\\/g, "/").replace(/^\.\//, "") === "manuscript/draft.md"));
+  const writingDraftReview = currentStepKind === "writing" && Boolean(stepFillsAnySlot(activeContext?.step.skills, ["review-writing"], skillProvides) &&
+    activeContext?.step.expectedArtifacts?.some((path) => path.replace(/\\/g, "/").replace(/^\.\//, "") === "manuscript/draft.md"));
   const outlineRoots =
     activeContext && currentStepKind === "outline"
       ? `${activeContext.workspace.worktreePath}\n${activeContext.workspace.repoPath}`

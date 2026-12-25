@@ -84,6 +84,9 @@ pub struct SkillDto {
     /// list 时现算，不入库文件
     #[serde(default)]
     pub provides: Vec<String>,
+    /// 人点选让它顶替的内置技能位（存 skills.json；list 时并进 provides，见 skills/slots.rs）
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub picked_slots: Vec<String>,
     /// 合成溯源（「AI 优化另存」新技能记录源技能名单）。只存 skills.json 不进 SKILL.md
     /// frontmatter——compose 重写链会剥字段；消费点只有展示（删除影响面/详情面板），
     /// 禁止任何「源变了合成技能失效」的运行时判定
@@ -259,6 +262,7 @@ fn new_skill(
         outputs: Vec::new(),
         inputs: Vec::new(),
         provides: Vec::new(),
+        picked_slots: Vec::new(),
         derived_from: None,
         interface_inferred: false,
         content_digest: None,
@@ -2050,7 +2054,7 @@ fn list_skills_impl(store: &SkillStore, dirs: &HashMap<String, PathBuf>) -> Vec<
         let parsed = text.as_deref().map(parse_skill_md_text).unwrap_or_default();
         s.outputs = parsed.outputs;
         s.inputs = parsed.inputs;
-        s.provides = parsed.provides;
+        s.provides = slots::merged(parsed.provides, &s.picked_slots);
         s.interface_inferred = false;
         if s.outputs.is_empty() && s.inputs.is_empty() {
             if let Some(text) = text.as_deref() {
@@ -3297,6 +3301,7 @@ mod builtin;
 pub mod distribution;
 pub mod optimize_review;
 pub mod project_binding;
+pub mod slots;
 pub mod upgrade_impact;
 
 #[cfg(test)]

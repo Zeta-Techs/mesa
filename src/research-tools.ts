@@ -196,7 +196,7 @@ export function withResearchTools(source: ProjectStepDto, tools: ResearchTools, 
   if (tools.plotting === "origin" && figures) {
     mount("origin-plot", ["analysis/plot_origin.py", "figures/origin-manifest.json", "figures/origin-plot.png", `${outputRoot}/origin/project.opju`], `Origin：只在 Windows + 有许可证的 Origin 执行，缺能力停止该工具工作，不偷换 matplotlib。stats-check 定统计口径，figure-forge 定图型规格，Origin 只驱动。脚本与数值结果可复算，figures/origin-plot.png 及 ${outputRoot}/origin/project.opju 工程逐项登记哈希/版本/命令。`, "重开 Origin 工程并核对数值、坐标与图形");
   }
-  if (tools.illustration === "schematic" && illustration && !step.skills.includes("schematic-forge")) {
+  if (tools.illustration === "schematic" && illustration && !stepFillsAnySlot(step.skills, ["schematic-forge"], providesByName)) {
     // 示意图默认走图纸（2026-11-05 拍板）：挂技能但不设为必需——没装这个技能的 Agent 照常开工，只是少一个做法
     step.skills.push("schematic-forge");
     added.skills.push("schematic-forge");
