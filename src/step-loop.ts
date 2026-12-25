@@ -10,6 +10,7 @@ import {
   normalizeBareDoi,
   parseNormalizedIncludedRecords,
 } from "./research-impact.ts";
+import { ROUND_CLAUSE } from "./step-kind.ts";
 
 export interface ReworkDraft {
   fromStep: string;
@@ -498,7 +499,9 @@ export function followupPrompt(opts: {
   /** 精读步：同时新到了全文的篇目（一轮合办：跟进上游 + 顺带补读，省得单开两轮撞车） */
   catchUp?: { probe: CatchUpProbe; pdf: string }[];
 }): string {
-  const head = `上游「${opts.upstream}」保存过新内容，本轮是增量跟进（范围与粒度以本条指令为准，优先覆盖 TASK.md 中的首轮全量要求，定稿输出如 endnote.docx/zotero.docx 与文献库同步不归本轮），只跟进新增/变动的部分，不重做整步。项目里的新内容已经并进本工作区。`;
+  // 定稿步的成品就是这些输出，稿子变了它们也得跟着重出；别的步骤才排除
+  const outputs = opts.clause === ROUND_CLAUSE.final ? "" : "，定稿输出如 endnote.docx/zotero.docx 与文献库同步不归本轮";
+  const head = `上游「${opts.upstream}」保存过新内容，本轮是增量跟进（范围与粒度以本条指令为准，优先覆盖 TASK.md 中的首轮全量要求${outputs}），只跟进新增/变动的部分，不重做整步。项目里的新内容已经并进本工作区。`;
   if (opts.notesIds) {
     const lines = [head];
     if (opts.notesIds.length > 0) {

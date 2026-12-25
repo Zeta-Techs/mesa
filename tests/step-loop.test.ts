@@ -17,6 +17,7 @@ import {
   reworkTargets,
   roundCauseLabel,
 } from "../src/step-loop.ts";
+import { ROUND_CLAUSE } from "../src/step-kind.ts";
 
 test("parseTopics：一行一条，去掉列表记号与空行", () => {
   assert.deepEqual(parseTopics("- §3.2 失活机理\n\n2. 原位表征\n* 动力学\n  "), ["§3.2 失活机理", "原位表征", "动力学"]);
@@ -603,4 +604,12 @@ test("parseOutlineChaptersForRework & parsePendingFulltextForRework：抽出大�
   assert.deepEqual(parsePendingFulltextForRework(idx, inc), [
     { bibKey: "Wait2025", author: "Zhang", year: "2025", venue: "Nano Energy", title: "Amorphous Boride HER" },
   ]);
+});
+
+test("定稿跟进：引用域稿跟着重出，别的步骤才排除", () => {
+  const base = { upstream: "综述初稿", notesIds: null, files: ["manuscript/draft.md"] };
+  const final = followupPrompt({ ...base, clause: ROUND_CLAUSE.final });
+  assert.doesNotMatch(final, /不归本轮/);
+  assert.match(final, /EndNote、Zotero 引用域稿也重出/);
+  assert.match(followupPrompt({ ...base, clause: ROUND_CLAUSE.writing }), /endnote\.docx\/zotero\.docx 与文献库同步不归本轮/);
 });
