@@ -46,8 +46,8 @@ test("内置技能移除后：点一下让自己的技能顶替，再点取消",
   try {
     await render([]);
     assert.match(host.textContent!, /这一步要用 lit-notes，还没挂/);
-    assert.equal(button("由 quarto-render 顶替"), undefined, "内置技能不能去顶替别的位");
-    await click("由 my-notes 顶替");
+    assert.equal(button("用 quarto-render 顶替"), undefined, "内置技能不能去顶替别的位");
+    await click("用 my-notes 顶替");
     assert.deepEqual(calls.at(-1), ["set_skill_slot", { name: "my-notes", slot: "lit-notes", on: true }]);
     assert.equal(reloads, 1);
 
@@ -59,7 +59,7 @@ test("内置技能移除后：点一下让自己的技能顶替，再点取消",
 
     fail = true;
     await render([]);
-    await click("由 my-notes 顶替");
+    await click("用 my-notes 顶替");
     assert.match(host.textContent!, /没改成：技能库正被占用/);
     assert.equal(reloads, 2, "没改成就不重读技能库");
   } finally {

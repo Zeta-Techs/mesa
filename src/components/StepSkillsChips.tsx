@@ -62,7 +62,7 @@ export default function StepSkillsChips({
   stageOutputs?: Record<string, string[]>;
   /** 步骤简报：{skill:锚名} 占位校验用（点名了没挂载的技能位 → 提醒，不拦截） */
   brief?: string;
-  /** 顶替关系变了：调用方重读技能库（给了才出「由 X 顶替」） */
+  /** 顶替关系变了：调用方重读技能库（给了才出「用 X 顶替」） */
   onSlotsChange?: () => void;
   /** 标题旁小字；false = 不写（开工弹层用 tooltip 承担） */
   hint?: string | false;
@@ -76,7 +76,11 @@ export default function StepSkillsChips({
   const canEditRequired = editable && !!onRequiredChange;
   const required = new Set(requiredSkills ?? skills);
   const showRequirement = requiredSkills !== undefined;
-  const candidates = (available ?? []).filter((name) => !skills.includes(name));
+  // 用户自己的技能排在内置前面：内置二十多个，自己的会沉到最底下
+  const own = new Set((skillLib ?? []).filter((s) => s.source !== "builtin").map((s) => s.name));
+  const candidates = (available ?? [])
+    .filter((name) => !skills.includes(name))
+    .sort((a, b) => Number(own.has(b)) - Number(own.has(a)));
   const outputConflicts = skillLib ? skillOutputConflicts(skills, skillLib, brief) : [];
   const unresolvedRefs = skillLib && brief ? unresolvedSkillRefs(brief, skills, skillLib) : [];
   const chainWarnings =
@@ -249,8 +253,13 @@ export default function StepSkillsChips({
         <p key={`slot|${slot}`} className="mt-1 flex flex-wrap items-center gap-x-2 text-micro text-warn-text">
           <span>! 这一步要用 {slot}，还没挂</span>
           {ownSkills.map((s) => (
-            <button key={s.name} type="button" className={quietActionClass} onClick={() => void setSlot(s.name, slot, true)}>
-              由 {s.name} 顶替
+            <button
+              key={s.name}
+              type="button"
+              className="rounded-sm border border-field bg-strip px-1.5 py-0.5 text-micro text-l2 transition-colors hover:bg-hover hover:text-l1"
+              onClick={() => void setSlot(s.name, slot, true)}
+            >
+              用 {s.name} 顶替
             </button>
           ))}
         </p>
