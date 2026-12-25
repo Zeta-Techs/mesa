@@ -23,6 +23,7 @@ import json
 import os
 import re
 import sys
+import time
 import unicodedata
 from pathlib import Path
 
@@ -80,7 +81,14 @@ def write_items(root, name, items):
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp%d" % os.getpid())
     tmp.write_text("".join(json.dumps(i, ensure_ascii=False) + "\n" for i in items), encoding="utf-8")
-    os.replace(tmp, path)
+    for left in range(60, -1, -1):
+        try:
+            os.replace(tmp, path)
+            break
+        except PermissionError:  # Windows 上刚写完的文件会被杀毒 / 索引短暂占住
+            if not left:
+                raise
+            time.sleep(0.05)
     return path
 
 

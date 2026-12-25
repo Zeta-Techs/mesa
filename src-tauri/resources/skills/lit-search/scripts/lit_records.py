@@ -148,7 +148,7 @@ def _fetch(url, accept, timeout=40, attempts=3):
             Net.cache.mkdir(parents=True, exist_ok=True)
             tmp = path.with_suffix(".tmp%d" % threading.get_ident())
             tmp.write_bytes(body)
-            os.replace(tmp, path)
+            replace_file(tmp, path)
             return body
         except urllib.error.HTTPError as err:
             last = err
@@ -701,7 +701,7 @@ def download_pdf(url, dest, md5=""):
         if md5 and hashlib.md5(body).hexdigest() != md5:
             raise ValueError("文件校验值对不上，没有保存")
         tmp.write_bytes(body)
-        os.replace(tmp, dest)
+        replace_file(tmp, dest)
     finally:
         if tmp.exists():
             tmp.unlink()

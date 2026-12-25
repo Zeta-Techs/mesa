@@ -290,3 +290,24 @@ test("refs：一百多条引用按批问，单条引文读不懂不耽误其余�
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+test("写盘：文件被杀毒或索引短暂占住（Windows 报拒绝访问）时等一下再换，结果照样落盘", () => {
+  const root = mkdtempSync(join(tmpdir(), "mesa-cite-"));
+  try {
+    const code = [
+      "import os, sys; sys.path[:0] = sys.argv[1:3]",
+      "import cite_check as c, lit_records as L, pathlib",
+      "real, left = os.replace, [0]",
+      "def busy(a, b):",
+      "    if left[0]: left[0] -= 1; raise PermissionError(5, 'busy')",
+      "    return real(a, b)",
+      "os.replace = busy",
+      "left[0] = 3; print(c.write_items(sys.argv[3], 'x.jsonl', [{'id': 'A'}]).read_text('utf-8').strip())",
+      "left[0] = 3; p = pathlib.Path(sys.argv[3]) / 'y.txt'; L.atomic_write(p, 'ok'); print(p.read_text('utf-8'))",
+    ].join("\n");
+    const r = spawnSync(python, ["-c", code, resolve(script, ".."), resolve("src-tauri/resources/skills/lit-search/scripts"), root], { encoding: "utf8", timeout: 30_000 });
+    assert.deepEqual(r.stdout.trim().split(/\r?\n/), ['{"id": "A"}', "ok"], r.stderr);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
