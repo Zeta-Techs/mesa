@@ -219,7 +219,7 @@ test("大纲、结论条目和先报告后改稿落在对应步骤", () => {
   assert.match(md("research-paper", "exp-run"), /TASK\.md 每步都换，不列进要核对哈希的输入/);
   // 三篇仅摘要文献曾被拆成 11 条同样的裁决
   for (const [tpl, ws] of [["review", "polish"], ["research-paper", "research-paper-polish"], ["thesis", "thesis-final"], ["latex-paper", "latex-final"]]) {
-    assert.match(md(tpl, ws), /仅摘要的文献每篇一条，不按句拆/, ws);
+    assert.match(md(tpl, ws), /仅摘要的每篇一条，其中只当背景引的合成一条/, ws);
   }
   for (const [id, workspace] of [["review", "polish"], ["research-paper", "research-paper-polish"], ["thesis", "thesis-final"], ["latex-paper", "latex-final"], ["submission-rebuttal", "journal-format"]]) {
     assert.match(md(id, workspace), /第一轮只写审查报告，不改稿件/, workspace);

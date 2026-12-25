@@ -226,38 +226,25 @@ function pickStrField(obj: Record<string, unknown>, keys: readonly string[]): st
   return "";
 }
 
-function locateRecordLineInJson(
-  rawText: string | undefined,
-  id: string,
-  doi: string,
-  bibKey: string,
-  title: string,
-): number | undefined {
-  if (!rawText) return undefined;
+/** 定位记录在 json 原文里的行号。整份只拆一次行、id 建表：上百篇的清单逐条重拆会随篇数平方变慢（2026-12-25 百篇压测）。 */
+function recordLineLocator(rawText: string | undefined) {
+  if (!rawText) return () => undefined;
   const lines = rawText.split(/\r?\n/);
-  if (id) {
-    const quoted = `"${id}"`;
-    for (let i = 0; i < lines.length; i += 1) {
-      const ln = lines[i]!;
-      if (ln.includes('"id"') && ln.includes(quoted)) return i + 1;
-    }
-  }
-  if (doi) {
-    for (let i = 0; i < lines.length; i += 1) {
-      if (lines[i]!.toLowerCase().includes(doi)) return i + 1;
-    }
-  }
-  if (bibKey) {
-    for (let i = 0; i < lines.length; i += 1) {
-      if (lines[i]!.includes(bibKey)) return i + 1;
-    }
-  }
-  if (title) {
-    for (let i = 0; i < lines.length; i += 1) {
-      if (lines[i]!.includes(title)) return i + 1;
-    }
-  }
-  return undefined;
+  const idLines = new Map<string, number>();
+  lines.forEach((ln, i) => {
+    if (!ln.includes('"id"')) return;
+    for (const m of ln.matchAll(/"([^"]*)"/g)) if (!idLines.has(m[1]!)) idLines.set(m[1]!, i + 1);
+  });
+  let lower: string[] | null = null;
+  const first = (list: readonly string[], text: string) => {
+    const at = list.findIndex((ln) => ln.includes(text));
+    return at < 0 ? undefined : at + 1;
+  };
+  return (id: string, doi: string, bibKey: string, title: string): number | undefined =>
+    (id ? idLines.get(id) : undefined) ??
+    (doi ? first((lower ??= lines.map((ln) => ln.toLowerCase())), doi) : undefined) ??
+    (bibKey ? first(lines, bibKey) : undefined) ??
+    (title ? first(lines, title) : undefined);
 }
 
 export function parseNormalizedIncludedRecords(
@@ -281,6 +268,7 @@ export function parseNormalizedIncludedRecords(
   const arr = extractRecordsArray(parsed);
   if (!arr) return null;
 
+  const locate = recordLineLocator(rawText);
   const out: NormalizedIncludedRecord[] = [];
   for (const item of arr) {
     if (!item || typeof item !== "object") continue;
@@ -307,7 +295,7 @@ export function parseNormalizedIncludedRecords(
     const sourceLine =
       typeof obj.sourceLine === "number"
         ? obj.sourceLine
-        : locateRecordLineInJson(rawText, id, doi, bibKey, title);
+        : locate(id, doi, bibKey, title);
     out.push({
       id,
       doi,
@@ -633,13 +621,35 @@ export function formatCandidateDiffHeadline(
   return `候选待审（正式 ${formalCount} 篇，候选 ${candidateCount} 篇）：${parts.join("、")}`;
 }
 
+type RecordKey = "id" | "doi" | "bibKey";
+const poolIndex = new WeakMap<readonly NormalizedIncludedRecord[], Record<RecordKey, Map<string, NormalizedIncludedRecord[]>>>();
+
+/** 候选池按键建表，同一份池子只建一次；逐条 filter 会随篇数平方变慢 */
+function poolHits(pool: readonly NormalizedIncludedRecord[], key: RecordKey, value: string): NormalizedIncludedRecord[] {
+  let index = poolIndex.get(pool);
+  if (!index) {
+    index = { id: new Map(), doi: new Map(), bibKey: new Map() };
+    for (const row of pool) {
+      for (const k of ["id", "doi", "bibKey"] as const) {
+        const v = row[k];
+        if (!v) continue;
+        const list = index[k].get(v);
+        if (list) list.push(row);
+        else index[k].set(v, [row]);
+      }
+    }
+    poolIndex.set(pool, index);
+  }
+  return index[key].get(value) ?? [];
+}
+
 /** 按 `id → doi → bibKey` 在候选池中定位无歧义匹配的记录（供 `step-loop.ts` 统一增量判定复用） */
 export function findMatchingRecordByPriority(
   needle: Pick<NormalizedIncludedRecord, "id" | "doi" | "bibKey">,
   pool: readonly NormalizedIncludedRecord[],
 ): NormalizedIncludedRecord | null {
   if (needle.id) {
-    const hits = pool.filter((p) => p.id === needle.id);
+    const hits = poolHits(pool, "id", needle.id);
     if (hits.length === 1) {
       const h = hits[0]!;
       const doiConflict = Boolean(needle.doi && h.doi && needle.doi !== h.doi);
@@ -649,7 +659,7 @@ export function findMatchingRecordByPriority(
     if (hits.length > 0) return null;
   }
   if (needle.doi) {
-    const hits = pool.filter((p) => p.doi === needle.doi);
+    const hits = poolHits(pool, "doi", needle.doi);
     if (hits.length === 1) {
       const h = hits[0]!;
       const bibConflict = Boolean(needle.bibKey && h.bibKey && needle.bibKey !== h.bibKey);
@@ -658,7 +668,7 @@ export function findMatchingRecordByPriority(
     if (hits.length > 0) return null;
   }
   if (needle.bibKey) {
-    const hits = pool.filter((p) => p.bibKey === needle.bibKey);
+    const hits = poolHits(pool, "bibKey", needle.bibKey);
     if (hits.length === 1) {
       const h = hits[0]!;
       const doiConflict = Boolean(needle.doi && h.doi && needle.doi !== h.doi);
