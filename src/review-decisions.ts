@@ -387,6 +387,7 @@ export function reviewItemSummary(item: ReviewItem, kind: ReviewItemKind): strin
   }
   return item.body
     .replace(ID_HEAD, "")
+    .replace(/\*\*/g, "") // 条目按纯文字显示，加粗记号留着就是一串星号
     .replace(/^\s*[.、:：]\s*/, "")
     .replace(/\s+/g, " ")
     .trim();

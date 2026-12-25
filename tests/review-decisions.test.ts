@@ -155,6 +155,13 @@ R004 位置：\`manuscript/draft.md:37\`。问题：语态偏导读。类别：�
   assert.equal(itemSuggestion(herReport[0], "report"), "改为 10–12 h。");
 });
 
+test("条目摘要不带加粗记号：编号连着分类一起加粗时不留星号", () => {
+  const report = "## 严重问题\n\n- **S001（R1.1a；范围可行性；major）**。题名范围过宽。推荐 A，改题名。\n\n## 一般问题\n\n无\n\n## 建议\n\n无\n";
+  const items = parseReviewItems(report, "report");
+  assert.equal(items.length, 1);
+  assert.equal(reviewItemSummary(items[0], "report"), "（R1.1a；范围可行性；major）。题名范围过宽。推荐 A，改题名。");
+});
+
 test("条目里的文件路径与多行号拆成可点跳转，裸文件名补试报告同目录", () => {
   const items = parseReviewItems(`## 严重问题
 
