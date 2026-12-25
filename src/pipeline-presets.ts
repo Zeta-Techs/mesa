@@ -487,7 +487,7 @@ function litSearchBrief(opening: string, scope: string): string {
     `1. 先定题：screening.md 写「## 核心问题与边界」（${scope}）和纳入标准（年份、语言、来源级别、相关性）。「已定方向」写清的直接用；没写清的先在 OpenAlex 看命中数，再带着选项写进 .ccode/help-wanted.md 一次问用户：核心问题、标准、纳入规模；人答了再正式筛选。\n` +
     "2. " + LIT_INTAKE_CLAUSE + "\n" +
     "3. " + LIT_SEARCH_NO_WASTE + "\n" +
-    "4. 判一批写一批，papers/included.json 每篇有 id、title、doi、decision（included / pending）、kind（review / research / other）、reason。近十年同主题的综述尽量收，下一步靠它们找可写点。拿不准相关性的标 pending 留给人，不自行丢掉。\n" +
+    "4. 判一批写一批，papers/included.json 每篇有 id、title、doi、decision（included / pending）、kind（review / research / other）、reason。近十年同主题的综述尽量收，下一步靠它们找可写点。pending 只留标准没说清的给人，缺信息的按技能定。\n" +
     "5. " + LIT_RECORDS_SCRIPT + LIT_PENDING_BEFORE_FETCH + PAYWALL_HANDOFF + "\n" +
     "完成标准：check 通过；别人照 screening.md 里的检索式、检索日期、命中数和没覆盖到的库，能重做一遍并得到同样的判定；验收摘要写明纳入几篇、其中几篇没有全文要人下载。\n"
   );
