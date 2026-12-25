@@ -153,6 +153,9 @@
     `%LOCALAPPDATA%\Programs\Python\Python313` 放到 PATH 前面再跑。不是代码问题。
   - Agent 在 Git Bash 里用 heredoc（`<<'EOF'`）生成含 `\\` 的源码或脚本时反斜杠会被吞一半（2026-10-20 实证：写进去的 `'\\'`
     变成 `'\'`、`\b` 变成退格符），含反斜杠的改动用编辑工具直接改。
+- **Windows 上 Python 的 `tempfile` 目录在 Codex 沙箱里写不进（2026-12-25 实证）**：Python 3.12.4 起 `mkdtemp` / `TemporaryDirectory`
+  把目录权限收紧到本人和系统，沙箱的受限令牌连自己刚建的目录都进不去（`[WinError 5] 拒绝访问`），替代渲染、Word 字体模板、示意图渲染都中过。
+  随包脚本一律用 `scratch_dir`（Windows 上普通 `mkdir`，权限照上级目录继承；其他系统仍用 `tempfile`），`tests/repo-hygiene.test.ts` 守门。
 - **Windows 上 Codex 的 elevated 沙箱看不到用户目录里的工具（2026-10-21 实证）**：Codex 配置 `[windows] sandbox = "elevated"`
   （较安全的一档）时，命令以 Codex 建的本地账户 `CodexSandboxOffline` / `CodexSandboxOnline` 运行，
   这个账户读不了 `C:\Users\<你>\`。装在用户目录里的程序——python.org 默认的「仅为我安装」Python（`%LOCALAPPDATA%\Programs\Python`）、

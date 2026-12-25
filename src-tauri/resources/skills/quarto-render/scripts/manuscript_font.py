@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -260,11 +261,22 @@ def theme_fonts(theme: str, latin: str, cjk: str) -> str:
     return theme
 
 
+def scratch_dir(prefix):
+    """新建临时目录，用完自己删。Windows 上不用 tempfile 建：Python 3.12.4 起那样建的目录只有本人和系统进得去，
+    Codex 沙箱里连自己都写不进。"""
+    if os.name != "nt":
+        return Path(tempfile.mkdtemp(prefix=prefix))
+    path = Path(tempfile.gettempdir()) / f"{prefix}{os.urandom(6).hex()}"
+    path.mkdir()
+    return path
+
+
 def reference_docx(dest: Path, latin: str, cjk: str) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        sample = Path(tmp) / "sample.md"
+    tmp = scratch_dir("mesa-font-")
+    try:
+        sample = tmp / "sample.md"
         sample.write_text("# 标题\n\n正文 Body.\n", encoding="utf-8")
-        made = Path(tmp) / "reference.docx"
+        made = tmp / "reference.docx"
         try:
             run = subprocess.run(
                 ["quarto", "pandoc", str(sample), "-o", str(made), "-t", "docx"],
@@ -316,6 +328,8 @@ def reference_docx(dest: Path, latin: str, cjk: str) -> None:
                     data = src.read(info.filename)
                 out.writestr(info, data)
         tmp_out.replace(dest)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def page_geometry(doc_xml: str) -> str:

@@ -24,7 +24,6 @@ import json
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -133,7 +132,7 @@ def main():
         if not soffice:
             print("✗ 没有 LibreOffice，出不了预览；请用户在 PowerPoint / WPS 里打开看", file=sys.stderr)
             return 3
-        d = Path(tempfile.mkdtemp(prefix="mesa-pptx-"))
+        d = F.scratch_dir("mesa-pptx-")
         subprocess.run([soffice, "--headless", f"-env:UserInstallation=file://{d}/p", "--convert-to", "png", "--outdir", str(d), str(path)],
                        capture_output=True, timeout=180)
         made = d / (path.stem + ".png")

@@ -119,6 +119,16 @@ def to_pdf(base, source, yaml, work, log):
     return 0
 
 
+def scratch_dir(prefix):
+    """新建临时目录，用完自己删。Windows 上不用 tempfile 建：Python 3.12.4 起那样建的目录只有本人和系统进得去，
+    Codex 沙箱里连自己都写不进。"""
+    if os.name != "nt":
+        return Path(tempfile.mkdtemp(prefix=prefix))
+    path = Path(tempfile.gettempdir()) / f"{prefix}{os.urandom(6).hex()}"
+    path.mkdir()
+    return path
+
+
 def main():
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):
@@ -151,8 +161,9 @@ def main():
             base.append(f"--{key}")
     out_dir = args.output_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="mesa-render-") as tmp:
-        work, log = Path(tmp), Path(tmp) / "render.log"
+    work = scratch_dir("mesa-render-")
+    log = work / "render.log"
+    try:
         for fmt in formats:
             made = work / f"{source.stem}.{fmt}"
             if fmt == "docx":
@@ -166,6 +177,8 @@ def main():
                 return 1
             shutil.copyfile(made, out_dir / made.name)
             print(f"已生成 {os.path.relpath(out_dir / made.name)}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
     return 0
 
 

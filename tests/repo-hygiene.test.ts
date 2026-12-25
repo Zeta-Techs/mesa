@@ -400,3 +400,12 @@ test("代码地图标明双端镜像/同口径的前端模块均有跨端对账�
     `以下在 docs/code-structure.md 标明前后端双端镜像/同口径的模块缺少跨端对账测试（请在 tests/mirror-lists.test.ts 或共读 fixtures 中补齐）：\n${unguarded.join("\n")}`,
   );
 });
+
+test("随包 Python 脚本的临时目录都从 scratch_dir 建：tempfile 建的目录在 Windows 的 Codex 沙箱里写不进", () => {
+  const bad = walk("src-tauri/resources", [".py"]).filter((f) => {
+    const text = read(f);
+    const body = text.match(/^def scratch_dir\(prefix\):\n(?:(?: {4}.*)?\n)+/m)?.[0] ?? "";
+    return /tempfile\.(?:mkdtemp|TemporaryDirectory)\(/.test(text.replace(body, ""));
+  });
+  assert.deepEqual(bad, [], `改用 scratch_dir（照 quarto-render/scripts/manuscript_font.py 的写法）：\n${bad.join("\n")}`);
+});

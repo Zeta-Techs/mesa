@@ -51,12 +51,22 @@ def _ro(path: Path) -> sqlite3.Connection:
     return conn
 
 
+def scratch_dir(prefix):
+    """新建临时目录，用完自己删。Windows 上不用 tempfile 建：Python 3.12.4 起那样建的目录只有本人和系统进得去，
+    Codex 沙箱里连自己都写不进。"""
+    if os.name != "nt":
+        return Path(tempfile.mkdtemp(prefix=prefix))
+    path = Path(tempfile.gettempdir()) / f"{prefix}{os.urandom(6).hex()}"
+    path.mkdir()
+    return path
+
+
 class _LibraryCopy:
     """先把库文件复制出来再读。原文件被 EndNote / Zotero 锁着时，副本仍能只读。"""
 
     def __init__(self, source: Path):
-        self.tmp = tempfile.TemporaryDirectory(prefix="mesa-lib-")
-        self.path = Path(self.tmp.name) / source.name
+        self.tmp = scratch_dir("mesa-lib-")
+        self.path = self.tmp / source.name
         shutil.copy2(source, self.path)
         for suffix in ("-wal", "-shm"):
             side = Path(str(source) + suffix)
@@ -64,7 +74,7 @@ class _LibraryCopy:
                 shutil.copy2(side, Path(str(self.path) + suffix))
 
     def close(self) -> None:
-        self.tmp.cleanup()
+        shutil.rmtree(self.tmp, ignore_errors=True)
 
 
 def open_library_copy(path: Path) -> tuple[sqlite3.Connection, _LibraryCopy]:

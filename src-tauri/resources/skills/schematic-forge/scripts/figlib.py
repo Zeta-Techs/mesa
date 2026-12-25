@@ -13,6 +13,17 @@ import sys
 import tempfile
 from pathlib import Path
 
+
+def scratch_dir(prefix):
+    """新建临时目录，用完自己删。Windows 上不用 tempfile 建：Python 3.12.4 起那样建的目录只有本人和系统进得去，
+    Codex 沙箱里连自己都写不进。"""
+    if os.name != "nt":
+        return Path(tempfile.mkdtemp(prefix=prefix))
+    path = Path(tempfile.gettempdir()) / f"{prefix}{os.urandom(6).hex()}"
+    path.mkdir()
+    return path
+
+
 MM_PER_PT = 25.4 / 72
 LINE_GAP = 1.2  # 行高 = 字号 × 1.2，SVG 与 PPTX 都按这个写死，换软件不变
 

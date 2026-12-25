@@ -28,7 +28,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
@@ -60,7 +59,7 @@ class Assets:
     def __init__(self, spec_dir, raster):
         self.spec_dir = spec_dir
         self.raster = raster
-        self.tmp = Path(tempfile.mkdtemp(prefix="mesa-fig-"))
+        self.tmp = F.scratch_dir("mesa-fig-")
         self.notes = []
 
     def resolve(self, el):
@@ -227,8 +226,8 @@ class Raster:
         return False
 
     def _soffice(self, svg, out, fmt_):
-        with tempfile.TemporaryDirectory(prefix="mesa-fig-lo-") as tmpdir:
-            d = Path(tmpdir)
+        d = F.scratch_dir("mesa-fig-lo-")
+        try:
             profile_url = "file:///" + str((d / "profile").resolve()).replace("\\", "/").lstrip("/")
             try:
                 r = subprocess.run(
@@ -245,6 +244,8 @@ class Raster:
             shutil.move(str(made), out)
             self.used = "LibreOffice（版面可能与 Mesa 渲染略有出入）"
             return True
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
 
 
 # ---------- 连线与排版几何 ----------
@@ -1353,7 +1354,7 @@ def render(spec_path, root, formats=("svg", "pptx", "png"), pdf=None, dpi=300, f
     if "svg" in formats:
         svg_path.write_text(svg, encoding="utf-8")
     else:
-        tmp_svg = Path(tempfile.mkdtemp(prefix="mesa-fig-")) / f"{stem}.svg"
+        tmp_svg = assets.tmp / f"{stem}.page.svg"
         tmp_svg.write_text(svg, encoding="utf-8")
     src_svg = tmp_svg or svg_path
     notes = set()
