@@ -1331,6 +1331,9 @@ def cmd_write(args):
     atomic_write(out_dir / "to-fetch.ris", ris_file(listed, "zotero"), newline="")
     atomic_write(out_dir / "endnote-import.ris", ris_file(listed, "endnote"), newline="")
     print(f"已写 included.md（纳入 {len(included)}、待确认 {len(pending)}）、to-fetch.md 与两份 RIS（{len(listed)} 条，同序）。")
+    pool = load_beside("candidate_pool")
+    if pool and pool.refresh_log(Path(args.json).with_name("candidates.json"), out_dir / "screening.md", atomic_write):
+        print("screening.md 的检索日志已按候选池更新。")
     return 0
 
 

@@ -35,7 +35,10 @@ MAX_CITING_PAGES = 25
 # 人在清单里逐篇点，超过这个数就点不过来
 MAX_PENDING = 45
 # 纳入比计划多出这么多倍就要收：后面每篇都要精读
-OVER_PLAN = 1.3
+OVER_PLAN = 1.2
+SPARE = "相关但不优先"
+# 一次最多打印这么多字符：各家 CLI 会把更长的输出从中间截掉，AI 以为看全了（走查里 217 篇的清单被截，它就自己另编序号）
+MAX_PRINT = 26000
 # 候选看到计划数的这么多倍，命中没取完也够了
 ENOUGH = 4
 
@@ -54,13 +57,48 @@ def title_key(text) -> str:
 
 # ---------- 池子读写 ----------
 
+def task_plan(path: Path) -> int:
+    """任务书的条目里人定的规模（「纳入规模：80–100 篇」「规模：约 60 篇」「目标篇数：80」）；区间取上限，认不准返回 0。"""
+    task = path.resolve().parent.parent / "TASK.md"
+    if not task.is_file():
+        return 0
+    for line in task.read_text(encoding="utf-8-sig", errors="replace").splitlines():
+        m = re.match(r"\s*[-*]\s.*?(规模|篇数)([^\d]{0,12})(\d+)(?:\s*篇?\s*[-–—~～至到]\s*(\d+))?\s*(篇?)", line)
+        # 「综述 10 篇，研究 90 篇」「这次不超过 20 篇」都不是总数
+        if m and (m.group(5) or m.group(1) == "篇数") and not re.search(r"综述|研究|这次|每", m.group(2)):
+            return int(m.group(4) or m.group(3))
+    return 0
+
+
+def settled(L, path: Path, records: list) -> set:
+    """不归 AI 收口的：人在清单里点过的，和已经读过的（补料后总数自然超过原计划，不能回头砍有笔记的）。"""
+    index, read = path.resolve().parent.parent / "notes" / "index.json", set()
+    if index.is_file():
+        try:
+            for row in json.loads(index.read_text(encoding="utf-8-sig")):
+                if row.get("reviewStatus") in ("reviewed", "skimmed"):
+                    read |= {row.get("id"), row.get("bibKey")} - {None, ""}
+        except (ValueError, AttributeError, TypeError):
+            pass  # 索引坏了由精读步的 validate 报
+    return {k for r in records if r.get("manualDecision") or {r.get("id"), r.get("bibKey")} & read
+            for k in (L.record_doi(r).lower(), title_key(r.get("title"))) if k}
+
+
+def trimmable(pool, fixed: set) -> list:
+    return [r for r in pool["items"] if r.get("decision") == "included" and not {r["doi"], title_key(r["title"])} & fixed]
+
+
 def load(path: Path) -> dict:
-    if not path.is_file():
-        return {"searches": [], "items": []}
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
-    if not isinstance(data, dict) or not isinstance(data.get("items"), list):
-        raise ValueError(f"{path} 不是候选池文件")
-    data.setdefault("searches", [])
+    data = {"searches": [], "items": []}
+    if path.is_file():
+        data = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not isinstance(data, dict) or not isinstance(data.get("items"), list):
+            raise ValueError(f"{path} 不是候选池文件")
+        data.setdefault("searches", [])
+    # 规模是人定的：任务书写了就以它为准，除非人后来同意改过
+    fixed = 0 if data.get("planBy") else task_plan(path)
+    if fixed:
+        data["plan"] = fixed
     return data
 
 
@@ -69,7 +107,7 @@ def save(L, path: Path, pool: dict) -> None:
     dump = lambda v: json.dumps(v, ensure_ascii=False)
     rows = ",\n".join(dump(r) for r in pool["items"])
     searches = ",\n".join(dump(s) for s in pool["searches"])
-    plan = f'"plan": {pool["plan"]},\n' if pool.get("plan") else ""
+    plan = "".join(f'"{k}": {dump(pool[k])},\n' for k in ("plan", "planBy") if pool.get(k))
     L.atomic_write(path, "{" + plan + '"searches": [\n' + searches + '\n],\n"items": [\n' + rows + "\n]}\n")
 
 
@@ -365,10 +403,16 @@ def pull_start(L, store, entry, words, from_date, extra) -> None:
     store.take(entry, [], done=True)
 
 
-def set_plan(store, plan) -> None:
-    if plan and store.read().get("plan") != plan:
-        with store.edit() as pool:
-            pool["plan"] = plan
+def set_plan(store, plan, agreed) -> None:
+    now = store.read().get("plan") or 0
+    if not plan or plan == now:
+        return
+    if plan > now > 0 and not agreed.strip():
+        raise ValueError(f"计划 {now} 篇是人定的，不能为了过检查改大：按分支挑到 {now} 篇上下（screen --judge 的 keep）。人明确说了要多收，才加 --agreed \"人的原话\"")
+    with store.edit() as pool:
+        pool["plan"] = plan
+        if agreed.strip():
+            pool["planBy"] = agreed.strip()
 
 
 def enough(pool) -> bool:
@@ -381,15 +425,16 @@ def over_plan(pool, count: int) -> str:
     plan = pool.get("plan") or 0
     if not plan or count <= plan * OVER_PLAN:
         return ""
-    return (f"纳入 {count} 篇，计划 {plan} 篇：每篇都要精读，收到计划数上下。screen --list included 通看一遍，每个分支留证据最直接、条件最全的，"
-            "其余改成排除，理由写「相关但不优先」（以后想加随时能找回）；人同意多收的，用 screen --plan <篇数> 改数")
+    return (f"纳入 {count} 篇，人定的规模是 {plan} 篇：挑到这个数上下是这一步的活，不是替人做主，也不留给人挑。screen --list included 通看一遍，按核心问题的分支挑出最该读的，"
+            '写成 {"keep": {"分支名": "1,5,9-12", "综述": "2,3"}} 用 screen --judge 写回，没挑中的自动记成「' + SPARE + "」、随时能找回。"
+            "按题名和理由逐篇比，不写脚本按关键词打分；没有摘要不是让位的理由；综述按任务书的篇数")
 
 
 def search(L, a) -> int:
     if not (a.query or a.update or a.start or a.refs_of or a.cited_by):
         return log(L, a)
     store, runs = Store(L, a), []
-    set_plan(store, a.plan)
+    set_plan(store, a.plan, a.agreed)
 
     def start(*args, **extra):
         runs.append(store.begin(*args, **extra))
@@ -449,7 +494,19 @@ def search(L, a) -> int:
 
 
 def undecided(pool: dict) -> list:
-    return [r for r in pool["items"] if not r.get("decision")]
+    """没判的，和没经 screen --next 看过就有了判定的（直接改文件写进去的不算数）。"""
+    return [r for r in pool["items"] if not r.get("decision") or not r.get("seen")]
+
+
+def one_page(blocks) -> int:
+    """逐条打印到长度上限为止，返回打了几条。"""
+    used = count = 0
+    for text in blocks:
+        if count and used + len(text) > MAX_PRINT:
+            break
+        print(text)
+        used, count = used + len(text) + 1, count + 1
+    return count
 
 
 def report(pool, runs) -> None:
@@ -500,14 +557,22 @@ def apply(L, pool, store, patch) -> list:
             todo.append((int(x["n"]), decision, str(x["reason"]).strip(), x.get("kind")))
     for reason, ns in (patch.get("exclude") or {}).items():
         todo += [(n, "excluded", reason.strip(), None) for n in numbers(ns)]
-    seen, twice = {}, []
-    for n, decision, *_ in todo:
+    seen, twice, blind, never = {}, [], [], []
+    for n, decision, reason, _ in todo:
         if n not in by_n:
             raise ValueError(f"候选池里没有 #{n}")
         if seen.setdefault(n, decision) != decision:
             twice.append(f"#{n}")
+        if not by_n[n].get("seen"):
+            blind.append(f"#{n}")
+        elif SPARE in reason and by_n[n].get("decision") not in ("included", "pending") and not by_n[n].get("was"):
+            never.append(f"#{n}")
     if twice:
         raise ValueError(f"{'、'.join(twice)} 写了两种判定，各留一种")
+    if blind:
+        raise ValueError(f"{len(blind)} 条还没看过（{'、'.join(blind[:8])}…）：先 screen --next 60 看题名和摘要，再判")
+    if never:
+        raise ValueError(f"{len(never)} 条没纳入过就写「{SPARE}」（{'、'.join(never[:8])}…）：对题的先 include，全部判完再用 keep 和已有的一起比，后找到的不吃亏")
     records = store.records()
     index = {}
     for rec in records:
@@ -521,13 +586,17 @@ def apply(L, pool, store, patch) -> list:
         if rec is not None and rec.get("manualDecision"):
             kept.append(n)  # 人在清单里定过的不动
             continue
+        if reason == SPARE and row.get("decision") in ("included", "pending"):
+            row["was"] = row["reason"]  # 找回来时用得上
+        elif decision != "excluded":
+            row.pop("was", None)
         row.update(decision=decision, reason=reason, date=today())
         if decision == "excluded":
             row.pop("abstract", None)
             if rec is not None:
                 rec.update(decision="excluded", reason=reason)
             continue
-        kind = kind or ("review" if row.get("type") == "review" else "research")
+        kind = kind or (rec or {}).get("kind") or ("review" if row.get("type") == "review" else "research")
         if kind not in L.KINDS:
             raise ValueError(f"#{n} 的 kind 只能是 {' / '.join(L.KINDS)}")
         if rec is None:
@@ -548,14 +617,43 @@ def apply(L, pool, store, patch) -> list:
     return kept
 
 
+def pick(L, pool, store, branches) -> list:
+    """按分支挑：挑中的留下，其余已纳入的让位。"""
+    if undecided(pool):
+        raise ValueError(f"还有 {len(undecided(pool))} 条没判：先判完再挑，后面的才有机会比")
+    if not isinstance(branches, dict) or not branches:
+        raise ValueError('keep 写成 {"分支名": "1,5,9-12", "综述": "2,3"}')
+    by_n = {r["n"]: r for r in pool["items"]}
+    chosen = {}
+    for name, ns in branches.items():
+        for n in numbers(ns):
+            chosen.setdefault(n, str(name).strip())  # 一篇跨两个分支的算在先写的那个
+    odd = [f"#{n}" for n in chosen if n not in by_n or not (by_n[n].get("decision") == "included" or by_n[n].get("was"))]
+    if odd:
+        raise ValueError(f"{'、'.join(odd)} 没判过纳入。序号以 screen --list included 打出来的 # 为准，别自己另排；要补进来的先用 include 写明理由")
+    sizes = {name: sum(b == name for b in chosen.values()) for name in chosen.values()}
+    top = max(sizes, key=sizes.get)
+    if len(chosen) >= 40 and sizes[top] > len(chosen) * 0.5:
+        raise ValueError(f"「{top}」一个分支就占了 {sizes[top]} 篇，分得太粗，看不出哪块薄：照核心问题和纳入标准里列的几方面拆细")
+    kept = apply(L, pool, store, {
+        "include": [{"n": n, "reason": by_n[n].get("was") or by_n[n]["reason"]} for n in chosen],
+        "exclude": {SPARE: [r["n"] for r in trimmable(pool, settled(L, store.path, store.records())) if r["n"] not in chosen]},
+    })
+    for r in pool["items"]:
+        r.pop("branch", None)
+        if r["n"] in chosen:
+            r["branch"] = chosen[r["n"]]
+    return kept
+
+
 def judge(L, a, store) -> int:
     import sys
     raw = sys.stdin.read() if a.judge == "-" else Path(a.judge).read_text(encoding="utf-8-sig")
     patch = json.loads(raw)
-    if not isinstance(patch, dict) or not set(patch) <= {"include", "pending", "exclude"}:
-        raise ValueError(FORMAT)
+    if not isinstance(patch, dict) or not (set(patch) <= {"include", "pending", "exclude"} or set(patch) == {"keep"}):
+        raise ValueError(FORMAT + '；收到计划数时单独写 {"keep": {"分支名": "1,5,9-12"}}')
     with store.edit() as pool:
-        kept = apply(L, pool, store, patch)
+        kept = pick(L, pool, store, patch["keep"]) if "keep" in patch else apply(L, pool, store, patch)
     if kept:
         print("人已经定过、没有改动：" + "、".join(f"#{n}" for n in kept))
     status(L, a, pool)
@@ -565,7 +663,8 @@ def judge(L, a, store) -> int:
 def tally(pool) -> dict:
     out = {}
     for r in pool["items"]:
-        out[r.get("decision") or ""] = out.get(r.get("decision") or "", 0) + 1
+        key = r.get("decision") if r.get("seen") else ""
+        out[key or ""] = out.get(key or "", 0) + 1
     return out
 
 
@@ -574,24 +673,38 @@ def status(L, a, pool) -> None:
     if t.get("pending", 0) > MAX_PENDING:
         print(f"! 待确认已有 {t['pending']} 篇，人点不过来。只留要人拿主意的边界；缺摘要、缺数值条件的不算：对题的改成纳入（理由写「待全文核」），"
               "不对题的改成排除。看清单用 screen --list pending，改判照样用 --judge")
-    if over_plan(pool, t.get("included", 0)) and not undecided(pool):
-        print("! " + over_plan(pool, t["included"]))
-    print(f"候选池 {len(pool['items'])} 条：纳入 {t.get('included', 0)}、待确认 {t.get('pending', 0)}、排除 {t.get('excluded', 0)}、没判 {t.get('', 0)}。" + (f"计划纳入 {pool['plan']} 篇。" if pool.get("plan") else ""))
-    if Path(a.json).is_file():
-        now = [L.decision_of(r) for r in L.read_records(Path(a.json))]
-        print(f"papers/included.json：纳入 {now.count('included')}、待确认 {now.count('pending')}（含人给的，以它为准）。")
+    records = L.read_records(Path(a.json)) if Path(a.json).is_file() else []
+    over = over_plan(pool, len(trimmable(pool, settled(L, Path(a.pool), records))))
+    if over and not undecided(pool):
+        print("! " + over)
+    print(f"候选池 {len(pool['items'])} 条：纳入 {t.get('included', 0)}、待确认 {t.get('pending', 0)}、排除 {t.get('excluded', 0)}、没判 {t.get('', 0)}。" + (f"计划纳入 {pool['plan']} 篇。" if pool.get("plan") else "")
+          + (f"（人同意改的：{pool['planBy']}）" if pool.get("planBy") else ""))
+    if records:
+        now = [L.decision_of(r) for r in records]
+        reviews = sum(d == "included" and r.get("kind") == "review" for d, r in zip(now, records))
+        print(f"papers/included.json：纳入 {now.count('included')}（其中综述 {reviews}）、待确认 {now.count('pending')}（含人给的，以它为准）。")
+    branches = {}
+    for r in pool["items"]:
+        if r.get("branch") and r.get("decision") == "included":
+            branches[r["branch"]] = branches.get(r["branch"], 0) + 1
+    if branches:
+        print("各分支：" + "、".join(f"{k} {v}" for k, v in branches.items()) + "。哪个分支太薄，就针对它补检或写进覆盖缺口")
 
 
 def screen(L, a) -> int:
     store = Store(L, a)
-    set_plan(store, a.plan)
+    set_plan(store, a.plan, a.agreed)
     if a.judge:
         return judge(L, a, store)
     pool = store.read()
     if a.list:
-        for r in pool["items"]:
-            if r.get("decision") == a.list:
-                print(f"#{r['n']} {'【综述】' if r.get('type') == 'review' else ''}{r['title']} | {r.get('year') or '—'} | {r.get('venue') or '—'} | 被引 {r.get('cited', 0)}\n  {r['reason']}")
+        rows = [r for r in pool["items"] if r.get("decision") == a.list and r["n"] > a.after]
+        cut = lambda s, k: s if len(s) <= k else s[:k] + "…"
+        done = one_page(f"#{r['n']} {'【综述】' if r.get('type') == 'review' else ''}{cut(r['title'], 130)} | {r.get('year') or '—'} | 被引 {r.get('cited', 0)}\n  {cut(r['reason'], 90)}"
+                        + (f"（原先纳入：{cut(r['was'], 90)}）" if r.get("was") else "") for r in rows)
+        if done < len(rows):
+            print(f"\n！没给完，还有 {len(rows) - done} 篇：screen --list {a.list} --after {rows[done - 1]['n']}，看全了再挑")
+            return 0
         status(L, a, pool)
         return 0
     if not a.next:
@@ -605,13 +718,21 @@ def screen(L, a) -> int:
             for r in undecided(now):
                 if r["n"] in found:
                     r["abstract"] = found[r["n"]]
-    for r in rows:
+    def block(r):
         marks = [m for m, on in (("综述", r.get("type") == "review"), ("预印本", r.get("preprint")), ("已撤稿", r.get("retracted")),
                                  (f"多次命中 {'、'.join(r['from'])}", len(r["from"]) > 1)) if on]
         head = f"#{r['n']} {r['title']} | {r.get('author') or '—'} {r.get('year') or '—'} | {r.get('venue') or '—'} | 被引 {r.get('cited', 0)}"
-        print(head + ("" if not marks else " | " + "，".join(marks)))
         text = r.get("abstract") or ""
-        print("  " + ((text[:a.chars] + ("…" if len(text) > a.chars else "")) if text else "（没有摘要）"))
+        return head + ("" if not marks else " | " + "，".join(marks)) + "\n  " + ((text[:a.chars] + ("…" if len(text) > a.chars else "")) if text else "（没有摘要）")
+
+    rows = rows[:one_page(map(block, rows))]
+    shown = {r["n"] for r in rows}
+    with store.edit() as now:
+        for r in now["items"]:
+            if r["n"] in shown and not r.get("seen"):
+                r["seen"] = True
+                for key in ("decision", "reason"):  # 没看过就写上的判定作废，重新判
+                    r.pop(key, None)
     print(f"\n这批 {len(rows)} 条，后面还有 {len(undecided(pool)) - len(rows)} 条没判。判完用 screen --judge 写回，再取下一批。")
     return 0
 
@@ -633,9 +754,13 @@ def unfinished(L, path: Path, records: list, screening: Path) -> list:
             and not (s["fetched"] and enough(pool) and not strict)]
     if left:
         out.append("主检索没取完：" + "、".join(f"{s['id']}（{'一条没取成' if not s['fetched'] else '命中 %d 只取了 %d' % (s['hits'], s['fetched'])}）" for s in left)
-                   + "。隔几分钟跑同一条命令接着取" + way_out + "（带上编号）")
+                   + "。隔几分钟跑同一条命令接着取；一直取不到，就拿这个分支已纳入的几篇跑 search --cited-by <序号> --min-shared 1（不受暂停影响）补一轮，"
+                   "再在 screening.md「覆盖缺口」写明（带上编号）")
     if undecided(pool):
-        out.append(f"候选池还有 {len(undecided(pool))} 条没判：screen --next 60 接着判")
+        out.append(f"候选池还有 {len(undecided(pool))} 条没判：screen --next 60 接着判，用 --judge 写回（直接改文件写上的不算）")
+    odd = [f"#{r['n']}" for r in pool["items"] if r.get("decision") == "excluded" and r.get("seen") and SPARE in str(r.get("reason")) and not r.get("was")]
+    if odd:
+        out.append(f"{len(odd)} 篇的「{SPARE}」不是用 keep 写回的（{'、'.join(odd[:8])}…）：对题的重新 include，再用 keep 一起比")
     reviews = sorted((r for r in pool["items"] if r.get("decision") == "included" and r.get("type") == "review"), key=lambda r: -(r.get("year") or 0))
     if len(reviews) >= 2 and not any(s["kind"] == "refs" for s in pool["searches"]) and not noted("查漏"):
         out.append("收尾查漏没做：search --refs-of <序号>（按编号查，主检索被暂停时也能跑）。已纳入的综述有 "
@@ -643,8 +768,7 @@ def unfinished(L, path: Path, records: list, screening: Path) -> list:
     waiting = sum(L.decision_of(r) == "pending" and not r.get("manualDecision") for r in records)
     if waiting > MAX_PENDING and not strict:
         out.append(f"待确认 {waiting} 篇，人点不过来：screen --list pending 看一遍，缺摘要、缺条件的按题名改判，只留标准没说清的边界，收到 40 篇左右")
-    by_hand = {k for r in records if r.get("manualDecision") for k in (L.record_doi(r).lower(), title_key(r.get("title"))) if k}
-    chosen = sum(r.get("decision") == "included" and not {r["doi"], title_key(r["title"])} & by_hand for r in pool["items"])
+    chosen = len(trimmable(pool, settled(L, path, records)))
     if not strict and not pool.get("plan"):
         out.append("没记计划纳入几篇：screen --plan <篇数>（按人定的规模）")
     elif not strict and over_plan(pool, chosen):
@@ -653,8 +777,38 @@ def unfinished(L, path: Path, records: list, screening: Path) -> list:
     stale = [s for s in pool["searches"] if s["fetched"] and not re.search(rf"(?<!\d){s['new']}(?!\d)", rows.get(s["id"], ""))]
     if stale:
         out.append("screening.md 的检索日志和候选池对不上：" + "、".join(f"{s['id']} 实际取回 {s['fetched']}、新增 {s['new']}" for s in stale)
-                   + "。用 search 不带参数打印的表整张换掉")
+                   + "。把 search 不带参数打印的表贴进去；贴过一次，以后 write 会自动更新")
     return out
+
+
+def log_rows(pool) -> list:
+    rows = ["| 检索日期 | 库 | 完整检索式与过滤条件 | 命中数 | 取回 → 去重后新增 | 筛后保留（纳入 + 待确认） |", "|---|---|---|---:|---:|---:|"]
+    cell = lambda s: str(s).replace("|", "\\|")
+    for s in pool["searches"]:
+        mine = [r for r in pool["items"] if r["from"][0] == s["id"]]
+        kept = [sum(r.get("decision") == d for r in mine) for d in ("included", "pending")]
+        what = s["query"] if s["kind"] != "query" else f"`{s['filter']}`，按相关度"
+        hits = s["hits"] if s["fetched"] or s.get("done") else "没取成（接口暂停）"
+        rows.append(f"| {s['date']} | {s['db']}（{s['id']}） | {cell(what)} | {hits} | {s['fetched']} → {s['new']} | {kept[0]} + {kept[1]} |")
+    return rows
+
+
+def refresh_log(path: Path, screening: Path, write) -> bool:
+    """write 时顺手把 screening.md 里的检索日志换成池子现数的；别的来源（表里没有 S 编号的行）原样留着。"""
+    if not path.is_file() or not screening.is_file():
+        return False
+    pool, lines = load(path), screening.read_text(encoding="utf-8-sig").splitlines()
+    top = next((i for i, x in enumerate(lines) if re.match(r"\|\s*检索日期\s*\|", x)), None)
+    if top is None or not pool["searches"]:
+        return False
+    end = top
+    while end < len(lines) and lines[end].lstrip().startswith("|"):
+        end += 1
+    others = [x for x in lines[top + 2:end] if not re.search(r"（S\d+）", x)]
+    new = lines[:top] + log_rows(pool) + others + lines[end:]
+    if new != lines:
+        write(screening, "\n".join(new) + "\n")
+    return new != lines
 
 
 def log(L, a) -> int:
@@ -662,14 +816,7 @@ def log(L, a) -> int:
     pool = Store(L, a).read()
     if not pool["searches"]:
         raise ValueError("候选池是空的：先用 search --query 检索")
-    print("| 检索日期 | 库 | 完整检索式与过滤条件 | 命中数 | 取回 → 去重后新增 | 筛后保留（纳入 + 待确认） |\n|---|---|---|---:|---:|---:|")
-    cell = lambda s: str(s).replace("|", "\\|")
-    for s in pool["searches"]:
-        mine = [r for r in pool["items"] if r["from"][0] == s["id"]]
-        kept = [sum(r.get("decision") == d for r in mine) for d in ("included", "pending")]
-        what = s["query"] if s["kind"] != "query" else f"`{s['filter']}`，按相关度"
-        hits = s["hits"] if s["fetched"] or s.get("done") else "没取成（接口暂停）"
-        print(f"| {s['date']} | {s['db']}（{s['id']}） | {cell(what)} | {hits} | {s['fetched']} → {s['new']} | {kept[0]} + {kept[1]} |")
+    print("\n".join(log_rows(pool)))
     reasons = {}
     for r in pool["items"]:
         if r.get("decision") == "excluded":
@@ -701,6 +848,7 @@ def add_arguments(sub) -> None:
     sp.add_argument("--next", type=int, default=0, help="给下一批没判过的几条")
     sp.add_argument("--chars", type=int, default=600, help="摘要最多给多少字符")
     sp.add_argument("--list", default="", choices=["included", "pending", "excluded"], help="列出纳入 / 待确认 / 排除的和理由，好通看一遍再改判")
+    sp.add_argument("--after", type=int, default=0, help="配合 --list：从这个序号之后接着看")
     sp.add_argument("--judge", default="", help="判定 JSON 文件（或 - 从 stdin）")
     pool_args(sp)
 
@@ -708,4 +856,5 @@ def add_arguments(sub) -> None:
 def pool_args(sp) -> None:
     sp.add_argument("--pool", default=POOL)
     sp.add_argument("--json", default="papers/included.json")
-    sp.add_argument("--plan", type=int, default=0, help="计划纳入几篇（人定的规模），记一次就行")
+    sp.add_argument("--plan", type=int, default=0, help="计划纳入几篇（人定的规模）；任务书写了「纳入规模」就不用给")
+    sp.add_argument("--agreed", default="", help="人同意改大计划数时的原话，会记下来")
