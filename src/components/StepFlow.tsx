@@ -4609,6 +4609,7 @@ export default function StepFlow({
                     target={human.target}
                     kind={kind}
                     handoffState={handoffState}
+                    locked={handoffState === "pending" && agentAttention === "working"}
                     refreshKey={`${runStatus}|${agentAttention ?? ""}|${decisionModalSyncTick}`}
                     onEnlarge={
                       hasItems
@@ -5261,6 +5262,7 @@ export default function StepFlow({
                           fill
                           readOnlyView={decisionModal.readOnly}
                           handoffState={modalHandoffState}
+                          locked={modalHandoffState === "pending" && agentAttention === "working"}
                           hideFileActions
                           hideContinueAction
                           worktreePath={ws?.worktreePath}

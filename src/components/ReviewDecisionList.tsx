@@ -137,6 +137,7 @@ export default function ReviewDecisionList({
   kind,
   fill = false,
   readOnlyView = false,
+  locked = false,
   handoffState = "pending",
   hideFileActions = false,
   hideContinueAction = false,
@@ -156,6 +157,8 @@ export default function ReviewDecisionList({
   fill?: boolean;
   /** 已勾完事项的回看模式：默认看全部、只读不改文件。 */
   readOnlyView?: boolean;
+  /** AI 还在写这份清单：能看不能点。它写完前可能拆条、重新编号，这时写进去的决定会落到别的条目上（2026-12-25 走查实证）。 */
+  locked?: boolean;
   /** 全部决定完后的交回态：pending=尚未交回、handed=已原样交回无变动、changed=交回后用户改判过。 */
   handoffState?: DecisionHandoffState;
   /** 宿主（如大窗顶栏）已经摆了「对照原稿 / 新窗口打开」时，不在清单工具条重复摆第二套。 */
@@ -543,7 +546,7 @@ export default function ReviewDecisionList({
     );
   }
 
-  const busy = acceptingBatch || busyId != null;
+  const busy = acceptingBatch || busyId != null || locked;
   const filtering =
     query.trim().length > 0 || severityFilter !== "all" || sourceFilter !== "all";
 
@@ -685,6 +688,12 @@ export default function ReviewDecisionList({
             )}
           </div>
         </div>
+
+        {locked && counts.open > 0 && !readOnlyView && (
+          <p role="status" className="text-micro text-l3">
+            AI 还在写，写完即可逐条决定
+          </p>
+        )}
 
         {(showSeverityRow || showSourceRow || showBatchAccept || filtering) && (
           <div className="flex flex-wrap items-center gap-1.5">

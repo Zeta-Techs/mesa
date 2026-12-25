@@ -314,6 +314,22 @@ R002 位置：manuscript/draft.md:20。问题：标题可更简洁。类别：�
         }),
       );
     });
+    // AI 还在写清单：能看不能点，写完（locked 撤掉）照常
+    const renderLocked = (locked: boolean) =>
+      h(List, { projectRoot: "/proj", target: "manuscript/review-report.md", kind: "report", locked });
+    const acceptButtons = () =>
+      [...host.querySelectorAll<HTMLButtonElement>("button")].filter((b) => /^(接受|全部接受)$/.test(b.textContent?.trim() ?? ""));
+    await act(async () => {
+      root.render(renderLocked(true));
+    });
+    assert.match(host.textContent ?? "", /AI 还在写/);
+    assert.equal(acceptButtons().length, 3);
+    assert.ok(acceptButtons().every((b) => b.disabled));
+    await act(async () => {
+      root.render(renderLocked(false));
+    });
+    assert.doesNotMatch(host.textContent ?? "", /AI 还在写/);
+    assert.ok(acceptButtons().every((b) => !b.disabled));
     const sugChip = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "建议 1");
     assert.ok(sugChip, "应露出按严重度筛选的胶囊");
     await act(async () => {
