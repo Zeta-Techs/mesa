@@ -160,6 +160,8 @@ test("条目摘要不带加粗记号：编号连着分类一起加粗时不留�
   const items = parseReviewItems(report, "report");
   assert.equal(items.length, 1);
   assert.equal(reviewItemSummary(items[0], "report"), "（R1.1a；范围可行性；major）。题名范围过宽。推荐 A，改题名。");
+  const bar = parseReviewItems("## 严重问题\n\n**R001**｜位置：第 2 行。问题：缺关键词。\n", "report");
+  assert.equal(reviewItemSummary(bar[0], "report"), "位置：第 2 行。问题：缺关键词。");
 });
 
 test("条目里的文件路径与多行号拆成可点跳转，裸文件名补试报告同目录", () => {
