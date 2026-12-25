@@ -188,7 +188,7 @@ function verificationListClause(
   const source = opts.source ?? "[@键]";
   return (
     `把 ${finalMd} 里每条 ${marker}、${checkFile} 里每条${checkItems}、核验脚本拦下的和仅摘要待确认的（.ccode/checks/），列进 ${list}，一处不漏：` +
-    `\`- V001 | 位置：文件:行 | 原文摘要：…… | 来源：${source} | 建议：…… | 裁决：待裁决 | 依据：\`。同一来源、同一种改法的并成一条，位置全列上；仅摘要的文献每篇一条，不按句拆。` +
+    `\`- V001 | 位置：文件:行 | 原文摘要：…… | 来源：${source} | 建议：…… | 裁决：待裁决 | 依据：\`。同一来源、同一种改法的并成一条，位置全列上；仅摘要的文献每篇一条，不按句拆。审查报告决定过的、你已核清的脚本提示不列。` +
     "「建议」写你对过原文后的改法；「裁决」与「依据」留给人，不得代填；一条都没有就写「没有要裁决的条目」。"
   );
 }
@@ -1662,7 +1662,7 @@ function submissionRevisionSteps(round: number): ProjectStepDto[] {
         `4. 写出 manuscript/revised-r${r}.md，修改处标意见编号；rebuttal/revisions-r${r}.md 列每条意见 → 改了什么 → 在哪，科学改动和措辞改动分开。\n` +
         `5. 要补实验或补数据的，只写能执行的计划并标 [待补实验]，不开空头支票。真要补，先回到设计→执行→分析→复算，用本轮独立的产物，再更新所有受影响的数字和主张；只有计划时维持阻塞，不写已完成。\n` +
         `6. 核对：按 {skill:bib-check} 查引用（核验脚本加 --manuscript manuscript/revised-r${r}.md），写 rebuttal/citation-check-r${r}.md；改过数字的按 {skill:stats-check} 跑 stat_check（--files manuscript/revised-r${r}.md），写 rebuttal/stats-check-r${r}.md，并按 {skill:research-writing}「数字追溯」登记进 manuscript/numbers.json 跑 num_check。\n` +
-        `7. ${verificationListClause(`response-letter-r${r}.md 与 revised-r${r}.md`, { marker: "[待确认]", checkFile: `rebuttal/citation-check-r${r}.md`, list: `rebuttal/verification-decisions-r${r}.md` })}审查报告里问过的，和上游 manuscript/verification-decisions.md 裁决过、这一轮没改的，不再列。\n` +
+        `7. ${verificationListClause(`response-letter-r${r}.md 与 revised-r${r}.md`, { marker: "[待确认]", checkFile: `rebuttal/citation-check-r${r}.md`, list: `rebuttal/verification-decisions-r${r}.md` })}上游 manuscript/verification-decisions.md 裁决过、这一轮没改的也不列。\n` +
         `8. ${FINAL_RENDER}人在「更换引用样式」里换了形式就按新形式重渲；换期刊时读该刊作者须知，再对照 references.bib 里该刊最近 2–3 篇，两边不一致就停下来问。期刊要标改稿的按官方格式另做并登记，没做不写已交付。\n` +
         `9. submission/resubmission-checklist-r${r}.md：要上传的文件、回复信和修订稿的版本、逐项确认项、没定的事（[待确认]、[待补实验] 汇总在末尾），以及投稿后留档（系统回执、上传版本存在哪）。提交由人做，不能把「已生成」当作「已提交」。\n` +
         ENDNOTE_SYNC +

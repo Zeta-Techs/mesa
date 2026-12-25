@@ -41,7 +41,7 @@ quarto render manuscript/<稿件>.md --to pdf --output-dir ../output
 
 稿件写法（标题不带序号、`@fig-N` 前不加 Figure、材料名 `\@`、上下标）不对会渲坏，规则见 review-writing 技能的 `references/markdown-rules.md`；图写成 `![说明](../figures/figN.png){#fig-N out-width="100%"}`，表题末尾写 `{#tbl-N}`。
 
-**目录用自动目录，不手写**（手写的没有页码）。目录就在题名后面的，YAML 写 `toc: true`；学位论文要排在摘要之后的，在那里放下面两段，PDF 和 Word 各认自己那段：
+**目录用自动目录，不手写**（手写的没有页码）。两种写法选一种：目录就在题名后面的，YAML 写 `toc: true`；学位论文要排在摘要之后的，YAML 里不写 `toc: true`（两个都写，目录会印在封面上、摘要后面那份是空的），在那里放下面两段，PDF 和 Word 各认自己那段：
 
 ````markdown
 # 目录 {.unnumbered .unlisted}

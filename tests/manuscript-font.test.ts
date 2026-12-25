@@ -218,6 +218,22 @@ test("PDF 码位抽检脚本：干净的 PDF 退出 0，打不开的文件退出
     const bad = join(root, "bad.pdf");
     writeFileSync(bad, "not a pdf");
     assert.equal(spawnSync(python, [checkScript, bad], { encoding: "utf8" }).status, 2);
+    // 目录标题那页一条都没有：条目多半印到封面上了；正常目录页不报
+    const toc = join(root, "toc.pdf");
+    const tocMade = spawnSync(
+      python,
+      [
+        "-c",
+        "import sys, pymupdf; d = pymupdf.open(); a = d.new_page(); a.insert_text((72, 72), 'Contents'); a.insert_text((300, 800), '6'); b = d.new_page(); b.insert_text((72, 72), 'Contents'); b.insert_text((72, 100), '1 Introduction . . . 7'); d.save(sys.argv[1])",
+        toc,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(tocMade.status, 0, tocMade.stderr);
+    const emptyToc = spawnSync(python, [checkScript, toc], { encoding: "utf8" });
+    assert.equal(emptyToc.status, 1, emptyToc.stdout + emptyToc.stderr);
+    assert.match(emptyToc.stdout, /第 1 页的目录是空的/);
+    assert.doesNotMatch(emptyToc.stdout, /第 2 页的目录是空的/);
     // 判定表本身：U+037E / U+FFFF / U+FFFD / 私有区都要点名，普通分号和字母不算
     const labels = spawnSync(
       python,

@@ -458,7 +458,8 @@ test("返修步先问再改：科学改动决定后才改稿，问过的不在�
   const template = PIPELINE_TEMPLATES.find((t) => t.id === "submission-rebuttal")!;
   const [step] = pipelineStepsForTemplate(template, "revision", 2);
   assert.match(step.brief, /第一轮做到第 3 项就停，请人逐条决定；第二轮按决定改定回复信，再从第 4 项往下做/);
-  assert.match(step.brief, /审查报告里问过的，和上游 manuscript\/verification-decisions\.md 裁决过、这一轮没改的，不再列/);
+  assert.match(step.brief, /审查报告决定过的、你已核清的脚本提示不列/);
+  assert.match(step.brief, /上游 manuscript\/verification-decisions\.md 裁决过、这一轮没改的也不列/);
 });
 
 test("只读审查技能的报告落点已进入步骤产物契约", () => {

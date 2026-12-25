@@ -105,6 +105,7 @@ test("全部接受只给还没决定的条目写接受", () => {
 
 test("点完接回对话，不把人送去评审", () => {
   assert.match(continueAfterDecisionsPrompt("manuscript/review-report.md", "report"), /决定：/);
+  assert.match(continueAfterDecisionsPrompt("manuscript/review-report.md", "report"), /指得出改在哪一处.*指不出就是还没改/);
   assert.match(continueAfterDecisionsPrompt("manuscript/verification-decisions.md", "verify"), /删除该论断/);
   // 裁决在渲染之后做：确认要去掉标记，改完要重渲、重出域稿（2026-10-24）
   assert.match(continueAfterDecisionsPrompt("manuscript/verification-decisions.md", "verify"), /\[待核实\]、\[待补实验\] 标记删掉，缺的测量写成正文里的一句话/);

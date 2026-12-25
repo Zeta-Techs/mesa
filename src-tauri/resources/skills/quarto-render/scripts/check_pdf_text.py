@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""PDF 文本层码位与页脚碰撞抽检（只读）：渲染成功不等于文本层和版面可信。
+"""PDF 文本层码位、页脚碰撞与空目录抽检（只读）：渲染成功不等于文本层和版面可信。
 
-查两类问题：
+查三类问题：
 1. 码位漂移：U+037E（分号被映射成希腊问号，复制/检索/查重即坏）、U+FFFD / U+FFFF（缺字）、私有区字符。
 2. 页脚碰撞（可用 --skip-layout 关闭）：图注或正文底边侵入底部页码区或紧贴物理底边（常见于超高拼图把图注顶撞页码）。
+3. 空目录：有「目录」标题的那一页没有任何条目（YAML 的 toc: true 和正文里的 \\@starttoc 同时写了，条目跑到封面上）。
 
 退出码 0 = 干净，1 = 有问题（逐项给页码、计数和前后文），2 = 缺 PyMuPDF 或打不开。
 依赖 PyMuPDF（Mesa 诊断页「一键补齐」会装），不依赖 pdftotext（Windows 上通常没有）。
@@ -22,6 +23,16 @@ SUSPECTS = {
 
 _PAGE_NUM_RE = re.compile(r"^(?:[-–—]?\s*(?:\d{1,4}|[ivxlcdm]{1,6})\s*[-–—]?|page\s+\d{1,4}(?:\s+of\s+\d{1,4})?)$", re.I)
 _CAPTION_START_RE = re.compile(r"^(?:Figure|Fig\.|Table|Scheme|图|表)\s*S?\d+", re.I)
+
+
+_TOC_HEAD_RE = re.compile(r"^(?:目\s*录|(?:Table of )?Contents)$", re.I)
+
+
+def is_empty_toc(text: str) -> bool:
+    """这一页只有目录标题和页码，没有条目。"""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    rest = [line for line in lines if not _PAGE_NUM_RE.match(line)]
+    return len(rest) == 1 and bool(_TOC_HEAD_RE.match(rest[0]))
 
 
 def label(cp: int) -> str | None:
@@ -105,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     found: dict[int, list[tuple[int, str]]] = {}
     footer_hits: list[tuple[int, str]] = []
+    empty_toc: list[int] = []
     for number, page in enumerate(doc, start=1):
         text = page.get_text()
         for index, char in enumerate(text):
@@ -113,10 +125,12 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             context = text[max(0, index - 20) : index + 10].replace("\n", " ")
             found.setdefault(cp, []).append((number, context))
+        if is_empty_toc(text):
+            empty_toc.append(number)
         if not args.skip_layout:
             footer_hits.extend(check_page_footer_collision(page, number))
 
-    if not found and not footer_hits:
+    if not found and not footer_hits and not empty_toc:
         tail = "、无页脚碰撞" if not args.skip_layout else ""
         print(f"文本层干净：{len(doc)} 页，无 U+037E / 缺字 / 私有区字符{tail}")
         return 0
@@ -124,6 +138,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{label(cp)}：{len(hits)} 处")
         for number, context in hits[: args.samples]:
             print(f"  第 {number} 页：…{context}…")
+    for number in empty_toc:
+        print(f"第 {number} 页的目录是空的：YAML 的 toc: true 和正文里的 \\@starttoc 只能留一个，两个都写时条目会印到封面上")
     if footer_hits:
         print(f"页脚/底边碰撞：{len(footer_hits)} 处（高图图注撞页码时请在 Markdown 设较小 width=\"XX%\" 或拆图重渲）")
         for number, detail in footer_hits[: max(args.samples, 6)]:
