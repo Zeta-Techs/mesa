@@ -4879,7 +4879,7 @@ fn setting_parts(line: &str) -> (&str, &str) {
     }
 }
 
-fn setting_is_placeholder(line: &str) -> bool {
+pub(crate) fn setting_is_placeholder(line: &str) -> bool {
     let (question, answer) = setting_parts(line);
     // 没有冒号的是纪律句，不是待填设定。
     if question.is_empty() || question == line.trim() {

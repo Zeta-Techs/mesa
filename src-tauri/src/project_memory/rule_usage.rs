@@ -53,9 +53,14 @@ fn setting_id(line: &str) -> String {
     format!("setting:{}", &format!("{:x}", Sha256::digest(line.trim().as_bytes()))[..16])
 }
 
+/// 还没填的设定（「综述角度：（领域全景 / 聚焦某个子问题）」）不是规则：记进去的话，事后补填会被当成改了规则
 fn settings_at(root: &Path) -> Vec<String> {
     let settings = crate::projects::read_config_at(root).config.settings;
-    settings.iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect()
+    settings
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty() && !crate::projects::setting_is_placeholder(s))
+        .collect()
 }
 
 /// 现在生效的规则。记忆文件读不出来时返回 None，不写成「没有规则」
@@ -94,6 +99,10 @@ fn current_text(doc: &MemoryDocument, id: &str) -> Option<String> {
 
 fn change_of(doc: &MemoryDocument, settings: &[String], rule: &AcceptedRule) -> Option<RuleChangeDto> {
     let now = if rule.id.starts_with("setting:") {
+        // 早先的记录里存过没填的设定
+        if crate::projects::setting_is_placeholder(&rule.text) {
+            return None;
+        }
         if settings.iter().any(|s| setting_id(s) == rule.id) {
             return None;
         }
@@ -231,6 +240,20 @@ mod tests {
         let doc = p.doc();
         assert_eq!(doc.outdated_saves[0].changes.len(), 1);
         assert_eq!(doc.outdated_saves[0].changes[0].now, None);
+    }
+
+    #[test]
+    fn filling_in_a_blank_setting_is_not_a_rule_change() {
+        let p = Proj::new();
+        p.settings(&["引用格式：APA", "综述角度：（领域全景 / 聚焦某个子问题）"]);
+        p.save("1", "outline.md");
+        let log = fs::read_to_string(crate::projects::acceptance_log_path(&p.0)).unwrap();
+        assert!(log.contains("引用格式：APA") && !log.contains("综述角度"), "没填的设定不记");
+        // 早先的记录里已经存进去的，也不拿来提示
+        let with_blank = log.replace("引用格式：APA", "综述角度：（领域全景 / 聚焦某个子问题）");
+        fs::write(crate::projects::acceptance_log_path(&p.0), with_blank).unwrap();
+        p.settings(&["引用格式：APA", "综述角度：领域全景"]);
+        assert!(p.doc().outdated_saves.is_empty());
     }
 
     #[test]
