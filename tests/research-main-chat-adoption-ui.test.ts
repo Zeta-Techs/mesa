@@ -938,7 +938,7 @@ function createF2AdoptionTempFixture(tag: string) {
     if (cmd === "get_active_adoption_invite") {
       const ledger = readInvitesFromDisk();
       const latest = ledger.entries.at(-1);
-      if (latest && latest.nextStepName && !latest.handledAction) return latest;
+      if (latest && !latest.handledAction) return latest;
       return null;
     }
     if (cmd === "resolve_adoption_invite") {
@@ -1565,7 +1565,7 @@ test("A30：成功采纳后主对话出 S11 邀请卡（版本 + 104/102/2 + 两
   }
 });
 
-test("右栏签字台「签字并保存进项目」成功态同源产出邀请卡；最后一步保存后只显示已保存不出下一步邀请", async () => {
+test("右栏签字台「签字并保存进项目」成功态同源产出邀请卡；最后一步保存后不催下一步，改问要不要接着投稿", async () => {
   const env = installDomEnv();
   const fx = createF2AdoptionTempFixture("signoff-and-last");
   try {
@@ -1715,11 +1715,15 @@ test("右栏签字台「签字并保存进项目」成功态同源产出邀请�
       host.querySelector('[data-signoff-adopt-success="1"]')?.textContent?.includes("已保存 · f9e8d7c6"),
       "最后一步保存成功应显示已保存与短版本",
     );
-    assert.equal(
-      host.querySelector('[data-adoption-invite-card="1"]'),
-      null,
-      "项目已经没有下一步时只显示已保存，不出下一步邀请卡",
-    );
+    const finished = host.querySelector('[data-adoption-invite-card="1"]');
+    assert.match(finished?.textContent ?? "", /要接着投稿吗/);
+    assert.equal(finished!.querySelector('[data-adoption-action="kickoff"]'), null, "没有下一步可开工");
+    assert.deepEqual([...finished!.querySelectorAll("[data-adoption-followup]")].map((b) => b.textContent), ["接着投稿", "已有审稿意见，接返修"]);
+    await act(async () => {
+      finished!.querySelector<HTMLButtonElement>('[data-adoption-action="later"]')!.click();
+    });
+    await flushEffects(act, 6);
+    assert.equal(host.querySelector('[data-adoption-invite-card="1"]'), null, "点「先不用」就收起");
 
     await act(async () => {
       root.unmount();

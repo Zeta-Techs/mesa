@@ -449,7 +449,7 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
 
       {teamTarget && (
         <NoticeBar className="mb-3 shrink-0" onDismiss={() => setTeamTarget(null)}>
-          正在为「{teamTarget.name}」挑模板：点左边的模板看分工，再在右侧底部选「临时使用」「保存到项目」或「变更研究流程」。关掉这条提示，项目不会有任何改动。
+          正在为「{teamTarget.name}」挑模板：点左边的模板看分工，再在右侧底部选「临时使用」「保存到项目」或「加到流程」。关掉这条提示，项目不会有任何改动。
         </NoticeBar>
       )}
 
@@ -1049,10 +1049,10 @@ export default function ExpertTeamsPage({ visible = true }: { visible?: boolean 
                           team: selectedTeam,
                         })
                       }
-                      title="先并排比较新旧流程的步骤与交付物，你确认后才替换"
+                      title="已有流程时默认接在后面，做好的步骤不动；也可以改成整套替换，确认前先给你看两边的步骤"
                       className={`${secondaryActionClass} justify-center px-2 text-micro`}
                     >
-                      变更研究流程
+                      加到流程
                     </button>
                   </div>
                 </div>

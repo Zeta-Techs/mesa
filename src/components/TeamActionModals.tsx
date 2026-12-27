@@ -26,6 +26,7 @@ import {
   type TeamIndependentActionKind,
 } from "../expert-team-actions";
 import { executeConfirmedFlowTemplateChange } from "../team-apply";
+import { planFlowAppend } from "../template-flow";
 import type { SubmissionMode } from "../pipeline-presets";
 import type { ProjectConfigReadDto, ProjectDto } from "../types";
 import { Modal } from "./Modal";
@@ -615,9 +616,11 @@ function FlowTemplateCompareModal({
   const [configLoading, setConfigLoading] = useState(false);
   const [scriptsChecked, setScriptsChecked] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [replace, setReplace] = useState(false);
 
   useEffect(() => {
     setScriptsChecked(false);
+    setReplace(false);
     if (!targetProject?.path) {
       setConfigRead(null);
       return;
@@ -650,6 +653,26 @@ function FlowTemplateCompareModal({
     [team, projects, targetProject, configRead],
   );
 
+  // 已有流程的项目默认接在后面，做好的步骤不动；替换是次选
+  const config = configRead?.config ?? null;
+  const hasFlow = (config?.steps.length ?? 0) > 0;
+  const plan = useMemo(
+    () =>
+      config && hasFlow
+        ? planFlowAppend(
+            config.steps,
+            { id: team.builtin?.id ?? null, name: team.name, steps: team.steps, renamable: team.source !== "pack" },
+            { mode: submissionMode, round: submissionRound },
+          )
+        : null,
+    [config, hasFlow, team, submissionMode, submissionRound],
+  );
+  const append = plan && !replace ? plan : null;
+  const addCount = append ? append.steps.length - append.skippedNames.length : comparison.incomingSteps.length;
+  const incoming = append
+    ? append.steps.map((s) => ({ name: s.name, artifacts: s.expectedArtifacts ?? [] }))
+    : comparison.incomingSteps;
+
   async function confirmFlowChange() {
     if (busy || !comparison.supported || !targetProject) return;
     setBusy(true);
@@ -662,10 +685,15 @@ function FlowTemplateCompareModal({
         submissionRound,
         scriptsReviewed: scriptsChecked || !comparison.scriptsReviewNotice,
         quiet: true,
+        append: append && config ? { plan: append, config } : null,
       });
       if (done) {
         onRecentRecorded?.(recordRecentExpertTeamId(team.id));
-        onNotice(`已将「${targetProject.name}」的研究流程变更为「${team.name}」。`);
+        onNotice(
+          append
+            ? `「${team.name}」已接在「${targetProject.name}」的流程后面。`
+            : `「${targetProject.name}」的研究流程已换成「${team.name}」。`,
+        );
         onClose();
         await openProjectMain(targetProject);
       }
@@ -679,7 +707,7 @@ function FlowTemplateCompareModal({
   const needScriptsCheck = Boolean(comparison.scriptsReviewNotice);
 
   return (
-    <Modal open title={`变更研究流程比较 · ${team.name}`} onClose={onClose} size="lg">
+    <Modal open title={`加到研究流程 · ${team.name}`} onClose={onClose} size="lg">
       <div data-testid="flow-template-compare-modal" className="space-y-3 text-xs">
         {loadError && <NoticeBar tone="err">{loadError}</NoticeBar>}
         {loading || configLoading ? (
@@ -691,7 +719,7 @@ function FlowTemplateCompareModal({
                 <span className="text-micro font-medium text-l3">目标项目</span>
                 <Select
                   data-testid="change-flow-project-select"
-                  aria-label="选择要变更研究流程的项目"
+                  aria-label="选择要加进哪个项目"
                   value={selectedPath}
                   onChange={(e) => setSelectedPath(e.target.value)}
                   className={fieldClass}
@@ -723,12 +751,33 @@ function FlowTemplateCompareModal({
                         : "保持科研流程项目"}
                     </strong>
                   </span>
-                  <span className="text-l3">
-                    保留同名步骤 {comparison.keptStepNames.length} · 替换{" "}
-                    {comparison.removedStepNames.length} · 新增{" "}
-                    {comparison.addedStepNames.length}
-                  </span>
+                  {hasFlow && (
+                    <div role="radiogroup" aria-label="怎么加" className="flex gap-0.5 rounded-md bg-inset p-0.5">
+                      {[
+                        { value: false, label: "接在后面", hint: "现有步骤一步不动，从新加的第一步接着做" },
+                        { value: true, label: "整套替换", hint: "步骤表换成这一套；工作区和已经做好的文件都留着" },
+                      ].map((way) => (
+                        <button
+                          key={way.label}
+                          type="button"
+                          role="radio"
+                          aria-checked={replace === way.value}
+                          data-flow-way={way.value ? "replace" : "append"}
+                          title={way.hint}
+                          onClick={() => setReplace(way.value)}
+                          className={`rounded px-2 py-0.5 transition-colors ${replace === way.value ? "bg-seg-sel font-medium text-l1" : "text-l3 hover:text-l1"}`}
+                        >
+                          {way.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
+                {append && addCount === 0 && (
+                  <p data-testid="flow-append-nothing" className="px-1 text-micro text-l2">
+                    这一套已经都在流程里了，不用再加。
+                  </p>
+                )}
 
                 <div
                   data-testid="flow-compare-grid"
@@ -743,14 +792,14 @@ function FlowTemplateCompareModal({
                     ) : (
                       <ol className="max-h-40 space-y-1 overflow-auto text-micro">
                         {comparison.currentSteps.map((s, idx) => {
-                          const removed = comparison.removedStepNames.includes(s.name);
+                          const removed = !append && comparison.removedStepNames.includes(s.name);
                           return (
                             <li key={`${idx}:${s.name}`} className="flex items-baseline justify-between gap-1">
                               <span className="truncate text-l2">
                                 {idx + 1}. {s.name}
                               </span>
                               <span className={removed ? "shrink-0 text-warn-text" : "shrink-0 text-l4"}>
-                                {removed ? "将被替换" : "保留同名"}
+                                {removed ? "将被替换" : append ? "不动" : "保留同名"}
                               </span>
                             </li>
                           );
@@ -761,11 +810,11 @@ function FlowTemplateCompareModal({
 
                   <div className="rounded-lg border border-hairline bg-canvas/70 p-2.5">
                     <p className="mb-1.5 text-micro font-medium text-l2">
-                      新模板「{team.name}」（{comparison.incomingSteps.length} 步）
+                      {append ? `接上「${team.name}」（${addCount} 步）` : `新模板「${team.name}」（${incoming.length} 步）`}
                     </p>
                     <ol className="max-h-40 space-y-1 overflow-auto text-micro">
-                      {comparison.incomingSteps.map((s, idx) => {
-                        const added = comparison.addedStepNames.includes(s.name);
+                      {incoming.map((s, idx) => {
+                        const added = append ? !append.skippedNames.includes(s.name) : comparison.addedStepNames.includes(s.name);
                         return (
                           <li key={`${idx}:${s.name}`} className="space-y-0.5">
                             <div className="flex items-baseline justify-between gap-1">
@@ -773,7 +822,7 @@ function FlowTemplateCompareModal({
                                 {idx + 1}. {s.name}
                               </span>
                               <span className={added ? "shrink-0 text-ok-text" : "shrink-0 text-l4"}>
-                                {added ? "新增步骤" : "同名衔接"}
+                                {added ? "新增步骤" : append ? "已有，跳过" : "同名衔接"}
                               </span>
                             </div>
                             {s.artifacts.length > 0 && (
@@ -834,12 +883,13 @@ function FlowTemplateCompareModal({
               loading ||
               configLoading ||
               !comparison.supported ||
+              addCount === 0 ||
               (needScriptsCheck && !scriptsChecked)
             }
             onClick={() => void confirmFlowChange()}
             className={`${compactPrimaryActionClass} disabled:opacity-50`}
           >
-            {busy ? "变更中…" : "确认变更研究流程"}
+            {busy ? "正在加…" : append ? "接在后面" : hasFlow ? "替换流程" : "加到流程"}
           </button>
         </div>
       </div>

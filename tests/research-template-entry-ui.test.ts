@@ -186,6 +186,35 @@ test("已有流程时打 /模板：在后面接一段，套过的标出来，首
   }
 });
 
+test("整套做完后问要不要接着投稿：点了出设定卡，接在后面，问话自己收起", async () => {
+  const f0 = createF0BlankProjectsFixture();
+  const review = template("review");
+  const polish = review.steps[review.steps.length - 1]!;
+  f0.researchConfig.steps = structuredClone([...review.steps]);
+  const invite = {
+    inviteId: "润色与定稿::v1", versionId: "v1abcdef", versionNumber: 1, savedAt: "2026-12-26T08:00:00Z", savedStepName: polish.name,
+    savedWorkspaceName: polish.workspaceName, nextStepName: null, nextWorkspaceName: null, handledAction: null, handledAt: null,
+    facts: { kind: "artifacts", includedCount: null, fulltextCount: null, abstractOnlyCount: null, missingFulltextCount: null, abstractOnlyTitles: [], artifactFacts: [] },
+  };
+  const { ui, render, click } = mount(f0, (cmd) => cmd === "get_active_adoption_invite" ? invite : undefined);
+  const card = () => ui.host.querySelector("[data-adoption-invite-card='1']");
+  try {
+    ui.w.localStorage.setItem(`mesa-research-onboarding:${f0.projects[0]!.id}`, JSON.stringify({ workspaceName: "lit-search", stepName: review.steps[0]!.name, templateName: review.name, phase: "done" }));
+    await render("main", [says("u1", "定稿存好了")]);
+    assert.match(card()?.textContent ?? "", /稿件定稿了，要接着投稿吗？/);
+    await click("接着投稿");
+    assert.ok(ui.host.querySelector("[data-research-main-settings='submission-rebuttal']"));
+    assert.equal(f0.researchConfig.steps.length, review.steps.length, "没填完设定不写项目");
+    await click("保存设定并应用");
+    assert.deepEqual(f0.researchConfig.steps.slice(review.steps.length).map((s) => s.workspaceName), ["journal-format", "submission-materials"]);
+    assert.equal(card(), null, "已经接上，不再问");
+    assert.match(ui.host.querySelector("[data-research-main-invite='1']")?.textContent ?? "", /第 6 步，共 7 步/);
+  } finally {
+    await ui.cleanup();
+    f0.cleanup();
+  }
+});
+
 test("AI 递的模板卡：点了只打开设定，带上聊好的主题，不写项目、不记回执", async () => {
   const f0 = createF0BlankProjectsFixture();
   const card = {

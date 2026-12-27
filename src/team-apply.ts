@@ -18,11 +18,13 @@ import type { ExpertDto } from "./experts";
 import { openProjectMain } from "./quick-chat-launch";
 import { mergePackAndLegacyDeskPresets } from "./space-layout";
 import { addPackToProject } from "./pack-add";
-import { saveOnboarding } from "./research-onboarding";
+import { noteStepsApplied, saveOnboarding } from "./research-onboarding";
+import { researchToolsFromSettings, settingsWithResearchTools, withResearchTools } from "./research-tools";
+import type { FlowAppendPlan } from "./template-flow";
 import { importedScriptsNote } from "./task-packs";
 import { confirmDialog } from "./components/ConfirmDialog";
 import type { SubmissionMode } from "./pipeline-presets";
-import type { ProjectDto, TaskPackDto } from "./types";
+import type { AppendStepsResultDto, ProjectConfigDto, ProjectDto, TaskPackDto } from "./types";
 
 /** 要请专家团进去的项目：带上它已有几步流程（有就先确认替换） */
 export type TeamTargetDto = ProjectDto & { stepCount: number };
@@ -158,6 +160,8 @@ export async function executeConfirmedFlowTemplateChange(input: {
   submissionRound: number;
   scriptsReviewed: boolean;
   quiet?: boolean;
+  /** 给了就接在现有流程后面，已有步骤不动；不给是整套替换 */
+  append?: { plan: FlowAppendPlan; config: ProjectConfigDto } | null;
 }): Promise<boolean> {
   if (!input.comparison.supported || !input.targetProject?.path?.trim()) {
     return false;
@@ -169,13 +173,28 @@ export async function executeConfirmedFlowTemplateChange(input: {
   if (teamChoiceOf(p.workMode) === "chat") {
     await invoke("set_work_mode", { projectRoot: p.path, mode: "research" });
   }
-  if (input.team.source === "pack" && input.team.pack) {
-    await addPackToProject({
+  const { append, team } = input;
+  let result: AppendStepsResultDto | null = null;
+  if (team.source === "pack" && team.pack) {
+    result = await addPackToProject({
       projectPath: p.path,
-      pack: input.team.pack,
-      values: Object.fromEntries(input.team.pack.params.map((x) => [x.key, x.value])),
+      pack: team.pack,
+      values: Object.fromEntries(team.pack.params.map((x) => [x.key, x.value])),
       withTrigger: false,
+      strategy: append ? "append" : "replace",
       scriptsReviewed: input.scriptsReviewed,
+    });
+  } else if (append) {
+    const { plan, config } = append;
+    const tools = researchToolsFromSettings(config.settings);
+    result = await invoke<AppendStepsResultDto>("apply_pipeline_template", {
+      projectRoot: p.path,
+      steps: plan.steps.map((step) => withResearchTools(step, tools, config.artifactDir, config.litSource)),
+      projectSettings: settingsWithResearchTools(team.projectSettings, tools),
+      strategy: "append",
+      topic: null,
+      submissionMode: plan.submission?.mode ?? null,
+      submissionRound: plan.submission?.mode === "revision" ? plan.submission.round : null,
     });
   } else {
     await invoke("apply_pipeline_template", {
@@ -191,11 +210,13 @@ export async function executeConfirmedFlowTemplateChange(input: {
     });
   }
   // 进主对话后接着填设定或讨论第一步，不让人对着空输入框找下一步；已有进展的项目由 restoreOnboarding 跳过
-  const first = input.team.source === "pack" ? input.team.pack?.steps[0] : input.team.steps[0];
-  saveOnboarding(p, first, input.team.name, input.team.builtin ? "settings" : "discussion");
+  const phase = team.builtin ? "settings" : "discussion";
+  const added = team.source === "pack" ? team.pack?.steps ?? [] : append?.plan.steps ?? team.steps;
+  if (append) noteStepsApplied(p.path, added, result, team.name, phase);
+  else saveOnboarding(p, added[0], team.name, phase);
   useAppStore.getState().bumpProjectsVersion();
   if (!input.quiet) {
-    toast(`已将「${p.name}」的研究流程更新为「${input.team.name}」`, "success");
+    toast(append ? `「${team.name}」已接在「${p.name}」的流程后面` : `已将「${p.name}」的研究流程更新为「${team.name}」`, "success");
   }
   return true;
 }

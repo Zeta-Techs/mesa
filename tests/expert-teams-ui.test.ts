@@ -501,7 +501,7 @@ test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依
           warnings: [],
         };
       }
-      if (cmd === "apply_pipeline_template") return null;
+      if (cmd === "apply_pipeline_template") return { appended: (args.steps as unknown[]).length, skipped: [], renamed: [] };
       if (cmd === "set_work_mode") return null;
       return null;
     },
@@ -692,7 +692,12 @@ test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依
       const cmpGrid = doc.querySelector('[data-testid="flow-compare-grid"]')!;
       assert.ok(cmpGrid, "变更研究流程前必须展示旧新模板独立并排比较");
       assert.match(cmpGrid.textContent ?? "", /当前流程（1 步）/);
-      assert.match(cmpGrid.textContent ?? "", /新模板「科研论文」/);
+      assert.match(cmpGrid.textContent ?? "", /接上「科研论文」（8 步）/, "已有流程默认接在后面");
+      assert.doesNotMatch(cmpGrid.textContent ?? "", /将被替换/);
+      await act(async () => {
+        doc.querySelector<HTMLButtonElement>('[data-flow-way="replace"]')!.click();
+      });
+      assert.match(cmpGrid.textContent ?? "", /新模板「科研论文」（8 步）/);
       await act(async () => {
         doc.querySelector<HTMLButtonElement>('[data-testid="cancel-change-research-flow"]')!.click();
       });
@@ -703,6 +708,21 @@ test("R22（V22A / V22B）：按交付物检索与窄屏返回保留筛选、依
         0,
         "取消比较不得产生新任务、隐式变更或成员堆积",
       );
+
+      // 再打开直接确认：追加，不替换；撞名但交付不同的步骤改名
+      await act(async () => {
+        doc.querySelector<HTMLButtonElement>('[data-testid="team-action-change-flow"]')!.click();
+      });
+      await flush(act);
+      const confirmAppend = doc.querySelector<HTMLButtonElement>('[data-testid="confirm-change-research-flow"]')!;
+      assert.equal(confirmAppend.textContent, "接在后面");
+      await act(async () => confirmAppend.click());
+      await flush(act);
+      const applied = calls.filter((c) => c.cmd === "apply_pipeline_template");
+      assert.deepEqual(applied.map((c) => c.args.strategy), ["append"]);
+      assert.equal((applied[0]!.args.steps as { name: string }[])[0]!.name, "文献检索与筛选（科研论文）");
+      await act(async () => useAppStore.getState().setPage("teams"));
+      await flush(act);
 
       // 7. V22B 空项目列表零副作用
       projectsState = [];

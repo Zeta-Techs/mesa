@@ -5,6 +5,7 @@
  *   仅摘要文献引用边界（「以下 N 篇只有摘要，只能引用摘要层面的结论」+ 可折叠题名列表）；
  * - 持久化于项目根 `.ccode/local/adoption-invites.json`：关窗重开后卡片与保存快照不变；重开时重读项目根计数，
  *   不一致时显式提示「保存后清单有变化」而不篡改保存快照数字；
+ * - 流程最后一步存好、交的是稿件时，同一张卡改问要不要接着投稿或返修（2026-12-27，followUpAfterLast）；点了打开模板设定卡，填完才接步骤；
  * - 三个动作：
  *   1. 「一起讨论」：经 T08a `seedTaskDraftIfEmpty` 原地播种（把正式版本接入 `appendUpstreamAcceptance` 的 `resultVersion` 并写入仅摘要边界），同时将主对话开场白填入输入框；
  *   2. 「直接开始」：经 T09 / T10 `useStepKickoff` + `KickoffHost` 进入 S07，不绕过任何决策/预检/上游门槛；对话真的开起来才标记已处理，
@@ -34,6 +35,8 @@ import { isProjectMainKeyFor } from "../quick-chat";
 import { safeListen } from "../safe-listen";
 import { isSettingPlaceholder } from "../project-context";
 import { useAppStore } from "../store";
+import { followUpAfterLast, type FlowFollowUp } from "../template-flow";
+import { requestTemplateStart } from "../template-start-request";
 import { fallbackDraftRelPath, seedTaskDraftIfEmpty } from "../task-draft-ops";
 import type { ProjectConfigDto, ProjectConfigReadDto, ProjectDto } from "../types";
 import { useStepKickoff } from "../use-step-kickoff";
@@ -80,6 +83,7 @@ export default function MainChatAdoptionInviteCard({
 
   const [researchRoot, setResearchRoot] = useState<string | null>(null);
   const [invite, setInvite] = useState<AdoptionInviteDto | null>(null);
+  const [followUp, setFollowUp] = useState<FlowFollowUp | null>(null);
   const [factsDrift, setFactsDrift] = useState<AdoptionFactsDriftCheck>({
     changed: false,
     notice: "",
@@ -142,7 +146,15 @@ export default function MainChatAdoptionInviteCard({
     }).catch(() => null);
     if (isStale()) return;
 
-    if (!activeInv || !activeInv.nextStepName || activeInv.handledAction) {
+    // 没有下一步 = 存的是流程最后一步；接上投稿后它就不再是最后一步，卡片自己收起
+    let nextUp: FlowFollowUp | null = null;
+    if (activeInv && !activeInv.nextStepName && !activeInv.handledAction) {
+      const read = await invoke<ProjectConfigReadDto | null>("read_project_config", { path: targetRoot }).catch(() => null);
+      if (isStale()) return;
+      nextUp = followUpAfterLast(read?.config?.steps ?? [], { name: activeInv.savedStepName, workspaceName: activeInv.savedWorkspaceName });
+    }
+    setFollowUp(nextUp);
+    if (!activeInv || activeInv.handledAction || (!activeInv.nextStepName && !nextUp)) {
       setInvite(null);
       setFactsDrift({ changed: false, notice: "" });
       return;
@@ -163,7 +175,7 @@ export default function MainChatAdoptionInviteCard({
     if (!researchRoot || !active) return;
     setActionError(null);
     void reloadActiveInvite(researchRoot);
-  }, [researchRoot, active, humanTasksTick, reloadActiveInvite]);
+  }, [researchRoot, active, humanTasksTick, projectsVersion, reloadActiveInvite]);
 
   useEffect(() => {
     if (!researchRoot) return;
@@ -350,7 +362,7 @@ export default function MainChatAdoptionInviteCard({
 
   if (!invite) return null;
 
-  const headline = formatAdoptionInviteHeadline(invite);
+  const headline = followUp?.headline ?? formatAdoptionInviteHeadline(invite);
   const versionBadge = formatFormalVersionBadge({
     versionId: invite.versionId,
     versionNumber: invite.versionNumber,
@@ -430,32 +442,51 @@ export default function MainChatAdoptionInviteCard({
 
           {!kickoff.s07State && (
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                data-adoption-action="discuss"
-                disabled={actionBusy}
-                onClick={() => void handleDiscussNextStep()}
-                className={primaryActionClass}
-              >
-                {actionBusy ? "准备中…" : "一起讨论"}
-              </button>
-              <button
-                type="button"
-                data-adoption-action="kickoff"
-                disabled={actionBusy || kickoff.startingIndex !== null}
-                onClick={() => void handleConfirmKickoff()}
-                className={secondaryActionClass}
-              >
-                直接开始
-              </button>
+              {followUp ? (
+                followUp.options.map((option, i) => (
+                  <button
+                    key={option.mode}
+                    type="button"
+                    data-adoption-followup={option.mode}
+                    disabled={actionBusy}
+                    title="接在现有流程后面，已经做好的步骤不动；先打开设定，填完才接上"
+                    onClick={() => researchRoot && requestTemplateStart(researchRoot, { templateId: "submission-rebuttal", submissionMode: option.mode }, IS_WINDOWS)}
+                    className={i === 0 ? primaryActionClass : secondaryActionClass}
+                  >
+                    {option.label}
+                  </button>
+                ))
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    data-adoption-action="discuss"
+                    disabled={actionBusy}
+                    onClick={() => void handleDiscussNextStep()}
+                    className={primaryActionClass}
+                  >
+                    {actionBusy ? "准备中…" : "一起讨论"}
+                  </button>
+                  <button
+                    type="button"
+                    data-adoption-action="kickoff"
+                    disabled={actionBusy || kickoff.startingIndex !== null}
+                    onClick={() => void handleConfirmKickoff()}
+                    className={secondaryActionClass}
+                  >
+                    直接开始
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 data-adoption-action="later"
                 disabled={actionBusy}
+                title={followUp ? "以后在输入框打 /模板 也能接" : undefined}
                 onClick={() => void handleLater()}
                 className={`${quietActionClass} ml-auto`}
               >
-                稍后
+                {followUp ? "先不用" : "稍后"}
               </button>
             </div>
           )}

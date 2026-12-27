@@ -787,16 +787,8 @@ pub(crate) fn get_active_adoption_invite_at(
     let Some(latest) = ledger.entries.last() else {
         return Ok(None);
     };
-    if latest
-        .next_step_name
-        .as_deref()
-        .is_some_and(|s| !s.trim().is_empty())
-        && latest.handled_action.is_none()
-    {
-        Ok(Some(redact_invite_dto(latest)))
-    } else {
-        Ok(None)
-    }
+    // 没有下一步的（流程最后一步）也给：能不能接投稿返修由界面按项目现在的步骤判断
+    Ok(latest.handled_action.is_none().then(|| redact_invite_dto(latest)))
 }
 
 pub(crate) fn resolve_adoption_invite_at(
@@ -1305,6 +1297,32 @@ mod tests {
         )
         .unwrap();
         assert_eq!(replay.handled_action.as_deref(), Some("later"));
+        assert!(get_active_adoption_invite_at(&dir).unwrap().is_none());
+
+        // 流程最后一步没有下一步，也要给出来（界面据此问要不要接投稿）；处理过就不再给
+        let last = AdoptionInviteInputDto {
+            invite_id: "润色与定稿::fff1234567890".into(),
+            version_id: "fff1234567890".into(),
+            version_number: Some(1),
+            saved_at: Some("2026-12-17T07:00:00Z".into()),
+            saved_step_name: "润色与定稿".into(),
+            saved_workspace_name: Some("polish".into()),
+            next_step_name: None,
+            next_workspace_name: None,
+            facts: AdoptionSavedFactsDto {
+                kind: "artifacts".into(),
+                included_count: None,
+                fulltext_count: None,
+                abstract_only_count: None,
+                missing_fulltext_count: None,
+                abstract_only_titles: Vec::new(),
+                artifact_facts: Vec::new(),
+            },
+        };
+        record_adoption_invite_at(&dir, last).unwrap();
+        let done = get_active_adoption_invite_at(&dir).unwrap().unwrap();
+        assert_eq!(done.next_step_name, None);
+        resolve_adoption_invite_at(&dir, &done.invite_id, "later").unwrap();
         assert!(get_active_adoption_invite_at(&dir).unwrap().is_none());
 
         let _ = fs::remove_dir_all(&dir);
