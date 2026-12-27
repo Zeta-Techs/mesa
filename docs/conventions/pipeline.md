@@ -1977,6 +1977,7 @@ agent 之前，未交代来源时它就是当前节点。**通则：凡是开工
 - **套完模板的引导只有一处（2026-12-27）**：任何入口把步骤写进项目后都要调 `noteStepsApplied` / `saveOnboarding` 记下从哪一步起，由主对话末尾的 `ResearchMainStartCard` 接着出设定卡或第一步邀请；入口自己不再另做引导。
   已经问过设定的入口记 `discussion`，没问过的记 `settings`。
 - **已有流程一律默认追加（2026-12-27）**：给已有步骤的项目加模板，默认接在后面、做好的步骤不动，整套替换只能是人另选的次选；撞名与投稿轮次用 `template-flow.ts` 的 `planFlowAppend` 算。
+- **从中间做起只记一行项目设定（2026-12-27）**：「模板名从哪步做起：「步骤」…」由 `start-points.ts` 写和读，判断做到哪、接着做哪步时都要把 `settings` 传给 `flowPosition`；不许借用 `seedComplete`（那是示例课题的预置成果）。模板改步骤工作区名时，同步改 `START_POINTS`。
 - **删除**走回收站；已加进项目的步骤不受影响。
 - **机器校验（第二期，`task_packs::check_pack` / `check_structure`）**：另存（`check_task_pack` 先给前端看，`save_at` 再拒一次）与装草稿都过。
   拦下：名字 / 简报空、步骤重名、未定义参数、`{skill:}` 不在内置技能名闭集（`skills::builtin_skill_names`）、路径绝对 / 含 `..` / 指 `.git`、文字像密钥

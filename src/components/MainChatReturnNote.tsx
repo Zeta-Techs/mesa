@@ -31,6 +31,7 @@ async function loadNote(root: string, lastSeenAt: string, now: Date): Promise<Re
     lastSeenAt,
     now,
     steps: cfg?.config?.steps ?? [],
+    settings: cfg?.config?.settings,
     workspaces: (workspaces ?? []).filter((w) => samePath(w.repoPath, root, IS_WINDOWS)),
     acceptanceLog: log ?? [],
     receipts: Array.isArray(listed) ? listed : (listed?.entries ?? []),

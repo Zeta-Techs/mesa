@@ -196,7 +196,7 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
   // 2. 整条流程走到哪了
   const steps = input.config?.steps ?? [];
   const progress = buildFlowProgress({
-    steps, workspaces: input.workspaces, acceptanceLog: input.acceptanceLog, humanTasks: input.humanTasks,
+    steps, settings: input.config?.settings, workspaces: input.workspaces, acceptanceLog: input.acceptanceLog, humanTasks: input.humanTasks,
     existingFiles: input.existingFiles, projectRoot: input.projectRoot, isWindows: isWin,
     formatDay: (iso) => shortLocalTime(iso, tz).slice(0, 5),
   });
@@ -439,7 +439,9 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
   }
 
   // 7. 人工事项：当前和之前步骤没做完的摆出来，后面步骤的与已完成的收起
-  const curIdx = progress?.items.find((item) => item.state !== "saved")?.index ?? steps.length - 1;
+  const curIdx = progress?.items.find((item) => item.state !== "saved" && item.state !== "covered")?.index ?? steps.length - 1;
+  const coveredNames = new Set(progress?.items.filter((item) => item.state === "covered").map((item) => item.name));
+  const humanTasks = input.humanTasks.filter((ht) => !coveredNames.has(ht.step));
   const humanRow = (ht: HumanTaskStateDto): ProjectOverviewRow => ({
     id: `ht-${ht.step}-${ht.title}`,
     label: ht.title,
@@ -455,9 +457,9 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
     },
   });
   const isLater = (ht: HumanTaskStateDto) => steps.findIndex((st) => st.name === ht.step) > curIdx;
-  const openTasks = input.humanTasks.filter((ht) => !ht.done && !isLater(ht));
-  const laterTasks = input.humanTasks.filter((ht) => !ht.done && isLater(ht));
-  const doneTasks = input.humanTasks.filter((ht) => ht.done);
+  const openTasks = humanTasks.filter((ht) => !ht.done && !isLater(ht));
+  const laterTasks = humanTasks.filter((ht) => !ht.done && isLater(ht));
+  const doneTasks = humanTasks.filter((ht) => ht.done);
   const humanMoreLabel = [
     laterTasks.length > 0 ? `后面步骤 ${laterTasks.length}` : null,
     doneTasks.length > 0 ? `已完成 ${doneTasks.length}` : null,

@@ -45,6 +45,7 @@ import ZoteroImportPanel from "./ZoteroImportPanel";
 import KickoffHost from "./KickoffHost";
 import { useStepKickoff } from "../use-step-kickoff";
 import { appliedTemplateIds, nextSubmission, templateNameOfStep } from "../template-flow";
+import { startPointOfStep, startStepIndex } from "../start-points";
 import { consumeTemplateStart, subscribeTemplateStart, type PendingTemplateStart } from "../template-start-request";
 import { useFoldAfterReply } from "../use-fold-after-reply";
 import { useTemplateSettingsForm } from "../use-template-settings-form";
@@ -124,7 +125,7 @@ export default function ResearchMainStartCard({
   const [packs, setPacks] = useState<TaskPackDto[]>([]);
   // S02 展开的模板与设定填写状态
   const form = useTemplateSettingsForm();
-  const { selectedTpl, submissionMode, submissionRound, topic, topicEditedRef, chosenLitSource } = form;
+  const { selectedTpl, submissionMode, submissionRound, topic, topicEditedRef } = form;
   const [tools, setTools] = useState({ ...DEFAULT_RESEARCH_TOOLS });
 
   // 应用锁、错误与已套用提示、S04 邀请态
@@ -298,7 +299,7 @@ export default function ResearchMainStartCard({
   const plannedReview = inventory ? planReviewEntry({ ...inventory, selectedTask, intent: "write-review" }) : null;
   // 综述按阶段和材料接续；别的流程按自己的步骤走到哪接续
   const position = inventory && !isReviewOnlyFlow(steps)
-    ? flowPosition({ steps, workspaces: inventory.projectWorkspaces, projectRoot: reviewEntry!.path, isWindows: IS_WINDOWS })
+    ? flowPosition({ steps, settings: projectLines, workspaces: inventory.projectWorkspaces, projectRoot: reviewEntry!.path, isWindows: IS_WINDOWS })
     : null;
   const flowToResume = position && (position.active.length > 0 || (position.saved > 0 && position.next)) ? position : null;
   const canResume = isReviewOnlyFlow(steps) ? plannedReview?.kind === "resume-evidence" : Boolean(flowToResume);
@@ -390,12 +391,15 @@ export default function ResearchMainStartCard({
   async function saveSettingsForAppliedSteps(config: ProjectConfigDto) {
     if (!eligibleProject || !selectedTpl) return;
     const savedTools = researchToolsFromSettings(config.settings);
+    const startStep = form.startPoint ? config.steps[startStepIndex(config.steps, form.startPoint)] : undefined;
+    if (startStep) settingsStepRef.current = startStep;
+    const chosenLitSource = startStep ? "" : form.chosenLitSource;
     const source = chosenLitSource || (config.litSource ?? "").trim() || "search";
     const nextTopic = topicEditedRef.current ? topic.trim() : "";
     await invoke<AppendStepsResultDto>("apply_pipeline_template", {
       projectRoot: eligibleProject.path,
       steps: config.steps.map((s) => withResearchTools(s, savedTools, config.artifactDir, source)),
-      projectSettings: settingsWithResearchTools(form.filledSettings(selectedTpl), savedTools),
+      projectSettings: settingsWithResearchTools(form.filledSettings(selectedTpl, startStep?.name), savedTools),
       strategy: "replace",
       topic: nextTopic || null,
       submissionMode: config.submissionMode ?? null,
@@ -440,6 +444,9 @@ export default function ResearchMainStartCard({
       const savedTools = current.config.steps.length
         ? researchToolsFromSettings(current.config.settings)
         : tools;
+      const startAt = form.startPoint ? Math.max(0, startStepIndex(rawSteps, form.startPoint)) : 0;
+      // 从中间做起就不再检索，文献来源不问也不记
+      const chosenLitSource = startAt > 0 ? "" : form.chosenLitSource;
       const effectiveLitSource =
         chosenLitSource || (current.config.litSource ?? "").trim() || "search";
       let steps = rawSteps.map((s) =>
@@ -460,7 +467,7 @@ export default function ResearchMainStartCard({
         steps = renameConflictingSteps(current.config.steps, steps, tpl.name);
       }
 
-      const projectSettings = settingsWithResearchTools(form.filledSettings(tpl), savedTools);
+      const projectSettings = settingsWithResearchTools(form.filledSettings(tpl, startAt > 0 ? steps[startAt]?.name : undefined), savedTools);
       const existingSavedTopic = current.config.topic?.trim() ?? "";
       const topicArg = topicEditedRef.current
         ? topic.trim() || (existingSavedTopic ? existingSavedTopic : null)
@@ -485,7 +492,8 @@ export default function ResearchMainStartCard({
           : chosenLitSource === "folder"
             ? "local"
             : null;
-      const firstStep = firstAppendedStep(steps, applied) ?? steps[0];
+      const firstStep = firstAppendedStep(steps.slice(startAt), applied) ?? steps[startAt];
+      setProjectLines((lines) => [...lines, ...projectSettings]);
       saveOnboarding(eligibleProject, firstStep, tpl.name, nextImportStage ?? "discussion");
       setRequest(null);
       setFinished(false);
@@ -693,6 +701,7 @@ export default function ResearchMainStartCard({
             invitation={invitation}
             stepIndex={stepNames.indexOf(inviteStepName)}
             stepCount={stepNames.length}
+            startPoint={startPointOfStep(projectLines, invitation.firstStep)}
             busy={discussBusy}
             starting={kickoff.startingIndex !== null}
             choosing={kickoff.s07State !== null}

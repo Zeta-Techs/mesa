@@ -291,3 +291,32 @@ test("项目里本来就有稿件：排 LaTeX 的第一步邀请不会被当成�
     f0.cleanup();
   }
 });
+
+test("手上已有实验数据：全套步骤都加，从结果分析起邀请，写明数据放哪，不再问文献来源", async () => {
+  const f0 = createF0BlankProjectsFixture();
+  const { ui, render, click } = mount(f0);
+  try {
+    await render("main", []);
+    const starter = ui.host.querySelector("[data-research-main-starter='1']")!;
+    await ui.act(async () => [...starter.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("研究论文"))!.click());
+    await ui.flush(5);
+    const card = () => ui.host.querySelector("[data-research-main-settings='research-paper']")!;
+    assert.ok(card().querySelector("[aria-label='文献来源']"));
+    assert.equal(card().querySelector("[data-start-point]"), null, "默认从头做");
+    await click("实验数据");
+    const paper = template("research-paper").steps;
+    const at = paper.findIndex((step) => step.workspaceName === "exp-analysis");
+    assert.match(card().querySelector("[data-start-point]")?.textContent ?? "", new RegExp(`从第 ${at + 1} 步「${paper[at]!.name}」做起，前 ${at} 步不用做.*data/raw/`));
+    assert.equal(card().querySelector("[aria-label='文献来源']"), null);
+    await click("保存设定并应用");
+
+    assert.equal(f0.researchConfig.steps.length, paper.length, "前面的步骤仍在，以后还能回去做");
+    assert.match(f0.researchConfig.settings.join("\n"), /科研论文从哪步做起：「/);
+    const invite = ui.host.querySelector("[data-research-main-invite='1']")!;
+    assert.match(invite.textContent ?? "", new RegExp(`第 ${at + 1} 步，共 ${paper.length} 步 · ${paper[at]!.name}`));
+    assert.match(invite.querySelector("[data-invite-materials]")?.textContent ?? "", /开工前把实验数据放到 data\/raw\//);
+  } finally {
+    await ui.cleanup();
+    f0.cleanup();
+  }
+});

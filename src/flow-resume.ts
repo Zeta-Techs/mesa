@@ -2,6 +2,7 @@
 import { PIPELINE_TEMPLATES, pipelineStepsForTemplate } from "./pipeline-presets.ts";
 import { resolveSearchStepWorkspace } from "./research-checklist.ts";
 import { deriveStepAdoptionDisplay, isStepSavedToRoot } from "./research-signoff.ts";
+import { coveredByStart } from "./start-points.ts";
 import type { AcceptanceLogEntryDto, HumanTaskStateDto, ProjectStepDto, WorkspaceDto } from "./types.ts";
 
 export interface FlowStepRef {
@@ -13,6 +14,8 @@ export interface FlowStepRef {
 export interface FlowPosition {
   total: number;
   saved: number;
+  /** 手上已有材料、不用做的前几步 */
+  covered: number;
   /** 开了工、还没保存进项目 */
   active: FlowStepRef[];
   /** 没有在做的步骤时，接下来该开始的那步；已经到头给 null */
@@ -24,6 +27,8 @@ interface FlowInput {
   workspaces: readonly WorkspaceDto[];
   /** 工作区记录可能清掉，保存过的事实以验收记录为准 */
   acceptanceLog?: readonly AcceptanceLogEntryDto[];
+  /** 项目设定行：人选过「从哪步做起」的，前面几步不催 */
+  settings?: readonly string[];
   projectRoot: string;
   isWindows: boolean;
 }
@@ -62,11 +67,14 @@ export function flowPosition(input: FlowInput): FlowPosition | null {
   if (steps.length === 0) return null;
   const states = steps.map((step) => stepState(step, input));
   const active = steps.flatMap((step, index) => (states[index] === "active_worktree" ? [{ step, index }] : []));
+  const covered = coveredByStart(steps, input.settings);
   // 跳过没做的步骤往前走是允许的：接在最后一个已保存的后面，不回头催前面的
-  const nextIndex = states.lastIndexOf("adopted") + 1;
+  let nextIndex = states.lastIndexOf("adopted") + 1;
+  while (covered.has(nextIndex)) nextIndex += 1;
   return {
     total: steps.length,
     saved: states.filter((state) => state === "adopted").length,
+    covered: states.filter((state, i) => covered.has(i) && state !== "adopted" && state !== "active_worktree").length,
     active,
     next: active.length === 0 && nextIndex < steps.length ? { step: steps[nextIndex]!, index: nextIndex } : null,
   };
@@ -75,8 +83,8 @@ export function flowPosition(input: FlowInput): FlowPosition | null {
 export interface FlowProgressItem {
   index: number;
   name: string;
-  /** skipped = 后面的步骤已经保存，这步没做 */
-  state: "saved" | "active" | "next" | "later" | "skipped";
+  /** covered = 手上已有材料、不用做；skipped = 后面的步骤已经保存，这步没做 */
+  state: "saved" | "active" | "next" | "later" | "covered" | "skipped";
   /** 右侧小字：保存日期、进行中… */
   note: string;
   /** 正在做或该做的这步等你做的事 */
@@ -88,6 +96,7 @@ export interface FlowProgressItem {
 export interface FlowProgress {
   total: number;
   saved: number;
+  covered: number;
   items: FlowProgressItem[];
 }
 
@@ -105,12 +114,14 @@ export function buildFlowProgress(input: FlowInput & {
   const position = flowPosition(input);
   if (!position) return null;
   const active = new Set(position.active.map((ref) => ref.index));
+  const covered = coveredByStart(input.steps, input.settings);
   const lastSaved = input.steps.reduce((last, step, i) => (stepState(step, input) === "adopted" ? i : last), -1);
   const items = input.steps.map((step, index): FlowProgressItem => {
     const state = active.has(index) ? "active"
       : stepState(step, input) === "adopted" ? "saved"
-        : index === position.next?.index ? "next"
-          : index < lastSaved ? "skipped" : "later";
+        : covered.has(index) ? "covered"
+          : index === position.next?.index ? "next"
+            : index < lastSaved ? "skipped" : "later";
     const ws = resolveSearchStepWorkspace(step, input.workspaces, input.projectRoot, input.isWindows);
     const savedAt = ws?.mergedAt || [...(input.acceptanceLog ?? [])].reverse()
       .find((entry) => isStepCompleted(step.name, step.workspaceName, [], [entry]))?.decidedAt;
@@ -122,12 +133,12 @@ export function buildFlowProgress(input: FlowInput & {
       name: step.name,
       state,
       note: state === "saved" ? (savedAt ? input.formatDay(savedAt) : "已保存")
-        : state === "active" ? "进行中" : state === "next" ? "接下来" : state === "skipped" ? "没做" : "",
+        : state === "active" ? "进行中" : state === "next" ? "接下来" : state === "covered" ? "手上已有" : state === "skipped" ? "没做" : "",
       waiting: mine.length > 0 ? `等你：${mine[0]!.title}${mine.length > 1 ? ` 等 ${mine.length} 件` : ""}` : null,
       file: state === "saved" ? (stepOutputFiles([step]).find((path) => input.existingFiles?.has(path)) ?? null) : null,
     };
   });
-  return { total: position.total, saved: position.saved, items };
+  return { total: position.total, saved: position.saved, covered: position.covered, items };
 }
 
 const REVIEW_WORKSPACES = new Set(

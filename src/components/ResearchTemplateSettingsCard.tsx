@@ -6,6 +6,7 @@ import {
   pipelineStepsForTemplate,
 } from "../pipeline-presets";
 import { LIT_SOURCE_CHOICES, topicPlaceholder } from "../setting-choices";
+import { startPlace, startPointsOf } from "../start-points";
 import type { TemplateSettingsForm } from "../use-template-settings-form";
 import {
   NoticeBar,
@@ -47,7 +48,7 @@ export default function ResearchTemplateSettingsCard({
     selectedTpl, submissionMode, setSubmissionMode, submissionRound, setSubmissionRound,
     topic, editTopic, chosenLitSource, setChosenLitSource, extraLanguage, setExtraLanguage,
     answers, customOpen, setCustomOpen, followUps, setFollowUps, moreSettingsOpen, setMoreSettingsOpen,
-    parsedSettings, partition, answersByQ, updateSettingAnswer, settled,
+    parsedSettings, partition, answersByQ, updateSettingAnswer, settled, startPoint, startSettled, setStartHave,
   } = form;
   if (!selectedTpl) return null;
   const activeSteps = pipelineStepsForTemplate(
@@ -55,6 +56,8 @@ export default function ResearchTemplateSettingsCard({
     selectedTpl.id === "submission-rebuttal" ? submissionMode : "initial",
     Math.max(1, Math.floor(submissionRound)),
   );
+  const startPoints = startPointsOf(selectedTpl.id);
+  const startIndex = startPoint ? activeSteps.findIndex((step) => step.workspaceName === startPoint.workspaceName) : 0;
   const isOpen = (index: number) => index >= 0 && !settled[parsedSettings[index]?.q ?? ""];
   const moreIndices = partition.moreIndices.filter(isOpen);
   const foldMore = partition.foldMore && moreIndices.length > 2;
@@ -171,6 +174,34 @@ export default function ResearchTemplateSettingsCard({
           />
         </label>
 
+        {/* 手上已有材料的，从中间做起 */}
+        {startPoints.length > 0 && (
+          <div className="rounded-xl ccode-well px-3 py-2.5">
+            <span className="mb-1.5 block text-xs font-medium text-l1">手上已有什么</span>
+            {!startSettled && <div className="flex flex-wrap gap-1.5" role="group" aria-label="手上已有什么">
+              {["", ...startPoints.map((point) => point.have)].map((have) => {
+                const on = (startPoint?.have ?? "") === have;
+                return (
+                  <button
+                    key={have || "none"}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => setStartHave(have)}
+                    className={`${settingChoiceClass(on)} h-8 px-3 text-sm whitespace-nowrap ${on ? "font-medium text-l1" : "text-l2 hover:text-l1"}`}
+                  >
+                    {have || "从头做"}
+                  </button>
+                );
+              })}
+            </div>}
+            {startPoint && (
+              <p data-start-point="1" className={`${startSettled ? "" : "mt-1.5 "}text-xs leading-5 text-l3`}>
+                {startSettled ? "沿用项目里已定的：" : ""}从第 {startIndex + 1} 步「{activeSteps[startIndex]?.name}」做起，前 {startIndex} 步不用做。开工前把{startPoint.have}放到 {startPlace(startPoint)}。
+              </p>
+            )}
+          </div>
+        )}
+
         {/* 2. 用途 */}
         {isOpen(partition.purposeIndex) && parsedSettings[partition.purposeIndex] && (
           <TemplateSettingFieldRow
@@ -232,7 +263,7 @@ export default function ResearchTemplateSettingsCard({
         )}
 
         {/* 4. 文献来源：流程里有检索步才问 */}
-        {activeSteps.some((step) => step.asksLitSource) && <div className="rounded-xl ccode-well px-3 py-2.5">
+        {activeSteps.slice(startIndex).some((step) => step.asksLitSource) && <div className="rounded-xl ccode-well px-3 py-2.5">
           <span className="mb-1.5 block text-xs font-medium text-l1">文献来源</span>
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="文献来源">
             {LIT_SOURCE_CHOICES.map((choice) => {

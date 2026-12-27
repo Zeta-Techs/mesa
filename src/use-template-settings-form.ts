@@ -6,6 +6,7 @@ import {
   type SubmissionMode,
 } from "./pipeline-presets";
 import { isSettingPlaceholder } from "./project-context";
+import { settledStartPoint, startPointLine, startPointsOf } from "./start-points";
 import {
   answerWithFollowUp,
   isSettingOptionHidden,
@@ -38,6 +39,8 @@ export function useTemplateSettingsForm() {
   const [customOpen, setCustomOpen] = useState<Record<number, boolean>>({});
   const [followUps, setFollowUps] = useState<Record<number, string>>({});
   const [moreSettingsOpen, setMoreSettingsOpen] = useState(false);
+  /** 手上已有的东西（START_POINTS 的 have）；空 = 从头做 */
+  const [startHave, setStartHave] = useState("");
   /** 项目里已经定过的设定：改它走项目设置，这里只列出来，不重问 */
   const [settled, setSettled] = useState<Record<string, string>>({});
 
@@ -76,6 +79,7 @@ export function useTemplateSettingsForm() {
     setCustomOpen({});
     setFollowUps({});
     setExtraLanguage("");
+    setStartHave("");
     setMoreSettingsOpen(false);
     return tpl;
   }
@@ -91,6 +95,7 @@ export function useTemplateSettingsForm() {
     topicEditedRef.current = false;
     setChosenLitSource("");
     setExtraLanguage("");
+    setStartHave("");
     setAnswers([]);
     setCustomOpen({});
     setFollowUps({});
@@ -117,13 +122,17 @@ export function useTemplateSettingsForm() {
     });
   }
 
-  /** 填的内容 → 写盘用的设定行 */
-  function filledSettings(tpl: PipelineTemplateDef): string[] {
+  const settledStart = selectedTpl ? settledStartPoint(selectedTpl.id, selectedTpl.name, settled) : null;
+  const startPoint = settledStart ?? (selectedTpl && startPointsOf(selectedTpl.id).find((point) => point.have === startHave)) ?? null;
+
+  /** 填的内容 → 写盘用的设定行；startStepName = 起点那步在这个项目里的名字（撞名时会改） */
+  function filledSettings(tpl: PipelineTemplateDef, startStepName?: string): string[] {
     const filled = answers.map((a, i) => answerWithFollowUp(parsedSettings[i].q, a, followUps[i] ?? ""));
     const lines = settingsForTemplateApply(tpl, filled);
     if (!partition.fixedEnglish && partition.languageIndex < 0 && extraLanguage.trim() && !settled["写作语言"]) {
       lines.push(`写作语言：${extraLanguage.trim()}`);
     }
+    if (startPoint && startStepName) lines.unshift(startPointLine(tpl.name, startStepName, startPoint));
     return lines;
   }
 
@@ -152,6 +161,9 @@ export function useTemplateSettingsForm() {
     partition,
     answersByQ,
     settled,
+    startPoint,
+    startSettled: settledStart !== null,
+    setStartHave,
     openTemplate,
     closeTemplate,
     reset,

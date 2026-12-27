@@ -7,6 +7,7 @@ import type { MainChatReceiptDto } from "./main-chat-followup.ts";
 import { pathKey, samePath } from "./path-utils.ts";
 import type { AcceptanceLogEntryDto, ProjectStepDto, WorkspaceDto } from "./types.ts";
 import { isStepCompleted } from "./flow-resume.ts";
+import { coveredByStart } from "./start-points.ts";
 
 /** 离开不到这么久不出小结：同一个半天里切来切去不需要提醒 */
 export const RETURN_GAP_MS = 4 * 60 * 60_000;
@@ -52,9 +53,10 @@ function happenedList(input: ReturnNoteInput): Happened[] {
 
 function nextLine(input: ReturnNoteInput): string {
   if (input.steps.length === 0) return "还没有排步骤";
-  const step = input.steps.find((s) => {
+  const covered = coveredByStart(input.steps, input.settings);
+  const step = input.steps.find((s, i) => {
     const open = input.workspaces.some((w) => w.name === s.workspaceName && w.status === "active" && !w.mergedAt);
-    return open || !isStepCompleted(s.name, s.workspaceName, input.workspaces, input.acceptanceLog);
+    return open || !covered.has(i) && !isStepCompleted(s.name, s.workspaceName, input.workspaces, input.acceptanceLog);
   });
   if (!step) return "已排的步骤都存进了项目";
   const ws = input.workspaces.find((w) => w.name === step.workspaceName && w.status === "active" && !w.mergedAt);
@@ -86,6 +88,7 @@ export interface ReturnNoteInput {
   lastSeenAt: string | null;
   now: Date;
   steps: readonly ProjectStepDto[];
+  settings?: readonly string[];
   /** 只传本项目的工作区 */
   workspaces: readonly WorkspaceDto[];
   acceptanceLog: readonly AcceptanceLogEntryDto[];

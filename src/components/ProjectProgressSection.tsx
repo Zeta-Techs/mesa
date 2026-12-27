@@ -6,6 +6,7 @@ const SEGMENT: Record<FlowProgressItem["state"], string> = {
   active: "bg-cta",
   next: "bg-hairline",
   later: "bg-hairline",
+  covered: "bg-ok-text/30",
   skipped: "bg-hairline",
 };
 
@@ -15,14 +16,14 @@ export default function ProjectProgressSection({ progress, onOpenFile, onOpenSte
   onOpenFile: (relPath: string) => void;
   onOpenStep: (item: FlowProgressItem) => void;
 }) {
-  const done = progress.saved === progress.total;
+  const { saved, covered, total } = progress;
   return (
     <div className="px-1.5">
       <div className="flex items-baseline gap-2">
-        <span className="text-sm font-medium tabular-nums text-l1">{progress.saved} / {progress.total} 步</span>
-        <span className="text-micro text-l3">{done ? "全部已保存进项目" : "已保存进项目"}</span>
+        <span className="text-sm font-medium tabular-nums text-l1">{saved + covered} / {total} 步</span>
+        <span className="text-micro text-l3">{covered > 0 ? `其中 ${covered} 步手上已有材料` : saved === total ? "全部已保存进项目" : "已保存进项目"}</span>
       </div>
-      <div className="mt-2 flex gap-0.5" role="img" aria-label={`共 ${progress.total} 步，已保存 ${progress.saved} 步`}>
+      <div className="mt-2 flex gap-0.5" role="img" aria-label={`共 ${total} 步，已保存 ${saved} 步${covered > 0 ? `，${covered} 步手上已有材料` : ""}`}>
         {progress.items.map((item) => (
           <span key={item.index} className={`h-1 min-w-1 flex-1 rounded-full ${SEGMENT[item.state]}`} />
         ))}

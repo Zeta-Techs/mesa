@@ -46,6 +46,7 @@ export default function ResearchProgressButton({ cwd, active = false, onOpen }: 
       if (!alive) return;
       setPosition(flowPosition({
         steps,
+        settings: read?.config?.settings,
         workspaces: Array.isArray(workspaces) ? workspaces : [],
         acceptanceLog: Array.isArray(log) ? log : [],
         projectRoot: hit.path,
@@ -58,16 +59,17 @@ export default function ResearchProgressButton({ cwd, active = false, onOpen }: 
   }, [cwd, projectsVersion, humanTasksTick, projectKinds, archivedTick]);
 
   if (!position) return null;
-  const { saved, total } = position;
+  const { saved, covered, total } = position;
+  const passed = saved + covered;
   const now = position.active[0]?.step.name
     ? `正在做「${position.active[0].step.name}」`
-    : position.next ? `接下来「${position.next.step.name}」` : saved === total ? "全部做完" : "没有在做的步骤";
-  const label = `整体进度：${total} 步已保存 ${saved} 步，${now}`;
+    : position.next ? `接下来「${position.next.step.name}」` : passed === total ? "全部做完" : "没有在做的步骤";
+  const label = `整体进度：${total} 步已保存 ${saved} 步${covered > 0 ? `、${covered} 步手上已有材料` : ""}，${now}`;
   const around = 2 * Math.PI * 5;
   return (
     <button
       type="button"
-      data-research-progress={`${saved}/${total}`}
+      data-research-progress={`${passed}/${total}`}
       onClick={onOpen}
       aria-pressed={active}
       aria-label={label}
@@ -79,9 +81,9 @@ export default function ResearchProgressButton({ cwd, active = false, onOpen }: 
       <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true" className="-rotate-90">
         <circle cx="7" cy="7" r="5" fill="none" strokeWidth="2" className="stroke-hairline" />
         <circle cx="7" cy="7" r="5" fill="none" strokeWidth="2" strokeLinecap="round" className="stroke-ok-text"
-          strokeDasharray={`${(around * saved) / total} ${around}`} />
+          strokeDasharray={`${(around * passed) / total} ${around}`} />
       </svg>
-      <span className="ccode-fit-checklist">{saved} / {total}</span>
+      <span className="ccode-fit-checklist">{passed} / {total}</span>
     </button>
   );
 }
