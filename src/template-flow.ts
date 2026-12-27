@@ -19,6 +19,13 @@ export function nextSubmission(steps: readonly StepRef[], want?: SubmissionMode)
   return { mode, round: mode === "revision" ? round : 1 };
 }
 
+/** 这一步出自哪套内置模板；自己加的、改过名的给「研究流程」 */
+export function templateNameOfStep(step: StepRef): string {
+  if (/^rebuttal-r\d+/.test(step.workspaceName)) return SUBMISSION.name;
+  const own = PIPELINE_TEMPLATES.filter((t) => pipelineStepsForTemplate(t).some((s) => s.workspaceName === step.workspaceName && s.name === step.name));
+  return own.length === 1 ? own[0]!.name : "研究流程";
+}
+
 /** 已经整套在流程里的模板（投稿返修不算，它总能再接一轮） */
 export function appliedTemplateIds(steps: readonly StepRef[]): Set<string> {
   return new Set(

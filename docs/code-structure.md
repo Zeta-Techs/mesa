@@ -113,6 +113,7 @@ components/PipelineEditor.tsx # 研究流程编辑器（ProjectGroup）：逐步
 components/TemplatePickModal.tsx # 「套一整套流程」两屏弹层（WorkspacesPage）：选模板（内置 + 我的任务）→ 过一遍全局设定（共用 TemplateSettingFieldRow，投稿返修选首投 / 返修与轮次、课题主题）→ apply_pipeline_template；关闭/先不套零落盘，同步锁防连点且已套过同模板提示已套用不重复追加
 components/ResearchTemplateStarter.tsx # 主对话「想从哪里开始？」（ResearchMainStartCard 用）：内置模板与我的任务包列表，只选不写盘；已有流程的项目打 /模板 出同一张「接着做什么？」，套过的标「已在流程里」
 components/ResearchTemplateSettingsCard.tsx # 主对话里原地展开的模板设定卡（ResearchMainStartCard 用）：主题、用途、写作语言、文献来源在前，其余折叠；项目里已定过的设定只列出不重问
+components/FlowResumeRow.tsx # 主对话空态的接续提示（ResearchMainStartCard 用）：做到第几步、回到在做的那步或准备下一步；综述另走 ReviewEntryStart
 components/ResearchInviteCard.tsx # 套好模板后的第一步邀请卡（ResearchMainStartCard 用）：一起讨论 / 直接开始 / 预览任务书 / 稍后
 components/TemplateSettingFieldRow.tsx # 模板全局设定单行控件（TemplatePickModal 与 ResearchMainStartCard 共用）：短选项胶囊/带说明卡片、非封闭题「其他…」自填输入与命中项追问框
 components/FuseDraftModal.tsx # 把一张想法卡融进任务书草稿（TaskCardsSection）：fuse_card_into_draft 用「结论提炼」连接提炼要点，追加不覆盖（append_step_draft）
@@ -711,6 +712,7 @@ human-task-completion.ts   # 人工事项完成判定闭集与落点兼容（Pip
   discuss-prompt.ts          # 「跟 AI 商量一下」的开场指令（苏格拉底式，480 字以内、按用户对 AI 说话的口吻写：一次一问、定了写进已定方向、AI 自己的推断先问再写；surface="main-chat" 时说开始就出启动卡，独立标签回 Mesa 点「开始」）与按步骤工作区名的提问方向 DISCUSS_FOCUS；商量对话的标签复用键 discussReuseKey / parseDiscussReuseKey（单一出处）
   task-draft-ops.ts          # 步骤任务书草稿（.ccode/drafts/<工作区名>.md）只读预览（previewTaskDraft，零写盘）、按需播种（seedTaskDraftIfEmpty，带 source="seed" 写入）、模板拼装元数据收集（gatherTaskMdExtras / buildTaskMdPreview）、右栏焦点步骤与活跃执行工作区定位（pickFocusTaskDraftStep / findActiveExecutingWorkspace）、简洁阅读摘要（summarizeTaskDraftForRead）及最近一次快照差异行提取（computeRecentSnapshotChanges）（tests/task-draft-ops.test.ts）
   template-start-request.ts  # 「在主对话末尾打开模板设定」总线（/模板、AI 模板卡、写完接投稿共用，ResearchMainStartCard 接住）与从聊过的话里找主题 topicFromChat；只打开卡片不写项目（tests/template-start-request.test.ts）
+  flow-resume.ts             # 按项目自己的步骤判断做到哪、接着做哪步 flowPosition（任何模板通用），以及只有综述五步时才按综述阶段判断 isReviewOnlyFlow（tests/flow-resume.test.ts）
   template-flow.ts           # 项目现有步骤与内置模板的关系：哪几套已在流程里、投稿接首投还是第几轮返修（tests/template-start-request.test.ts）
   use-template-command.ts    # 科研主对话输入框 /模板 命令（ChatSurface 用），别处返回 null
   use-template-settings-form.ts # 主对话设定卡的填写状态 Hook（ResearchMainStartCard / ResearchTemplateSettingsCard 共用）：选了哪套模板、各项回答、已定设定识别 settledSettings；只管表单不读写项目

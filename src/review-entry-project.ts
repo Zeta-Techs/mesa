@@ -33,6 +33,7 @@ export async function readReviewEntryProject(
   otherTasks: ReviewEntryTask[];
   /** 开过工的步骤工作区（在做或已保存） */
   startedWorkspaces: string[];
+  projectWorkspaces: WorkspaceDto[];
 }> {
   const list = async (path: string) => {
     const entries = await invoke<DirectoryRow[]>("list_dir", { path, root, showHidden: false });
@@ -107,5 +108,5 @@ export async function readReviewEntryProject(
   }
   const acceptedFiles = Array.isArray(acceptances) ? acceptances.flatMap((entry) => entry.paths) : [];
   const startedWorkspaces = [...activeWorkspaces, ...projectWorkspaces.filter((ws) => ws.mergedAt)].map((ws) => ws.name);
-  return { files, activeTasks, otherTasks, acceptedFiles, savedStages, startedWorkspaces };
+  return { files, activeTasks, otherTasks, acceptedFiles, savedStages, startedWorkspaces, projectWorkspaces };
 }

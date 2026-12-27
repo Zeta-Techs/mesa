@@ -44,13 +44,15 @@ import TaskDraftInlineModal from "./TaskDraftInlineModal";
 import ZoteroImportPanel from "./ZoteroImportPanel";
 import KickoffHost from "./KickoffHost";
 import { useStepKickoff } from "../use-step-kickoff";
-import { appliedTemplateIds, nextSubmission } from "../template-flow";
+import { appliedTemplateIds, nextSubmission, templateNameOfStep } from "../template-flow";
 import { consumeTemplateStart, subscribeTemplateStart, type PendingTemplateStart } from "../template-start-request";
 import { useFoldAfterReply } from "../use-fold-after-reply";
 import { useTemplateSettingsForm } from "../use-template-settings-form";
 import { planReviewEntry } from "../review-entry-routing";
 import { readReviewEntryProject } from "../review-entry-project";
 import { onboardingInvitation, restoreOnboarding, saveOnboarding, type PostApplyInviteState } from "../research-onboarding";
+import { flowPosition, isReviewOnlyFlow, type FlowStepRef } from "../flow-resume";
+import FlowResumeRow from "./FlowResumeRow";
 import ReviewEntryStart from "./ReviewEntryStart";
 import ResearchInviteCard from "./ResearchInviteCard";
 import ResearchTemplateSettingsCard from "./ResearchTemplateSettingsCard";
@@ -294,8 +296,14 @@ export default function ResearchMainStartCard({
   const reviewTasks = inventory ? [...inventory.activeTasks, ...inventory.otherTasks].filter((task) => task.stage) : [];
   const selectedTask = reviewTasks.find((task) => task.id === reviewTaskId);
   const plannedReview = inventory ? planReviewEntry({ ...inventory, selectedTask, intent: "write-review" }) : null;
+  // 综述按阶段和材料接续；别的流程按自己的步骤走到哪接续
+  const position = inventory && !isReviewOnlyFlow(steps)
+    ? flowPosition({ steps, workspaces: inventory.projectWorkspaces, projectRoot: reviewEntry!.path, isWindows: IS_WINDOWS })
+    : null;
+  const flowToResume = position && (position.active.length > 0 || (position.saved > 0 && position.next)) ? position : null;
+  const canResume = isReviewOnlyFlow(steps) ? plannedReview?.kind === "resume-evidence" : Boolean(flowToResume);
   const showCard = Boolean(eligibleProject && cwd && samePath(eligibleProject.path, cwd, IS_WINDOWS)) && (Boolean(request) || !finished && !quiet) &&
-    (Boolean(request) || Boolean(importStage) || Boolean(invitation) || settingsOnly || (!started && (Boolean(reviewProbeError) || hasExistingSteps === false || plannedReview?.kind === "resume-evidence")));
+    (Boolean(request) || Boolean(importStage) || Boolean(invitation) || settingsOnly || (!started && (Boolean(reviewProbeError) || hasExistingSteps === false || canResume)));
   const guideStep = settingsOnly ? settingsStepRef.current : invitation?.firstStep;
   const guideKey = request ? `request-${request.seq}` : guideStep && `${guideStep.name}|${settingsOnly ? "settings" : "invite"}`;
   const { folded, unfold } = useFoldAfterReply(
@@ -738,7 +746,23 @@ export default function ResearchMainStartCard({
 
   // S02：原地展开所选模板的设定（主题、用途、写作语言、文献来源在前，其余折叠在「更多设定」）
   // 宽度由外层定（空态 45rem、开聊后对话列宽），与输入框对齐
-  if (!request && (hasExistingSteps || started) && !selectedTpl) return <div className="mx-auto w-full">{reviewStart}</div>;
+  if (!request && (hasExistingSteps || started) && !selectedTpl) {
+    if (isReviewOnlyFlow(steps) || !flowToResume) return <div className="mx-auto w-full">{reviewStart}</div>;
+    const invite = ({ step }: FlowStepRef) =>
+      setInvitation(onboardingInvitation(templateNameOfStep(step), step, savedTopicRef.current));
+    return (
+      <div className="mx-auto w-full">
+        <FlowResumeRow
+          position={flowToResume}
+          busy={kickoff.startingIndex !== null || kickoff.s07State !== null}
+          onContinue={({ step }) => void kickoff.openS07Choice({ stepName: step.name })}
+          onNext={invite}
+        >
+          <KickoffHost controller={kickoff} embedded />
+        </FlowResumeRow>
+      </div>
+    );
+  }
   const card = form.selectedTpl ? (
       <ResearchTemplateSettingsCard
         form={form}

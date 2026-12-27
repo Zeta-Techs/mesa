@@ -220,3 +220,45 @@ test("AI 递的模板卡：点了只打开设定，带上聊好的主题，不�
     f0.cleanup();
   }
 });
+
+test("打开空的主对话：论文做到哪步就从哪步接，不套综述的阶段；已有稿件的项目刚套模板也不会丢邀请", async () => {
+  const f0 = createF0BlankProjectsFixture();
+  const paper = pipelineStepsForTemplate(template("research-paper"));
+  f0.researchConfig.steps = structuredClone(paper);
+  f0.researchConfig.topic = "氧化层与停机衰减";
+  let active = false;
+  const { ui, render, click } = mount(f0, (cmd) => cmd === "list_workspaces"
+    ? paper.slice(0, active ? 5 : 4).map((step, i) => ({ id: step.workspaceName, name: step.workspaceName, repoPath: f0.researchRoot, worktreePath: "", status: i < 4 ? "archived" : "active", mergedAt: i < 4 ? "2026-12-20T00:00:00Z" : null }))
+    : undefined);
+  try {
+    await render("main", []);
+    const row = ui.host.querySelector("[data-flow-resume='1']");
+    assert.match(row?.textContent ?? "", new RegExp(`4 / ${paper.length} 步已保存，接着是第 5 步「${paper[4]!.name}」`));
+    assert.doesNotMatch(ui.host.textContent ?? "", /证据与大纲复核|原文与精读核对/);
+    await click("准备这一步");
+    assert.match(ui.host.querySelector("[data-research-main-invite='1']")?.textContent ?? "", new RegExp(`第 5 步，共 ${paper.length} 步 · ${paper[4]!.name}`));
+
+    active = true;
+    await render("again", []);
+    assert.match(ui.host.querySelector("[data-flow-resume='1']")?.textContent ?? "", new RegExp(`第 5 步「${paper[4]!.name}」做到一半`));
+    assert.ok([...ui.host.querySelectorAll("button")].some((b) => b.textContent === "回到这一步"));
+  } finally {
+    await ui.cleanup();
+    f0.cleanup();
+  }
+});
+
+test("项目里本来就有稿件：排 LaTeX 的第一步邀请不会被当成已经做过", async () => {
+  const f0 = createF0BlankProjectsFixture();
+  const latex = pipelineStepsForTemplate(template("latex-paper"));
+  f0.researchConfig.steps = structuredClone(latex);
+  const { ui, render } = mount(f0, (cmd) => cmd === "existing_files" ? [{ path: "manuscript/draft.md", abs: "" }] : undefined);
+  try {
+    ui.w.localStorage.setItem(`mesa-research-onboarding:${f0.projects[0]!.id}`, JSON.stringify({ workspaceName: latex[0]!.workspaceName, stepName: latex[0]!.name, templateName: "LaTeX 排版（已有稿件）", phase: "discussion" }));
+    await render("main", []);
+    assert.match(ui.host.querySelector("[data-research-main-invite='1']")?.textContent ?? "", /第 1 步，共 4 步/);
+  } finally {
+    await ui.cleanup();
+    f0.cleanup();
+  }
+});

@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { IS_WINDOWS } from "./hotkeys";
 import { pathKey } from "./path-utils";
+import { isReviewOnlyFlow } from "./flow-resume";
 import { firstAppendedStep, isTemplateAlreadyApplied } from "./pipeline-append";
 import { PIPELINE_TEMPLATES, pipelineStepsForTemplate } from "./pipeline-presets";
 import { planReviewEntry, type ReviewEntryInventory } from "./review-entry-routing";
@@ -99,12 +100,18 @@ export async function restoreOnboarding(
   const steps = config.steps ?? [];
   const findSavedStep = () => steps.find((step) => step.workspaceName === saved?.workspaceName && step.name === saved?.stepName);
   const reviewTemplate = PIPELINE_TEMPLATES.find((template) => template.id === "review");
-  const { hasProgress, pastInitialStep } = hasEstablishedReviewProgress(options?.inventory);
+  // 按文件猜阶段只适用于综述；别的流程里本来就可能有稿件、数据，开过工或保存过才算有进展
+  const inventory = options?.inventory;
+  const flowStarted = steps.some((step) => inventory?.startedWorkspaces?.includes(step.workspaceName)) ||
+    Boolean(inventory?.activeTasks.length || inventory?.acceptedFiles?.length);
+  const { hasProgress, pastInitialStep } = isReviewOnlyFlow(steps)
+    ? hasEstablishedReviewProgress(inventory)
+    : { hasProgress: flowStarted, pastInitialStep: flowStarted };
 
   // 要引导的是接在后面的一段（如综述写完再接投稿）：前面的进展不算它的进展，只看这一步自己开没开工
   const target = findSavedStep();
   const later = Boolean(target && target !== steps[0]);
-  const targetStarted = Boolean(target && options?.inventory?.startedWorkspaces?.includes(target.workspaceName));
+  const targetStarted = Boolean(target && inventory?.startedWorkspaces?.includes(target.workspaceName));
   if (later && targetStarted) {
     saveOnboarding(project, target, saved!.templateName, "done");
     return null;
