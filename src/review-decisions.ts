@@ -43,7 +43,10 @@ export type DecisionHandoffState = "pending" | "handed" | "changed";
 
 export type ReviewItemKind = "report" | "verify";
 
-const ID_HEAD = /^(?:#{1,6}\s+)?(?:[-*]\s+)?(?:\*\*)?((?:R|S|V)\d{3,})\b/;
+/** 条目开头。行首是一串编号（「R001、R002 若补实验……」「R001–R003」）的是在提到前面的条目，不算新条目：
+ *  算进去就多出一条同号的，决定永远写不到它头上，这一步做不完。与后端 decision_list.rs 共读 tests/fixtures/review-item-heads.json。 */
+const ID_HEAD =
+  /^(?:#{1,6}\s+)?(?:[-*]\s+)?(?:\*\*)?((?:R|S|V)\d{3,})\b(?!(?:\*\*)?\s*(?:[、,，/~～–—-]|和|与|及|至|到)\s*(?:\*\*)?[RSV]\d{3,})/;
 
 export function isReviewDecisionTaskTitle(title: string): boolean {
   return title.includes("逐条决定审查报告");

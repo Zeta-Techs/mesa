@@ -55,7 +55,22 @@ fn review_item_id(line: &str) -> Option<&str> {
             return None;
         }
     }
+    if lists_another_id(&s[end..]) {
+        return None;
+    }
     Some(&s[..end])
+}
+
+/// 编号后面紧跟着另一个编号（「R001、R002 若补实验……」「R001–R003」）：这一行是在提到前面的条目，不是新条目。
+fn lists_another_id(rest: &str) -> bool {
+    let unbold = |s: &str| -> String { s.strip_prefix("**").unwrap_or(s).trim_start().to_string() };
+    let rest = unbold(rest);
+    let Some(sep) = rest.chars().next().filter(|c| "、,，/~～–—-和与及至到".contains(*c)) else {
+        return false;
+    };
+    let next = unbold(rest[sep.len_utf8()..].trim_start());
+    next.starts_with(['R', 'S', 'V'])
+        && next[1..].bytes().take_while(u8::is_ascii_digit).count() >= 3
 }
 
 /// 从待核实管道行提取「裁决：…」字段值（到下一个 `|`/`｜` 或行尾），与前端 `fieldValue(body, "裁决")` 同口径。
@@ -153,4 +168,44 @@ pub(super) fn decisions_cleared_hit(root: &Path, target: &str) -> bool {
         }
         verify_verdict == Some(true)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(serde::Deserialize)]
+    struct Heads {
+        cases: Vec<Case>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Case {
+        line: String,
+        id: Option<String>,
+    }
+
+    #[test]
+    fn review_item_heads_match_frontend_fixture() {
+        let heads: Heads = serde_json::from_str(include_str!(
+            "../../../tests/fixtures/review-item-heads.json"
+        ))
+        .unwrap();
+        for c in heads.cases {
+            assert_eq!(review_item_id(&c.line), c.id.as_deref(), "{}", c.line);
+        }
+    }
+
+    #[test]
+    fn listing_ids_in_notes_is_not_an_undecided_item() {
+        let dir = std::env::temp_dir().join(format!("ccode-decision-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("review-report.md"),
+            "## 严重问题\n\nR001 位置：draft.md:3\n决定：接受\n\nR002 位置：draft.md:9\n决定：拒绝\n\n## 给第二轮的说明\n\n- R001、R002 若决定补实验，误差都要重核。\n",
+        )
+        .unwrap();
+        let done = decisions_cleared_hit(&dir, "review-report.md");
+        let _ = fs::remove_dir_all(&dir);
+        assert!(done);
+    }
 }

@@ -1593,7 +1593,7 @@ components/ReaderParallelPane.tsx   # 沉浸阅读区「双语对照」译文栏
   skill-contracts.ts         # 用户用自己的技能顶替内置技能后，任务书补的一节「换了技能后仍照着写的格式」：界面与下一步按字面读的表头、小节、字段，和要跑的内置检查脚本；内置照旧时不出现（tests/skill-contracts.test.ts 与内置技能逐字核对）
   skill-slots.ts             # 技能位单一出处：{skill:锚名} 占位解析（provides 优先、名字兜底）、行为键判定、provides 映射 hook；锚名闭集见 pipeline.md（tests/skill-slots.test.ts）
                              # 域稿不再挂成定稿步人工事项（入口在完结文件，2026-10-24）；老档案的域稿行不挂文献库同步按钮；来源只认 lit_source
-  review-decisions.ts        # 审查报告 R/S 与待核实 V 的拆条、接受/拒绝/修改写回、点完后的继续提示
+  review-decisions.ts        # 审查报告 R/S 与待核实 V 的拆条、接受/拒绝/修改写回、点完后的继续提示；哪一行算条目开头与后端 decision_list.rs 共读 tests/fixtures/review-item-heads.json
   handback-tasks.ts          # AI 写好、人来填再交回的人工事项（转载许可清单、投稿声明）：按标题认，给「打开」「交给 AI」与交回的话
   handback-files.ts          # 上面两份文件的结构化读写：许可清单表格逐行拆、只改状态格；投稿声明按 ## 分节，空节写回「待填」
                              # （tests/review-decisions.test.ts）

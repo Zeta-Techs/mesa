@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   applyReportVerdict,
@@ -243,4 +244,30 @@ R003 位置：manuscript/draft.md:90。问题：可补一句展望。类别：�
   const changed = applyReportVerdict(applied, "R001", "拒绝");
   const sigB = reviewVerdictsSignature(parseReviewItems(changed, "report"));
   assert.equal(resolveDecisionHandoffState(sigB, sigA), "changed");
+});
+
+test("哪一行算条目开头与后端一致：共读 review-item-heads.json", () => {
+  const { cases } = JSON.parse(readFileSync("tests/fixtures/review-item-heads.json", "utf8")) as {
+    cases: { line: string; id: string | null }[];
+  };
+  for (const c of cases) {
+    assert.equal(parseReviewItems(c.line, "report")[0]?.id ?? null, c.id, c.line);
+  }
+});
+
+test("后文成串提到编号不多出一条，决定写在真正的那条下面（2026-12-27 对比实验实证）", () => {
+  const text = `## 验收摘要
+
+R001、R002 要补实验。
+
+${REPORT}
+## 给第二轮的说明
+
+- R001、R002 若决定补实验，误差都要重核。
+`;
+  const items = parseReviewItems(text, "report");
+  assert.deepEqual(items.map((i) => [i.id, i.section]), [["R001", "severe"], ["R002", "general"]]);
+  const after = applyReportVerdict(text, "R001", "接受");
+  assert.match(after, /类别：数据\n决定：接受/);
+  assert.match(after, /R001、R002 要补实验。\n\n/);
 });
