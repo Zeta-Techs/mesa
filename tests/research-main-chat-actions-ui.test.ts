@@ -4,7 +4,7 @@
  * - 纯逻辑与跨端契约对账：
  *   1. 十家 CLI 零污染 MCP 挂接分档（Claude 临时 `--mcp-config`、Codex `-c mcp_servers.mesa.*`、OpenCode `OPENCODE_CONFIG_CONTENT`、7 家 ACP `mcpServers`、无临时参数纯终端回落说明包）；
  *   2. 主对话模式工具集边界（`MAIN_CHAT_FORBIDDEN_TOOLS` 彻底剔除并拒绝 `update_project_settings`、`stop`、`apply_draft`、`ask`、`consult`、`run_own`、`delegate`、`brief_for`，项目助手模式原样保留）；
- *   3. 10 类受控动作白名单、确认规则、幂等键与伪造对象拒认（`isMesaIssuedActionCard`）；
+ *   3. 受控动作白名单、确认规则、幂等键与伪造对象拒认（`isMesaIssuedActionCard`）；
  * - A31（询问进度部分）：
  *   在临时目录科研项目夹具中桩出项目摘要、T13 正式版本、T11 回执、有效已确认知识与 1 条「待重新确认」，
  *   验证科研主对话（`project-main:`）收到的项目说明包包含已确认记录与当前本地事实，且「待重新确认」显式单列；普通子会话与编程项目不混入；
@@ -628,7 +628,7 @@ function makeTestProfile(): ProfileDto {
 // 1. 纯逻辑与双端契约对账单元测试
 // ============================================================================
 
-test("纯逻辑与跨端对账：主对话工具集只读+提议边界、10 类白名单、十家 CLI 挂接分档、幂等键与伪造对象拒认", () => {
+test("纯逻辑与跨端对账：主对话工具集只读+提议边界、动作白名单、十家 CLI 挂接分档、幂等键与伪造对象拒认", () => {
   // 1) 十家 CLI 挂接分档
   assert.equal(classifyMainChatCliMcp("claude-code", false), "claude_temp_config");
   assert.equal(classifyMainChatCliMcp("codex", false), "codex_config_flag");
@@ -638,7 +638,7 @@ test("纯逻辑与跨端对账：主对话工具集只读+提议边界、10 类�
     assert.equal(classifyMainChatCliMcp(acpCli, false), "context_pack_fallback");
   }
 
-  // 2) 对账 Rust 侧主对话工具集禁用写工具与 10 类白名单
+  // 2) 对账 Rust 侧主对话工具集禁用写工具与 动作白名单
   const mcpRust = readFileSync(join(process.cwd(), "src-tauri/src/assistant_mcp.rs"), "utf8");
   const actionsRust = readFileSync(
     join(process.cwd(), "src-tauri/src/main_chat_actions.rs"),
@@ -659,11 +659,11 @@ test("纯逻辑与跨端对账：主对话工具集只读+提议边界、10 类�
       `MAIN_CHAT_FORBIDDEN_TOOLS 必须覆盖写/发消息/花钱工具 ${forbidden}`,
     );
   }
-  assert.equal(ALLOWED_MAIN_CHAT_ACTION_KINDS.length, 10);
+  assert.equal(ALLOWED_MAIN_CHAT_ACTION_KINDS.length, 11);
   for (const kind of ALLOWED_MAIN_CHAT_ACTION_KINDS) {
     assert.ok(
       actionsRust.includes(`"${kind}"`),
-      `前后端 10 类受控白名单必须同时包含 ${kind}`,
+      `前后端受控白名单必须同时包含 ${kind}`,
     );
   }
 

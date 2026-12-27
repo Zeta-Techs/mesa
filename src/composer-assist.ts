@@ -65,6 +65,8 @@ export interface MesaCommand {
   /** 允许 Tab 补全成 `/cmd ` 后直接跟参数回车（如 `/btw 问题`）；点击或直接回车仍走 run() */
   allowArgs?: boolean;
   run: () => void;
+  /** 带参数直接回车（`/模板 主题`）时执行；没有就照普通文字发 */
+  runArgs?: (args: string) => void;
 }
 
 /** 斜杠查询匹配 Mesa 操作：命令名前缀或中文名包含 */

@@ -3,8 +3,9 @@
  * （T14a，对应 docs/design-research-main-chat.md §07 第 1–6 条、§09 T14、§11 A31/A32）：
  * - 只有后端受控提议通道产出、带 Mesa 签发 `mca-` 前缀 `cardId` 并通过 Rust 校验的 `MainChatActionCardDto` 才进入操作卡层；
  * - 模型消息气泡内的文字、代码块、JSON 或 Markdown 链接一律留在正文作为普通文本渲染，不解析、不触发任何操作；
- * - 10 类受控动作白名单：查看（`view`）、起草（`draft`）、更新任务书（`update_task_book`）、导入（`import`）、
- *   启动（`start`）、回访（`revisit`）、协作（`collaborate`）、提出返工（`propose_rework`）、审阅（`review`）、定时草案（`schedule_draft`）；
+ * - 受控动作白名单：查看（`view`）、起草（`draft`）、更新任务书（`update_task_book`）、导入（`import`）、
+ *   启动（`start`）、回访（`revisit`）、协作（`collaborate`）、提出返工（`propose_rework`）、审阅（`review`）、定时草案（`schedule_draft`）、
+ *   选用模板（`suggest_template`，2026-12-27：只打开设定卡，套不套由人在设定卡上点）；
  * - 不在白名单、越出项目范围或目标缺失的记录仅渲染为只读「Mesa 说明」卡（「这个操作 Mesa 不代办，请你自己在 … 处理」），0 个执行按钮；
  * - 过期卡片（`validationStatus === "stale"`）仅允许打开查看当前最新状态，旧动作绝不执行；
  * - 幂等键 = `项目规范化键::动作::目标::r轮次::批准版本`，在途并发点击按幂等键合并为单次执行。
@@ -24,6 +25,7 @@ export const ALLOWED_MAIN_CHAT_ACTION_KINDS = [
   "propose_rework",
   "review",
   "schedule_draft",
+  "suggest_template",
 ] as const;
 
 export type MainChatActionValidationStatus =
@@ -207,6 +209,8 @@ function resolvePrimaryButtonLabel(card: MainChatActionCardDto): string {
       return stepShort ? `去退回${stepShort}补充` : "确认提出返工";
     case "schedule_draft":
       return "查看并确认定时草案";
+    case "suggest_template":
+      return "打开设定";
     default:
       return card.requiresConfirmation ? "确认执行" : "打开";
   }
@@ -254,7 +258,9 @@ export function deriveActionCardPresentation(
     primaryButtonLabel: resolvePrimaryButtonLabel(card),
     confirmationHint: card.requiresConfirmation
       ? "点击一次即批准本卡列明的范围，不会影响其他步骤或文件"
-      : "只读打开现有入口，不直接改动项目文件",
+      : card.kind === "suggest_template"
+        ? "先填几项再决定，现在不会改项目"
+        : "只读打开现有入口，不直接改动项目文件",
   };
 }
 

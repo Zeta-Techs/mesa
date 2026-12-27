@@ -9,6 +9,7 @@ import {
   Eye,
   History,
   KeyRound,
+  ListChecks,
   Loader2,
   MessagesSquare,
   MessageSquareText,
@@ -82,6 +83,7 @@ import { usePromptStore } from "../prompt-store";
 import { useAppStore } from "../store";
 import { parseBtwInput } from "../chat-aside";
 import ComposerAura from "./ComposerAura";
+import ComposerMenuRow from "./ComposerMenuRow";
 import ComposerPet from "./ComposerPet";
 import { FULL_ACCESS_SURGE_MS, type ComposerMeterPreview } from "../composer-aura";
 import type { EffortTone } from "../effort-depth";
@@ -271,6 +273,7 @@ function AddMenu({
   canSavePrompt,
   imageGen = null,
   onAside = null,
+  onTemplate = null,
   canStash = false,
   hasStash = false,
   onStash = null,
@@ -299,6 +302,8 @@ function AddMenu({
   imageGen?: { on: boolean; model: string | null; toggle: () => void } | null;
   /** 侧边「问它一句（不打断）」入口（没有就不出这一项） */
   onAside?: (() => void) | null;
+  /** 科研主对话「研究模板」入口（没有就不出这一项） */
+  onTemplate?: (() => void) | null;
   /** 草稿暂存箱：当前有输入内容时可一键收起（已有暂存时则互换） */
   canStash?: boolean;
   hasStash?: boolean;
@@ -452,20 +457,12 @@ function AddMenu({
               </li>
             )}
             {onAside && (
-              <li>
-                <button
-                  type="button"
-                  className={row}
-                  onClick={() => {
-                    setOpen(false);
-                    onAside();
-                  }}
-                >
-                  <MessagesSquare size={14} strokeWidth={1.8} aria-hidden="true" className="shrink-0 text-l3" />
-                  问它一句
-                  <span className="ml-auto text-micro text-l4">/btw · 不打断</span>
-                </button>
-              </li>
+              <ComposerMenuRow icon={MessagesSquare} label="问它一句" hint="/btw · 不打断" className={row}
+                onClick={() => { setOpen(false); onAside(); }} />
+            )}
+            {onTemplate && (
+              <ComposerMenuRow icon={ListChecks} label="研究模板" hint="/模板 · 写综述、论文" className={row}
+                onClick={() => { setOpen(false); onTemplate(); }} />
             )}
             {onStash && canStash && (
               <li>
@@ -1615,13 +1612,20 @@ export default function ChatComposer({
     stopDictation(true);
     setError(null);
     // 侧边提问直发：主框里敲 `/btw` 或 `/btw 问题` 直接交给侧边浮卡，不写进主对话、不打断主 Agent
-    if (!plainTextRecipient && onAside && !raw && attachments.length === 0 && !quote && pendingAnns.length === 0) {
-      const btw = parseBtwInput(text);
-      if (btw) {
+    if (!plainTextRecipient && !raw && attachments.length === 0 && !quote && pendingAnns.length === 0) {
+      const btw = onAside ? parseBtwInput(text) : null;
+      if (onAside && btw) {
         setValue("");
         setSlashDismissed(false);
         clearComposerDraft(draftKey);
         onAside(btw.kind === "ask" ? btw.question : undefined);
+        return;
+      }
+      const command = mesaCommands.find((c) => c.runArgs && text.startsWith(`${c.cmd} `));
+      if (command) {
+        setValue("");
+        clearComposerDraft(draftKey);
+        command.runArgs?.(text.slice(command.cmd.length).trim());
         return;
       }
     }
@@ -2286,6 +2290,7 @@ export default function ChatComposer({
                 imageGen ? { on: imageGen.on, model: imageGen.model, toggle: () => imageGen.setOn(!imageGen.on) } : null
               }
               onAside={onAside ? () => onAside() : null}
+              onTemplate={mesaCommands.find((c) => c.cmd === "/模板")?.run ?? null}
               canStash={hasLiveDraft}
               hasStash={Boolean(stashedDraft)}
               onStash={stashCurrentDraft}

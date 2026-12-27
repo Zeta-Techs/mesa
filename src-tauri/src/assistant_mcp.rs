@@ -2219,14 +2219,14 @@ pub(crate) fn tool_definitions_for_session(
             );
             arr.push(json!({
                 "name": "propose_main_chat_action",
-                "description": "向科研主对话提交一张受控动作提议卡（Mesa 原生操作卡，由用户点击确认后才执行；你不能直接修改成果文件或越权调度）。主对话用来讨论、定方向和改任务书草稿，研究步骤不在这里做；用户说开始、继续或做某一步时，用 kind=start 提交启动卡，确认后在独立工作区执行。允许的 kind 白名单仅限：view（查看）、draft（起草）、update_task_book（更新任务书）、import（导入）、start（启动步骤）、revisit（回访任务）、collaborate（多模型协作）、propose_rework（提出返工）、review（审阅）、schedule_draft（定时草案）。",
+                "description": "向科研主对话提交一张受控动作提议卡（Mesa 原生操作卡，由用户点击确认后才执行；你不能直接修改成果文件或越权调度）。主对话用来讨论、定方向和改任务书草稿，研究步骤不在这里做；用户说开始、继续或做某一步时，用 kind=start 提交启动卡，确认后在独立工作区执行。允许的 kind 白名单仅限：view（查看）、draft（起草）、update_task_book（更新任务书）、import（导入）、start（启动步骤）、revisit（回访任务）、collaborate（多模型协作）、propose_rework（提出返工）、review（审阅）、schedule_draft（定时草案）、suggest_template（选用研究模板，点了只打开设定卡）。",
                 "inputSchema": {
                     "type": "object",
                     "properties": {
                         "kind": {
                             "type": "string",
-                            "enum": ["view", "draft", "update_task_book", "import", "start", "revisit", "collaborate", "propose_rework", "review", "schedule_draft"],
-                            "description": "受控动作种类（仅限 10 类白名单）"
+                            "enum": ["view", "draft", "update_task_book", "import", "start", "revisit", "collaborate", "propose_rework", "review", "schedule_draft", "suggest_template"],
+                            "description": "受控动作种类（仅限白名单）"
                         },
                         "targetRef": { "type": "string", "description": "目标步骤名称 / 工作区名（如 lit-notes）或项目内相对文件路径（可选）" },
                         "step": { "type": "integer", "description": "目标步骤序号（从 1 开始，可选）" },
@@ -2234,7 +2234,7 @@ pub(crate) fn tool_definitions_for_session(
                         "round": { "type": "integer", "description": "所属轮次（默认 1，可选）" },
                         "title": { "type": "string", "description": "卡片简短标题（如 启动文献精读）" },
                         "proposedChanges": { "type": "string", "description": "写明具体要做什么、对哪一步或哪个文件、哪一版" },
-                        "payload": { "type": "object", "description": "可选附加结构化字段（如更新任务书的建议片段或讨论问题）" }
+                        "payload": { "type": "object", "description": "可选附加结构化字段（如更新任务书的建议片段或讨论问题）。suggest_template 写 {templateId, topic}，templateId 取 review（英文综述）/ research-paper（科研论文）/ thesis（毕业论文）/ data-processing（数据处理）/ submission-rebuttal（投稿与返修）/ latex-paper（已有稿件排 LaTeX）" }
                     },
                     "required": ["kind", "title", "proposedChanges"]
                 }

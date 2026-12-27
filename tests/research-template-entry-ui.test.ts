@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { pathKey } from "../src/path-utils.ts";
 import { PIPELINE_TEMPLATES, pipelineStepsForTemplate } from "../src/pipeline-presets.ts";
-import { createF0BlankProjectsFixture, makeChatSurfaceProps, mountUiHarness } from "./research-chat-ui-harness.ts";
+import { createF0BlankProjectsFixture, makeChatSurfaceProps, mountUiHarness, setNativeInputValue } from "./research-chat-ui-harness.ts";
 
 type Fixture = ReturnType<typeof createF0BlankProjectsFixture>;
 type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
@@ -109,6 +109,112 @@ test("接在后面的一段已经开工：不再邀请", async () => {
     await render("main", [says("u1", "继续")]);
     assert.equal(ui.host.querySelector("[data-research-main-invite='1']"), null);
     assert.equal(JSON.parse(ui.w.localStorage.getItem(key)!).phase, "done");
+  } finally {
+    await ui.cleanup();
+    f0.cleanup();
+  }
+});
+
+test("聊开后打 /模板：末尾出起步卡，主题从聊过的话里带；取消不落盘", async () => {
+  const f0 = createF0BlankProjectsFixture();
+  const { ui, render, button, click, comesAfter } = mount(f0);
+  const typeAndEnter = async (text: string) => {
+    const box = ui.host.querySelector("textarea")!;
+    await ui.act(async () => setNativeInputValue(ui.w, box, text));
+    await ui.act(async () => {
+      box.dispatchEvent(new ui.w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await ui.flush(5);
+  };
+  const topicBox = () => ui.host.querySelector("[data-research-main-settings] input") as HTMLInputElement;
+  try {
+    await render("main", [says("u1", "想写一篇钙钛矿稳定性的综述"), says("a1", "可以先定范围", "assistant")]);
+    assert.equal(ui.host.querySelector("[data-research-main-starter='1']"), null, "没要就不主动弹");
+
+    await typeAndEnter("/模板");
+    const starter = ui.host.querySelector("[data-research-main-starter='1']");
+    assert.ok(starter);
+    assert.ok(comesAfter(starter, "可以先定范围"));
+    assert.equal(ui.host.querySelector("textarea")!.value, "", "命令不进对话");
+    await ui.act(async () => [...starter.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("撰写综述"))!.click());
+    await ui.flush(3);
+    assert.equal(topicBox().value, "钙钛矿稳定性");
+    await click("取消");
+    assert.equal(ui.host.querySelector("[data-research-main-settings]"), null);
+
+    await typeAndEnter("/模板 单原子催化剂");
+    await click("更多");
+    await ui.act(async () => [...ui.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").startsWith("毕业论文"))!.click());
+    await ui.flush(3);
+    assert.equal(topicBox().value, "单原子催化剂");
+    assert.equal(f0.researchConfig.steps.length, 0, "没点应用就不写项目");
+    assert.ok(button("取消"));
+  } finally {
+    await ui.cleanup();
+    f0.cleanup();
+  }
+});
+
+test("已有流程时打 /模板：在后面接一段，套过的标出来，首投接过就给下一轮返修", async () => {
+  const f0 = createF0BlankProjectsFixture();
+  const review = template("review");
+  f0.researchConfig.steps = structuredClone([...review.steps, ...pipelineStepsForTemplate(template("submission-rebuttal"), "initial", 1)]);
+  const { ui, render, click } = mount(f0);
+  try {
+    ui.w.localStorage.setItem(`mesa-research-onboarding:${f0.projects[0]!.id}`, JSON.stringify({ workspaceName: "lit-search", stepName: review.steps[0]!.name, templateName: review.name, phase: "done" }));
+    await render("main", [says("u1", "审稿意见回来了")]);
+    const box = ui.host.querySelector("textarea")!;
+    await ui.act(async () => setNativeInputValue(ui.w, box, "/模板"));
+    await ui.act(async () => {
+      box.dispatchEvent(new ui.w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    });
+    await ui.flush(5);
+    const starter = ui.host.querySelector("[data-research-main-starter='1']")!;
+    assert.match(starter.textContent ?? "", /接着做什么？/);
+    const pick = (label: string) => [...starter.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes(label))!;
+    assert.ok(pick("撰写综述").disabled);
+    assert.match(pick("撰写综述").textContent ?? "", /已在流程里/);
+    await ui.act(async () => pick("处理已有稿件").click());
+    await ui.flush(3);
+    await click("保存设定并应用");
+    assert.equal(f0.researchConfig.steps.length, review.steps.length + 3, "接在后面，原来的一步不少");
+    assert.equal(f0.researchConfig.steps[f0.researchConfig.steps.length - 1]!.name, "审稿意见回复（第1轮）");
+    assert.match(ui.host.querySelector("[data-research-main-invite='1']")?.textContent ?? "", /第 8 步，共 8 步/);
+  } finally {
+    await ui.cleanup();
+    f0.cleanup();
+  }
+});
+
+test("AI 递的模板卡：点了只打开设定，带上聊好的主题，不写项目、不记回执", async () => {
+  const f0 = createF0BlankProjectsFixture();
+  const card = {
+    cardId: "mca-t1", rawKind: "suggest_template", kind: "suggest_template", kindLabel: "选用模板", projectRef: f0.researchRoot,
+    targetRef: "英文综述", targetStepIndex: null, targetStepName: null, targetWorkspaceName: null, sourceRevision: null, currentRevision: null,
+    title: "用英文综述开始", proposedChanges: "你说要写一篇综述", scopeSummary: "模板：英文综述", requiresConfirmation: false,
+    validationStatus: "valid", rejectionGuidance: null, round: 1, idempotencyKey: "p::suggest_template::t1::r1::open",
+    executionState: "pending", executedResult: null, payload: { templateId: "review", topic: "GLP-1 与心血管结局" }, createdAt: "2026-12-27T00:00:00Z",
+  };
+  const recorded: Record<string, unknown>[] = [];
+  const { ui, render, button, click } = mount(f0, (cmd, args) => {
+    if (cmd === "list_main_chat_action_cards") return [card];
+    if (cmd === "prepare_main_chat_action_execution") return { status: "ready", card };
+    if (cmd === "record_main_chat_action_outcome") {
+      recorded.push(args);
+      return { ...card, executionState: "executed", executedResult: args.resultSummary };
+    }
+    return undefined;
+  });
+  try {
+    await render("main", [says("u1", "帮我写篇综述")]);
+    assert.match(ui.host.querySelector("[data-action-kind='suggest_template']")?.textContent ?? "", /现在不会改项目/);
+    await click("打开设定");
+    const settings = ui.host.querySelector("[data-research-main-settings='review']");
+    assert.ok(settings, "对话末尾打开英文综述的设定");
+    assert.equal(settings.querySelector("input")!.value, "GLP-1 与心血管结局");
+    assert.equal(f0.researchConfig.steps.length, 0);
+    assert.equal(recorded[0]?.recordReceipt, false);
+    assert.equal(button("打开设定"), undefined, "点过的卡收走");
   } finally {
     await ui.cleanup();
     f0.cleanup();

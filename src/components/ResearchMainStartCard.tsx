@@ -44,6 +44,8 @@ import TaskDraftInlineModal from "./TaskDraftInlineModal";
 import ZoteroImportPanel from "./ZoteroImportPanel";
 import KickoffHost from "./KickoffHost";
 import { useStepKickoff } from "../use-step-kickoff";
+import { appliedTemplateIds, nextSubmission } from "../template-flow";
+import { consumeTemplateStart, subscribeTemplateStart, type PendingTemplateStart } from "../template-start-request";
 import { useFoldAfterReply } from "../use-fold-after-reply";
 import { useTemplateSettingsForm } from "../use-template-settings-form";
 import { planReviewEntry } from "../review-entry-routing";
@@ -94,12 +96,22 @@ export default function ResearchMainStartCard({
 
   const [eligibleProject, setEligibleProject] = useState<ProjectDto | null>(null);
   const [hasExistingSteps, setHasExistingSteps] = useState<boolean | null>(null);
-  const [stepNames, setStepNames] = useState<string[]>([]);
+  const [steps, setSteps] = useState<ProjectStepDto[]>([]);
+  const stepNames = steps.map((step) => step.name);
   const [projectLines, setProjectLines] = useState<string[]>([]);
   /** 步骤已经在别处套好：设定屏只补填设定，不再追加步骤 */
   const [settingsOnly, setSettingsOnly] = useState(false);
   /** 补完设定接着邀请哪一步（接在后面的一段不是从第 1 步起） */
   const settingsStepRef = useRef<ProjectStepDto | undefined>(undefined);
+  /** 人主动要的卡（/模板、AI 模板卡、接着投稿）：不让位、不管原来有没有别的引导，取消后回到原来那张 */
+  const [request, setRequestState] = useState<PendingTemplateStart | null>(null);
+  const requestRef = useRef<PendingTemplateStart | null>(null);
+  const setRequest = (next: PendingTemplateStart | null) => {
+    requestRef.current = next;
+    setRequestState(next);
+  };
+  const savedTopicRef = useRef("");
+  const rootRef = useRef<HTMLDivElement>(null);
   const [checkDone, setCheckDone] = useState(false);
   const [reviewEntry, setReviewEntry] = useState<{ path: string; inventory: Awaited<ReturnType<typeof readReviewEntryProject>> } | null>(null);
   const [reviewTaskId, setReviewTaskId] = useState("");
@@ -135,6 +147,7 @@ export default function ResearchMainStartCard({
     form.reset();
     setSettingsOnly(false);
     settingsStepRef.current = undefined;
+    setRequest(null);
     setReviewEntry(null);
     setReviewTaskId("");
     setReviewProbeError(null);
@@ -186,10 +199,11 @@ export default function ResearchMainStartCard({
         if (loadSeqRef.current !== seq) return;
         setEligibleProject(hit);
         setHasExistingSteps((read?.config?.steps?.length ?? 0) > 0);
-        setStepNames((read?.config?.steps ?? []).map((step) => step.name));
+        setSteps(read?.config?.steps ?? []);
         setProjectLines(read?.config?.settings ?? []);
         setTools(researchToolsFromSettings(read?.config?.settings ?? []));
         const savedTopic = read?.config?.topic?.trim() ?? "";
+        savedTopicRef.current = savedTopic;
         if (savedTopic && !topicEditedRef.current) {
           form.setTopic(savedTopic);
         }
@@ -209,7 +223,7 @@ export default function ResearchMainStartCard({
         setReviewProbeError(probeErr);
         const onboarding = await restoreOnboarding(hit, read.config, { inventory: probedInventory, probeFailed: Boolean(probeErr), chatStarted: started });
         if (loadSeqRef.current !== seq) return;
-        if (onboarding) {
+        if (onboarding && !requestRef.current) {
           // 收起过的邀请不因项目刷新又弹出来；别处新套的一段要接着出
           if (!onboarding.parked) setFinished(false);
           if (onboarding.importStage) setImportStage(onboarding.importStage);
@@ -247,17 +261,45 @@ export default function ResearchMainStartCard({
     };
   }, [moreTemplatesOpen, eligibleProject]);
 
+  // 接住「打开模板设定」：项目认出来以后再开，免得主题和已定设定还没读到
+  useEffect(() => {
+    if (!eligibleProject || !checkDone || !cwd || !samePath(eligibleProject.path, cwd, IS_WINDOWS)) return;
+    const take = () => {
+      if (applyingRef.current) return;
+      const next = consumeTemplateStart(eligibleProject.path, IS_WINDOWS);
+      if (!next) return;
+      setRequest(next);
+      setSettingsOnly(false);
+      settingsStepRef.current = undefined;
+      setCollapsed(false);
+      setError(null);
+      setAlreadyAppliedMsg(null);
+      form.closeTemplate();
+      if (next.templateId) {
+        form.openTemplate(next.templateId, projectLines, nextSubmission(steps, next.submissionMode));
+      }
+      const topicFromTalk = next.topic?.trim();
+      if (topicFromTalk && (next.topicTyped || !savedTopicRef.current)) form.editTopic(topicFromTalk);
+    };
+    take();
+    return subscribeTemplateStart(take);
+  });
+  useEffect(() => {
+    if (request) rootRef.current?.scrollIntoView?.({ block: "start" });
+  }, [request]);
+
   const isPendingMainCheck =
     Boolean(cwd && effectiveReuseKey?.startsWith("project-main:")) && !checkDone;
   const inventory = reviewEntry && cwd && samePath(reviewEntry.path, cwd, IS_WINDOWS) ? reviewEntry.inventory : null;
   const reviewTasks = inventory ? [...inventory.activeTasks, ...inventory.otherTasks].filter((task) => task.stage) : [];
   const selectedTask = reviewTasks.find((task) => task.id === reviewTaskId);
   const plannedReview = inventory ? planReviewEntry({ ...inventory, selectedTask, intent: "write-review" }) : null;
-  const showCard = Boolean(eligibleProject && cwd && samePath(eligibleProject.path, cwd, IS_WINDOWS)) && !finished && !quiet &&
-    (Boolean(importStage) || Boolean(invitation) || settingsOnly || (!started && (Boolean(reviewProbeError) || hasExistingSteps === false || plannedReview?.kind === "resume-evidence")));
+  const showCard = Boolean(eligibleProject && cwd && samePath(eligibleProject.path, cwd, IS_WINDOWS)) && (Boolean(request) || !finished && !quiet) &&
+    (Boolean(request) || Boolean(importStage) || Boolean(invitation) || settingsOnly || (!started && (Boolean(reviewProbeError) || hasExistingSteps === false || plannedReview?.kind === "resume-evidence")));
   const guideStep = settingsOnly ? settingsStepRef.current : invitation?.firstStep;
+  const guideKey = request ? `request-${request.seq}` : guideStep && `${guideStep.name}|${settingsOnly ? "settings" : "invite"}`;
   const { folded, unfold } = useFoldAfterReply(
-    showCard && eligibleProject && guideStep ? `${eligibleProject.path}|${guideStep.name}|${settingsOnly ? "settings" : "invite"}` : null,
+    showCard && eligibleProject && guideKey ? `${eligibleProject.path}|${guideKey}` : null,
     lastUserKey,
   );
 
@@ -296,7 +338,7 @@ export default function ResearchMainStartCard({
   );
 
   function openTemplateSettings(templateId: string, settled: readonly string[] = projectLines) {
-    if (applyingRef.current || busy !== null || !form.openTemplate(templateId, settled)) return;
+    if (applyingRef.current || busy !== null || !form.openTemplate(templateId, settled, nextSubmission(steps))) return;
     setError(null);
     setAlreadyAppliedMsg(null);
     setCollapsed(false);
@@ -311,6 +353,13 @@ export default function ResearchMainStartCard({
     form.closeTemplate();
     setError(null);
     setAlreadyAppliedMsg(null);
+    if (request && (started || hasExistingSteps)) {
+      // 原来还有没办完的引导就接着出
+      setRequest(null);
+      setReviewProbe((n) => n + 1);
+      return;
+    }
+    setRequest(null);
     setCollapsed(true);
   }
 
@@ -430,13 +479,15 @@ export default function ResearchMainStartCard({
             : null;
       const firstStep = firstAppendedStep(steps, applied) ?? steps[0];
       saveOnboarding(eligibleProject, firstStep, tpl.name, nextImportStage ?? "discussion");
+      setRequest(null);
+      setFinished(false);
       form.closeTemplate();
       setImportStage(nextImportStage);
       setImportCompleted(false);
       setInvitation(onboardingInvitation(tpl.name, firstStep, effectiveTopic));
       setInviteError(null);
       setHasExistingSteps(true);
-      setStepNames([...current.config.steps, ...steps].map((step) => step.name));
+      setSteps([...current.config.steps, ...steps]);
       applyingRef.current = false;
       setBusy(null);
       useAppStore.getState().bumpProjectsVersion();
@@ -487,8 +538,10 @@ export default function ResearchMainStartCard({
       });
       const firstStep = firstAppendedStep(pack.steps, added) ?? pack.steps[0];
       saveOnboarding(eligibleProject, firstStep, pack.name, "discussion");
+      setRequest(null);
+      setFinished(false);
       setInvitation(onboardingInvitation(pack.name, firstStep, effectiveTopic));
-      setStepNames([...current.config.steps, ...pack.steps].map((step) => step.name));
+      setSteps([...current.config.steps, ...pack.steps]);
       setInviteError(null);
       setHasExistingSteps(true);
       applyingRef.current = false;
@@ -583,16 +636,17 @@ export default function ResearchMainStartCard({
   }
 
   // 人没理卡片、接着聊了：收成一行挂在末尾，点「继续」再展开
-  if (started && folded && guideStep && !kickoff.s07State && !discussBusy && busy === null) {
+  if (started && folded && guideKey && !kickoff.s07State && !discussBusy && busy === null) {
     return (
       <div data-research-main-folded="1" className="mt-4 flex w-full items-center gap-2 px-1 text-xs text-l3">
         <span className="min-w-0 flex-1 truncate">
-          {settingsOnly ? `「${form.selectedTpl?.name ?? ""}」的设定还没填` : `下一步「${guideStep.name}」还没开始`}
+          {form.selectedTpl ? `「${form.selectedTpl.name}」的设定还没填` : request ? "模板还没选" : `下一步「${guideStep?.name}」还没开始`}
         </span>
         <button type="button" onClick={unfold} className={quietActionClass}>继续</button>
         <button
           type="button"
           onClick={() => {
+            if (request) return cancelWithoutWrite();
             const templateName = settingsOnly ? form.selectedTpl?.name : invitation?.templateName;
             saveOnboarding(eligibleProject, guideStep, templateName ?? "", "parked");
             setFinished(true);
@@ -606,7 +660,7 @@ export default function ResearchMainStartCard({
   }
 
   // S03 + S04：选 Zotero 或本地资料时先出 S03 原地导入，导入完成或点击跳过后再展示 S04 讨论邀请
-  if (importStage || invitation) {
+  if (!request && (importStage || invitation)) {
     const showInviteNow = Boolean(invitation) && (!importStage || importCompleted);
     const inviteStepName = invitation?.firstStep?.name?.trim() || "第一步";
     return (
@@ -684,9 +738,8 @@ export default function ResearchMainStartCard({
 
   // S02：原地展开所选模板的设定（主题、用途、写作语言、文献来源在前，其余折叠在「更多设定」）
   // 宽度由外层定（空态 45rem、开聊后对话列宽），与输入框对齐
-  if ((hasExistingSteps || started) && !selectedTpl) return <div className="mx-auto w-full">{reviewStart}</div>;
-  if (form.selectedTpl) {
-    return (
+  if (!request && (hasExistingSteps || started) && !selectedTpl) return <div className="mx-auto w-full">{reviewStart}</div>;
+  const card = form.selectedTpl ? (
       <ResearchTemplateSettingsCard
         form={form}
         settingsOnly={settingsOnly}
@@ -694,7 +747,7 @@ export default function ResearchMainStartCard({
         canApply={settingsOnly || form.selectedTpl.id !== "review" || Boolean(plannedReview)}
         alreadyAppliedMsg={alreadyAppliedMsg}
         error={error}
-        resumeSlot={reviewStart}
+        resumeSlot={form.selectedTpl.id === "review" ? reviewStart : null}
         onBack={() => {
           form.closeTemplate();
           setError(null);
@@ -704,11 +757,10 @@ export default function ResearchMainStartCard({
         onCancel={cancelWithoutWrite}
         onApply={() => void applySelectedTemplate()}
       />
-    );
-  }
-
-  return (
+  ) : (
     <ResearchTemplateStarter
+      adding={Boolean(hasExistingSteps)}
+      appliedIds={appliedTemplateIds(steps)}
       packs={packs}
       busyId={busy}
       moreOpen={moreTemplatesOpen}
@@ -722,4 +774,5 @@ export default function ResearchMainStartCard({
       </>}
     />
   );
+  return <div ref={rootRef} className={`mx-auto w-full ${started ? "mt-5" : ""}`}>{card}</div>;
 }

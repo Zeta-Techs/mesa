@@ -11,9 +11,10 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
+use crate::main_chat_action_targets::{resolve_project_step, sanitize_and_check_rel_path, template_card, template_hint};
 use crate::main_chat_receipts::{self, MainChatReceiptDto, MainChatReceiptInputDto};
 use crate::sessions;
 
@@ -22,10 +23,10 @@ const CONTEXT_CHAR_CAP: usize = 6000;
 const MAX_ACTION_CARDS: usize = 100;
 const MAX_EXECUTED_KEYS: usize = 256;
 
-/// 十类受控动作白名单标准标识（对应规格 §07 第 2 条：查看、起草、更新任务书、导入、启动、回访、协作、提出返工、审阅、定时草案）。
+/// 受控动作白名单标准标识（规格 §07 第 2 条的十类，加 2026-12-27 的「选用模板」）。
 pub(crate) const ALLOWED_MAIN_CHAT_ACTION_KINDS: &[&str] = &[
     "view", "draft", "update_task_book", "import", "start",
-    "revisit", "collaborate", "propose_rework", "review", "schedule_draft",
+    "revisit", "collaborate", "propose_rework", "review", "schedule_draft", "suggest_template",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -341,6 +342,7 @@ pub fn normalize_whitelisted_action_kind(raw: &str) -> Option<&'static str> {
         "propose_rework" | "rework" | "send_back" => "propose_rework",
         "review" | "open_review" | "signoff" => "review",
         "schedule_draft" | "schedule" | "lit_watch_draft" => "schedule_draft",
+        "suggest_template" | "template" | "apply_template" => "suggest_template",
         _ => return None,
     };
     ALLOWED_MAIN_CHAT_ACTION_KINDS.iter().copied().find(|k| *k == mapped)
@@ -358,13 +360,14 @@ pub fn action_kind_label(kind: &str) -> &'static str {
         "propose_rework" => "提出返工",
         "review" => "审阅",
         "schedule_draft" => "定时草案",
+        "suggest_template" => "选用模板",
         _ => "不代办的操作",
     }
 }
 
 pub fn action_requires_confirmation(kind: &str, raw_kind: &str, payload: Option<&Value>) -> bool {
     match kind {
-        "view" | "review" => false,
+        "view" | "review" | "suggest_template" => false,
         "draft" => {
             matches!(raw_kind.trim().to_ascii_lowercase().as_str(), "propose_memory" | "memory")
                 || payload.and_then(|p| p.get("subKind")).and_then(Value::as_str) == Some("memory")
@@ -397,78 +400,6 @@ fn short_rev(rev: Option<&str>) -> String {
         Some(r) => r.to_string(),
         None => "当前版".into(),
     }
-}
-
-fn sanitize_and_check_rel_path(root: &Path, raw_target: &str) -> Result<String, &'static str> {
-    let trimmed = raw_target.trim();
-    if trimmed.is_empty() {
-        return Err("empty");
-    }
-    let candidate = Path::new(trimmed);
-    if candidate.is_absolute() {
-        if !crate::paths::path_within(trimmed, &root.to_string_lossy()) {
-            return Err("out_of_scope");
-        }
-        let rel = candidate.strip_prefix(root).map_err(|_| "out_of_scope")?.to_string_lossy().replace('\\', "/");
-        return sanitize_and_check_rel_path(root, &rel);
-    }
-    let mut parts = Vec::new();
-    for comp in candidate.components() {
-        match comp {
-            Component::Normal(seg) => {
-                let s = seg.to_string_lossy();
-                if !s.is_empty() {
-                    parts.push(s.into_owned());
-                }
-            }
-            Component::CurDir => {}
-            Component::ParentDir | Component::RootDir | Component::Prefix(_) => return Err("out_of_scope"),
-        }
-    }
-    if parts.is_empty() {
-        return Err("empty");
-    }
-    let rel = parts.join("/");
-    let joined = root.join(&rel);
-    if joined.exists() {
-        let canon_root = crate::paths::canonicalize_plain(root).map_err(|_| "out_of_scope")?;
-        let canon_target = crate::paths::canonicalize_plain(&joined).map_err(|_| "out_of_scope")?;
-        if !crate::paths::path_within_path(&canon_target, &canon_root) {
-            return Err("out_of_scope");
-        }
-    }
-    Ok(rel)
-}
-
-fn resolve_project_step(
-    steps: &[crate::projects::StepDto],
-    step_number: Option<u32>,
-    target_ref: Option<&str>,
-) -> Option<(u32, crate::projects::StepDto)> {
-    if let Some(n) = step_number.filter(|n| *n >= 1 && (*n as usize) <= steps.len()) {
-        return Some((n, steps[(n - 1) as usize].clone()));
-    }
-    let q = target_ref?.trim();
-    if q.is_empty() {
-        return None;
-    }
-    if let Ok(n) = q.parse::<u32>() {
-        if n >= 1 && (n as usize) <= steps.len() {
-            return Some((n, steps[(n - 1) as usize].clone()));
-        }
-    }
-    let q_lower = q.to_lowercase();
-    for (idx, step) in steps.iter().enumerate() {
-        let short = crate::project_group::short_step_name(&step.name);
-        if step.name.eq_ignore_ascii_case(q)
-            || step.workspace_name.eq_ignore_ascii_case(q)
-            || short.eq_ignore_ascii_case(q)
-            || step.name.to_lowercase().contains(&q_lower)
-        {
-            return Some(((idx + 1) as u32, step.clone()));
-        }
-    }
-    None
 }
 
 fn file_fingerprint(path: &Path) -> Option<String> {
@@ -551,7 +482,7 @@ fn manual_guidance_for_rejected(raw_kind: &str, reason: &str) -> String {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn make_rejected_card(
+pub(crate) fn make_rejected_card(
     card_id: String, raw_kind: String, kind: String, kind_label: String,
     project_ref: String, target_ref: Option<String>, step_info: Option<(u32, &crate::projects::StepDto)>,
     source_revision: Option<String>, title: String, proposed_changes: String,
@@ -611,6 +542,10 @@ fn validate_main_chat_proposal_at(
             guidance, round, idem, base_exec_state, exec_result, payload, raw.created_at.clone(),
         );
     };
+
+    if kind == "suggest_template" {
+        return template_card(&root_str, raw, base_exec_state, exec_result);
+    }
 
     let cfg_read = crate::projects::read_config_at(root);
     let resolved_step = resolve_project_step(&cfg_read.config.steps, raw.step_number, raw.target_ref.as_deref());
@@ -1110,6 +1045,7 @@ pub(crate) fn build_main_chat_progress_context_at(root: &Path, has_mcp: bool) ->
     }
 
     lines.push("### 主对话回答与操作边界".into());
+    lines.extend(template_hint(!cfg_steps.is_empty(), has_mcp));
     lines.push("- 回答进度与研究决定时，必须明确区分上述「已确认记录 / 本地事实」与你的「推测或建议」；未确认推测严禁当作既定事实或自动写入项目长期知识。".into());
     if has_mcp {
         lines.push("- 当前会话已挂载 `mesa` 只读诊断与受控提议工具（如 `main_chat_progress`、`project_overview`、`step_detail`、`project_knowledge`、`propose_main_chat_action`、`propose_memory`）。需要启动步骤、更新任务书、审阅或沉淀知识时，请调用提议工具交由用户点击原生操作卡确认，不要在正文里伪造按钮或直接改写成果文件。".into());

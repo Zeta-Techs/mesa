@@ -237,6 +237,7 @@ mod system_permissions;
 mod task_drafts;
 mod main_chat_receipts;
 mod main_chat_actions;
+mod main_chat_action_targets;
 mod main_chat_handoff;
 mod review_records;
 mod outline_claim_decisions;

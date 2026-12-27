@@ -61,13 +61,17 @@ export function useTemplateSettingsForm() {
   }, [parsedSettings, answers]);
 
   /** 换一套模板填：上一套的回答不带过来，主题与文献来源留着。projectLines = 项目现有的设定行，不给就沿用上次的 */
-  function openTemplate(templateId: string, projectLines?: readonly string[]): PipelineTemplateDef | null {
+  function openTemplate(
+    templateId: string,
+    projectLines?: readonly string[],
+    submission: { mode: SubmissionMode; round: number } = { mode: "initial", round: 1 },
+  ): PipelineTemplateDef | null {
     const tpl = PIPELINE_TEMPLATES.find((t) => t.id === templateId);
     if (!tpl) return null;
     if (projectLines) setSettled(settledSettings(projectLines));
     setSelectedTpl(tpl);
-    setSubmissionMode("initial");
-    setSubmissionRound(1);
+    setSubmissionMode(submission.mode);
+    setSubmissionRound(submission.round);
     setAnswers((tpl.projectSettings ?? []).map(() => ""));
     setCustomOpen({});
     setFollowUps({});

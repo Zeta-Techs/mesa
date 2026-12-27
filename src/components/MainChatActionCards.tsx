@@ -61,6 +61,7 @@ import {
 } from "../schedule-draft";
 import { findOriginalConversation } from "../main-chat-subsessions";
 import { requestResearchSignoff } from "../research-signoff-request";
+import { requestTemplateStart } from "../template-start-request";
 import { requestResearchPaneTab } from "../use-research-checklist";
 import { useStepKickoff } from "../use-step-kickoff";
 import { resolveProjectEntryRoute } from "../workspace-flow";
@@ -413,6 +414,8 @@ export default function MainChatActionCards({
 
   const visibleCards = useMemo(() => {
     return cards.filter((card) => {
+      // 设定卡已经在对话末尾打开，这张就不用留着了
+      if (card.kind === "suggest_template" && card.executionState === "executed") return false;
       if (!isIndependentReviewProposal(card)) return true;
       if (generating || reviewWasDeclined(card)) return false;
       const draft = buildReviewProposalFromActionCard(card, conversationId);
@@ -761,6 +764,14 @@ export default function MainChatActionCards({
         case "schedule_draft": {
           return "已在主对话展示定时草案卡供你核对确认";
         }
+        case "suggest_template": {
+          const { templateId, topic } = card.payload ?? {};
+          requestTemplateStart(targetRoot, {
+            templateId: typeof templateId === "string" ? templateId : null,
+            topic: typeof topic === "string" ? topic : null,
+          }, IS_WINDOWS);
+          return "已在对话末尾打开模板设定";
+        }
         default:
           throw new Error("该动作不在 Mesa 主对话受控白名单内");
       }
@@ -830,7 +841,8 @@ export default function MainChatActionCards({
               projectRoot: targetRoot,
               cardId: card.cardId,
               resultSummary,
-              recordReceipt: true,
+              // 打开设定卡不算进展，不记回执
+              recordReceipt: card.kind !== "suggest_template",
             },
           );
           if (!unmountedRef.current && isMesaIssuedActionCard(updated)) {

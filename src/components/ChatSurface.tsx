@@ -70,6 +70,7 @@ import type {
   TabStatus,
 } from "../pages/TerminalPage";
 import type { MenuAnswer, TuiMenu } from "../tui-menu";
+import { useTemplateCommand } from "../use-template-command";
 import type { PermissionTierId } from "../chat-permission";
 import { dropAskedEchoOffset, liveReplySupported, sameAsEarlierReply, unsyncedTailOffset, type LiveStyledLine } from "../live-reply";
 import { unsyncedMarkdownTail } from "../live-markdown";
@@ -1813,13 +1814,6 @@ export default function ChatSurface({
     onJumpToTurn: jumpToOutlineTurn,
     onInsertToMain: insertCompareToMain,
   });
-  const composerCommands = useMemo(
-    () => (readOnly ? [...mesaCommands, aside.command] : [...mesaCommands, aside.command, imageGen.command]),
-    // command 每次渲染重建，只按它的提示字变
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [mesaCommands, readOnly, aside.command, imageGen.command.hint],
-  );
-
   // 项目表（项目芯片弹层、权限菜单拿哪件事举例、「最近用过」标题里的项目名都要）
   const projectsVersion = useAppStore((s) => s.projectsVersion);
   const [projects, setProjects] = useState<ProjectDto[]>([]);
@@ -1842,6 +1836,13 @@ export default function ChatSurface({
   const projectDisplayCwd = showProjectPicker && resolvedGitRepo ? resolvedGitRepo : cwd;
   const chatDir = resolveChatCwd(projectDisplayCwd, homeDir);
   const workContext = starterContextFor(chatDir, projects, IS_WINDOWS);
+  const templateCommand = useTemplateCommand({ cwd, tabId, reuseKey, projects, messages });
+  const composerCommands = useMemo(
+    () => [...mesaCommands, aside.command, ...(readOnly ? [] : [imageGen.command]), ...(templateCommand && !readOnly ? [templateCommand] : [])],
+    // command 每次渲染重建，只按它的提示字变
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [mesaCommands, readOnly, aside.command, imageGen.command.hint, templateCommand],
+  );
   const cwdLabel = projectDisplayCwd
     ? cwdChipLabel({ cwd: projectDisplayCwd, home: homeDir, projectPaths, recentRepos, isWindows: IS_WINDOWS })
     : "";
