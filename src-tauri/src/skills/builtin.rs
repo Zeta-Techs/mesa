@@ -1011,6 +1011,11 @@ pub(super) static BUILTIN_SUPPORT: &[(&str, &str, &str)] = &[
         include_str!("../../resources/skills/review-writing/references/polish-checklist.md"),
     ),
     (
+        "research-writing",
+        "references/self-review.md",
+        include_str!("../../resources/skills/research-writing/references/self-review.md"),
+    ),
+    (
         "review-figures",
         "references/cropping.md",
         include_str!("../../resources/skills/review-figures/references/cropping.md"),

@@ -112,7 +112,11 @@ const LIBRARY_SYNC_AT_DRAFT =
 
 /** 会改已有成稿的步骤：先报告，人决定后才改。 */
 const REVIEW_FIRST =
-  "本步分两轮。第一轮只写审查报告，不改稿件：「## 严重问题」「## 一般问题」「## 建议」三节（没有写无），每条从 R001 编号、单独成段，写位置、问题、类别（事实/引用/逻辑/数据/写作）。汇总的数（N of M、范围、「均」「全部」）和文中自定的分级，逐项回对表格与笔记。写完报告就停，请人到流程线「逐条决定审查报告」那一行点选；报告里不预留「决定：」行，也别让人手改报告；已有「决定：」的条目不改编号、不拆分。第二轮只改人接受或要求修改的条目；数字、因果、样本、结论范围的改动记进 changelog 的「科学改动」。\n";
+  "本步分两轮。第一轮只写审查报告，不改稿件：「## 严重问题」「## 一般问题」「## 建议」三节（没有写无），每条从 R001 编号、单独成段，写位置、问题、类别（事实/引用/逻辑/数据/写作）；最影响结论的排最前，同一类小毛病合成一条。汇总的数（N of M、范围、「均」「全部」）和文中自定的分级，逐项回对表格与笔记。写完报告就停，请人到流程线「逐条决定审查报告」那一行点选；报告里不预留「决定：」行，也别让人手改报告；已有「决定：」的条目不改编号、不拆分。第二轮只改人接受或要求修改的条目；数字、因果、样本、结论范围的改动记进 changelog 的「科学改动」。\n";
+
+/** 没挂写作技能的步骤（LaTeX 定稿、投稿预审）怎么当审稿人；挂了的点名技能里的清单，不在任务书重写。 */
+const REFEREE_READ =
+  "先看图表和数据自己下判断，再看作者怎么说：比最近的工作新在哪、缺哪组对照、有没有别的解释、结论有没有超出数据";
 
 /** 定稿步怎么问引用样式。三套稿共用这一句，避免论文/学位论文又写回「没有就问刊名」。
  *  人没换样式就按初稿编号渲；只有确认了期刊才写 submission/target-journal.md。 */
@@ -629,7 +633,7 @@ const REVIEW_STEPS: ProjectStepDto[] = [
     brief:
       "把初稿审成能投的定稿。上一步评审退回的问题先修。\n" +
       REVIEW_FIRST +
-      "1. 第一轮：审查报告写 manuscript/review-report.md，引用核对按 {skill:bib-check} 写 manuscript/citation-check.md。只有摘要支撑的句子在报告里提议移出或降级，由人定。\n" +
+      "1. 第一轮：按 {skill:review-writing}「润色与定稿」先当编辑和审稿人通读，再逐条过清单，审查报告写 manuscript/review-report.md；引用核对按 {skill:bib-check} 写 manuscript/citation-check.md。只有摘要支撑的句子在报告里提议移出或降级，由人定。\n" +
       "2. 第二轮：写出 manuscript/review-final.md 和 manuscript/changelog.md。语言只改表达（语法、衔接、套话、重复立论）；发现事实错误标 [待核实]，不自行改写；疑似编造的引用不删论断，标 [待核实]。摘要里不留 [待核实]。改完再按 {skill:bib-check} 复核一遍。\n" +
       "3. " + verificationListClause("review-final.md") + "\n" +
       "4. " + FINAL_RENDER + STYLE_AT_FINAL + "\n" +
@@ -868,7 +872,7 @@ const RESEARCH_PAPER_STEPS: ProjectStepDto[] = [
     workspaceName: "paper-outline",
     brief:
       "和人一起定出论文骨架，只写 manuscript/outline.md，不写正文。先读 notes/handoff.md「写作约束」（有就读）。\n" +
-      "1. 按 Introduction、Methods、Results、Discussion、Conclusion、Abstract 分节。每节写：要回答的问题、用哪几条已认可的结论（编号）、哪张表或图、拟引用键。\n" +
+      "1. 文首先写中心结论（一句话）、它回答的空白和最强的另一种解释，写法按 {skill:research-writing}「先想清楚这篇说什么」。再按 Introduction、Methods、Results、Discussion、Conclusion、Abstract 分节，结果按论证排，不按做实验的先后。每节写：要回答的问题、用哪几条已认可的结论（编号）、哪张表或图、拟引用键。\n" +
       "2. 还没有已认可的结论时，只列待审编号，并写明不能写成定论。不新造数据、文献或图表；缺证据的节标 [待核实] 或 [待补实验]。\n" +
       "3. Abstract 只列已有条目撑得住的主张。\n" +
       "完成标准：上面各节都有，每节都有问题、图表和引用键，以及结论编号或写明的缺口。\n" +
@@ -889,7 +893,7 @@ const RESEARCH_PAPER_STEPS: ProjectStepDto[] = [
       {
         title: "审阅论文大纲再开初稿",
         guidance:
-          "核对每节要回答的问题、已认可结论和图表是否对得上。不合意退回本步，不要开初稿。",
+          "先看文首那句中心结论是不是你想说的，再核对每节要回答的问题、已认可结论和图表是否对得上。不合意退回本步，不要开初稿。",
         target: "",
         timing: "after",
         completion: "manual",
@@ -952,7 +956,7 @@ const RESEARCH_PAPER_STEPS: ProjectStepDto[] = [
     brief:
       "把初稿审成能投的定稿。上一步评审退回的问题先修（乱码 PDF、缺图占位、内部编号、摘要里的 [待核实]、对不上的数字）。\n" +
       REVIEW_FIRST +
-      "1. 第一轮：审查报告写 manuscript/review-report.md，引用核对按 {skill:bib-check} 写 manuscript/citation-check.md，统计按 {skill:stats-check} 写 analysis/stats-check.md。核对每个论断有引用、图表编号连续、数字与 results-table.md 和已认可的结论一致；没用到的 bib 条目只列出。\n" +
+      "1. 第一轮：先按 {skill:research-writing}「定稿先当审稿人」通读，审查报告写 manuscript/review-report.md；引用核对按 {skill:bib-check} 写 manuscript/citation-check.md，统计按 {skill:stats-check} 写 analysis/stats-check.md。核对每个论断有引用、图表编号连续、数字与 results-table.md 和已认可的结论一致；没用到的 bib 条目只列出。\n" +
       "2. 第二轮：写出 manuscript/paper-final.md 和 manuscript/changelog.md。语言只改表达；发现事实错误标 [待核实]，不自行改写。改完按 {skill:bib-check} 复核一遍（含原文摘录 manuscript/evidence.json）；行号变了就把 manuscript/numbers.json 改指 paper-final.md 再跑 num_check。\n" +
       "3. " + verificationListClause("paper-final.md") + "\n" +
       "4. " + FINAL_RENDER + STYLE_AT_FINAL + "\n" +
@@ -1437,7 +1441,7 @@ const THESIS_STEPS: ProjectStepDto[] = [
     brief:
       "把全文初稿审成能送导师的定稿。上一步评审退回的问题先修。\n" +
       REVIEW_FIRST +
-      "1. 第一轮只核对：审查报告写 manuscript/review-report.md，格式问题写 manuscript/format-check.md（对照 manuscript/template/ 的学校规范），引用核对按 {skill:bib-check} 写 manuscript/citation-check.md，查重降重建议写 manuscript/plagiarism-advice.md（只给改写建议，不代写）。\n" +
+      "1. 第一轮只核对：先按 {skill:research-writing}「定稿先当审稿人」通读（审稿人换成答辩老师），审查报告写 manuscript/review-report.md；格式问题写 manuscript/format-check.md（对照 manuscript/template/ 的学校规范），引用核对按 {skill:bib-check} 写 manuscript/citation-check.md，查重降重建议写 manuscript/plagiarism-advice.md（只给改写建议，不代写）。\n" +
       "2. 第二轮：写出 manuscript/thesis-final.md 和 manuscript/changelog.md。语言只改表达；发现事实错误标 [待核实]，不自行改写。改完按 {skill:bib-check} 复核一遍（含原文摘录 manuscript/evidence.json），按 {skill:stats-check} 跑 stat_check，问题写 analysis/thesis-final-stats-check.md；行号变了就把 manuscript/numbers.json 改指 thesis-final.md 再跑 num_check。\n" +
       "3. " + verificationListClause("thesis-final.md") + "\n" +
       "4. " + FINAL_RENDER + STYLE_AT_FINAL + "\n" +
@@ -1604,7 +1608,7 @@ const SUBMISSION_INITIAL_STEPS: ProjectStepDto[] = [
       "备齐投稿要交的材料，并在投出去之前挑一遍毛病。\n" +
       "1. submission/cover-letter.md：研究问题、有证据支持的亮点（不凑数量）、为什么适合这本期刊的读者、原创性与未一稿多投声明；编辑称呼等不知道的写「待填」。\n" +
       "2. submission/highlights.md：按期刊要求写，不要求就写明跳过。期刊要图形摘要时按 schematic-forge 技能（装了的话）出一张可编辑的 PPTX + SVG。\n" +
-      "3. submission/pre-review.md：以审稿人的眼光过一遍 formatted.md——摘要和结论对得上、正文数字与表格一致、图表单看能懂、方法能照着重做、局限有交代。分「## 严重问题」（不处理多半被拒）「## 一般问题」「## 建议」三节，从 R001 编号，不预留「决定：」行，人在流程线上逐条点。每条写位置、问题和能直接贴进稿子的改法；上游裁决过的，有新依据才再提，写明新在哪。人决定后改 formatted.md 并重渲，投稿信和清单跟着改。严重问题要有改好的证据，或经人确认撤回受影响的主张；无法解决则阻塞，不以说明理由代替解决。一般问题按人的决定改完就了结。\n" +
+      "3. submission/pre-review.md：以编辑和审稿人的眼光过一遍 formatted.md——" + REFEREE_READ + "；摘要和结论对得上、正文数字与表格一致、图表单看能懂、方法能照着重做、局限有交代。分「## 严重问题」（不处理多半被拒）「## 一般问题」「## 建议」三节，从 R001 编号，不预留「决定：」行，人在流程线上逐条点。每条写位置、问题和能直接贴进稿子的改法；上游裁决过的，有新依据才再提，写明新在哪。人决定后改 formatted.md 并重渲，投稿信和清单跟着改。严重问题要有改好的证据，或经人确认撤回受影响的主张；无法解决则阻塞，不以说明理由代替解决。一般问题按人的决定改完就了结。\n" +
       "4. submission/checklist.md 每项一节「## 小标题」，人在流程线上一节一框地填：投稿系统入口、需上传的文件、作者与单位、利益声明、AI 使用声明、推荐审稿人 2–4 位（只写研究领域和理由，姓名「待填」）、投稿后留档（稿件编号与系统回执、上传版本存在哪；发表后发现重要错误怎么更正或撤回）。没投就写还没投，不造回执。" + AI_USE_DRAFT + "上游 submission/figure-permissions.md 和 submission/declarations.md 里还写着「待申请」「待填」的，汇总到对应的节。\n" +
       "完成标准：四份材料都有；每条都有人的决定并已照改；严重问题没解决就写明不能提交。\n" +
       RELEASE_GATE + QUALITY_STATUS,
@@ -1897,7 +1901,7 @@ const LATEX_PAPER_STEPS: ProjectStepDto[] = [
     brief:
       "把 LaTeX 稿审成定稿。上一步评审退回的问题先修；有 manuscript/section-status.md 先读允许集。\n" +
       REVIEW_FIRST +
-      "1. 第一轮：审查报告写 manuscript/review-report.md；引用按 {skill:bib-check} 逐条对 references.bib，写进 manuscript/final-check.md（没用到的条目只列出、不删；没有 references.bib 就写明）；版面也写进去：图表编号连续、没有 ??、没有残留的「（待绘制）」。\n" +
+      "1. 第一轮：" + REFEREE_READ + "，写进 manuscript/review-report.md；引用按 {skill:bib-check} 逐条对 references.bib，写进 manuscript/final-check.md（没用到的条目只列出、不删；没有 references.bib 就写明）；版面也写进去：图表编号连续、没有 ??、没有残留的「（待绘制）」。\n" +
       "2. 第二轮：语法、用词、衔接只改表达；发现事实错误在行尾加 % TODO 待核实，不自行改写。改动逐条记进 manuscript/changelog.md，final-check.md 的问题逐项处理。\n" +
       "3. " + verificationListClause("manuscript/chapters/*.tex", { marker: "% TODO 待核实", checkFile: "final-check.md" }) + "\n" +
       "4. 跑 render-pdf 出定稿 output/main.pdf；用 xelatex 编的，再按 {skill:quarto-render}「码位抽检」跑 scripts/check_pdf_text.py output/main.pdf，缺字、分号变问号的修掉。\n" +
