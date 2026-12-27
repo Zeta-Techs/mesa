@@ -800,6 +800,10 @@ export default function ResearchMainStartCard({
       onToggleMore={() => setMoreTemplatesOpen((v) => !v)}
       onPick={(id) => openTemplateSettings(id)}
       onApplyPack={(pack) => void applyCustomPack(pack)}
+      onPickJob={(job) => {
+        onSeedInsert({ text: job.prompt, paths: [] });
+        cancelWithoutWrite();
+      }}
       onDismiss={cancelWithoutWrite}
       notice={<>
         {alreadyAppliedMsg && <NoticeBar tone="warn" className="mt-2.5">{alreadyAppliedMsg}</NoticeBar>}

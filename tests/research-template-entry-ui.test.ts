@@ -320,3 +320,29 @@ test("手上已有实验数据：全套步骤都加，从结果分析起邀请�
     f0.cleanup();
   }
 });
+
+test("只做一件事：开场白填进输入框就收起，不发送、不写项目；已有流程打 /模板 也有这一组", async () => {
+  const f0 = createF0BlankProjectsFixture();
+  const { ui, render, click } = mount(f0);
+  const composer = () => ui.host.querySelector("textarea") as HTMLTextAreaElement;
+  try {
+    await render("main", []);
+    await click("查统计");
+    assert.match(composer().value, /^检查这份稿子的统计[\s\S]*只看不改[\s\S]*稿子（拖进来或写路径/);
+    assert.equal(ui.host.querySelector("[data-research-main-starter]"), null);
+    assert.ok(ui.host.querySelector("[data-research-main-collapsed='1']"), "想套模板还能再打开");
+
+    await render("main", [says("u1", "先聊聊")]);
+    await ui.act(async () => setNativeInputValue(ui.w, composer(), "/模板"));
+    await ui.act(async () => { composer().dispatchEvent(new ui.w.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+    await ui.flush(5);
+    await click("模拟审稿");
+    assert.match(composer().value, /^从审稿人的角度/);
+    assert.equal(ui.host.querySelector("[data-research-main-starter]"), null);
+    assert.equal(f0.calls.some((c) => ["apply_pipeline_template", "write_project_config"].includes(c.cmd)), false);
+    assert.equal(f0.researchConfig.steps.length, 0);
+  } finally {
+    await ui.cleanup();
+    f0.cleanup();
+  }
+});

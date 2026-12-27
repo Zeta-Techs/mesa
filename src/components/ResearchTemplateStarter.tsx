@@ -3,13 +3,14 @@ import { ChevronDown, ChevronRight } from "lucide-react";
 import { PIPELINE_TEMPLATES, UNTESTED_TEMPLATE_BADGE, UNTESTED_TEMPLATE_HINT } from "../pipeline-presets";
 import { MAIN_CHAT_PRIMARY_STARTERS } from "../setting-choices";
 import { packDeskPaneCount } from "../expert-teams";
+import { SINGLE_JOBS, type SingleJob } from "../single-jobs";
 import type { TaskPackDto } from "../types";
 import { quietActionClass } from "./PageFrame";
 
 const PRIMARY_IDS = new Set<string>(MAIN_CHAT_PRIMARY_STARTERS.map((item) => item.templateId));
 
 /** 主对话「想从哪里开始？」：挑一个研究模板，或关掉直接聊。已有流程的项目打 `/模板` 出同一张，选了接在后面。只选不写盘。 */
-export default function ResearchTemplateStarter({ adding = false, appliedIds, packs, busyId, moreOpen, onToggleMore, onPick, onApplyPack, onDismiss, notice }: {
+export default function ResearchTemplateStarter({ adding = false, appliedIds, packs, busyId, moreOpen, onToggleMore, onPick, onApplyPack, onPickJob, onDismiss, notice }: {
   /** 项目已有步骤：这次是在后面再接一段 */
   adding?: boolean;
   /** 已经整套在流程里的模板 id */
@@ -20,6 +21,8 @@ export default function ResearchTemplateStarter({ adding = false, appliedIds, pa
   onToggleMore: () => void;
   onPick: (templateId: string) => void;
   onApplyPack: (pack: TaskPackDto) => void;
+  /** 只做一件事：开场白填进输入框，不加步骤 */
+  onPickJob: (job: SingleJob) => void;
   onDismiss: () => void;
   notice?: ReactNode;
 }) {
@@ -89,6 +92,21 @@ export default function ResearchTemplateStarter({ adding = false, appliedIds, pa
             ))}
           </div>
         )}
+      </div>
+      <div data-single-jobs="1" role="group" aria-label="只做一件事" className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-hairline/60 pt-3">
+        <span className="mr-1 text-xs text-l3" title="不加步骤：开场白填进输入框，补上材料再发">只做一件事</span>
+        {SINGLE_JOBS.map((job) => (
+          <button
+            key={job.id}
+            type="button"
+            disabled={busy}
+            title={job.hint}
+            onClick={() => onPickJob(job)}
+            className="rounded-lg border border-field px-2.5 py-1 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1 disabled:opacity-50"
+          >
+            {job.label}
+          </button>
+        ))}
       </div>
       {notice}
     </section>
