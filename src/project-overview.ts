@@ -1,6 +1,6 @@
 /**
  * 右栏「项目概览」可扩展分区模型与同源数据装配纯逻辑（T18 / R4，验收 A41，预留阶段 B R28 扩展）：
- * - 分区采用开放描述符（`ProjectOverviewSection`），既支持科研项目七大标准分区（研究目标、阶段进展、同源资料数、
+ * - 分区采用开放描述符（`ProjectOverviewSection`），既支持科研项目七大标准分区（研究目标、整体进度、同源资料数、
  *   已确认最近决定、需重核成果、带时区定时任务、人工事项），也支持编程/通用项目及后续 R28 注入跨项目计划、通知与诊断分区；
  * - 资料数量严格复用 T05 `ResearchChecklistSnapshot` 同源结果，绝不另算第二套数字；
  * - 最近决定仅采信 `project_memory` 的有效已确认条目（`state === "active"` 且无过期路径）与 `acceptance-log` 正式验收记录，
@@ -12,10 +12,10 @@
 
 import { humanAcceptanceNote } from "./acceptance-log.ts";
 import type { MainChatReceiptInputDto } from "./main-chat-followup.ts";
-import { pathKey, samePath } from "./path-utils.ts";
+import { pathKey } from "./path-utils.ts";
 import type { ResearchChecklistSnapshot } from "./research-checklist.ts";
 import type { ResearchImpactReportDto } from "./research-impact.ts";
-import { isStepSavedToRoot } from "./research-signoff.ts";
+import { buildFlowProgress, type FlowProgress } from "./flow-resume.ts";
 import {
   deriveScheduleRiskSummary,
   extractUnackedMissedRun,
@@ -46,7 +46,6 @@ export type OverviewSectionKind =
 
 export type OverviewRowTarget =
   | { kind: "file"; relPath: string; line?: number | null }
-  | { kind: "stage"; stepIndex: number; stepName: string; workspaceName: string }
   | { kind: "checklist"; focus: "tasks" | "signoff" }
   | { kind: "human_task"; step: string; title: string; targetRelPath?: string | null; done: boolean }
   | {
@@ -75,6 +74,8 @@ export interface ProjectOverviewSection {
   /** stats：几个数字横排成一条；默认逐行 */
   layout?: "rows" | "stats";
   rows: ProjectOverviewRow[];
+  /** 整条流程逐步列出（ProjectProgressSection 渲染） */
+  progress?: FlowProgress;
   /** 默认收起的行，点 moreLabel 展开 */
   moreRows?: ProjectOverviewRow[];
   moreLabel?: string;
@@ -113,6 +114,8 @@ export interface BuildProjectOverviewInput {
   impactReport: ResearchImpactReportDto | null;
   schedules: readonly ScheduleDto[];
   humanTasks: readonly HumanTaskStateDto[];
+  /** 项目里已经有的步骤产物（相对路径），已保存的步骤据此给「打开」 */
+  existingFiles?: ReadonlySet<string>;
   profiles?: readonly Pick<Profile, "id" | "name" | "agent">[];
   extraSections?: readonly ProjectOverviewSection[];
   now?: Date;
@@ -157,23 +160,6 @@ function firstMeaningfulGoalLine(raw: string | null | undefined): string | null 
   return null;
 }
 
-export function isStepCompleted(
-  stepName: string,
-  workspaceName: string,
-  workspaces: readonly WorkspaceDto[],
-  acceptanceLog: readonly AcceptanceLogEntryDto[],
-): boolean {
-  const ws = workspaces.find((w) => w.name === workspaceName);
-  if (ws && isStepSavedToRoot({ workspaceStatus: ws.status, mergedAt: ws.mergedAt })) {
-    return true;
-  }
-  return acceptanceLog.some((e) => {
-    if (e.kind && e.kind !== "pipeline_merge" && e.kind !== "task_adopt") return false;
-    const prefix = e.goalName.split(" / ")[0]?.trim() ?? "";
-    return prefix === workspaceName || prefix === stepName || (ws && e.sceneRef === ws.id);
-  });
-}
-
 export function buildProjectOverviewModel(input: BuildProjectOverviewInput): ProjectOverviewModel {
   const isWin = input.isWindows ?? false;
   const now = input.now ?? new Date();
@@ -207,75 +193,13 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
         },
       ];
 
-  // 2. 已完成、当前、下一阶段
+  // 2. 整条流程走到哪了
   const steps = input.config?.steps ?? [];
-  const projWorkspaces = input.workspaces.filter((w) => samePath(w.repoPath, input.projectRoot, isWin));
-  const completedNames: { idx: number; name: string; ws: string }[] = [];
-  let currentStep: { idx: number; name: string; ws: string; running: boolean } | null = null;
-  let nextStep: { idx: number; name: string; ws: string } | null = null;
-
-  steps.forEach((st, idx) => {
-    const done = isStepCompleted(st.name, st.workspaceName, projWorkspaces, input.acceptanceLog);
-    const activeUnmerged = projWorkspaces.some(
-      (w) => w.name === st.workspaceName && w.status === "active" && !w.mergedAt,
-    );
-    if (done && !activeUnmerged) {
-      completedNames.push({ idx, name: st.name, ws: st.workspaceName });
-    } else if (!currentStep) {
-      currentStep = { idx, name: st.name, ws: st.workspaceName, running: activeUnmerged };
-    } else if (!nextStep) {
-      nextStep = { idx, name: st.name, ws: st.workspaceName };
-    }
+  const progress = buildFlowProgress({
+    steps, workspaces: input.workspaces, acceptanceLog: input.acceptanceLog, humanTasks: input.humanTasks,
+    existingFiles: input.existingFiles, projectRoot: input.projectRoot, isWindows: isWin,
+    formatDay: (iso) => shortLocalTime(iso, tz).slice(0, 5),
   });
-
-  const stageRows: ProjectOverviewRow[] = [];
-  if (steps.length > 0) {
-    const lastCompleted = completedNames[completedNames.length - 1];
-    stageRows.push({
-      id: "stage-completed",
-      label: "已完成",
-      value: `${completedNames.length} / ${steps.length}`,
-      meta: completedNames.map((s) => s.name).join("、") || null,
-      tone: completedNames.length > 0 ? "ok" : "default",
-      target: lastCompleted
-        ? {
-            kind: "stage",
-            stepIndex: lastCompleted.idx,
-            stepName: lastCompleted.name,
-            workspaceName: lastCompleted.ws,
-          }
-        : { kind: "checklist", focus: "tasks" },
-    });
-    if (currentStep) {
-      const cur: { idx: number; name: string; ws: string; running: boolean } = currentStep;
-      stageRows.push({
-        id: "stage-current",
-        label: cur.running ? "进行中" : "当前",
-        value: cur.name,
-        tone: "accent",
-        target: {
-          kind: "stage",
-          stepIndex: cur.idx,
-          stepName: cur.name,
-          workspaceName: cur.ws,
-        },
-      });
-    }
-    if (nextStep) {
-      const nxt: { idx: number; name: string; ws: string } = nextStep;
-      stageRows.push({
-        id: "stage-next",
-        label: "下一步",
-        value: nxt.name,
-        target: {
-          kind: "stage",
-          stepIndex: nxt.idx,
-          stepName: nxt.name,
-          workspaceName: nxt.ws,
-        },
-      });
-    }
-  }
 
   // 3. 资料数量（严格复用 T05 同源计算，绝不自行二次统计）
   const materialRows: ProjectOverviewRow[] = [];
@@ -515,7 +439,7 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
   }
 
   // 7. 人工事项：当前和之前步骤没做完的摆出来，后面步骤的与已完成的收起
-  const curIdx = (currentStep as { idx: number } | null)?.idx ?? steps.length - 1;
+  const curIdx = progress?.items.find((item) => item.state !== "saved")?.index ?? steps.length - 1;
   const humanRow = (ht: HumanTaskStateDto): ProjectOverviewRow => ({
     id: `ht-${ht.step}-${ht.title}`,
     label: ht.title,
@@ -549,8 +473,9 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
     {
       id: "sec-stages",
       kind: "stages",
-      title: "阶段进展",
-      rows: stageRows,
+      title: "整体进度",
+      progress: progress ?? undefined,
+      rows: [],
     },
     ...(isResearch
       ? [
@@ -598,7 +523,7 @@ export function buildProjectOverviewModel(input: BuildProjectOverviewInput): Pro
     workMode,
     timeZone: tz,
     riskPrompts,
-    sections: sections.filter((sec) => sec.rows.length > 0 || (sec.moreRows?.length ?? 0) > 0),
+    sections: sections.filter((sec) => sec.progress || sec.rows.length > 0 || (sec.moreRows?.length ?? 0) > 0),
   };
 }
 

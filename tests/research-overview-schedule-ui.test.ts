@@ -934,7 +934,7 @@ test("A41：从右栏项目概览同源核对资料数，原地打开文件、�
     );
     assert.match(
       overviewPane.querySelector('[data-testid="overview-section-stages"]')?.textContent ?? "",
-      /已完成/,
+      /整体进度4 \/ 5 步已保存进项目.*文献检索与筛选.*润色与定稿接下来/,
     );
 
     // 同源资料数字：F2 采纳补料后正式清单共 119 篇（与 A37 T05 同源清单一致）

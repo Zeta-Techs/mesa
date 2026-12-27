@@ -59,6 +59,8 @@ const compiledBundle = await build({
       export { default as ChatSurface } from "./src/components/ChatSurface";
       export { default as ResearchMainStartCard } from "./src/components/ResearchMainStartCard";
       export { default as TemplatePickModal } from "./src/components/TemplatePickModal";
+      export { default as ResearchProgressButton } from "./src/components/ResearchProgressButton";
+      export { default as ProjectOverviewPane } from "./src/components/ProjectOverviewPane";
     `,
     resolveDir: process.cwd(),
     loader: "tsx",
@@ -219,6 +221,8 @@ export function mountUiHarness(
     ChatSurface: mod.exports.ChatSurface,
     ResearchMainStartCard: mod.exports.ResearchMainStartCard,
     TemplatePickModal: mod.exports.TemplatePickModal,
+    ResearchProgressButton: mod.exports.ResearchProgressButton,
+    ProjectOverviewPane: mod.exports.ProjectOverviewPane,
     flush,
     cleanup: async () => {
       await mod.exports.act(async () => {

@@ -6,7 +6,7 @@
 import type { MainChatReceiptDto } from "./main-chat-followup.ts";
 import { pathKey, samePath } from "./path-utils.ts";
 import type { AcceptanceLogEntryDto, ProjectStepDto, WorkspaceDto } from "./types.ts";
-import { isStepCompleted } from "./project-overview.ts";
+import { isStepCompleted } from "./flow-resume.ts";
 
 /** 离开不到这么久不出小结：同一个半天里切来切去不需要提醒 */
 export const RETURN_GAP_MS = 4 * 60 * 60_000;

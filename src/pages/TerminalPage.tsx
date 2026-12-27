@@ -119,6 +119,7 @@ import { useHasLegacyAssistantHistory } from "../components/ProjectAssistantHost
 import { openAdvancedProjectFlowSettings } from "../components/ResearchAdvancedFlowGate";
 import RightPaneOverviewPane, { OverviewInspectorDrawer, OverviewTriggerButton } from "../components/RightPaneOverviewPane";
 import ResearchChecklistButton from "../components/ResearchChecklistButton";
+import ResearchProgressButton from "../components/ResearchProgressButton";
 import { resolveProjectRoot } from "../workspace-flow";
 import WorkspaceFlowStrip from "../components/WorkspaceFlowStrip";
 import { computeSpaceLayout } from "../space-layout";
@@ -5201,6 +5202,7 @@ export default function TerminalPage({ visible }: { visible: boolean }) {
 
           const actionsNode = (
             <span className={`${portaledHead ? "" : "ml-auto "}flex shrink-0 items-center gap-0.5`}>
+              <ResearchProgressButton cwd={resolvedProjectRoot} active={rightOpen && rightActive === "overview"} onOpen={() => openRightModule("overview")} />
               <ResearchChecklistButton cwd={resolvedProjectRoot} active={rightOpen && rightActive === "research"} onOpen={() => openRightModule("research")} />
               {(collabDesk.inCurrentScope || Boolean(collabDesk.activeReviewStageLabel)) && (
                 <CollabMenuButton

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { flowPosition, isReviewOnlyFlow } from "../src/flow-resume.ts";
+import { buildFlowProgress, flowPosition, isReviewOnlyFlow, stepOutputFiles } from "../src/flow-resume.ts";
 import { PIPELINE_TEMPLATES, pipelineStepsForTemplate } from "../src/pipeline-presets.ts";
 import { templateNameOfStep } from "../src/template-flow.ts";
-import type { WorkspaceDto } from "../src/types.ts";
+import type { AcceptanceLogEntryDto, HumanTaskStateDto, WorkspaceDto } from "../src/types.ts";
 
 const ROOT = "C:/p/paper";
 const stepsOf = (id: string, mode: "initial" | "revision" = "initial") =>
@@ -28,6 +28,49 @@ test("flowPosition：在做的优先，没有在做的给最后一个已保存�
   assert.equal(at(paper, saved(paper.length))!.next, null);
   assert.equal(at(paper, [ws(paper[0]!.workspaceName, true, "C:/p/other")])!.saved, 0, "别的项目同名步骤不算");
   assert.equal(at(paper.map((s, i) => ({ ...s, seedComplete: i < 2 })), [])!.next!.index, 2, "标为已有成果的步骤算保存过");
+});
+
+test("buildFlowProgress：每一步都列出来，写明哪天保存、在做、接下来、跳过没做，等你做的事只摆当前这步的", () => {
+  const paper = stepsOf("research-paper");
+  const task = (step: string, title: string, over = {}) =>
+    ({ step, title, timing: "before", done: false, optional: false, ...over }) as unknown as HumanTaskStateDto;
+  const progress = (workspaces: WorkspaceDto[], over = {}) => buildFlowProgress({
+    steps: paper, workspaces, projectRoot: ROOT, isWindows: true, humanTasks: [], formatDay: (iso) => iso.slice(5, 10), ...over,
+  })!;
+  const states = (p: ReturnType<typeof progress>) => p.items.map((item) => item.state);
+
+  assert.equal(buildFlowProgress({ steps: [], workspaces: [], projectRoot: ROOT, isWindows: true, humanTasks: [], formatDay: String }), null);
+
+  const made = stepOutputFiles([paper[0]!])[0]!;
+  const p = progress([ws(paper[0]!.workspaceName, true), ws(paper[2]!.workspaceName, true)], {
+    existingFiles: new Set([made]),
+    humanTasks: [
+      task(paper[3]!.name, "放原始数据"), task(paper[3]!.name, "看结果", { timing: "after" }),
+      task(paper[3]!.name, "可选的", { optional: true }), task(paper[4]!.name, "后面步骤的"),
+    ],
+  });
+  assert.deepEqual(states(p).slice(0, 5), ["saved", "skipped", "saved", "next", "later"]);
+  assert.deepEqual([p.saved, p.total], [2, paper.length]);
+  assert.deepEqual(p.items.slice(0, 5).map((item) => item.note), ["12-20", "没做", "12-20", "接下来", ""]);
+  assert.equal(p.items[0]!.file, made);
+  assert.equal(p.items[2]!.file, null, "项目里没有的文件不给打开");
+  assert.deepEqual(p.items.map((item) => item.waiting).filter(Boolean), ["等你：放原始数据"]);
+
+  const running = progress([ws(paper[0]!.workspaceName, false)], {
+    humanTasks: [task(paper[0]!.name, "放原始数据"), task(paper[0]!.name, "看结果", { timing: "after" })],
+  });
+  assert.deepEqual([running.items[0]!.state, running.items[0]!.waiting], ["active", "等你：放原始数据 等 2 件"]);
+  assert.ok(!states(running).includes("next"), "有在做的就不再指下一步");
+
+  // 工作区清掉了，保存过的事实看验收记录
+  const log = [{ goalName: `${paper[0]!.workspaceName} / b`, kind: "pipeline_merge", decidedAt: "2026-11-02T00:00:00Z" }] as unknown as AcceptanceLogEntryDto[];
+  const fromLog = progress([], { acceptanceLog: log });
+  assert.deepEqual([fromLog.items[0]!.state, fromLog.items[0]!.note, fromLog.items[1]!.state], ["saved", "11-02", "next"]);
+});
+
+test("stepOutputFiles：只留能直接打开的文件，通配和目录不算", () => {
+  const step = { ...stepsOf("review")[0]!, expectedArtifacts: ["papers/*.pdf", "notes/", "outline.md", "outline.md"] };
+  assert.deepEqual(stepOutputFiles([step]), ["outline.md"]);
 });
 
 test("只有综述那五步才按综述阶段判断；接了投稿或是别的模板就按自己的步骤", () => {

@@ -1,7 +1,7 @@
 /**
  * 右栏「项目概览」可扩展面板（T18 / R4，验收 A41，预留阶段 B R28 跨项目计划/通知/诊断扩展）：
- * - 入口：主对话标题区项目名旁的「概览」按钮、右栏顶条「＋ → 概览」或右栏空态启动页；
- * - 分区展示：研究/项目目标、阶段进展（已完成 / 当前 / 下一阶段）、文献数（复用 T05 `useResearchChecklist`）、
+ * - 入口：对话顶栏的整体进度（ResearchProgressButton）、右栏顶条「＋ → 概览」或右栏空态启动页；
+ * - 分区展示：研究/项目目标、整体进度（ProjectProgressSection：整条流程逐步列出）、文献数（复用 T05 `useResearchChecklist`）、
  *   最近决定（仅已确认记录与验收台账，不含模型推测）、需重核成果（复用 T17a `research_downstream_impact`）、
  *   定时任务（带时区下次运行、上次结果、AI/联网/费用标识与漏跑报告）、人工事项；
  * - 每行点击在当前工作空间直达对应文件、人工事项或定时结果子视图，关闭后回到概览原处；
@@ -21,6 +21,7 @@ import {
   RefreshCw,
   ShieldAlert,
 } from "lucide-react";
+import { stepOutputFiles } from "../flow-resume";
 import { IS_WINDOWS } from "../hotkeys";
 import { buildUnifiedScheduleTodoAndDiagReport } from "../inbox-aggregate";
 import { samePath } from "../path-utils";
@@ -58,7 +59,9 @@ import {
   requestResearchPaneTab,
   useResearchChecklist,
 } from "../use-research-checklist";
+import { requestResearchSignoff } from "../research-signoff-request";
 import { triggerMainChatFollowupCheck } from "./MainChatReceiptCards";
+import ProjectProgressSection from "./ProjectProgressSection";
 import {
   compactPrimaryActionClass,
   fieldClass,
@@ -148,6 +151,7 @@ export default function ProjectOverviewPane({
   const [impactReport, setImpactReport] = useState<ResearchImpactReportDto | null>(null);
   const [schedules, setSchedules] = useState<ScheduleDto[]>([]);
   const [humanTasks, setHumanTasks] = useState<HumanTaskStateDto[]>([]);
+  const [existingFiles, setExistingFiles] = useState<ReadonlySet<string>>(new Set());
   const [loading, setLoading] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busyAction, setBusyAction] = useState(false);
@@ -250,6 +254,11 @@ export default function ProjectOverviewPane({
       setImpactReport(impactRes);
       setSchedules(Array.isArray(schedRes) ? schedRes : []);
       setHumanTasks(Array.isArray(htRes) ? htRes : []);
+      const outputs = await invoke<{ path: string }[] | null>("existing_files", {
+        cwd: targetRoot, paths: stepOutputFiles(cfgRes?.config.steps ?? []),
+      }).catch(() => null);
+      if (seq !== loadSeqRef.current) return;
+      setExistingFiles(new Set((outputs ?? []).map((file) => file.path)));
       setLoading(false);
     },
     [],
@@ -302,6 +311,7 @@ export default function ProjectOverviewPane({
         impactReport,
         schedules,
         humanTasks,
+        existingFiles,
         profiles,
         extraSections,
         now,
@@ -320,6 +330,7 @@ export default function ProjectOverviewPane({
       impactReport,
       schedules,
       humanTasks,
+      existingFiles,
       profiles,
       extraSections,
       now,
@@ -406,11 +417,9 @@ export default function ProjectOverviewPane({
         case "file":
           void openFileTarget(target.relPath, target.line ?? null);
           return;
-        case "stage":
         case "checklist": {
-          const focus = target.kind === "checklist" ? target.focus : "tasks";
-          requestResearchPaneTab(focus);
-          onOpenResearchChecklist?.(focus);
+          requestResearchPaneTab(target.focus);
+          onOpenResearchChecklist?.(target.focus);
           return;
         }
         case "human_task":
@@ -1113,7 +1122,15 @@ export default function ProjectOverviewPane({
                   )}
                 </div>
               </div>
-              {sec.layout === "stats" ? (
+              {sec.progress ? (
+                <ProjectProgressSection
+                  progress={sec.progress}
+                  onOpenFile={(relPath) => void openFileTarget(relPath)}
+                  onOpenStep={(item) => item.state === "active"
+                    ? requestResearchSignoff({ projectRoot, stepName: item.name })
+                    : handleRowClick({ kind: "checklist", focus: "tasks" })}
+                />
+              ) : sec.layout === "stats" ? (
                 <div className="flex flex-wrap gap-x-1">{sec.rows.map(renderStat)}</div>
               ) : (
                 <ul>{sec.rows.map(renderRow)}</ul>
