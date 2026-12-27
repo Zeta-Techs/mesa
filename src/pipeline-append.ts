@@ -1,4 +1,4 @@
-import type { ProjectStepDto } from "./types";
+import type { AppendStepsResultDto, ProjectStepDto } from "./types";
 
 /**
  * 判断一套模板步骤是否已在当前项目中套用过（T06 / A13）：
@@ -39,4 +39,16 @@ export function renameConflictingSteps(existing: ProjectStepDto[], incoming: Pro
     names.add(name);
     return { ...step, name };
   });
+}
+
+/** 这次真正加进去的第一步（同名跳过的不算；工作区名撞了会被后端改名，按改后的名字给）；一步没加给 undefined */
+export function firstAppendedStep(
+  steps: readonly ProjectStepDto[],
+  result: Pick<AppendStepsResultDto, "appended" | "skipped" | "renamed"> | null | undefined,
+): ProjectStepDto | undefined {
+  if (result && result.appended === 0) return undefined;
+  const skipped = new Set(result?.skipped ?? []);
+  const step = steps.find((s) => !skipped.has(s.name.trim()));
+  const renamed = step && result?.renamed?.find((r) => r.name === step.name.trim());
+  return step && renamed ? { ...step, workspaceName: renamed.to } : step;
 }

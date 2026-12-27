@@ -1,6 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { ChevronDown, ChevronRight } from "lucide-react";
 import { discussOpeningPrompt } from "../discuss-prompt";
 import { packDeskPaneCount } from "../expert-teams";
 import { IS_WINDOWS } from "../hotkeys";
@@ -9,18 +8,11 @@ import { samePath } from "../path-utils";
 import { isSettingPlaceholder } from "../project-context";
 import {
   conflictingTemplateSteps,
+  firstAppendedStep,
   isTemplateAlreadyApplied,
   renameConflictingSteps,
 } from "../pipeline-append";
-import {
-  PIPELINE_TEMPLATES,
-  UNTESTED_TEMPLATE_BADGE,
-  UNTESTED_TEMPLATE_HINT,
-  pipelineStepsForTemplate,
-  settingsForTemplateApply,
-  type PipelineTemplateDef,
-  type SubmissionMode,
-} from "../pipeline-presets";
+import { pipelineStepsForTemplate } from "../pipeline-presets";
 import { isProjectMainKeyFor } from "../quick-chat";
 import {
   DEFAULT_RESEARCH_TOOLS,
@@ -28,14 +20,6 @@ import {
   settingsWithResearchTools,
   withResearchTools,
 } from "../research-tools";
-import {
-  LIT_SOURCE_CHOICES,
-  answerWithFollowUp,
-  isSettingOptionHidden,
-  parseSettingLine,
-  partitionMainChatSettings,
-  topicPlaceholder,
-} from "../setting-choices";
 import { useAppStore } from "../store";
 import {
   fallbackDraftRelPath,
@@ -55,23 +39,19 @@ import type {
 import { resolveProjectEntryRoute } from "../workspace-flow";
 import type { ComposerSeed } from "./ChatComposer";
 import { confirmDialog } from "./ConfirmDialog";
-import {
-  NoticeBar,
-  fieldClass,
-  primaryActionClass,
-  quietActionClass,
-  secondaryActionClass,
-} from "./PageFrame";
+import { NoticeBar, quietActionClass } from "./PageFrame";
 import TaskDraftInlineModal from "./TaskDraftInlineModal";
-import TemplateSettingFieldRow, { settingChoiceClass } from "./TemplateSettingFieldRow";
 import ZoteroImportPanel from "./ZoteroImportPanel";
 import KickoffHost from "./KickoffHost";
 import { useStepKickoff } from "../use-step-kickoff";
+import { useFoldAfterReply } from "../use-fold-after-reply";
+import { useTemplateSettingsForm } from "../use-template-settings-form";
 import { planReviewEntry } from "../review-entry-routing";
 import { readReviewEntryProject } from "../review-entry-project";
 import { onboardingInvitation, restoreOnboarding, saveOnboarding, type PostApplyInviteState } from "../research-onboarding";
 import ReviewEntryStart from "./ReviewEntryStart";
 import ResearchInviteCard from "./ResearchInviteCard";
+import ResearchTemplateSettingsCard from "./ResearchTemplateSettingsCard";
 import ResearchTemplateStarter from "./ResearchTemplateStarter";
 
 
@@ -89,7 +69,9 @@ export default function ResearchMainStartCard({
   reuseKey = null,
   onSeedInsert,
   onActiveChange,
-  resumeOnly = false,
+  started = false,
+  quiet = false,
+  lastUserKey = null,
 }: {
   cwd?: string | null;
   tabId?: string | null;
@@ -97,7 +79,12 @@ export default function ResearchMainStartCard({
   onSeedInsert: (seed: string | ComposerSeed | null) => void;
   /** 通知父级空态区当前是否由科研设定卡/邀请卡接管（接管时替换用量概览卡并开启滚动） */
   onActiveChange?: (active: boolean) => void;
-  resumeOnly?: boolean;
+  /** 已经聊开：卡片挂在对话末尾，只在有事要接着办时出现 */
+  started?: boolean;
+  /** 上方已有「下一步」邀请：这张先让位 */
+  quiet?: boolean;
+  /** 最后一条你说的话；消息还没读出来给 undefined */
+  lastUserKey?: string | null;
 }) {
   const projectsVersion = useAppStore((s) => s.projectsVersion);
   const storeReuseKey = useAppStore((s) =>
@@ -107,9 +94,12 @@ export default function ResearchMainStartCard({
 
   const [eligibleProject, setEligibleProject] = useState<ProjectDto | null>(null);
   const [hasExistingSteps, setHasExistingSteps] = useState<boolean | null>(null);
-  const [stepCount, setStepCount] = useState(0);
-  /** 模板库开项目时步骤已经套好：设定屏只补填设定，不再追加步骤 */
+  const [stepNames, setStepNames] = useState<string[]>([]);
+  const [projectLines, setProjectLines] = useState<string[]>([]);
+  /** 步骤已经在别处套好：设定屏只补填设定，不再追加步骤 */
   const [settingsOnly, setSettingsOnly] = useState(false);
+  /** 补完设定接着邀请哪一步（接在后面的一段不是从第 1 步起） */
+  const settingsStepRef = useRef<ProjectStepDto | undefined>(undefined);
   const [checkDone, setCheckDone] = useState(false);
   const [reviewEntry, setReviewEntry] = useState<{ path: string; inventory: Awaited<ReturnType<typeof readReviewEntryProject>> } | null>(null);
   const [reviewTaskId, setReviewTaskId] = useState("");
@@ -119,17 +109,8 @@ export default function ResearchMainStartCard({
   const [moreTemplatesOpen, setMoreTemplatesOpen] = useState(false);
   const [packs, setPacks] = useState<TaskPackDto[]>([]);
   // S02 展开的模板与设定填写状态
-  const [selectedTpl, setSelectedTpl] = useState<PipelineTemplateDef | null>(null);
-  const [submissionMode, setSubmissionMode] = useState<SubmissionMode>("initial");
-  const [submissionRound, setSubmissionRound] = useState(1);
-  const [topic, setTopic] = useState("");
-  const topicEditedRef = useRef(false);
-  const [chosenLitSource, setChosenLitSource] = useState<string>("");
-  const [extraLanguage, setExtraLanguage] = useState<string>("");
-  const [answers, setAnswers] = useState<string[]>([]);
-  const [customOpen, setCustomOpen] = useState<Record<number, boolean>>({});
-  const [followUps, setFollowUps] = useState<Record<number, string>>({});
-  const [moreSettingsOpen, setMoreSettingsOpen] = useState(false);
+  const form = useTemplateSettingsForm();
+  const { selectedTpl, submissionMode, submissionRound, topic, topicEditedRef, chosenLitSource } = form;
   const [tools, setTools] = useState({ ...DEFAULT_RESEARCH_TOOLS });
 
   // 应用锁、错误与已套用提示、S04 邀请态
@@ -151,21 +132,14 @@ export default function ResearchMainStartCard({
 
   // 切换目录时重置局部状态，防止上个项目的表单或迟到响应串入
   useEffect(() => {
-    setSelectedTpl(null);
+    form.reset();
     setSettingsOnly(false);
+    settingsStepRef.current = undefined;
     setReviewEntry(null);
     setReviewTaskId("");
     setReviewProbeError(null);
     setCollapsed(false);
     setMoreTemplatesOpen(false);
-    setMoreSettingsOpen(false);
-    setTopic("");
-    topicEditedRef.current = false;
-    setChosenLitSource("");
-    setExtraLanguage("");
-    setAnswers([]);
-    setCustomOpen({});
-    setFollowUps({});
     setError(null);
     setAlreadyAppliedMsg(null);
     setImportStage(null);
@@ -212,15 +186,16 @@ export default function ResearchMainStartCard({
         if (loadSeqRef.current !== seq) return;
         setEligibleProject(hit);
         setHasExistingSteps((read?.config?.steps?.length ?? 0) > 0);
-        setStepCount(read?.config?.steps?.length ?? 0);
+        setStepNames((read?.config?.steps ?? []).map((step) => step.name));
+        setProjectLines(read?.config?.settings ?? []);
         setTools(researchToolsFromSettings(read?.config?.settings ?? []));
         const savedTopic = read?.config?.topic?.trim() ?? "";
         if (savedTopic && !topicEditedRef.current) {
-          setTopic(savedTopic);
+          form.setTopic(savedTopic);
         }
         const savedLit = (read?.config?.litSource ?? "").trim();
         if (savedLit && savedLit !== "search") {
-          setChosenLitSource((prev) => prev || savedLit);
+          form.setChosenLitSource((prev) => prev || savedLit);
         }
         let probedInventory: Awaited<ReturnType<typeof readReviewEntryProject>> | null = null;
         let probeErr: string | null = null;
@@ -232,12 +207,19 @@ export default function ResearchMainStartCard({
         if (loadSeqRef.current !== seq) return;
         setReviewEntry(probedInventory ? { path: hit.path, inventory: probedInventory } : null);
         setReviewProbeError(probeErr);
-        const onboarding = await restoreOnboarding(hit, read.config, { inventory: probedInventory, probeFailed: Boolean(probeErr), chatStarted: resumeOnly });
+        const onboarding = await restoreOnboarding(hit, read.config, { inventory: probedInventory, probeFailed: Boolean(probeErr), chatStarted: started });
         if (loadSeqRef.current !== seq) return;
         if (onboarding) {
+          // 收起过的邀请不因项目刷新又弹出来；别处新套的一段要接着出
+          if (!onboarding.parked) setFinished(false);
           if (onboarding.importStage) setImportStage(onboarding.importStage);
           if (onboarding.settingsTemplateId) {
-            openTemplateSettings(onboarding.settingsTemplateId);
+            const step = onboarding.invitation.firstStep;
+            // 正在填的这张不因项目刷新被清空
+            if (settingsStepRef.current?.name !== step?.name) {
+              settingsStepRef.current = step;
+              openTemplateSettings(onboarding.settingsTemplateId, read.config.settings ?? []);
+            }
             setSettingsOnly(true);
           } else setInvitation(onboarding.invitation);
         }
@@ -271,38 +253,23 @@ export default function ResearchMainStartCard({
   const reviewTasks = inventory ? [...inventory.activeTasks, ...inventory.otherTasks].filter((task) => task.stage) : [];
   const selectedTask = reviewTasks.find((task) => task.id === reviewTaskId);
   const plannedReview = inventory ? planReviewEntry({ ...inventory, selectedTask, intent: "write-review" }) : null;
-  const showCard = Boolean(eligibleProject && cwd && samePath(eligibleProject.path, cwd, IS_WINDOWS)) && !finished &&
-    (Boolean(importStage) || Boolean(invitation) || settingsOnly || Boolean(reviewProbeError) || (!resumeOnly && (hasExistingSteps === false || plannedReview?.kind === "resume-evidence")));
+  const showCard = Boolean(eligibleProject && cwd && samePath(eligibleProject.path, cwd, IS_WINDOWS)) && !finished && !quiet &&
+    (Boolean(importStage) || Boolean(invitation) || settingsOnly || (!started && (Boolean(reviewProbeError) || hasExistingSteps === false || plannedReview?.kind === "resume-evidence")));
+  const guideStep = settingsOnly ? settingsStepRef.current : invitation?.firstStep;
+  const { folded, unfold } = useFoldAfterReply(
+    showCard && eligibleProject && guideStep ? `${eligibleProject.path}|${guideStep.name}|${settingsOnly ? "settings" : "invite"}` : null,
+    lastUserKey,
+  );
 
   useEffect(() => {
-    onActiveChange?.(showCard || isPendingMainCheck);
-  }, [onActiveChange, showCard, isPendingMainCheck]);
+    onActiveChange?.(showCard || (isPendingMainCheck && !quiet));
+  }, [onActiveChange, showCard, isPendingMainCheck, quiet]);
 
   useEffect(() => {
     return () => {
       onActiveChange?.(false);
     };
   }, [onActiveChange]);
-
-  const parsedSettings = useMemo(
-    () => selectedTpl?.projectSettings?.map(parseSettingLine) ?? [],
-    [selectedTpl],
-  );
-  const partition = useMemo(
-    () =>
-      selectedTpl
-        ? partitionMainChatSettings(selectedTpl.id, parsedSettings)
-        : { purposeIndex: -1, languageIndex: -1, moreIndices: [], foldMore: false, fixedEnglish: false },
-    [selectedTpl, parsedSettings],
-  );
-
-  const answersByQ = useMemo(() => {
-    const map: Record<string, string> = {};
-    for (let i = 0; i < parsedSettings.length; i += 1) {
-      map[parsedSettings[i].q] = answers[i] ?? "";
-    }
-    return map;
-  }, [parsedSettings, answers]);
 
   const kickoff = useStepKickoff({
     projectPath: eligibleProject?.path ?? cwd ?? "",
@@ -328,18 +295,8 @@ export default function ResearchMainStartCard({
       onRetryProbe={() => { setReviewProbeError(null); setReviewProbe((n) => n + 1); }} />
   );
 
-  function openTemplateSettings(templateId: string) {
-    if (applyingRef.current || busy !== null) return;
-    const tpl = PIPELINE_TEMPLATES.find((t) => t.id === templateId);
-    if (!tpl) return;
-    setSelectedTpl(tpl);
-    setSubmissionMode("initial");
-    setSubmissionRound(1);
-    setAnswers((tpl.projectSettings ?? []).map(() => ""));
-    setCustomOpen({});
-    setFollowUps({});
-    setExtraLanguage("");
-    setMoreSettingsOpen(false);
+  function openTemplateSettings(templateId: string, settled: readonly string[] = projectLines) {
+    if (applyingRef.current || busy !== null || !form.openTemplate(templateId, settled)) return;
     setError(null);
     setAlreadyAppliedMsg(null);
     setCollapsed(false);
@@ -351,47 +308,23 @@ export default function ResearchMainStartCard({
       void showInvitationAfterSettings(topic.trim());
       return;
     }
-    setSelectedTpl(null);
-    setMoreSettingsOpen(false);
+    form.closeTemplate();
     setError(null);
     setAlreadyAppliedMsg(null);
     setCollapsed(true);
   }
 
-  function updateSettingAnswer(index: number, nextValue: string) {
-    setAnswers((prev) => {
-      const next = prev.map((a, j) => (j === index ? nextValue : a));
-      const nextByQ: Record<string, string> = {};
-      for (let k = 0; k < parsedSettings.length; k += 1) {
-        nextByQ[parsedSettings[k].q] = next[k] ?? "";
-      }
-      return next.map((val, k) => {
-        const field = parsedSettings[k];
-        if (!field?.options || !val) return val;
-        return isSettingOptionHidden(field.q, val, nextByQ) ? "" : val;
-      });
-    });
-  }
-
-  /** 设定屏填的内容 → 写盘用的设定行 */
-  function filledSettings(tpl: PipelineTemplateDef): string[] {
-    const filled = answers.map((a, i) => answerWithFollowUp(parsedSettings[i].q, a, followUps[i] ?? ""));
-    const lines = settingsForTemplateApply(tpl, filled);
-    if (!partition.fixedEnglish && partition.languageIndex < 0 && extraLanguage.trim()) {
-      lines.push(`写作语言：${extraLanguage.trim()}`);
-    }
-    return lines;
-  }
 
   async function showInvitationAfterSettings(savedTopic: string, importNext: "zotero" | "local" | null = null) {
     if (!eligibleProject || !selectedTpl) return;
-    const { cfg } = await resolveInviteConfigAndStep(eligibleProject.path, onboardingInvitation(selectedTpl.name, undefined, savedTopic));
-    saveOnboarding(eligibleProject, cfg.steps[0], selectedTpl.name, importNext ?? "discussion");
-    setInvitation(onboardingInvitation(selectedTpl.name, cfg.steps[0], savedTopic));
+    const { step } = await resolveInviteConfigAndStep(eligibleProject.path, onboardingInvitation(selectedTpl.name, settingsStepRef.current, savedTopic));
+    saveOnboarding(eligibleProject, step, selectedTpl.name, importNext ?? "discussion");
+    setInvitation(onboardingInvitation(selectedTpl.name, step, savedTopic));
     setImportStage(importNext);
     setImportCompleted(false);
     setSettingsOnly(false);
-    setSelectedTpl(null);
+    settingsStepRef.current = undefined;
+    form.closeTemplate();
     setError(null);
     setInviteError(null);
   }
@@ -405,7 +338,7 @@ export default function ResearchMainStartCard({
     await invoke<AppendStepsResultDto>("apply_pipeline_template", {
       projectRoot: eligibleProject.path,
       steps: config.steps.map((s) => withResearchTools(s, savedTools, config.artifactDir, source)),
-      projectSettings: settingsWithResearchTools(filledSettings(selectedTpl), savedTools),
+      projectSettings: settingsWithResearchTools(form.filledSettings(selectedTpl), savedTools),
       strategy: "replace",
       topic: nextTopic || null,
       submissionMode: config.submissionMode ?? null,
@@ -470,14 +403,14 @@ export default function ResearchMainStartCard({
         steps = renameConflictingSteps(current.config.steps, steps, tpl.name);
       }
 
-      const projectSettings = settingsWithResearchTools(filledSettings(tpl), savedTools);
+      const projectSettings = settingsWithResearchTools(form.filledSettings(tpl), savedTools);
       const existingSavedTopic = current.config.topic?.trim() ?? "";
       const topicArg = topicEditedRef.current
         ? topic.trim() || (existingSavedTopic ? existingSavedTopic : null)
         : null;
       const litSourceArg = chosenLitSource || null;
 
-      await invoke<AppendStepsResultDto>("apply_pipeline_template", {
+      const applied = await invoke<AppendStepsResultDto>("apply_pipeline_template", {
         projectRoot: projectPath,
         steps,
         projectSettings,
@@ -495,14 +428,15 @@ export default function ResearchMainStartCard({
           : chosenLitSource === "folder"
             ? "local"
             : null;
-      saveOnboarding(eligibleProject, steps[0], tpl.name, nextImportStage ?? "discussion");
-      setSelectedTpl(null);
+      const firstStep = firstAppendedStep(steps, applied) ?? steps[0];
+      saveOnboarding(eligibleProject, firstStep, tpl.name, nextImportStage ?? "discussion");
+      form.closeTemplate();
       setImportStage(nextImportStage);
       setImportCompleted(false);
-      setInvitation(onboardingInvitation(tpl.name, steps[0], effectiveTopic));
+      setInvitation(onboardingInvitation(tpl.name, firstStep, effectiveTopic));
       setInviteError(null);
       setHasExistingSteps(true);
-      setStepCount(current.config.steps.length + steps.length);
+      setStepNames([...current.config.steps, ...steps].map((step) => step.name));
       applyingRef.current = false;
       setBusy(null);
       useAppStore.getState().bumpProjectsVersion();
@@ -544,15 +478,17 @@ export default function ResearchMainStartCard({
       const effectiveTopic = topicEditedRef.current
         ? topic.trim() || existingSavedTopic
         : existingSavedTopic;
-      await addPackToProject({
+      const added = await addPackToProject({
         projectPath,
         pack,
         tools,
         topic: effectiveTopic,
         scriptsReviewed: Boolean(note),
       });
-      saveOnboarding(eligibleProject, pack.steps[0], pack.name, "discussion");
-      setInvitation(onboardingInvitation(pack.name, pack.steps[0], effectiveTopic));
+      const firstStep = firstAppendedStep(pack.steps, added) ?? pack.steps[0];
+      saveOnboarding(eligibleProject, firstStep, pack.name, "discussion");
+      setInvitation(onboardingInvitation(pack.name, firstStep, effectiveTopic));
+      setStepNames([...current.config.steps, ...pack.steps].map((step) => step.name));
       setInviteError(null);
       setHasExistingSteps(true);
       applyingRef.current = false;
@@ -646,12 +582,35 @@ export default function ResearchMainStartCard({
     }
   }
 
+  // 人没理卡片、接着聊了：收成一行挂在末尾，点「继续」再展开
+  if (started && folded && guideStep && !kickoff.s07State && !discussBusy && busy === null) {
+    return (
+      <div data-research-main-folded="1" className="mt-4 flex w-full items-center gap-2 px-1 text-xs text-l3">
+        <span className="min-w-0 flex-1 truncate">
+          {settingsOnly ? `「${form.selectedTpl?.name ?? ""}」的设定还没填` : `下一步「${guideStep.name}」还没开始`}
+        </span>
+        <button type="button" onClick={unfold} className={quietActionClass}>继续</button>
+        <button
+          type="button"
+          onClick={() => {
+            const templateName = settingsOnly ? form.selectedTpl?.name : invitation?.templateName;
+            saveOnboarding(eligibleProject, guideStep, templateName ?? "", "parked");
+            setFinished(true);
+          }}
+          className={quietActionClass}
+        >
+          收起
+        </button>
+      </div>
+    );
+  }
+
   // S03 + S04：选 Zotero 或本地资料时先出 S03 原地导入，导入完成或点击跳过后再展示 S04 讨论邀请
   if (importStage || invitation) {
     const showInviteNow = Boolean(invitation) && (!importStage || importCompleted);
     const inviteStepName = invitation?.firstStep?.name?.trim() || "第一步";
     return (
-      <div className="mx-auto w-full space-y-3">
+      <div className={`mx-auto w-full space-y-3 ${started ? "mt-5" : ""}`}>
         {importStage && (
           <ZoteroImportPanel
             projectPath={eligibleProject.path}
@@ -670,7 +629,8 @@ export default function ResearchMainStartCard({
         {showInviteNow && invitation && (
           <ResearchInviteCard
             invitation={invitation}
-            stepCount={stepCount}
+            stepIndex={stepNames.indexOf(inviteStepName)}
+            stepCount={stepNames.length}
             busy={discussBusy}
             starting={kickoff.startingIndex !== null}
             choosing={kickoff.s07State !== null}
@@ -724,300 +684,26 @@ export default function ResearchMainStartCard({
 
   // S02：原地展开所选模板的设定（主题、用途、写作语言、文献来源在前，其余折叠在「更多设定」）
   // 宽度由外层定（空态 45rem、开聊后对话列宽），与输入框对齐
-  if ((hasExistingSteps || resumeOnly) && !selectedTpl) return <div className="mx-auto w-full">{reviewStart}</div>;
-  if (selectedTpl) {
-    const activeSteps = pipelineStepsForTemplate(
-      selectedTpl,
-      selectedTpl.id === "submission-rebuttal" ? submissionMode : "initial",
-      Math.max(1, Math.floor(submissionRound)),
-    );
-    const moreFilledCount = partition.moreIndices.filter(
-      (idx) => (answers[idx] ?? "").trim().length > 0,
-    ).length;
-
+  if ((hasExistingSteps || started) && !selectedTpl) return <div className="mx-auto w-full">{reviewStart}</div>;
+  if (form.selectedTpl) {
     return (
-      <section
-        data-research-main-settings={selectedTpl.id}
-        aria-label={`「${selectedTpl.name}」设定`}
-        className="mx-auto w-full rounded-2xl ccode-well p-4"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold text-l1">{selectedTpl.name}</h2>
-            <span className="rounded-full bg-inset px-2 py-0.5 text-micro font-medium text-l3">
-              {activeSteps.length} 步
-            </span>
-            {partition.fixedEnglish && (
-              <span title="任务书、写作和引文核对都按英文设计" className="rounded-full border border-cta-bd/60 bg-cta/10 px-2 py-0.5 text-micro font-medium text-l1">
-                英文写作
-              </span>
-            )}
-            {!selectedTpl.fieldTested && (
-              <span
-                className="rounded-full bg-inset px-2 py-0.5 text-micro text-l3"
-                title={UNTESTED_TEMPLATE_HINT}
-              >
-                {UNTESTED_TEMPLATE_BADGE}
-              </span>
-            )}
-          </div>
-          {!settingsOnly && <button
-            type="button"
-            disabled={busy !== null}
-            onClick={() => {
-              setSelectedTpl(null);
-              setError(null);
-              setAlreadyAppliedMsg(null);
-            }}
-            className={quietActionClass}
-          >
-            ‹ 换个模板
-          </button>}
-        </div>
-
-        <p className="mt-1 text-xs text-l3">拿不准就留空，之后随时能补。</p>
-        {selectedTpl.id === "review" && !settingsOnly && reviewStart}
-        {!settingsOnly && <details className="mt-1 text-xs text-l3">
-          <summary className="cursor-pointer" title="追加步骤和设定，已有文件不动">会加入这 {activeSteps.length} 步</summary>
-          <ol className="list-decimal pl-5">{activeSteps.map((step) => <li key={step.workspaceName}>{step.name}</li>)}</ol>
-        </details>}
-
-        {!settingsOnly && selectedTpl.id === "submission-rebuttal" && (
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl ccode-well px-3 py-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-medium text-l1">稿件阶段</span>
-              <div className="inline-flex items-center gap-1" role="group" aria-label="稿件阶段">
-                <button
-                  type="button"
-                  aria-pressed={submissionMode === "initial"}
-                  onClick={() => setSubmissionMode("initial")}
-                  className={`${settingChoiceClass(submissionMode === "initial")} h-7 px-2.5 text-xs ${
-                    submissionMode === "initial" ? "font-medium text-l1" : "text-l2"
-                  }`}
-                >
-                  首投
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={submissionMode === "revision"}
-                  onClick={() => setSubmissionMode("revision")}
-                  className={`${settingChoiceClass(submissionMode === "revision")} h-7 px-2.5 text-xs ${
-                    submissionMode === "revision" ? "font-medium text-l1" : "text-l2"
-                  }`}
-                >
-                  返修
-                </button>
-              </div>
-              {submissionMode === "revision" && (
-                <label className="inline-flex items-center gap-1.5 text-xs text-l2">
-                  <span>第</span>
-                  <input
-                    type="number"
-                    min={1}
-                    step={1}
-                    value={submissionRound}
-                    onChange={(e) =>
-                      setSubmissionRound(Math.max(1, Number.parseInt(e.target.value, 10) || 1))
-                    }
-                    className={`${fieldClass} w-16`}
-                  />
-                  <span>轮</span>
-                </label>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={() => openTemplateSettings("latex-paper")}
-              className="text-micro text-l3 underline decoration-dashed underline-offset-2 hover:text-l1"
-            >
-              已有稿件转 LaTeX 排版 →
-            </button>
-          </div>
-        )}
-
-        <div className="mt-3 space-y-2">
-          {/* 1. 主题 */}
-          <label className="block rounded-xl ccode-well px-3 py-2.5">
-            <span className="mb-1.5 block text-xs font-medium text-l1">主题</span>
-            <input
-              className={fieldClass}
-              value={topic}
-              onChange={(e) => {
-                topicEditedRef.current = true;
-                setTopic(e.target.value);
-              }}
-              placeholder={topicPlaceholder(selectedTpl.id)}
-            />
-          </label>
-
-          {/* 2. 用途 */}
-          {partition.purposeIndex >= 0 && parsedSettings[partition.purposeIndex] && (
-            <TemplateSettingFieldRow
-              field={parsedSettings[partition.purposeIndex]}
-              displayLabel={parsedSettings[partition.purposeIndex].q}
-              value={answers[partition.purposeIndex] ?? ""}
-              answersByQ={answersByQ}
-              customOpen={Boolean(customOpen[partition.purposeIndex])}
-              followUpValue={followUps[partition.purposeIndex] ?? ""}
-              onToggleCustom={(nextOpen) =>
-                setCustomOpen((prev) => ({ ...prev, [partition.purposeIndex]: nextOpen }))
-              }
-              onChangeValue={(nextVal) => updateSettingAnswer(partition.purposeIndex, nextVal)}
-              onChangeFollowUp={(nextFu) =>
-                setFollowUps((prev) => ({ ...prev, [partition.purposeIndex]: nextFu }))
-              }
-            />
-          )}
-
-          {/* 3. 写作语言 */}
-          {partition.fixedEnglish ? null : partition.languageIndex >= 0 && parsedSettings[partition.languageIndex] ? (
-            <TemplateSettingFieldRow
-              field={parsedSettings[partition.languageIndex]}
-              displayLabel={parsedSettings[partition.languageIndex].q}
-              value={answers[partition.languageIndex] ?? ""}
-              answersByQ={answersByQ}
-              customOpen={Boolean(customOpen[partition.languageIndex])}
-              followUpValue={followUps[partition.languageIndex] ?? ""}
-              onToggleCustom={(nextOpen) =>
-                setCustomOpen((prev) => ({ ...prev, [partition.languageIndex]: nextOpen }))
-              }
-              onChangeValue={(nextVal) => updateSettingAnswer(partition.languageIndex, nextVal)}
-              onChangeFollowUp={(nextFu) =>
-                setFollowUps((prev) => ({ ...prev, [partition.languageIndex]: nextFu }))
-              }
-            />
-          ) : (
-            <div className="rounded-xl ccode-well px-3 py-2.5">
-              <span className="mb-1.5 block text-xs font-medium text-l1">写作语言</span>
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="写作语言">
-                {(["中文", "英文"] as const).map((lang) => {
-                  const on = extraLanguage === lang;
-                  return (
-                    <button
-                      key={lang}
-                      type="button"
-                      aria-pressed={on}
-                      onClick={() => setExtraLanguage(on ? "" : lang)}
-                      className={`${settingChoiceClass(on)} h-8 px-3 text-sm ${
-                        on ? "font-medium text-l1" : "text-l2 hover:text-l1"
-                      }`}
-                    >
-                      {lang}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* 4. 文献来源：流程里有检索步才问 */}
-          {activeSteps.some((step) => step.asksLitSource) && <div className="rounded-xl ccode-well px-3 py-2.5">
-            <span className="mb-1.5 block text-xs font-medium text-l1">文献来源</span>
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="文献来源">
-              {LIT_SOURCE_CHOICES.map((choice) => {
-                const on = chosenLitSource === choice.id;
-                return (
-                  <button
-                    key={choice.id}
-                    type="button"
-                    aria-pressed={on}
-                    title={choice.note}
-                    onClick={() => setChosenLitSource(on ? "" : choice.id)}
-                    className={`${settingChoiceClass(on)} h-8 px-3 text-sm whitespace-nowrap ${
-                      on ? "font-medium text-l1" : "text-l2 hover:text-l1"
-                    }`}
-                  >
-                    {choice.label}
-                  </button>
-                );
-              })}
-            </div>
-          </div>}
-
-          {/* 5. 其余 projectSettings：多于两项才折叠在「更多设定」 */}
-          {partition.moreIndices.length > 0 && (
-            <div className={partition.foldMore ? "pt-0.5" : undefined}>
-              {partition.foldMore && (
-                <button
-                  type="button"
-                  aria-expanded={moreSettingsOpen}
-                  onClick={() => setMoreSettingsOpen((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs text-l2 transition-colors hover:bg-hover hover:text-l1"
-                >
-                  {moreSettingsOpen ? (
-                    <ChevronDown size={14} strokeWidth={1.8} aria-hidden="true" />
-                  ) : (
-                    <ChevronRight size={14} strokeWidth={1.8} aria-hidden="true" />
-                  )}
-                  <span>更多设定</span>
-                  <span className="text-micro text-l4">
-                    （
-                    {moreFilledCount > 0
-                      ? `已选 ${moreFilledCount}/${partition.moreIndices.length}`
-                      : `${partition.moreIndices.length} 项可选`}
-                    ）
-                  </span>
-                </button>
-              )}
-              {(moreSettingsOpen || !partition.foldMore) && (
-                <div className={`space-y-2 ${partition.foldMore ? "mt-2" : ""}`}>
-                  {partition.moreIndices.map((idx) => {
-                    const field = parsedSettings[idx];
-                    if (!field) return null;
-                    return (
-                      <TemplateSettingFieldRow
-                        key={field.q}
-                        field={field}
-                        value={answers[idx] ?? ""}
-                        answersByQ={answersByQ}
-                        customOpen={Boolean(customOpen[idx])}
-                        followUpValue={followUps[idx] ?? ""}
-                        onToggleCustom={(nextOpen) =>
-                          setCustomOpen((prev) => ({ ...prev, [idx]: nextOpen }))
-                        }
-                        onChangeValue={(nextVal) => updateSettingAnswer(idx, nextVal)}
-                        onChangeFollowUp={(nextFu) =>
-                          setFollowUps((prev) => ({ ...prev, [idx]: nextFu }))
-                        }
-                      />
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        {alreadyAppliedMsg && (
-          <NoticeBar tone="warn" className="mt-3">
-            {alreadyAppliedMsg}
-          </NoticeBar>
-        )}
-        {error && (
-          <NoticeBar tone="err" className="mt-3">
-            {error}
-          </NoticeBar>
-        )}
-
-        <div className="mt-3.5 flex flex-wrap items-center justify-end gap-2">
-          <button
-            type="button"
-            disabled={busy !== null}
-            onClick={cancelWithoutWrite}
-            className={secondaryActionClass}
-          >
-            {settingsOnly ? "先跳过" : "取消"}
-          </button>
-          <button
-            type="button"
-            disabled={busy !== null || (!settingsOnly && selectedTpl.id === "review" && !plannedReview)}
-            onClick={() => void applySelectedTemplate()}
-            className={`${primaryActionClass} disabled:opacity-50`}
-          >
-            {busy === selectedTpl.id ? "写入中…" : settingsOnly ? "保存设定" : "保存设定并应用"}
-          </button>
-        </div>
-      </section>
+      <ResearchTemplateSettingsCard
+        form={form}
+        settingsOnly={settingsOnly}
+        busyId={busy}
+        canApply={settingsOnly || form.selectedTpl.id !== "review" || Boolean(plannedReview)}
+        alreadyAppliedMsg={alreadyAppliedMsg}
+        error={error}
+        resumeSlot={reviewStart}
+        onBack={() => {
+          form.closeTemplate();
+          setError(null);
+          setAlreadyAppliedMsg(null);
+        }}
+        onSwitchTemplate={(id) => openTemplateSettings(id)}
+        onCancel={cancelWithoutWrite}
+        onApply={() => void applySelectedTemplate()}
+      />
     );
   }
 
@@ -1027,7 +713,7 @@ export default function ResearchMainStartCard({
       busyId={busy}
       moreOpen={moreTemplatesOpen}
       onToggleMore={() => setMoreTemplatesOpen((v) => !v)}
-      onPick={openTemplateSettings}
+      onPick={(id) => openTemplateSettings(id)}
       onApplyPack={(pack) => void applyCustomPack(pack)}
       onDismiss={cancelWithoutWrite}
       notice={<>

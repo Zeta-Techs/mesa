@@ -421,6 +421,14 @@ export default function ChatTimeline({
       </div>,
     ]));
   }, [reviewReplies, reviewScopeKey, onReviewFollowup]);
+  const lastUserKey = useMemo(() => {
+    if (messages.length === 0) return undefined;
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i]!;
+      if (message.role === "user") return message.id ?? message.timestamp ?? message.blocks[0]?.text ?? "";
+    }
+    return null;
+  }, [messages]);
   const emptyHasExtraCard =
     researchStartActive ||
     kickoffCardsActive ||
@@ -563,9 +571,6 @@ export default function ChatTimeline({
             emptyLayout && !emptyHasCard ? "pb-3 pt-4" : "pb-8 pt-8"
           }`}
         >
-          {!emptyLayout && !adoptionInviteActive && (
-            <ResearchMainStartCard cwd={cwd} tabId={tabId} reuseKey={reuseKey} onSeedInsert={onSeedInsert} resumeOnly />
-          )}
           {emptyLayout && (
             // 空态问候 + 可折叠科研概览卡（2026-12-06 用户拍板）：
             // 有概览卡时采用固定顶锚点（不用 my-auto），点击热力图展开当日对话时整张卡纹丝不动不抖动，
@@ -604,8 +609,9 @@ export default function ChatTimeline({
                   )}
                 </div>
               )}
-              {!launchPick?.resumeSessionId && !adoptionInviteActive && (
+              {!launchPick?.resumeSessionId && (
                 <ResearchMainStartCard
+                  quiet={adoptionInviteActive}
                   cwd={cwd}
                   tabId={tabId}
                   reuseKey={reuseKey}
@@ -940,6 +946,18 @@ export default function ChatTimeline({
             }
           />
           {nativePlanCard}
+          {/* 模板设定与第一步邀请接在对话末尾：在哪儿套的模板都在这儿接着办 */}
+          {!emptyLayout && (
+            <ResearchMainStartCard
+              cwd={cwd}
+              tabId={tabId}
+              reuseKey={reuseKey}
+              onSeedInsert={onSeedInsert}
+              started
+              quiet={adoptionInviteActive}
+              lastUserKey={lastUserKey}
+            />
+          )}
         </div>
         </div>
         {!emptyLayout && (

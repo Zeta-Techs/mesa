@@ -44,6 +44,7 @@ import type {
 import { useAppStore } from "../store";
 import { importedScriptsNote, packMcpNote, triggerDefaultOn, triggerSummary } from "../task-packs";
 import { addPackToProject } from "../pack-add";
+import { noteStepsApplied } from "../research-onboarding";
 import PackParamInput from "./PackParamInput";
 import Select from "./Select";
 
@@ -208,6 +209,8 @@ export default function PipelineEditor({
       setDrafts(read.config.steps.map(toDraft));
       setTools(researchToolsFromSettings(read.config.settings));
       onConfigReload(read);
+      noteStepsApplied(projectPath, pack.steps, res, pack.name, "discussion");
+      useAppStore.getState().bumpProjectsVersion();
       setAppendResult({ appended: res.appended, skipped: res.skipped, renamed: res.renamed });
       const notes = [
         ...(res.skillsAdded.length > 0
@@ -436,6 +439,8 @@ export default function PipelineEditor({
       setDrafts(read.config.steps.map(toDraft));
       setTools(researchToolsFromSettings(read.config.settings));
       onConfigReload(read);
+      noteStepsApplied(projectPath, submissionSteps, res, tpl.name, "settings");
+      useAppStore.getState().bumpProjectsVersion();
       setAppendResult(res);
       setAppendOpen(false);
       setSubmissionAppend(null);

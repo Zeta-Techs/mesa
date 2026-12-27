@@ -20,6 +20,7 @@ import {
 } from "../pipeline-presets";
 import type { AppendStepsResultDto, ProjectConfigReadDto, TaskPackDto } from "../types";
 import { addPackToProject } from "../pack-add";
+import { noteStepsApplied } from "../research-onboarding";
 import { importedScriptsNote } from "../task-packs";
 import {
   fieldClass,
@@ -196,6 +197,7 @@ export default function TemplatePickModal({
           submissionRound: submission && mode === "revision" ? round : null,
         },
       );
+      noteStepsApplied(projectPath, steps, res, tpl.name, filled || !tpl.projectSettings?.length ? "discussion" : "settings");
       onApplied(res, tpl.name);
     } catch (reason) {
       setError(String(reason));
@@ -230,6 +232,7 @@ export default function TemplatePickModal({
       const existingSavedTopic = current.config.topic?.trim() ?? "";
       const effectiveTopic = existingSavedTopic && !topicEditedRef.current ? existingSavedTopic : topic;
       const res = await addPackToProject({ projectPath, pack, tools, topic: effectiveTopic, scriptsReviewed: Boolean(note) });
+      noteStepsApplied(projectPath, pack.steps, res, pack.name, "discussion");
       onApplied({ appended: res.appended, skipped: res.skipped, renamed: res.renamed }, pack.name);
     } catch (reason) {
       setError(String(reason));

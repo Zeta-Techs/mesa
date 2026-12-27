@@ -111,6 +111,7 @@ components/StepSkillsChips.tsx # 步骤技能胶囊（KickoffConfirmDialog / Pip
 components/PipelineEditor.tsx # 研究流程编辑器（ProjectGroup）：逐步改简报、输入、人工事项、决策暂停策略、技能；从模板 / 我的任务追加（apply_pipeline_template）；草稿口径在 pipeline-step-draft.ts
 components/TemplatePickModal.tsx # 「套一整套流程」两屏弹层（WorkspacesPage）：选模板（内置 + 我的任务）→ 过一遍全局设定（共用 TemplateSettingFieldRow，投稿返修选首投 / 返修与轮次、课题主题）→ apply_pipeline_template；关闭/先不套零落盘，同步锁防连点且已套过同模板提示已套用不重复追加
 components/ResearchTemplateStarter.tsx # 主对话空态「想从哪里开始？」（ResearchMainStartCard 用）：内置模板与我的任务包列表，只选不写盘
+components/ResearchTemplateSettingsCard.tsx # 主对话里原地展开的模板设定卡（ResearchMainStartCard 用）：主题、用途、写作语言、文献来源在前，其余折叠；项目里已定过的设定只列出不重问
 components/ResearchInviteCard.tsx # 套好模板后的第一步邀请卡（ResearchMainStartCard 用）：一起讨论 / 直接开始 / 预览任务书 / 稍后
 components/TemplateSettingFieldRow.tsx # 模板全局设定单行控件（TemplatePickModal 与 ResearchMainStartCard 共用）：短选项胶囊/带说明卡片、非封闭题「其他…」自填输入与命中项追问框
 components/FuseDraftModal.tsx # 把一张想法卡融进任务书草稿（TaskCardsSection）：fuse_card_into_draft 用「结论提炼」连接提炼要点，追加不覆盖（append_step_draft）
@@ -708,6 +709,8 @@ human-task-completion.ts   # 人工事项完成判定闭集与落点兼容（Pip
                              # （不自动分派；tests/project-agents.test.ts）
   discuss-prompt.ts          # 「跟 AI 商量一下」的开场指令（苏格拉底式，480 字以内、按用户对 AI 说话的口吻写：一次一问、定了写进已定方向、AI 自己的推断先问再写；surface="main-chat" 时说开始就出启动卡，独立标签回 Mesa 点「开始」）与按步骤工作区名的提问方向 DISCUSS_FOCUS；商量对话的标签复用键 discussReuseKey / parseDiscussReuseKey（单一出处）
   task-draft-ops.ts          # 步骤任务书草稿（.ccode/drafts/<工作区名>.md）只读预览（previewTaskDraft，零写盘）、按需播种（seedTaskDraftIfEmpty，带 source="seed" 写入）、模板拼装元数据收集（gatherTaskMdExtras / buildTaskMdPreview）、右栏焦点步骤与活跃执行工作区定位（pickFocusTaskDraftStep / findActiveExecutingWorkspace）、简洁阅读摘要（summarizeTaskDraftForRead）及最近一次快照差异行提取（computeRecentSnapshotChanges）（tests/task-draft-ops.test.ts）
+  use-template-settings-form.ts # 主对话设定卡的填写状态 Hook（ResearchMainStartCard / ResearchTemplateSettingsCard 共用）：选了哪套模板、各项回答、已定设定识别 settledSettings；只管表单不读写项目
+  use-fold-after-reply.ts    # 对话末尾引导卡没人理、又发了新消息就收成一行（ResearchMainStartCard 用；tests/research-template-entry-ui.test.ts）
   use-task-draft-editor.ts   # 任务书草稿保存与多窗口 CAS 冲突处理共用 Hook（T08b，RightPaneTaskDraftSection 与 TaskDraftInlineModal 共用）：封装 expectedRevision 提交、冲突时最新磁盘版拉取、覆盖保存（source="override"）与切项目代次丢弃
   use-step-kickoff.ts        # 科研步骤正式开工共用状态与动作 Hook（T09/T10，自 ProjectGroup 外抽，ProjectGroup / ResearchMainStartCard / RightPaneTaskDraftSection 共用）：模块级按「项目路径 + 步骤工作区名」在途表 coalesceStepKickoff 合并同 tick 双击不重复 create_workspace；开工前探测已有未合入工作区与 TASK.md / 可恢复会话（evaluateStepRecoveryProbe → deriveS07KickoffOptions，结合 task-revisit.ts 的 recommendStepExecutionPlacement 同时输出「在这里做」与「新对话执行」及推荐项）；openS07Choice 返回真实结果 S07OpenResult，认不出步骤、读取失败或新开时已有对话在写都不打开；主动补齐上游工作区健康探测以统一计算 unsavedUpstreamSteps，主对话/右栏确认后均以 background: true 开后台真实工作区标签留在主对话，按所选方式插入就地任务块或顶部 Mesa 状态卡并刷新研究清单（tests/research-main-chat-kickoff-ui.test.ts、tests/research-main-chat-inline-task-ui.test.ts）
   kickoff-status-cards.ts    # 主对话 Mesa 开工状态卡内存仓（自 use-step-kickoff.ts 外抽，KickoffHost 渲染）：按项目存、按步骤去重，不写 CLI 会话文件
@@ -786,7 +789,7 @@ p5-group.ts                # 流程外专家单路任务（拼派活单、进度
 expert-teams.ts            # 模板库纯逻辑（P1w §25）：把 PIPELINE_TEMPLATES（含投稿/返修模式轮次）与任务包转成模板卡片与成员视图模型（防撞单字头像、成员「不做什么」边界、审稿人只读说明、不套流程三卡）（tests/expert-teams.test.ts）
 effective-config.ts        # 成员实际生效的设置写成给人看的几句（复用 project-agents.ts 解析，注明来源）与上次运行用的是谁（tests/effective-config.test.ts）
 use-last-run-lines.ts      # 成员设置用：读运行记录与工作区，给出每一步的上次运行一行
-research-onboarding.ts     # 按项目和流程步骤保存 Zotero 导入与任务书讨论进度，重开时从导入台账和现有步骤恢复邀请。phase：settings = 模板库开的项目待补设定（team-apply.ts 写入），parked = 聊开或「稍后」、空对话里可找回，done = 已开工。
+research-onboarding.ts     # 按项目和流程步骤保存 Zotero 导入与任务书讨论进度，重开时从导入台账和现有步骤恢复邀请。phase：settings = 在别处套好步骤、待补设定（team-apply.ts 与 noteStepsApplied 写入），接在后面的一段只看它自己的第一步开没开工，不受前面进展影响；parked = 聊开或「稍后」、空对话里可找回，done = 已开工。
 review-entry-routing.ts    # 综述主对话、选区与专家团库共用的分流与续接规划，按所选任务、活动任务和已采纳产物判定阶段（tests/review-entry-routing.test.ts）
 review-entry-project.ts    # 主对话与专家团复用的只读项目盘点，从已登记文件、配置步骤、任务、运行与工作区生成材料范围和在途任务候选
 components/ReviewEntryStart.tsx # 主对话引导卡的综述任务书预填与阶段续接入口，展示推荐阶段、现有任务和本次材料

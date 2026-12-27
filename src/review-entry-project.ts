@@ -29,7 +29,11 @@ export async function readReviewEntryProject(
   root: string,
   isWindows: boolean,
   readConfig?: ProjectConfigDto,
-): Promise<ReviewEntryInventory & { otherTasks: ReviewEntryTask[] }> {
+): Promise<ReviewEntryInventory & {
+  otherTasks: ReviewEntryTask[];
+  /** 开过工的步骤工作区（在做或已保存） */
+  startedWorkspaces: string[];
+}> {
   const list = async (path: string) => {
     const entries = await invoke<DirectoryRow[]>("list_dir", { path, root, showHidden: false });
     return Array.isArray(entries) ? entries : [];
@@ -102,5 +106,6 @@ export async function readReviewEntryProject(
     }
   }
   const acceptedFiles = Array.isArray(acceptances) ? acceptances.flatMap((entry) => entry.paths) : [];
-  return { files, activeTasks, otherTasks, acceptedFiles, savedStages };
+  const startedWorkspaces = [...activeWorkspaces, ...projectWorkspaces.filter((ws) => ws.mergedAt)].map((ws) => ws.name);
+  return { files, activeTasks, otherTasks, acceptedFiles, savedStages, startedWorkspaces };
 }

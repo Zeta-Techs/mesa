@@ -3,8 +3,10 @@ import type { PostApplyInviteState } from "../research-onboarding";
 import { NoticeBar, primaryActionClass, quietActionClass, secondaryActionClass } from "./PageFrame";
 
 /** 套好模板后的第一张邀请卡：先聊清楚，或直接开始第一步。 */
-export default function ResearchInviteCard({ invitation, stepCount, busy, starting, choosing = false, error, onDiscuss, onStart, onPreview, onLater, children }: {
+export default function ResearchInviteCard({ invitation, stepIndex, stepCount, busy, starting, choosing = false, error, onDiscuss, onStart, onPreview, onLater, children }: {
   invitation: PostApplyInviteState;
+  /** 这一步在整条流程里排第几（0 起）；找不到给 -1 */
+  stepIndex: number;
   stepCount: number;
   busy: boolean;
   starting: boolean;
@@ -22,7 +24,7 @@ export default function ResearchInviteCard({ invitation, stepCount, busy, starti
     <section data-research-main-invite="1" aria-label="研究任务讨论邀请" className="w-full rounded-2xl ccode-well px-4 py-3.5">
       <p className="text-sm font-medium text-l1">{choosing ? `「${step || "第一步"}」在哪里做？` : invitation.question}</p>
       <p className="mt-0.5 text-xs text-l3">
-        {invitation.templateName}{stepCount > 0 ? ` · 第 1 步，共 ${stepCount} 步` : ""}{step ? ` · ${step}` : ""}
+        {invitation.templateName}{stepCount > 0 && stepIndex >= 0 ? ` · 第 ${stepIndex + 1} 步，共 ${stepCount} 步` : ""}{step ? ` · ${step}` : ""}
       </p>
       {error && (
         <NoticeBar tone="err" className="mt-2">

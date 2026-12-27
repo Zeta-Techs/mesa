@@ -79,6 +79,7 @@ import { pathWithin } from "../path-utils";
 import { beginAskAi } from "./AskAiModal";
 import { importedScriptsNote } from "../task-packs";
 import { addPackToProject } from "../pack-add";
+import { noteStepsApplied } from "../research-onboarding";
 import { toast } from "../toast";
 import {
   projectAgentPrefs,
@@ -732,6 +733,7 @@ export default function ProjectGroup({
               ? item.round ?? 1
               : null,
         });
+        noteStepsApplied(projectPath, item.steps, null, item.name, "settings");
         // 与编辑器及注册后选择层同一事务口径：重读配置刷新本地状态
         await reloadCfg(projectPath);
         setPickerOpen(false);
@@ -780,6 +782,7 @@ export default function ProjectGroup({
     if (ok) await reloadCfg(projectPath);
     setApplyingTemplate(false);
     if (ok) {
+      noteStepsApplied(projectPath, item.steps, null, item.name, "settings");
       setPickerOpen(false);
       setSettingsOpen(false);
       // 顺序引导（一次性提示条，可关）：把视线引到第 1 步与种子
@@ -839,6 +842,7 @@ export default function ProjectGroup({
         scriptsReviewed: Boolean(note),
         topic: templateTopic,
       });
+      noteStepsApplied(project.path, pack.steps, res, pack.name, "discussion");
       await reloadCfg(project.path);
       setPickerOpen(false);
       setSettingsOpen(false);

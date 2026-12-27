@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   conflictingTemplateSteps,
+  firstAppendedStep,
   isTemplateAlreadyApplied,
   renameConflictingSteps,
 } from "../src/pipeline-append.ts";
@@ -68,4 +69,17 @@ test("isTemplateAlreadyApplied 识别已套用的同模板（含不同工具/文
   const r2 = pipelineStepsForTemplate(submission, "revision", 2);
   assert.equal(isTemplateAlreadyApplied(r1, r1), true);
   assert.equal(isTemplateAlreadyApplied(r1, r2), false);
+});
+
+test("firstAppendedStep：跳过的同名步不算，工作区被后端改名的按新名字给，一步没加给空", () => {
+  const steps = [
+    { name: "文献检索", workspaceName: "lit-search" },
+    { name: "期刊格式适配", workspaceName: "journal-format" },
+  ] as ProjectStepDto[];
+  assert.equal(firstAppendedStep(steps, { appended: 2, skipped: [], renamed: [] })?.name, "文献检索");
+  assert.deepEqual(
+    firstAppendedStep(steps, { appended: 1, skipped: ["文献检索"], renamed: [{ name: "期刊格式适配", from: "journal-format", to: "journal-format-2" }] }),
+    { name: "期刊格式适配", workspaceName: "journal-format-2" },
+  );
+  assert.equal(firstAppendedStep(steps, { appended: 0, skipped: ["文献检索", "期刊格式适配"], renamed: [] }), undefined);
 });
