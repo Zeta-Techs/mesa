@@ -367,14 +367,15 @@ fn check_comment_rate_limit(share_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn step_status_meta(state: &str, saved: bool) -> (&'static str, &'static str) {
-    if saved || state == "saved" {
+/// 按总览的 `brief_state` 给访客看的状态（`state` 是写给项目主人的整句，不拿来判断）
+fn step_status_meta(brief_state: &str, saved: bool) -> (&'static str, &'static str) {
+    if saved || brief_state == "saved" {
         return ("已保存", "done");
     }
-    match state {
-        "working" => ("进行中", "active"),
+    match brief_state {
+        "open" => ("进行中", "active"),
         "review" => ("待评审", "active"),
-        "confirm" => ("待确认", "active"),
+        "covered" => ("手上已有", ""),
         "failed" => ("需处理", ""),
         _ => ("未开始", ""),
     }
@@ -429,11 +430,9 @@ fn render_share_overview_for_record(
         .steps
         .iter()
         .map(|s| {
-            let (status_label, status_tone) = step_status_meta(&s.state, s.saved);
+            let (status_label, status_tone) = step_status_meta(&s.brief_state, s.saved);
             let summary = if s.human_total > 0 {
                 format!("人工确认项 {}/{}", s.human_done, s.human_total)
-            } else if !s.brief_state.trim().is_empty() {
-                crate::sessions::redact_sensitive_text(&s.brief_state)
             } else {
                 String::new()
             };
@@ -852,6 +851,15 @@ pub async fn guest_share_mark_comment(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn step_status_follows_brief_state() {
+        let label = |state: &str| step_status_meta(state, state == "saved").0;
+        assert_eq!(
+            ["saved", "open", "review", "failed", "covered", "idle"].map(label),
+            ["已保存", "进行中", "待评审", "需处理", "手上已有", "未开始"]
+        );
+    }
 
     #[test]
     fn ttl_and_expiration_enforce_bounds() {
