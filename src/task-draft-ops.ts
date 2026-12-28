@@ -17,6 +17,7 @@ import {
   parseDecisions,
   resolveTaskMdSource,
 } from "./step-decisions.ts";
+import { coveredByStart } from "./start-points.ts";
 import { renderTaskMd, type UpstreamStepDecisions } from "./task-md.ts";
 import { ensureDiscussSections, upsertPendingSettingsSection } from "./task-md-sections.ts";
 import { lineDiff } from "./tool-activity.ts";
@@ -389,9 +390,12 @@ export function pickFocusTaskDraftStep(
   workspaces: readonly WorkspaceDto[],
   projectRoot: string,
   isWindows = false,
+  settings: readonly string[] = [],
 ): ProjectStepDto | null {
   if (steps.length === 0) return null;
-  for (const step of steps) {
+  const covered = coveredByStart(steps, settings);
+  for (const [index, step] of steps.entries()) {
+    if (covered.has(index)) continue;
     const ws = resolveSearchStepWorkspace(step, workspaces, projectRoot, isWindows);
     const adoption = deriveStepAdoptionDisplay({
       seedComplete: step.seedComplete,

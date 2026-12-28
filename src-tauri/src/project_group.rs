@@ -1103,6 +1103,7 @@ fn build_members(
         .map(|s| (short_step_name(&s.name), s.name.clone()))
         .collect();
     let avatars = assign_avatars(&pairs);
+    let covered = crate::start_points::covered_by_start(&snap.cfg.steps, &snap.cfg.settings);
 
     snap.cfg
         .steps
@@ -1281,7 +1282,7 @@ fn build_members(
                     step_kind: kind.into(),
                     kind_group: group.into(),
                     state: if saved { "saved" } else { "idle" }.into(),
-                    state_label: if saved { "已完成" } else { "" }.into(),
+                    state_label: if saved { "已完成" } else if covered.contains_key(&idx) { "手上已有，不用做" } else { "" }.into(),
                     saved,
                     archived: false,
                     merged_at: None,

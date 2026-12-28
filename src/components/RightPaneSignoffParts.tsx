@@ -20,6 +20,7 @@ import { checkSourceLabel, isTrustedMachineCheck } from "../research-checks";
 import {
   stepAdoptionDisplayLabel,
 } from "../research-signoff";
+import { coveredByStart } from "../start-points";
 import type { ProjectStepDto } from "../types";
 import type { ChecklistIncludedRow, ChecklistToFetchEntry } from "../research-checklist";
 import type {
@@ -47,6 +48,7 @@ export function ResearchStepList({
   steps,
   selectedName,
   partialStepName,
+  settings,
   adoptionOf,
   onPick,
 }: {
@@ -54,10 +56,13 @@ export function ResearchStepList({
   selectedName: string | null;
   /** 已采纳但验收记录还没补上的那一步 */
   partialStepName: string | null;
+  /** 项目设定行：人选过「从哪步做起」的，前面几步标「手上已有」 */
+  settings?: readonly string[];
   adoptionOf: (step: ProjectStepDto) => StepAdoptionDisplayState;
   onPick: (stepName: string) => void;
 }) {
   const states = steps.map(adoptionOf);
+  const covered = coveredByStart(steps, settings);
   const adopted = states.filter((s) => s === "adopted").length;
   return (
     <section data-testid="research-step-list" aria-label="研究步骤">
@@ -93,7 +98,7 @@ export function ResearchStepList({
                   </span>
                   <span className="min-w-0 flex-1 truncate font-medium">{step.name}</span>
                   <span className={`shrink-0 text-micro ${state === "active_worktree" ? "text-l1" : "text-l3"}`}>
-                    {partialStepName === step.name ? "待补记验收" : stepAdoptionDisplayLabel(state)}
+                    {partialStepName === step.name ? "待补记验收" : state === "not_started" && covered.has(i) ? "手上已有" : stepAdoptionDisplayLabel(state)}
                   </span>
                 </button>
               </li>

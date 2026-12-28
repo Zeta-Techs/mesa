@@ -1,5 +1,6 @@
 /** 手上已有材料的人从中间做起：起点都指得到真步骤，前面的不催，选择只记一行项目设定 */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { buildFlowProgress, flowPosition } from "../src/flow-resume.ts";
 import { buildReturnNote } from "../src/main-chat-return.ts";
@@ -69,4 +70,17 @@ test("接在别的流程后面、步骤撞名改过名：只算同一套里前�
   assert.deepEqual([...coveredByStart(steps, settings)].sort((a, b) => a - b), steps.map((_, i) => i).slice(review.length, at));
   assert.equal(flowPosition({ steps, settings, workspaces: [], projectRoot: ROOT, isWindows: true })!.next!.index, 0);
   assert.equal(coveredByStart(review, settings).size, 0, "起点那步删掉了，这行设定就不起作用");
+});
+
+test("AI 查进展用的后端判断和这里同一口径（共读夹具，Rust 侧逐条同测）", () => {
+  const doc = JSON.parse(readFileSync(new URL("./fixtures/mirror-contracts.json", import.meta.url), "utf8")) as {
+    startFlows: { template: string; workspaces: string[] }[];
+    startCovered: { note: string; steps: [string, string][]; settings: string[]; covered: number[] }[];
+  };
+  assert.deepEqual(doc.startFlows, PIPELINE_TEMPLATES.filter((t) => startPointsOf(t.id).length > 0)
+    .map((t) => ({ template: t.name, workspaces: pipelineStepsForTemplate(t).map((step) => step.workspaceName) })));
+  for (const c of doc.startCovered) {
+    const steps = c.steps.map(([name, workspaceName]) => ({ name, workspaceName }));
+    assert.deepEqual([...coveredByStart(steps, c.settings)].sort((a, b) => a - b), c.covered, c.note);
+  }
 });

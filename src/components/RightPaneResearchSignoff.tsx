@@ -904,6 +904,7 @@ export default function RightPaneResearchSignoff({
             steps={projectCfgRead?.config.steps ?? []}
             selectedName={lock?.stepName ?? null}
             partialStepName={partialAdoption?.stepName ?? null}
+            settings={projectCfgRead?.config.settings}
             adoptionOf={(step) => {
               const ws = resolveSearchStepWorkspace(step, projectWorkspaces, projectRoot, IS_WINDOWS);
               return deriveStepAdoptionDisplay({

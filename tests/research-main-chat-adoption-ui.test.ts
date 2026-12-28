@@ -186,6 +186,17 @@ test("buildAdoptionReceiptInput、resolveNextWorkflowStep、compareAdoptionLiveF
   });
   assert.equal(afterLast, null, "最后一步保存后不应再产生下一步邀请");
 
+  // 综述后面接了论文、手上已有实验数据：存完综述直接邀请结果分析，不回头邀请论文前几步
+  const paper = structuredClone(PIPELINE_TEMPLATES.find((t) => t.id === "research-paper")!.steps);
+  const analysis = paper.find((s) => s.workspaceName === "exp-analysis")!;
+  const joined = resolveNextWorkflowStep({
+    steps: [...steps, ...paper],
+    savedWorkspaceName: steps[steps.length - 1]!.workspaceName,
+    settings: [`科研论文从哪步做起：「${analysis.name}」。手上已有实验数据（放在 data/raw/）`],
+    projectRoot: "/proj/her",
+  });
+  assert.equal(joined?.step.workspaceName, "exp-analysis");
+
   // 幂等回执构造
   const stamp = "2026-12-16T07:20:00Z";
   const rOk1 = buildAdoptionReceiptInput({

@@ -274,7 +274,7 @@ export default function IndependentReviewModal({
         const steps = Array.isArray(cfgRead?.config?.steps) ? cfgRead!.config.steps : [];
         const workspaces = Array.isArray(wsList) ? wsList : [];
         setProjectSteps(steps);
-        const focus = pickFocusTaskDraftStep(steps, workspaces, projectRoot, IS_WINDOWS);
+        const focus = pickFocusTaskDraftStep(steps, workspaces, projectRoot, IS_WINDOWS, cfgRead?.config?.settings);
         const seededStep =
           launchSeed?.step && steps.some((s) => s.name === launchSeed.step)
             ? launchSeed.step

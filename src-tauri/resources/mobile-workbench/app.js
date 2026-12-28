@@ -65,6 +65,7 @@
       case "failed": return { label: "出错", cls: "err" };
       case "open": return { label: "已开副本", cls: "muted" };
       case "idle": return { label: "未开始", cls: "muted" };
+      case "covered": return { label: "手上已有", cls: "muted" };
       default: return { label: code || "进行中", cls: "muted" };
     }
   }
@@ -112,8 +113,8 @@
       steps.find((s) => s.briefState === "confirm") ||
       steps.find((s) => s.briefState === "review") ||
       steps.find((s) => s.briefState === "working") ||
-      steps.find((s) => !s.saved);
-    if (!cur) return `已完成 ${savedCount}/${steps.length} 步`;
+      steps.find((s) => !s.saved && s.briefState !== "covered");
+    if (!cur) return "全部步骤已做完";
     const bm = briefStateMeta(cur.briefState);
     return `第 ${cur.n} 步「${cur.name}」${cur.failure ? "出错" : bm.label}`;
   }
@@ -128,6 +129,7 @@
     if (s.briefState === "confirm") return "等确认";
     if (s.briefState === "open") return "已开启工作副本";
     if (s.briefState === "idle") return "未开始";
+    if (s.briefState === "covered") return "手上已有材料，不用做";
     return String(s.state || "").replace(/（[^）]*）/g, "").trim() || "进行中";
   }
 
@@ -904,6 +906,7 @@
     const goals = ov.goals || [];
     const closeout = ov.closeout || null;
     const savedCount = steps.filter((s) => s.saved).length;
+    const passedCount = savedCount + steps.filter((s) => s.briefState === "covered").length;
 
     let html = "";
     const miniStepper = steps.length > 0
@@ -933,8 +936,8 @@
           <div class="summary-title">${esc(ov.name || ov.projectName || "项目")}</div>
           <div class="summary-sub">${esc(humanSummarySub(ov, steps, savedCount))}</div>
         </div>
-        <span class="pill ${steps.length && savedCount === steps.length ? "ok" : "muted"}">
-          <span class="pill-dot"></span>${steps.length ? `${savedCount} / ${steps.length}` : `${goals.length} 目标`}
+        <span class="pill ${steps.length && passedCount === steps.length ? "ok" : "muted"}">
+          <span class="pill-dot"></span>${steps.length ? `${passedCount} / ${steps.length}` : `${goals.length} 目标`}
         </span>
       </div>
       ${miniStepper}

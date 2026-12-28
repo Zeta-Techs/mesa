@@ -490,8 +490,10 @@ fn build_step_overview(
     mine_ws: &[WorkspaceDto],
     runs: &[RunDto],
     human_states: &[crate::workspaces::HumanTaskStateDto],
+    settings: &[String],
 ) -> Vec<OverviewStepDto> {
     let health_map = light_health_map(mine_ws);
+    let covered = crate::start_points::covered_by_start(steps, settings);
     steps
         .iter()
         .enumerate()
@@ -593,13 +595,24 @@ fn build_step_overview(
                 }
             } else {
                 let saved = s.seed_complete;
+                let start = if saved { None } else { covered.get(&index) };
+                // 手上已有材料的步骤不用做，它的人工事项也不催
+                let (human_done, human_total) = if start.is_some() { (0, 0) } else { (human_done, human_total) };
+                let (state, brief_state) = match start {
+                    Some(&at) => (
+                        format!("手上已有材料，不用做（从第 {} 步「{}」做起）", at + 1, steps[at].name),
+                        "covered",
+                    ),
+                    None if saved => ("已完成（示例预置）".to_string(), "saved"),
+                    None => ("还没开始".to_string(), "idle"),
+                };
                 OverviewStepDto {
                     index,
                     n,
                     name: s.name.clone(),
                     workspace_name: s.workspace_name.clone(),
-                    state: if saved { "已完成（示例预置）" } else { "还没开始" }.into(),
-                    brief_state: if saved { "saved" } else { "idle" }.into(),
+                    state,
+                    brief_state: brief_state.into(),
                     saved,
                     archived: false,
                     merged_at: None,
@@ -615,6 +628,24 @@ fn build_step_overview(
             }
         })
         .collect()
+}
+
+fn progress_summary_text(steps: &[OverviewStepDto]) -> String {
+    let total = steps.len();
+    let saved = steps.iter().filter(|s| s.saved).count();
+    let covered = steps.iter().filter(|s| s.brief_state == "covered").count();
+    if total == 0 {
+        "该项目未套用研究流程，按独立目标或对话开展工作。".into()
+    } else if saved == total {
+        format!(
+            "当前总进度：{saved}/{total} 步已全部保存进项目（主流程已完成；已收起临时副本属于正常归档，最终产物均已保留在项目主文件夹）。"
+        )
+    } else if covered == 0 {
+        format!("当前总进度：{saved}/{total} 步已保存进项目。")
+    } else {
+        let done = if saved + covered == total { "，主流程已完成" } else { "" };
+        format!("当前总进度：{saved}/{total} 步已保存进项目，另有 {covered} 步手上已有材料、不用做{done}。")
+    }
 }
 
 /// 1. 项目总览（唯一真源）：总进度、步骤简要、显式声明目标、完结产物、人工请求、定时任务、能力清单
@@ -638,18 +669,10 @@ pub(crate) fn project_overview(project_root: &str) -> Result<ProjectOverviewDto,
     let tasks = task_list_sync(Some(root_str.clone()), Some(false)).unwrap_or_default();
     let human_states = list_human_task_states_at(&root);
 
-    let steps = build_step_overview(&root, &cfg.steps, &mine_ws, &runs, &human_states);
+    let steps = build_step_overview(&root, &cfg.steps, &mine_ws, &runs, &human_states, &cfg.settings);
     let total_steps = steps.len();
     let saved_steps = steps.iter().filter(|s| s.saved).count();
-    let progress_summary = if total_steps == 0 {
-        "该项目未套用研究流程，按独立目标或对话开展工作。".into()
-    } else if saved_steps == total_steps {
-        format!(
-            "当前总进度：{saved_steps}/{total_steps} 步已全部保存进项目（主流程已完成；已收起临时副本属于正常归档，最终产物均已保留在项目主文件夹）。"
-        )
-    } else {
-        format!("当前总进度：{saved_steps}/{total_steps} 步已保存进项目。")
-    };
+    let progress_summary = progress_summary_text(&steps);
 
     let mut goals: Vec<OverviewGoalDto> = tasks
         .iter()
@@ -816,7 +839,7 @@ pub(crate) fn step_detail(project_root: &str, step_n: u32) -> Result<StepDetailD
         .collect();
     let runs = run_list_sync(Some(root_str.clone())).unwrap_or_default();
     let human_states = list_human_task_states_at(&root);
-    let overviews = build_step_overview(&root, &cfg.steps, &mine_ws, &runs, &human_states);
+    let overviews = build_step_overview(&root, &cfg.steps, &mine_ws, &runs, &human_states, &cfg.settings);
     let ov = &overviews[idx];
 
     let active_ws = mine_ws
@@ -1418,5 +1441,56 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert!(kept[0].contains("这个模型不在所选连接里"));
         assert!(kept[0].contains("共 2 次"));
+    }
+
+    #[test]
+    fn started_midway_steps_are_not_reported_as_unstarted() {
+        let step = |name: &str, workspace_name: &str| StepDto {
+            name: name.into(),
+            workspace_name: workspace_name.into(),
+            ..Default::default()
+        };
+        let steps = [
+            step("文献检索与筛选", "lit-survey-search"),
+            step("精读与研究空白", "lit-survey-gap"),
+            step("实验设计", "exp-design"),
+            step("实验执行", "exp-run"),
+            step("结果分析", "exp-analysis"),
+            step("论文大纲", "paper-outline"),
+        ];
+        let settings = ["科研论文从哪步做起：「结果分析」。手上已有实验数据（放在 data/raw/）".to_string()];
+        let human: Vec<crate::workspaces::HumanTaskStateDto> = ["文献检索与筛选", "结果分析"]
+            .iter()
+            .map(|name| crate::workspaces::HumanTaskStateDto {
+                step: (*name).into(),
+                title: "确认".into(),
+                guidance: String::new(),
+                target: String::new(),
+                timing: "after".into(),
+                optional: false,
+                detected: false,
+                hit_count: None,
+                expected_count: None,
+                completion: String::new(),
+                manual: false,
+                explicit_cancel: false,
+                done: false,
+            })
+            .collect();
+        let build = |settings: &[String]| build_step_overview(Path::new("/nope"), &steps, &[], &[], &human, settings);
+
+        let ov = build(&settings);
+        assert_eq!(ov[0].state, "手上已有材料，不用做（从第 5 步「结果分析」做起）");
+        assert_eq!(
+            ov.iter().map(|s| s.brief_state.as_str()).collect::<Vec<_>>(),
+            ["covered", "covered", "covered", "covered", "idle", "idle"]
+        );
+        assert!(ov.iter().all(|s| !s.saved), "手上已有不等于保存过");
+        assert_eq!((ov[0].human_total, ov[4].human_total), (0, 1), "不用做的步骤不催人工事项");
+        assert_eq!(progress_summary_text(&ov), "当前总进度：0/6 步已保存进项目，另有 4 步手上已有材料、不用做。");
+
+        let plain = build(&[]);
+        assert!(plain.iter().all(|s| s.state == "还没开始"));
+        assert_eq!(progress_summary_text(&plain), "当前总进度：0/6 步已保存进项目。");
     }
 }

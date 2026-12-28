@@ -435,6 +435,7 @@ function formatStepLine(s: BriefStep): string {
     failed: `✕ 出错了${s.failure ? `（${s.failure.slice(0, 50)}）` : ""}`,
     open: "◐ 已开启工作副本",
     idle: "○ 未开始",
+    covered: "○ 手上已有，不用做",
   };
   const extras: string[] = [];
   if (s.staleUpstream || (s.pendingUpstream && s.n > 1)) {

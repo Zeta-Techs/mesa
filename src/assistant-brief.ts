@@ -6,7 +6,8 @@
  */
 import type { AssistantAction, AssistantIntent } from "./project-assistant.ts";
 
-export type BriefStepState = "idle" | "working" | "confirm" | "failed" | "review" | "saved" | "open";
+/** covered = 手上已有材料、不用做（人选过从后面某一步做起） */
+export type BriefStepState = "idle" | "working" | "confirm" | "failed" | "review" | "saved" | "open" | "covered";
 
 export interface BriefStep {
   /** 第几步（从 1 数） */
@@ -246,8 +247,8 @@ const FLOW_DEFAULTS: QuickAsk[] = [
 ];
 
 /** 有流程但全部步骤尚未开工时的默认问题：刚建好项目时聚焦起步、导入资料与定方向 */
-const FRESH_FLOW_DEFAULTS: QuickAsk[] = [
-  { q: "帮我梳理第 1 步该怎么开工", hint: "结合课题方向，讲清第 1 步要准备什么、怎么开跑" },
+const freshFlowDefaults = (first: number): QuickAsk[] => [
+  { q: `帮我梳理第 ${first} 步该怎么开工`, hint: `结合课题方向，讲清第 ${first} 步要准备什么、怎么开跑` },
   { q: "电脑里已有文献或资料，怎么带进项目？", hint: "导入已有 PDF、BibTeX、EndNote / Zotero 或笔记的方法" },
   { q: "帮我定一下这个课题的全局设定和写法偏好", hint: "聊好去向、范围、读者与写作规矩后直接生效，可随时撤销" },
 ];
@@ -288,16 +289,13 @@ export function quickAsks(input: BriefInput, limit = 3): QuickAsk[] {
       focus: goalReviewPrereadFocus(goalReview.name, { isolationPath: goalReview.isolationPath, outputs: goalReview.outputPaths }),
     });
   }
-  const allStepsSaved = input.hasFlow && input.steps.length > 0 && input.steps.every((s) => s.state === "saved");
-  const allStepsIdle =
-    input.hasFlow &&
-    input.steps.length > 0 &&
-    input.steps.every((s) => s.state === "idle") &&
-    input.goals.length === 0;
+  const todo = input.steps.filter((s) => s.state !== "covered");
+  const allStepsSaved = input.hasFlow && input.steps.length > 0 && todo.every((s) => s.state === "saved");
+  const allStepsIdle = input.hasFlow && todo.length > 0 && todo.every((s) => s.state === "idle") && input.goals.length === 0;
   const defaults = allStepsSaved
     ? POST_FLOW_DEFAULTS
     : allStepsIdle
-      ? FRESH_FLOW_DEFAULTS
+      ? freshFlowDefaults(todo[0]!.n)
       : input.hasFlow
         ? FLOW_DEFAULTS
         : input.goals.length > 0

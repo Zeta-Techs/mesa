@@ -223,6 +223,17 @@ test("新建流程且全部步骤尚未开工时，常用问题聚焦起步、�
     ],
   });
   assert.equal(activeAsks[0].q, "现在到哪了？");
+
+  // 手上已有材料、从第 2 步做起：问的是第 2 步怎么开工；做完了照样进收尾问题
+  const midway = (state: "idle" | "saved") => quickAsks({
+    ...base,
+    steps: [
+      { n: 1, name: "文献检索与筛选", state: "covered", needsHuman: 0 },
+      { n: 2, name: "文献精读与笔记", state, needsHuman: 0 },
+    ],
+  });
+  assert.match(midway("idle")[0].q, /第 2 步该怎么开工/);
+  assert.match(midway("saved")[0].q, /投稿前还差哪些收尾/);
 });
 
 test("全部流程步骤都已保存时，常用问题切换到投后与衍生场景；待验收目标带 id 时直达验收", () => {

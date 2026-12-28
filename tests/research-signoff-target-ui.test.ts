@@ -96,7 +96,7 @@ const ROOT = "/p";
 const step = (name: string, workspaceName: string) => ({ name, workspaceName, prompt: "", skills: [], inputs: [], expectedArtifacts: [], run: [] });
 const ws = (name: string) => ({ id: `ws-${name}`, name, repoPath: ROOT, worktreePath: `/wt/${name}`, branch: `mesa/${name}`, baseBranch: "main", status: "active", mergedAt: null, createdAt: "2026-12-21T00:00:00Z" });
 
-async function setup(opts?: { holdConfig?: Promise<void> }) {
+async function setup(opts?: { holdConfig?: Promise<void>; config?: { steps: unknown[]; settings: string[] } }) {
   const dom = new JSDOM('<div id="root"></div>', { url: "http://localhost/" });
   const restore: Array<[string, PropertyDescriptor | undefined]> = [];
   for (const [key, value] of Object.entries({
@@ -106,9 +106,9 @@ async function setup(opts?: { holdConfig?: Promise<void> }) {
     __signoffInvoke: async (cmd: string) => {
       if (cmd === "read_project_config") {
         await opts?.holdConfig;
-        return { config: { settings: [], artifactDir: "artifacts", resources: [], workMode: "research", steps: [step("检索", "search"), step("精读", "notes"), step("初稿", "draft")] }, warnings: [] };
+        return { config: { settings: [], artifactDir: "artifacts", resources: [], workMode: "research", steps: [step("检索", "search"), step("精读", "notes"), step("初稿", "draft")], ...opts?.config }, warnings: [] };
       }
-      if (cmd === "list_workspaces") return [ws("search"), ws("notes"), ws("draft")];
+      if (cmd === "list_workspaces") return opts?.config ? [] : [ws("search"), ws("notes"), ws("draft")];
       if (cmd === "git_commit") return { committed: false, message: "没有可提交的改动", hash: null };
       if (cmd === "workspace_health") return { uncommitted: 1, worktreeHead: null };
       return undefined;
@@ -223,5 +223,21 @@ test("别的项目的请求不会被取走；认步骤先看工作区路径", as
     assert.equal(t.ui.takeResearchSignoffRequest("/other", false), null);
     const target = { projectRoot: ROOT, stepName: "检索", worktreePath: "/wt/draft" };
     assert.equal(t.ui.resolveSignoffStep(target, [step("检索", "search"), step("初稿", "draft")], [ws("draft")], false)?.name, "初稿");
+  } finally { await t.close(); }
+});
+
+test("手上已有材料、从中间做起：步骤清单里前面几步标「手上已有」，不写成没开始", async () => {
+  const names = [["文献检索与筛选", "lit-search"], ["文献精读与笔记", "lit-notes"], ["综述大纲", "outline"], ["综述初稿", "draft"]] as const;
+  const t = await setup({ config: {
+    steps: names.map(([name, workspaceName]) => step(name, workspaceName)),
+    settings: ["英文综述从哪步做起：「综述大纲」。手上已有文献笔记（放在 notes/）"],
+  } });
+  try {
+    await t.mount();
+    const tab = [...t.host.querySelectorAll("button")].find((b) => (b.textContent ?? "").includes("任务与清单"))!;
+    await t.ui.act(async () => { tab.click(); });
+    await t.flush();
+    const rows = [...t.host.querySelectorAll("[data-testid='research-step-list'] li")].map((li) => li.textContent ?? "");
+    assert.deepEqual(rows.map((row) => /(手上已有|未开始)$/.exec(row)?.[1]), ["手上已有", "手上已有", "未开始", "未开始"]);
   } finally { await t.close(); }
 });

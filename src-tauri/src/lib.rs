@@ -142,6 +142,7 @@ mod project_assistant;
 mod project_group;
 mod owner_inbox;
 mod assistant_state;
+mod start_points;
 mod assistant_mcp;
 mod consult;
 mod ask_aside;

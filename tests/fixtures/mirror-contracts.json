@@ -1,5 +1,5 @@
 {
-  "_doc": "前后端双端镜像逻辑共读对账夹具（tests/mirror-lists.test.ts、tests/pipeline-append.test.ts 与 src-tauri/src/mirror_contracts_tests.rs 同时逐条校验）。改任何一侧规则必须先改这里并保持两端全绿。",
+  "_doc": "前后端双端镜像逻辑共读对账夹具（tests/mirror-lists.test.ts、tests/pipeline-append.test.ts、tests/start-points.test.ts 与 src-tauri/src/mirror_contracts_tests.rs 同时逐条校验）。改任何一侧规则必须先改这里并保持两端全绿。",
   "collapseCr": [
     { "input": "downloading 10%\rdownloading 50%\rdownloading 100%\ndone\r\n", "expect": "downloading 100%\ndone\n" },
     { "input": "chunk1\n\rchunk2-overwrite\r\r\nplain", "expect": "chunk1\nchunk2-overwrite\nplain" },
@@ -141,5 +141,42 @@
     { "context": "128000", "ok": true, "value": 128000 },
     { "context": "0", "ok": false },
     { "context": "-4096", "ok": false }
+  ],
+  "startFlows": [
+    { "template": "英文综述", "workspaces": ["lit-search", "lit-notes", "outline", "draft", "polish"] },
+    {
+      "template": "科研论文",
+      "workspaces": ["lit-survey-search", "lit-survey-gap", "exp-design", "exp-run", "exp-analysis", "paper-outline", "paper-draft", "research-paper-polish"]
+    },
+    {
+      "template": "毕业论文",
+      "workspaces": ["lit-search", "lit-notes", "proposal", "methodology", "thesis-exp-run", "thesis-exp-analysis", "thesis-draft", "thesis-final"]
+    }
+  ],
+  "startCovered": [
+    {
+      "note": "起点前面的几步算手上已有，起点和后面的不算",
+      "steps": [["文献检索与筛选", "lit-survey-search"], ["精读与研究空白", "lit-survey-gap"], ["实验设计", "exp-design"], ["实验执行", "exp-run"], ["结果分析", "exp-analysis"], ["论文大纲", "paper-outline"]],
+      "settings": ["目标期刊：Joule", "科研论文从哪步做起：「结果分析」。手上已有实验数据（放在 data/raw/）"],
+      "covered": [0, 1, 2, 3]
+    },
+    {
+      "note": "接在综述后面、工作区撞名加了序号：只算自己这套里前面的",
+      "steps": [["文献检索与筛选", "lit-search"], ["综述大纲", "outline"], ["文献检索与筛选（毕业论文）", "lit-search-2"], ["文献精读与笔记（毕业论文）", "lit-notes-2"], ["开题报告与综述", "proposal"], ["研究方法", "methodology"]],
+      "settings": [" 毕业论文从哪步做起: 「研究方法」 "],
+      "covered": [2, 3, 4]
+    },
+    {
+      "note": "别的流程里有同名步骤：认自己这套的那一步",
+      "steps": [["研究方法", "methodology"], ["实验执行", "thesis-exp-run"], ["实验设计", "exp-design"], ["实验执行", "exp-run"]],
+      "settings": ["科研论文从哪步做起：「实验执行」。手上已有实验方案"],
+      "covered": [2]
+    },
+    {
+      "note": "起点那步删掉了，或模板不认识：这行设定不起作用",
+      "steps": [["文献检索与筛选", "lit-survey-search"], ["实验设计", "exp-design"]],
+      "settings": ["科研论文从哪步做起：「结果分析」。", "我的模板从哪步做起：「实验设计」。", "从哪步做起：「实验设计」"],
+      "covered": []
+    }
   ]
 }

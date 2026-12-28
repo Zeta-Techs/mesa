@@ -113,8 +113,8 @@ export default function RightPaneTaskDraftSection({
 }) {
   const steps = cfg?.steps ?? [];
   const defaultFocusStep = useMemo(
-    () => pickFocusTaskDraftStep(steps, workspaces, projectRoot, IS_WINDOWS),
-    [steps, workspaces, projectRoot],
+    () => pickFocusTaskDraftStep(steps, workspaces, projectRoot, IS_WINDOWS, cfg?.settings),
+    [steps, workspaces, projectRoot, cfg?.settings],
   );
   const [manualStepName, setManualStepName] = useState<string | null>(null);
   const focusStep = useMemo(() => {

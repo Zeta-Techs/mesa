@@ -21,6 +21,23 @@ struct MirrorContracts {
     pricing_entries: Vec<PricingEntryCase>,
     probe_ranks: Vec<ProbeRankCase>,
     caps_context: Vec<CapsContextCase>,
+    start_flows: Vec<StartFlowCase>,
+    start_covered: Vec<StartCoveredCase>,
+}
+
+#[derive(Deserialize)]
+struct StartFlowCase {
+    template: String,
+    workspaces: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct StartCoveredCase {
+    note: String,
+    /// （步骤名，工作区名）
+    steps: Vec<(String, String)>,
+    settings: Vec<String>,
+    covered: Vec<usize>,
 }
 
 #[derive(Deserialize)]
@@ -272,5 +289,24 @@ fn shared_mirror_contracts_match_frontend() {
         if c.ok {
             assert_eq!(dto.context, c.value);
         }
+    }
+
+    let flows: Vec<(String, Vec<String>)> = crate::start_points::START_FLOWS
+        .iter()
+        .map(|(name, own)| (name.to_string(), own.iter().map(|w| w.to_string()).collect()))
+        .collect();
+    assert_eq!(flows, doc.start_flows.into_iter().map(|f| (f.template, f.workspaces)).collect::<Vec<_>>());
+    for c in &doc.start_covered {
+        let steps: Vec<crate::projects::StepDto> = c
+            .steps
+            .iter()
+            .map(|(name, workspace_name)| crate::projects::StepDto {
+                name: name.clone(),
+                workspace_name: workspace_name.clone(),
+                ..Default::default()
+            })
+            .collect();
+        let covered: Vec<usize> = crate::start_points::covered_by_start(&steps, &c.settings).into_keys().collect();
+        assert_eq!(covered, c.covered, "{}", c.note);
     }
 }

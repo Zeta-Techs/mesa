@@ -2,6 +2,7 @@
  * 手上已有材料的人从中间某一步做起（2026-12-27）：设定卡上选「手上已有什么」，给出从哪步起、东西放哪。
  * 前面的步骤仍留在流程里（以后要补文献还能回去做），只是不催。选择记成一行项目设定：
  * 人在项目设置里看得见、能删，AI 每一步的任务书也会带上，不另存一份状态。纯逻辑。
+ * 后端 start_points.rs 按同一口径告诉 AI 哪些步骤不用做，两端由 tests/fixtures/mirror-contracts.json 对账。
  */
 import { PIPELINE_TEMPLATES, pipelineStepsForTemplate } from "./pipeline-presets.ts";
 import type { ProjectStepDto } from "./types.ts";
@@ -99,10 +100,12 @@ export function coveredByStart(steps: readonly StepRef[], settings: readonly str
   const covered = new Set<number>();
   for (const start of chosenStarts(settings)) {
     const template = PIPELINE_TEMPLATES.find((t) => t.name === start.templateName);
-    const at = steps.findIndex((step) => step.name === start.stepName);
-    if (!template || at < 0) continue;
+    if (!template || startPointsOf(template.id).length === 0) continue;
     const own = pipelineStepsForTemplate(template);
-    const before = own.slice(0, own.findIndex((step) => sameWorkspace(steps[at]!.workspaceName, step.workspaceName)));
+    const ownIndex = (step: StepRef) => own.findIndex((item) => sameWorkspace(step.workspaceName, item.workspaceName));
+    const at = steps.findIndex((step) => step.name === start.stepName && ownIndex(step) >= 0);
+    if (at < 0) continue;
+    const before = own.slice(0, ownIndex(steps[at]!));
     // 同一套模板的步骤是连着加进来的：往前走到不属于它的那步为止
     for (let i = at - 1; i >= 0 && before.some((step) => sameWorkspace(steps[i]!.workspaceName, step.workspaceName)); i -= 1) covered.add(i);
   }

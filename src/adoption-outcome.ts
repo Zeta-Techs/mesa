@@ -29,6 +29,7 @@ import {
 } from "./research-checklist.ts";
 import { notifyResearchImpactChanged } from "./research-impact.ts";
 import { deriveStepAdoptionDisplay } from "./research-signoff.ts";
+import { coveredByStart } from "./start-points.ts";
 import {
   isToFetchSkipped,
   missingToFetchCount,
@@ -527,6 +528,7 @@ export interface NextWorkflowStepMatch {
 
 /**
  * 按项目配置的步骤顺序定位本步保存后的下一步（精读 → 大纲 → 初稿 → 定稿等，绝不硬编码名称）：
+ * - 手上已有材料、不用做的步骤跳过；
  * - 在 `savedStep` 之后顺序寻找第一个尚未正式采纳保存进项目根（`deriveStepAdoptionDisplay !== "adopted"`）的步骤；
  * - 若当前已是最后一步或后续步骤全部已采纳保存，返回 `null`（只显示「已保存」，不出下一步邀请）。
  */
@@ -535,6 +537,7 @@ export function resolveNextWorkflowStep(input: {
   savedStepName?: string | null;
   savedWorkspaceName?: string | null;
   workspaces?: readonly WorkspaceDto[];
+  settings?: readonly string[];
   projectRoot: string;
   isWindows?: boolean;
 }): NextWorkflowStepMatch | null {
@@ -556,7 +559,9 @@ export function resolveNextWorkflowStep(input: {
   }
 
   const workspaces = input.workspaces ?? [];
+  const covered = coveredByStart(steps, input.settings);
   for (let i = savedIndex + 1; i < steps.length; i += 1) {
+    if (covered.has(i)) continue;
     const candidate = steps[i]!;
     const ws = resolveSearchStepWorkspace(candidate, workspaces, input.projectRoot, isWin);
     const adoption = deriveStepAdoptionDisplay({
@@ -950,6 +955,7 @@ export async function finalizeResearchAdoption(
       savedStepName: resolvedStepObj?.name ?? params.stepName,
       savedWorkspaceName: resolvedStepObj?.workspaceName ?? params.workspaceName ?? null,
       workspaces,
+      settings: cfgRead?.config?.settings,
       projectRoot: params.projectRoot,
       isWindows: isWin,
     });
@@ -1105,6 +1111,7 @@ export async function loadPostMergeNextAndFollowup(input: {
     steps,
     savedWorkspaceName: current.name,
     workspaces: list,
+    settings: read.config.settings,
     projectRoot: current.repoPath,
     isWindows: isWin,
   });

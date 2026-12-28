@@ -274,6 +274,10 @@ test("pickFocusTaskDraftStep 与 summarizeTaskDraftForRead：焦点步骤定位�
   ] as WorkspaceDto[];
   assert.equal(pickFocusTaskDraftStep(cfg.steps, activeWs, projectRoot)?.name, cfg.steps[2]!.name);
 
+  // 手上已有大纲、从初稿做起：焦点直接落在初稿，不停在前面不用做的步骤
+  const startAtDraft = [`英文综述从哪步做起：「${cfg.steps[3]!.name}」。手上已有大纲（放在 outline.md）`];
+  assert.equal(pickFocusTaskDraftStep(cfg.steps, [], projectRoot, false, startAtDraft)?.name, cfg.steps[3]!.name);
+
   const md = [
     "# 文献检索与筛选",
     "",
