@@ -1,9 +1,12 @@
 {
  "agent": "cursor",
  "channel": null,
- "checks": {},
+ "checks": {
+  "原生：ACP 握手成功、仍收 cursor_login": true,
+  "帮助里仍有 Mesa 用的参数": true
+ },
  "platform": "win32",
  "request": null,
  "screen": null,
- "version": "2026.12.23"
+ "version": "2026.12.29"
 }
